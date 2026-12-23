@@ -26,11 +26,13 @@ const NO_MOSTRAR = 'La respuesta trajo un dato que esta pantalla no debe mostrar
 
 const VENCIDO = { ok: false, error: 'No llegó la respuesta a tiempo: probá de nuevo.', red: true } as const
 
-const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS, revisarPlata = true): Promise<Res<T>> =>
-  conTope(pedir(fn, args, porDefecto, leer, revisarPlata), ms, VENCIDO)
-async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, revisarPlata: boolean): Promise<Res<T>> {
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS, revisarPlata = true): Promise<Res<T>> => {
+  const c = new AbortController()
+  return conTope(pedir(fn, args, porDefecto, leer, revisarPlata, c.signal), ms, VENCIDO, () => c.abort())
+}
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, revisarPlata: boolean, corte: AbortSignal): Promise<Res<T>> {
   try {
-    const { data, error } = await sb.rpc(fn, args)
+    const { data, error } = await sb.rpc(fn, args).abortSignal(corte)
     if (error) { const x = errorEnPalabras(error, porDefecto); return { ok: false, error: x.error, red: x.red } }
     if (revisarPlata && clavesDePlata(data).length > 0) return { ok: false, error: NO_MOSTRAR }
     const v = leer(data)

@@ -17,7 +17,8 @@ interface Local { id: string; nombre: string }
 export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
   vista: 'salud' | 'venta'; rol: string; usuario: string
   /** Las vistas de Recetario que existen hoy: un grupo cuya vista no está no muestra un enlace roto. */
-  vistas: readonly string[]; onIr: (vista: string) => void
+  vistas: readonly string[]; /** `local`: el elegido acá, para que la otra vista arranque en el mismo. */
+  onIr: (vista: string, local?: string) => void
 }) {
   const [locales, setLocales] = useState<Local[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -51,7 +52,7 @@ export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
       )}
       {vista === 'venta'
         ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
-        : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v) }} />}
+        : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v, local) }} />}
     </div>
   )
 }

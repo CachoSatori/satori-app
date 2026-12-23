@@ -19,10 +19,10 @@ vi.mock('./jefe/RevisarSesion', () => ({
 vi.mock('./publicar/ParaPublicarVista', () => ({
   default: ({ onCantidad }: { onCantidad: (n: number) => void }) => <div data-testid="vista">publicar<button onClick={() => onCantidad(3)}>contar</button></div>,
 }))
-vi.mock('./ingredientes/IngredientesVista', () => ({ default: ({ rol }: { rol: string }) => <div data-testid="vista">ingredientes:{rol}</div> }))
+vi.mock('./ingredientes/IngredientesVista', () => ({ default: ({ rol, localInicial }: { rol: string; localInicial: string | null }) => <div data-testid="vista">ingredientes:{rol}{localInicial ? `:${localInicial}` : ''}</div> }))
 vi.mock('./salud/SaludRecetario', () => ({
-  default: ({ vista, rol, vistas, onIr }: { vista: string; rol: string; vistas: string[]; onIr: (v: string) => void }) =>
-    <div data-testid="vista">{vista}:{rol}<button onClick={() => onIr('venta')}>{vistas.join()}</button></div>,
+  default: ({ vista, rol, vistas, onIr }: { vista: string; rol: string; vistas: string[]; onIr: (v: string, local?: string) => void }) =>
+    <div data-testid="vista">{vista}:{rol}<button onClick={() => onIr('venta')}>{vistas.join()}</button><button aria-label="ingredientes" onClick={() => onIr('ingredientes', 'local-m')} /></div>,
 }))
 import RecetarioModule from './RecetarioModule'
 
@@ -62,6 +62,11 @@ describe('Recetario · pestañas por rol', () => {
     fireEvent.click(screen.getByText('contar'))
     fireEvent.click(within(nav).getByText(ENVIADAS))
     expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, `${PUBLICAR} · 3`, SALUD, LIGAR, REVISAR])
+  })
+  it('de «Salud» a «Ligar ingredientes» va con el local elegido; tocar la pestaña, sin local', async () => {
+    const nav = await abrir('owner', false, '/recetario?vista=salud')
+    fireEvent.click(screen.getByLabelText('ingredientes')); expect(vista()).toEqual(['ingredientes:owner:local-m'])
+    fireEvent.click(within(nav).getByText(LIGAR)); expect(vista()).toEqual(['ingredientes:owner'])
   })
   it('?vista=ingredientes abre «Ligar ingredientes»', async () => {
     await abrir('contador', false, '/recetario?vista=ingredientes')

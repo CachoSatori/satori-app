@@ -34,7 +34,7 @@ export default function RecetarioModule() {
   const esJefe = puestos.length > 0
   const pedida = params.get('vista')
   const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || pedida === 'salud' || pedida === 'venta' || pedida === 'ingredientes' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
-  const ir = (v: Vista) => setParams(v === 'fichas' ? {} : { vista: v }, { replace: true })
+  const ir = (v: Vista, local?: string) => setParams(v === 'fichas' ? {} : { vista: v, ...(local && v === 'ingredientes' ? { local } : {}) }, { replace: true })
   const enTab: Vista = vista === 'venta' ? 'salud' : vista
   const tab = (v: Vista, txt: string) => (
     <button type="button" className={`vt-nav-tab${enTab === v ? ' active' : ''}`} aria-pressed={enTab === v} onClick={() => ir(v)}
@@ -65,8 +65,8 @@ export default function RecetarioModule() {
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
       {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
-      {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} />}
-      {role && profile && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} usuario={profile.id} vistas={DESDE_SALUD} onIr={v => ir(v as Vista)} />}
+      {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} localInicial={params.get('local')} />}
+      {role && profile && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} usuario={profile.id} vistas={DESDE_SALUD} onIr={(v, local) => ir(v as Vista, local)} />}
       {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )

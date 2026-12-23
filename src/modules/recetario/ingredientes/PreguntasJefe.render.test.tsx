@@ -7,9 +7,10 @@ import '../../inventario/conteo/sinFrenoToques.testutil'
 
 const S = vi.hoisted(() => ({
   senal: 'bien' as 'bien' | 'sin' | 'pierde', permiso: true,
-  preguntas: [] as Record<string, unknown>[], respondidas: new Map<string, string>(), anuladas: new Set<string>(), llamadas: [] as { fn: string; a: Record<string, unknown> }[],
+  preguntas: [] as Record<string, unknown>[], respondidas: new Map<string, string>(), anuladas: new Set<string>(), llamadas: [] as { fn: string; a: Record<string, unknown> }[], base: (async () => {}) as (fn: string, a: Record<string, unknown>) => Promise<unknown>,
 }))
-vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc: async (fn: string, a: Record<string, unknown>) => {
+vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc: (fn: string, a: Record<string, unknown>) => { const p = S.base(fn, a) as Promise<unknown>; return Object.assign(p, { abortSignal: () => p }) } } }))
+S.base = async (fn: string, a: Record<string, unknown>) => {
   S.llamadas.push({ fn, a })
   if (S.senal === 'sin') throw new TypeError('Failed to fetch')
   if (!S.permiso) return { data: null, error: { code: '42501', message: `permission denied for function ${fn}` } }
@@ -22,7 +23,7 @@ vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc: async (fn: str
   S.respondidas.set(id, r)
   if (S.senal === 'pierde') throw new TypeError('Failed to fetch')
   return { error: null, data: { ok: true, id } }
-} } }))
+}
 import { jefePreguntas, jefeResponder } from '../../../shared/api/recetarioPreguntas'
 import { borrarAparato, borrarLecturaSesion, pendientesDeUsuario, guardarRespuesta } from '../jefe/almacenJefe'
 import PreguntasJefe from './PreguntasJefe'

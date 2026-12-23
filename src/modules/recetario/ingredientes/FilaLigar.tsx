@@ -1,7 +1,7 @@
 /** Una fila de «Ligar ingredientes» (§2.5): el ingrediente, con qué producto, cuánto se aprovecha y, si hace falta, el dato. */
 import { useState } from 'react'
 import {
-  aprovechaActual, avisoAprovecha, avisoRaro, buscarNombre, comoSeCompra, comprasTexto, datoActual, datoQueFalta, eco, elegido, NOMBRE_AREA, numero,
+  aprovechaActual, avisoAprovecha, avisoRaro, buscarNombre, comoSeCompra, comprasTexto, datoActual, datoQueFalta, eco, elegidoCon, NOMBRE_AREA, numero,
   revisar, textoPregunta, unidadDato,
   type AreaPregunta, type Edicion, type FilaIngrediente, type Producto, type ProductoElegido, type TipoPregunta,
 } from './ingredientesLogica'
@@ -32,7 +32,7 @@ export default function FilaLigar({ f, e, cambio, productos, lista, marcada, pue
   const elegidos = base.destino === 'producto' ? base.productos : []
   const noSeCompra = base.destino === 'no_se_compra'
   const poner = (p: ProductoElegido) => onEditar({ ...base, productos: base.productos.map(x => (x.id === p.id ? p : x)) })
-  const nuevo = (id: string) => f.propuesta?.productos.find(x => x.id === id) ?? elegido(ing, productos.get(id)!)
+  const nuevo = (id: string) => f.propuesta?.productos.find(x => x.id === id) ?? elegidoCon(ing, productos.get(id)!, f.revisados)
   const conProductos = (ps: ProductoElegido[]) => onEditar({ ...base, destino: 'producto', productos: ps }, ps.length === 0 ? false : undefined)
   /** Las casillas suman o sacan, porque ahí se ven todos los elegidos. */
   const alternar = (id: string) => conProductos(elegidos.some(x => x.id === id) ? elegidos.filter(x => x.id !== id) : [...elegidos, nuevo(id)])
@@ -140,7 +140,9 @@ function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
   const d = tipo ? datoActual(ing, p, x) : null
   const raro = tipo && d?.ok ? avisoRaro(tipo, d.valor) : null
   const poco = x.aprovecha !== null && a.ok ? avisoAprovecha(a.valor) : null
-  const queda = a.ok ? eco(ing, p, d?.ok ? d.valor : null, a.valor) : null
+  const supuesto = x.aprovecha === null && x.aprovechaSupuesto
+  const cuanto = supuesto ? '100 %, o el último que se revisó' : a.ok ? `${numero(a.valor)} %` : '—'
+  const queda = a.ok ? eco(ing, p, d?.ok ? d.valor : null, a.valor, supuesto) : null
   const visto = x.dato ?? (d?.ok ? numero(d.valor, 6) : '')
   return (
     <div className="ing-detalle">
@@ -162,13 +164,13 @@ function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
           {!(d?.ok) && <div className="ing-botones">{preguntar(tipo, p.id)}</div>}
         </div>
       )}
-      {!puedeAprovecha ? <p className="ing-gris" data-testid="aprovecha-gris">Se aprovecha {numero(x.aprovechaAntes)} % · lo carga el contador</p>
-        : !abierto ? <button type="button" className="ing-btn" disabled={ocupado} onClick={() => setAbierto(true)}>Se aprovecha {a.ok ? `${numero(a.valor)} %` : '—'} ✎</button>
+      {!puedeAprovecha ? <p className="ing-gris" data-testid="aprovecha-gris">Se aprovecha {cuanto} · lo carga el contador</p>
+        : !abierto ? <button type="button" className="ing-btn" disabled={ocupado} onClick={() => setAbierto(true)}>Se aprovecha {cuanto} ✎</button>
           : (
             <div className="ing-aprovecha" role="group" aria-label={`Se aprovecha de ${p.nombre}`}>
               <span>De 1 {p.base === 'ml' ? 'litro' : p.base === 'ud' ? 'unidad' : 'kilo'} comprad{p.base === 'ud' ? 'a' : 'o'}, ¿cuánto llega al plato ya limpio?</span>
               <div className="ing-botones">
-                {RAPIDOS.map(v => <button key={v} type="button" className={`ing-chip${a.ok && a.valor === Number(v) ? ' activo' : ''}`} aria-pressed={a.ok && a.valor === Number(v)} disabled={ocupado} onClick={() => onCambio({ ...x, aprovecha: v })}>{v} %</button>)}
+                {RAPIDOS.map(v => <button key={v} type="button" className={`ing-chip${!supuesto && a.ok && a.valor === Number(v) ? ' activo' : ''}`} aria-pressed={!supuesto && a.ok && a.valor === Number(v)} disabled={ocupado} onClick={() => onCambio({ ...x, aprovecha: v })}>{v} %</button>)}
                 <label className="ing-numero">otro <input className="ing-campo" inputMode="decimal" autoComplete="off" maxLength={6} aria-label={`Otro porcentaje de ${p.nombre}`} disabled={ocupado}
                   value={x.aprovecha !== null && !(RAPIDOS.includes(x.aprovecha)) ? x.aprovecha : ''} onChange={ev => onCambio({ ...x, aprovecha: ev.target.value })} /> %</label>
               </div>

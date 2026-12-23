@@ -46,13 +46,13 @@ describe('Salud', () => {
     cleanup()
     const b = await abrir(['salud', 'venta', 'publicar', 'ingredientes'])
     fireEvent.click(screen.getByRole('button', { name: 'Abrir: Ingredientes sin producto' }))
-    expect(b.onIr).toHaveBeenCalledWith('ingredientes')
+    expect(b.onIr).toHaveBeenCalledWith('ingredientes', 'local-ficticio')
   })
   it('«Seguir con lo que más destraba» abre lo primero que se puede trabajar, no lo que espera al jefe', async () => {
     H.salud.mockResolvedValue(ok({ sin_decidir: GRUPOS_LLENOS.sin_decidir, fichas_con_el_jefe: GRUPOS_LLENOS.fichas_con_el_jefe }))
     const { onIr } = await abrir()
     fireEvent.click(screen.getByRole('button', { name: /Seguir con lo que más destraba/ }))
-    expect(onIr).toHaveBeenCalledWith('venta')
+    expect(onIr).toHaveBeenCalledWith('venta', 'local-ficticio')
   })
   it('un código que cambió de nombre abre directo «Ya decididos»', async () => {
     H.salud.mockResolvedValue(ok(GRUPOS_LLENOS))

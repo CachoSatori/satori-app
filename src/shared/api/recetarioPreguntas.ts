@@ -15,11 +15,13 @@ const sb = supabase as unknown as SupabaseClient
 export type ResultadoPregunta<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; noHabilitado?: boolean; noDisponible?: boolean }
 
 /** Con tope: si la respuesta nunca llega, cuenta como «sin señal» y lo contestado queda guardado, sin enviar. */
-const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> =>
-  conTope(pedir(fn, args, porDefecto, leer), TOPE_ESCRIBIR_MS, { ok: false, error: 'Sin señal.', red: true } as const)
-async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> {
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<ResultadoPregunta<T>> => {
+  const c = new AbortController()
+  return conTope(pedir(fn, args, porDefecto, leer, c.signal), TOPE_ESCRIBIR_MS, { ok: false, error: 'Sin señal.', red: true } as const, () => c.abort())
+}
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, corte: AbortSignal): Promise<ResultadoPregunta<T>> {
   try {
-    const { data, error } = await sb.rpc(fn, args)
+    const { data, error } = await sb.rpc(fn, args).abortSignal(corte)
     if (error) {
       const m = error.message ?? ''
       if (error.code === 'PGRST202' || (error.code === '42501' && /permission denied for function/i.test(m))) return { ok: false, error: 'Todavía no está disponible en este aparato.', noDisponible: true }

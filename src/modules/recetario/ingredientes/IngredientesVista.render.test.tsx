@@ -8,15 +8,21 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 type Fila = Record<string, unknown>
 const S = vi.hoisted(() => ({
   tablas: {} as Record<string, Record<string, unknown>[]>, vinculos: [] as Record<string, unknown>[], lotes: [] as Record<string, unknown>[], preguntas: [] as Record<string, unknown>[],
-  resultados: new Map<string, unknown>(), envios: [] as { lote: string; filas: Record<string, unknown>[] }[], creadas: [] as Record<string, unknown>[], corta: null as null | 'antes' | 'despues' | 'cuelga', rechaza: [] as string[], lecturaCuelga: false, alLigar: null as null | (() => void), quedaron: [] as unknown[],
+  resultados: new Map<string, unknown>(), envios: [] as { lote: string; filas: Record<string, unknown>[] }[], creadas: [] as Record<string, unknown>[], corta: null as null | 'antes' | 'despues' | 'cuelga', rechaza: [] as string[], lecturaCuelga: false, locales: ['L'] as string[], revisadoAntes: {} as Record<string, number>,
+  enCamino: [] as (() => unknown)[], cortes: [] as { fn: string; x: AbortSignal }[], base: (async () => {}) as (fn: string, a: Record<string, unknown>) => Promise<unknown>, alLigar: null as null | (() => void), quedaron: [] as unknown[],
 }))
 const poner = (x: Fila) => S.vinculos.push({ id: `v${S.vinculos.length}-${Math.random()}`, insumo: 'x', insumo_base: 'g', destino: 'producto', producto_base: 'g', rendimiento: 1, rendimiento_revisado: false,
   conversion: null, conversion_origen: null, falta_un_dato: false, cambio_de_medida: false, desde: null, en: '2026-12-22T10:00:00Z', ...x })
 vi.mock('../../../shared/api/supabase', () => ({ supabase: {
   from: (t: string) => { const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'gte', 'is', 'order']) q[m] = () => q; q.range = async () => ({ data: S.tablas[t] ?? [], error: null }); q.then = (f: (x: unknown) => unknown) => Promise.resolve({ data: S.tablas[t] ?? [], error: null }).then(f); return q },
-  rpc: async (fn: string, a: Record<string, unknown>) => {
+  rpc: (fn: string, a: Record<string, unknown>) => {
+    const p = S.base(fn, a) as Promise<unknown>
+    return Object.assign(p, { abortSignal: (x: AbortSignal) => { S.cortes.push({ fn, x }); return p } })
+  },
+} }))
+S.base = async (fn: string, a: Record<string, unknown>) => {
     const ok = (data: unknown) => ({ data, error: null })
-    if (fn === 'mis_locales_estricto') return ok(['L'])
+    if (fn === 'mis_locales_estricto') return ok(S.locales)
     if (fn === 'inv_vinculos' && S.lecturaCuelga) return new Promise(() => {})
     if (fn === 'inv_vinculos') return ok({ local: 'L', hoy: '2026-12-23', codigos: [], ingredientes: S.vinculos.map(v => ({ ...v })), lotes: S.lotes.map(l => ({ ...l })) })
     if (fn === 'inv_insumo_preguntas') return ok({ local: 'L', preguntas: S.preguntas.map(q => ({ ...q })) })
@@ -25,7 +31,7 @@ vi.mock('../../../shared/api/supabase', () => ({ supabase: {
     if (fn === 'inv_receta_lote_deshacer') { S.lotes = S.lotes.filter(l => l.id !== a.p_lote); return ok({ lote: a.p_lote, tipo: 'ingredientes', deshechos: 2 - S.quedaron.length, quedaron: S.quedaron, ya_deshecho: false }) }
     if (fn !== 'inv_insumo_producto_lote') throw new Error(fn)
     if (S.corta === 'antes') throw new TypeError('Failed to fetch')
-    if (S.corta === 'cuelga') return new Promise(() => {})
+    if (S.corta === 'cuelga') { S.enCamino.push(() => S.base(fn, a)); return new Promise(() => {}) }
     const lote = String(a.p_lote); const filas = a.p_filas as Record<string, unknown>[]
     S.envios.push({ lote, filas })
     if (S.resultados.has(lote)) return ok({ ...S.resultados.get(lote) as object, repetido: true })
@@ -35,15 +41,14 @@ vi.mock('../../../shared/api/supabase', () => ({ supabase: {
       const ant = S.vinculos.filter(v => v.insumo_id === f.insumo_id)
       S.vinculos = S.vinculos.filter(v => v.insumo_id !== f.insumo_id)
       for (const p of (f.productos as Record<string, unknown>[] | undefined) ?? [{}]) S.vinculos.push({ id: `n${S.vinculos.length}${lote}`, lote, insumo_id: f.insumo_id, insumo: `ins ${f.insumo_id}`, insumo_base: 'g', destino: f.destino, producto_id: p.producto_id ?? null,
-        producto: 'x', producto_base: p.producto_base, rendimiento: p.rendimiento ?? 1, conversion: p.conversion ?? null, falta_un_dato: p.producto_base === 'ml' && !p.conversion, desde: null, en: '2026-12-23T10:00:00Z' })
+        producto: 'x', producto_base: p.producto_base, rendimiento: p.rendimiento ?? S.revisadoAntes[`${f.insumo_id}|${p.producto_id}`] ?? 1, rendimiento_revisado: p.rendimiento !== undefined, conversion: p.conversion ?? null, falta_un_dato: p.producto_base === 'ml' && !p.conversion, desde: null, en: '2026-12-23T10:00:00Z' })
       return { i: i + 1, insumo: f.insumo_id, resultado: 'ligado', nuevos: ['n'], anteriores: ant.map(v => v.id), avisos: [] }
     })
     const r = { lote, tipo: 'ingredientes', filas: fs, ligados: fs.filter(f => f.resultado === 'ligado').length, ya_estaban: 0, rechazados: fs.filter(f => f.resultado === 'rechazado').length, falta_un_dato: 0, repetido: false }
     S.resultados.set(lote, r); S.lotes.push({ id: lote, tipo: 'ingredientes', hecho_en: '2026-12-23T10:00:00Z', yo: true, ligados: fs.length })
     if (S.corta === 'despues') throw new TypeError('Failed to fetch')
     return ok(r)
-  },
-} }))
+}
 import IngredientesVista from './IngredientesVista'
 import { olvidarBorradores } from './borrador'
 import { TOPE_ESCRIBIR_MS, TOPE_LEER_MS } from '../../../shared/api/tope'
@@ -54,7 +59,7 @@ const PRO = [{ id: 'puno', nombre: 'Queso azul', unidad: 'g', unidad_base: 'g', 
   { id: 'ptres', nombre: 'Salsa Z', unidad: 'botella', unidad_base: 'ml', contenido_base: 750 }]
 beforeEach(() => {
   olvidarBorradores()
-  Object.assign(S, { vinculos: [], lotes: [], preguntas: [], resultados: new Map(), envios: [], creadas: [], corta: null, rechaza: [], lecturaCuelga: false, alLigar: null, quedaron: [], tablas: {
+  Object.assign(S, { vinculos: [], lotes: [], preguntas: [], resultados: new Map(), envios: [], creadas: [], corta: null, rechaza: [], lecturaCuelga: false, locales: ['L'], revisadoAntes: {}, enCamino: [], cortes: [], alLigar: null, quedaron: [], tablas: {
     locations: [{ id: 'L', name: 'Local ficticio', is_active: true }], inv_recetas: [{ id: 'r', nombre: 'Plato A', area: 'cocina', activa: true }],
     inv_receta_versiones: [{ id: 'v', receta_id: 'r', location_id: null, numero: 1, estado: 'publicada' }],
     inv_receta_lineas: INS.map(([id]) => ({ version_id: 'v', insumo_id: id, cantidad: 20, unidad: 'g' })),
@@ -100,7 +105,7 @@ describe('ligar', () => {
   it('la conversión: el eco cambia con el número; un número raro desmarca; sin número se liga sin conversión', async () => {
     await abrir()
     await escribir('tres', '1030')
-    expect(within(fila('tres')).getByTestId('ing-eco').textContent).toBe('Así queda: 20 g de la ficha «Plato A» son 19 ml del producto.')
+    expect(within(fila('tres')).getByTestId('ing-eco').textContent).toBe('Así queda: 20 g de la ficha «Plato A» son 19 ml del producto ya limpio.')
     await clic(within(fila('tres')).getByRole('button', { name: 'Listo' }))
     expect(marca('tres').checked).toBe(true)
     await escribir('tres', '103')
@@ -128,7 +133,7 @@ describe('ligar', () => {
     expect(S.envios[0].filas[0].productos).toEqual([{ producto_id: 'puno', producto_base: 'g', rendimiento: 0.76 }])
     cleanup(); S.vinculos = []; olvidarBorradores()
     await abrir('manager')
-    expect(within(fila('uno')).getByTestId('aprovecha-gris').textContent).toBe('Se aprovecha 100 % · lo carga el contador')
+    expect(within(fila('uno')).getByTestId('aprovecha-gris').textContent).toBe('Se aprovecha 100 %, o el último que se revisó · lo carga el contador')
     expect(within(fila('uno')).queryByRole('button', { name: /Se aprovecha/ })).toBeNull()
   })
 })
@@ -163,7 +168,7 @@ describe('un corte o dos personas a la vez', () => {
   it('entró justo en el medio: avisa que quedó lo suyo y que «Deshacer» vuelve a lo anterior', async () => {
     await abrir(); S.alLigar = () => poner({ insumo_id: 'uno', producto_id: 'pdos' })
     await ligar()
-    expect(aviso()).toContain('«Queso azul»: otra persona lo ligó en ese mismo momento')
+    expect(aviso()).toContain('«Queso azul»: alguien ligó otra cosa justo antes y quedó lo tuyo')
   })
 })
 
@@ -221,7 +226,7 @@ describe('ronda 2 · 1: lo aceptado queda fijo', () => {
 
 it('ronda 2 · 2: lo que otra persona ligó después de empezar a editar no se pisa, aunque la lista ya se haya releído', async () => {
   await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
-  poner({ insumo_id: 'dos', insumo: 'Harina blanca', producto_id: 'puno', producto_base: 'ml', falta_un_dato: true })
+  poner({ insumo_id: 'dos', insumo: 'Harina blanca', producto_id: 'puno', producto_base: 'ml', falta_un_dato: true, lote: 'ajeno' }); S.lotes.push({ id: 'ajeno', tipo: 'ingredientes', yo: false, ligados: 1 })
   await releer()
   expect(nota()).toContain('Otra persona cambió lo ligado mientras mirabas: «Harina blanca»'); expect(marca('dos').checked).toBe(false)
   await ligar(); expect(S.envios[0].filas.map(f => f.insumo_id)).toEqual(['uno'])
@@ -281,6 +286,90 @@ it('ronda 2 · 10: la respuesta nunca llega: hay un tope, dice que está comprob
     await act(async () => { await vi.advanceTimersByTimeAsync(TOPE_LEER_MS + 1) })
     expect(aviso()).toContain('No llegó la respuesta'); expect(marca('uno').checked).toBe(true); expect(S.vinculos).toHaveLength(0)
   } finally { vi.useRealTimers() }
+})
+
+describe('ronda 3 · N2: lo que se ve en «Se aprovecha» es lo que se guarda', () => {
+  const con76 = () => { poner({ insumo_id: 'uno', insumo: 'Queso azul', producto_id: 'puno', producto: 'Queso azul', rendimiento: 0.76, rendimiento_revisado: true, lote: 'viejo' }); S.lotes.push({ id: 'viejo', tipo: 'ingredientes', yo: true, ligados: 1 }); S.revisadoAntes['uno|puno'] = 0.76 }
+  const cambiarA = async (que: string, cual: RegExp) => {
+    await clic(within(screen.getAllByTestId('ya-ligado').find(x => /Queso azul|ins uno/.test(x.textContent!))!).getByRole('button', { name: 'Cambiar' }))
+    await buscarEn('uno', 'Otro…', que, cual)
+  }
+  it('vuelve a un producto que tuvo 76 % revisado: muestra 76 %, no 100 %', async () => {
+    con76(); await abrir(); await cambiarA('harina', /Harina blanca fina/); await clic(within(fila('uno')).getByRole('button', { name: 'Listo' })); await ligar()
+    await cambiarA('queso', /Queso azul/)
+    expect(within(fila('uno')).getByRole('button', { name: /^Se aprovecha/ }).textContent).toBe('Se aprovecha 76 % ✎')
+    await clic(within(fila('uno')).getByRole('button', { name: 'Listo' })); await ligar()
+    expect(S.vinculos.find(v => v.insumo_id === 'uno')).toMatchObject({ producto_id: 'puno', rendimiento: 0.76 })
+    expect(aviso()).not.toContain('lo último que se había revisado')
+  })
+  it('si no se puede saber, no afirma 100 %, y al ligar dice con cuál quedó', async () => {
+    S.revisadoAntes['uno|puno'] = 0.76; await abrir()
+    expect(within(fila('uno')).getByRole('button', { name: /^Se aprovecha/ }).textContent).toBe('Se aprovecha 100 %, o el último que se revisó ✎')
+    await ligar(); expect(aviso()).toContain('«Queso azul», con «x»: se aprovecha 76 %, lo último que se había revisado.')
+  })
+})
+
+describe('ronda 3 · N1: un lote vencido que llega tarde', () => {
+  const vencer = async () => {
+    vi.useFakeTimers()
+    try { S.corta = 'cuelga'; await ligar(); await act(async () => { await vi.advanceTimersByTimeAsync(TOPE_ESCRIBIR_MS + 1) }) } finally { vi.useRealTimers(); S.corta = null }
+    await waitFor(() => expect(aviso()).toContain('No llegó la respuesta'))
+  }
+  it('el tope cancela el pedido', async () => {
+    await abrir(); await vencer()
+    expect(S.cortes.find(c => c.fn === 'inv_insumo_producto_lote')!.x.aborted).toBe(true)
+  })
+  it('se cambia lo elegido y se liga de nuevo: va con el mismo id, y el viejo que llega después no queda encima', async () => {
+    await abrir(); await vencer()
+    await buscarEn('uno', 'Otro…', 'harina', /Harina blanca fina/); await ligar()
+    expect(aviso()).toContain('1 ingrediente ligado.')
+    await act(async () => { await S.enCamino[0]() })
+    expect(new Set(S.envios.map(e => e.lote)).size).toBe(1); expect(S.lotes).toHaveLength(1)
+    expect(S.vinculos.find(v => v.insumo_id === 'uno')?.producto_id).toBe('pdos')
+  })
+  it('el viejo llega primero: dice que entró ese, y qué quedó', async () => {
+    await abrir(); await vencer()
+    await clic(within(fila('dos')).getByRole('button', { name: 'Sí' })); await clic(marca('uno'))
+    const antes = S.base; S.base = async (fn, a) => { if (fn === 'inv_insumo_producto_lote') { S.base = antes; await S.enCamino[0]() } return antes(fn, a) }
+    await ligar(); S.base = antes
+    expect(aviso()).toContain('Entró un envío tuyo de antes: 1 ingrediente ligado.'); expect(aviso()).toContain('Quedó ligado: «Queso azul».')
+    expect(marca('dos').checked).toBe(true)
+  })
+})
+
+describe('ronda 3 · N3: avisos que no son ciertos', () => {
+  it('lo que ligó uno mismo desde otra ventana no es de «otra persona»; lo que no se sabe, tampoco', async () => {
+    await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
+    poner({ insumo_id: 'dos', insumo: 'Harina blanca', producto_id: 'pdos', lote: 'mio' }); S.lotes.push({ id: 'mio', tipo: 'ingredientes', yo: true, ligados: 1 })
+    await releer()
+    expect(nota()).toContain('Ya lo habías ligado vos, en otro envío o en otra ventana: «Harina blanca»'); expect(nota()).not.toContain('Otra persona')
+  })
+  it('se ligó y falló la relectura: al reintentar no lo toma por ajeno', async () => {
+    await abrir(); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
+    const antes = S.base; let ligado = false
+    S.base = async (fn, a) => { if (fn === 'inv_vinculos' && ligado) throw new TypeError('Failed to fetch'); if (fn === 'inv_insumo_producto_lote') ligado = true; return antes(fn, a) }
+    await ligar(); S.base = antes
+    expect(aviso()).toContain('No se pudo releer la lista')
+    await clic(marca('dos')); await clic(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó'))
+    expect(screen.queryByTestId('ing-nota')).toBeNull()
+  })
+  it('salir mientras liga y volver: «sí llegó» sin «1 decisión sin mandar»', async () => {
+    await abrir(); await clic(marca('uno')); await clic(within(fila('dos')).getByRole('button', { name: 'Sí' }))
+    S.corta = 'cuelga'; await ligar(); cleanup(); S.corta = null
+    await abrir(); await waitFor(() => expect(aviso()).toContain('No llegó la respuesta'))   // todavía no se sabe: tampoco dice «sin mandar»
+    expect(screen.queryByTestId('ing-retomadas')).toBeNull(); cleanup(); await S.enCamino[0]()
+    await abrir(); await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó: 1 ingrediente ligado.'))
+    expect(screen.queryByTestId('ing-retomadas')).toBeNull()
+  })
+})
+
+it('ronda 3 · N4: arranca en el local que venía de «Salud»; uno que no es suyo no vale', async () => {
+  S.locales = ['L', 'M']; S.tablas.locations = [{ id: 'L', name: 'Local L', is_active: true }, { id: 'M', name: 'Local M', is_active: true }]
+  render(<IngredientesVista rol="owner" usuario="u1" localInicial="M" />); await screen.findByTestId('ing-resumen')
+  expect(screen.getByRole('button', { name: 'Local M' }).getAttribute('aria-pressed')).toBe('true')
+  cleanup(); render(<IngredientesVista rol="owner" usuario="u1" localInicial="ajeno" />)
+  expect(await screen.findByText(/^Elegí el local/)).toBeTruthy()
 })
 
 it('un ya ligado se cambia sin perder lo guardado del otro producto', async () => {

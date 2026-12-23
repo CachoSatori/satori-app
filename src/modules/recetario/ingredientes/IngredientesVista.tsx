@@ -18,9 +18,9 @@ import {
 import { guardarBorrador, leerBorrador, sinMandar, type Borrador, type Pendiente } from './borrador'
 import FilaLigar from './FilaLigar'
 import {
-  buscarNombre, comoSeCompra, conOrigen, edicionDe, estaMarcada, filaEnvio, fraseDeshacer, fraseLote, huellas, juegoDeHoy, listaDe, motivoTexto,
-  numero, pisados, reconciliar, revisar, SECCIONES,
-  type AreaPregunta, type Edicion, type Eleccion, type FilaIngrediente, type Producto, type ResultadoLote, type TipoPregunta, type Vinculo,
+  aprovechaDistinto, buscarNombre, comoSeCompra, conOrigen, edicionDe, estaMarcada, filaEnvio, fraseDeshacer, fraseLote, huellas, juegoDeHoy, listaDe, motivoTexto,
+  numero, pisados, quienCambio, reconciliar, recordar, revisar, SECCIONES, vigentesDe,
+  type AreaPregunta, type Edicion, type Eleccion, type FilaIngrediente, type Lectura as LecturaBase, type Producto, type ResultadoLote, type TipoPregunta, type Vinculo,
 } from './ingredientesLogica'
 import './ingredientes.css'
 
@@ -29,7 +29,7 @@ const cuando = (iso: string) => {
   try { return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) } catch { return '' }
 }
 
-export default function IngredientesVista({ rol, usuario }: { rol: string; usuario: string }) {
+export default function IngredientesVista({ rol, usuario, localInicial = null }: { rol: string; usuario: string; /** El que estaba elegido en «Salud». */ localInicial?: string | null }) {
   const [locales, setLocales] = useState<{ id: string; nombre: string }[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
@@ -40,10 +40,10 @@ export default function IngredientesVista({ rol, usuario }: { rol: string; usuar
     void misLocales().then(r => {
       if (!vivo) return
       if (!r.ok) { setError(r.error); return }
-      setError(null); setLocales(r.data); setLocal(l => l ?? (r.data.length === 1 ? r.data[0].id : null))
+      setError(null); setLocales(r.data); setLocal(l => l ?? (r.data.length === 1 ? r.data[0] : r.data.find(x => x.id === localInicial))?.id ?? null)
     })
     return () => { vivo = false }
-  }, [intento])
+  }, [intento, localInicial])
   if (error) return <Fallo texto={error} onReintentar={() => setIntento(i => i + 1)} />
   if (!locales) return <Cargando />
   if (locales.length === 0) return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>
@@ -69,17 +69,18 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
 }
 
 interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; quieto?: boolean }
+type Lectura = DatosIngredientes & Pick<LecturaBase, 'revisados'>
 type Ocupado = 'ligando' | 'comprobando' | 'otro'
 
 function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: string; usuario: string; onOcupado: (o: boolean) => void }) {
-  const [datos, setDatos] = useState<DatosIngredientes | null>(null)
+  const [datos, setDatos] = useState<Lectura | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [enLinea, setEnLinea] = useState(() => navigator.onLine !== false)
   // Lo elegido vive en el borrador (sobrevive a salir de la pantalla); el estado es su copia para dibujar.
   const borrador = useCallback(() => leerBorrador(usuario, local), [usuario, local])
   const [copia, setCopia] = useState<Borrador>(borrador)
   const guardar = useCallback((x: Partial<Borrador>) => { guardarBorrador(usuario, local, x); setCopia(leerBorrador(usuario, local)) }, [usuario, local])
-  const [retomadas, setRetomadas] = useState(() => sinMandar(borrador().elecciones))
+  const [retomadas, setRetomadas] = useState<readonly string[]>(() => sinMandar(borrador()))
   const [nota, setNota] = useState<string[]>([])
   const [busca, setBusca] = useState('')
   const [aviso, setAviso] = useState<Aviso | null>(null)
@@ -89,7 +90,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   const enCurso = useRef(false)
   const vivo = useRef(true)
   const pedido = useRef(0)
-  const datosRef = useRef<DatosIngredientes | null>(null)
+  const datosRef = useRef<Lectura | null>(null)
   const cartel = useRef<HTMLDivElement>(null)
   // el botón de ligar y «Últimos lotes» están abajo y el aviso arriba: se lo trae a la vista, para que nadie se pierda un error
   useEffect(() => { if (aviso && !aviso.quieto) cartel.current?.scrollIntoView?.({ block: 'center' }) }, [aviso])
@@ -113,20 +114,25 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   }, [elegir, guardar, borrador])
 
   /** Lee todo y revisa qué decisiones siguen valiendo. Si se pidió otra lectura después, esta no toca la pantalla. */
-  const cargar = useCallback(async (): Promise<DatosIngredientes | null> => {
+  const cargar = useCallback(async (): Promise<Lectura | null> => {
     const n = ++pedido.current
     const r = await leerIngredientes(local)
     if (!vivo.current || n !== pedido.current) return null
     if (!r.ok) { setError(r.error); return null }
-    const d = r.dato; const b = borrador()
+    const b = borrador(); const revisados = recordar(b.revisados, r.dato.vinculos)
+    const d: Lectura = { ...r.dato, revisados: vigentesDe(revisados, r.dato.vinculos) }
     // lo que puso nuestro propio lote sin respuesta no es «de otro»: lo cuenta `contar`
     const propios = new Set(d.vinculos.ingredientes.filter(v => v.lote !== null && v.lote === b.pendiente?.lote).map(v => v.insumoId))
     const x = reconciliar({ filas: datosRef.current ? listaDe(datosRef.current, b.cambiando) : [], visto: b.visto }, d, b.elecciones, b.cambiando, propios)
-    guardar({ elecciones: x.elecciones, cambiando: x.cambiando, visto: huellas(d.vinculos.ingredientes) })
+    guardar({ elecciones: x.elecciones, cambiando: x.cambiando, visto: huellas(d.vinculos.ingredientes), revisados })
+    const quien = (que: string) => x.deOtro.filter(id => quienCambio(id, b.visto?.get(id) ?? '', d.vinculos) === que)
+    const [vos, otra, alguien] = [quien('vos'), quien('otra'), quien('alguien')]
     const nombres = (ids: string[]) => ids.map(id => `«${[d, datosRef.current].flatMap(y => y?.ingredientes ?? []).find(i => i.id === id)?.nombre
       ?? d.vinculos.ingredientes.find(v => v.insumoId === id)?.insumo ?? 'un ingrediente'}»`).join(', ')
     const dice = [
-      ...(x.deOtro.length > 0 ? [`Otra persona cambió lo ligado mientras mirabas: ${nombres(x.deOtro)}. Lo tuyo se descartó y no se tocó lo suyo: mirá cómo quedó.`] : []),
+      ...(otra.length > 0 ? [`Otra persona cambió lo ligado mientras mirabas: ${nombres(otra)}. Lo tuyo se descartó y no se tocó lo suyo: mirá cómo quedó.`] : []),
+      ...(vos.length > 0 ? [`Ya lo habías ligado vos, en otro envío o en otra ventana: ${nombres(vos)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
+      ...(alguien.length > 0 ? [`Cambió lo que estaba ligado: ${nombres(alguien)}. Lo que tenías sin mandar se descartó: mirá cómo quedó.`] : []),
       ...(x.medida.length > 0 ? [`Cambió la medida del producto: ${nombres(x.medida)}. Quedó sin marcar y sin el número: hay que contestarlo de nuevo.`] : []),
       ...(x.cambiaron.length > 0 ? [`La sugerencia cambió al releer la lista: ${nombres(x.cambiaron)}. Quedó sin marcar, para que la mires.`] : []),
     ]
@@ -144,9 +150,9 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     if (!d.vinculos.lotes.some(l => l.id === p.lote)) return 'no_esta'
     const r = await ligarLote(p.lote, local, p.filas)
     if (!vivo.current || (!r.ok && r.red)) return 'sin_saber'
+    if (r.ok) { await contar(r.dato, p, 'Lo que mandaste sí llegó: ', []); return 'entro' }
     guardar({ pendiente: null })
-    if (r.ok) await contar(r.dato, p, 'Lo que mandaste sí llegó: ', [])
-    else setAviso({ tipo: 'error', texto: `Lo que mandaste llegó, pero no se pudo leer qué pasó con cada uno: mirá «Últimos lotes». ${r.error}` })
+    setAviso({ tipo: 'error', texto: `Lo que mandaste llegó, pero no se pudo leer qué pasó con cada uno: mirá «Últimos lotes». ${r.error}` })
     return 'entro'
   }
   /** Al volver la señal o a la pantalla. */
@@ -170,7 +176,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
   // Cerrar o recargar sí pierde lo elegido: pregunta el navegador.
-  const porPerder = sinMandar(copia.elecciones) > 0 || ocupado === 'ligando'
+  const porPerder = sinMandar(copia).length > 0 || ocupado === 'ligando'
   useEffect(() => {
     if (!porPerder) return
     const f = (e: BeforeUnloadEvent) => { e.preventDefault() }
@@ -211,7 +217,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
 
   async function ligar() {
     if (marcadas.length === 0 || !empezar('ligando')) return
-    setAviso(null); setNota([]); setRetomadas(0)
+    setAviso(null); setNota([]); setRetomadas([])
     try { await mandar() } finally { terminar() }
   }
   async function mandar() {
@@ -234,9 +240,16 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       && aceptado.get(f.ing.id) === JSON.stringify(envioDe(f, b, ps)))
     const fuera = marcadas.filter(f => !van.some(x => x.ing.id === f.ing.id)).map(f => `«${f.ing.nombre}»`)
     const noFueron = fuera.length > 0 ? [`No se ${fuera.length === 1 ? 'mandó' : 'mandaron'}, porque algo cambió mientras mirabas: ${fuera.join(', ')}.`] : []
-    if (van.length === 0) { guardar({ pendiente: null }); setAviso({ tipo: 'error', texto: 'No se ligó ninguno.', detalle: noFueron }); return }
-    const envio = van.map(f => envioDe(f, b, ps)); const firma = JSON.stringify(envio)
-    const p: Pendiente = { lote: p0?.firma === firma ? p0.lote : nuevoId(), firma, filas: envio, nombres: van.map(f => f.ing.nombre), visto: huellas(d.vinculos.ingredientes) }
+    if (van.length === 0) { setAviso({ tipo: 'error', texto: 'No se ligó ninguno.', detalle: noFueron }); return }
+    const envio = van.map(f => envioDe(f, b, ps))
+    // Mientras haya un lote sin respuesta se usa SIEMPRE su id, también si ahora se manda otra cosa: la base acepta un id una
+    // sola vez, así que el envío viejo que llega tarde ya no liga (o, si llegó primero, contesta «repetido» con lo suyo).
+    const p: Pendiente = {
+      lote: p0?.lote ?? nuevoId(), filas: envio, mezcla: !!p0 && (p0.mezcla || JSON.stringify(p0.filas) !== JSON.stringify(envio)),
+      nombres: new Map([...(p0?.nombres ?? []), ...van.map(f => [f.ing.id, f.ing.nombre] as const)]), visto: huellas(d.vinculos.ingredientes),
+      aprovecha: new Map([...(p0?.aprovecha ?? []), ...van.flatMap(f => edicionDe(f, b.elecciones.get(f.ing.id))!.productos.flatMap(x =>
+        (envio.find(y => y.insumo_id === f.ing.id)?.productos?.find(y => y.producto_id === x.id)?.rendimiento === undefined ? [[`${f.ing.id}|${x.id}`, x.aprovechaAntes] as const] : [])))]),
+    }
     guardar({ pendiente: p })
     const r = await ligarLote(p.lote, local, envio)
     if (!vivo.current) return   // salió mientras ligaba: queda pendiente y se comprueba al volver
@@ -249,28 +262,34 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   }
   /** Lo que pasó con cada fila. Lo ligado sale de la lista; lo rechazado queda con lo que se escribió, sin marcar. */
   async function contar(r: ResultadoLote, p: Pendiente, antes: string, noFueron: string[]) {
-    nombresLote.current.set(p.lote, p.nombres)
-    const id = (i: number) => p.filas[i - 1]?.insumo_id ?? ''
-    const nombre = (i: number) => `«${p.nombres[i - 1] ?? 'Ingrediente'}»`
+    // por ingrediente y no por posición: si entró un envío anterior con este id, las filas son las de aquél
+    const nombre = (id: string) => `«${p.nombres.get(id) ?? 'Ingrediente'}»`
+    nombresLote.current.set(p.lote, r.filas.map(f => p.nombres.get(f.insumoId) ?? ''))
     const malas = r.filas.filter(f => f.resultado === 'rechazado')
-    soltar(r.filas.filter(f => f.resultado !== 'rechazado').map(f => id(f.i)))
-    elegir(malas.map(f => [id(f.i), { marca: false, edicion: borrador().elecciones.get(id(f.i))?.edicion ?? null }]))
+    soltar(r.filas.filter(f => f.resultado !== 'rechazado').map(f => f.insumoId))
+    elegir(malas.map(f => [f.insumoId, { marca: false, edicion: borrador().elecciones.get(f.insumoId)?.edicion ?? null }]))
     // con el lote todavía «pendiente», la lectura sabe que esos vínculos son nuestros
     guardar({ pendiente: p })
     const d = await cargar()
     if (!vivo.current) return   // salió antes de verlo: sigue pendiente y se cuenta al volver
-    guardar({ pendiente: null })
+    // sin releer no se sabe qué vínculos son los nuestros: sigue pendiente, y «Reintentar» lo vuelve a contar
+    if (d) guardar({ pendiente: null })
     if (r.repetido && r.ligados > 0 && d && !d.vinculos.lotes.some(l => l.id === r.lote)) {
       setAviso({ tipo: 'error', texto: 'Ese lote se ligó y después alguien lo deshizo: no quedó ligado. Si va igual, marcalos y tocá de nuevo.' })
       return
     }
-    const encima = pisados(r.filas, p.filas, p.visto)
+    const encima = pisados(r.filas, p.visto)
+    const ligadas = r.filas.filter(f => f.resultado === 'ligado').map(f => f.insumoId)
+    const anterior = p.mezcla && r.repetido
+    const distinto = d ? aprovechaDistinto(p.aprovecha, new Set(ligadas), d.vinculos) : []
     const detalle = [
-      ...malas.map(f => `${nombre(f.i)}: ${motivoTexto(f.motivo)}.`), ...noFueron,
-      ...(encima.length ? [`${encima.map(nombre).join(', ')}: otra persona lo ligó en ese mismo momento y quedó lo tuyo. «Deshacer» vuelve a lo anterior.`] : []),
+      ...(anterior && ligadas.length > 0 ? [`Quedó ligado: ${ligadas.map(nombre).join(', ')}. Miralo en «Ya ligados»: puede no ser lo último que elegiste.`] : []),
+      ...distinto.map(x => `${nombre(x.insumoId)}, con «${x.producto}»: se aprovecha ${numero(x.pct)} %, lo último que se había revisado.`),
+      ...malas.map(f => `${nombre(f.insumoId)}: ${motivoTexto(f.motivo)}.`), ...noFueron,
+      ...(encima.length ? [`${encima.map(nombre).join(', ')}: alguien ligó otra cosa justo antes y quedó lo tuyo. «Deshacer» vuelve a lo anterior.`] : []),
     ]
     setAviso({ tipo: r.ligados + r.yaEstaban === 0 ? 'error' : 'ok', detalle, deshacer: r.ligados > 0 ? r.lote : undefined,
-      texto: antes + fraseLote(r) + (d ? '' : ' No se pudo releer la lista: tocá «Reintentar».') })
+      texto: (anterior ? 'Entró un envío tuyo de antes: ' : antes) + fraseLote(r) + (d ? '' : ' No se pudo releer la lista: tocá «Reintentar».') })
   }
   async function deshacer(lote: string) {
     if (!empezar('otro')) return
@@ -279,6 +298,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       const r = await deshacerLigado(lote)
       if (!vivo.current) return
       // lo decidido sobre lo que se acaba de deshacer ya no corresponde (y no fue «otra persona»)
+      if (r.ok && borrador().pendiente?.lote === lote) guardar({ pendiente: null })
       if (r.ok) soltar(datos!.vinculos.ingredientes.filter(v => v.lote === lote).map(v => v.insumoId))
       setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshacer(r.dato, nombresLote.current.get(lote)) }
         : { tipo: 'error', texto: r.red ? 'No llegó la respuesta: puede que se haya deshecho o que no. Tocá «Deshacer» de nuevo: no se deshace dos veces.' : r.error, deshacer: r.red ? lote : undefined })
@@ -316,6 +336,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   const seVe = (f: FilaIngrediente) => !visibles || visibles.has(f.ing.id)
   const lotes = datos.vinculos.lotes.filter(l => l.tipo === 'ingredientes' && l.ligados > 0)
   const quieto = ocupado !== null
+  const siguenSin = retomadas.filter(id => sinMandar(copia).includes(id)).length
   const bloqueado = quieto || !enLinea
 
   return (
@@ -327,7 +348,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       {!puedeAprovecha && <p className="ing-nota">«Se aprovecha» lo cargan el dueño y el contador.</p>}
       {!enLinea && <p role="status" className="ing-aviso error">Sin señal: ves la última lista. Ligar, deshacer y preguntar esperan la señal.</p>}
       {error && enLinea && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void (borrador().pendiente ? comprobar() : cargar())} />}
-      {retomadas > 0 && <p role="status" data-testid="ing-retomadas" className="ing-nota">Seguís donde habías quedado: tenés {retomadas === 1 ? '1 decisión' : `${retomadas} decisiones`} sin mandar.</p>}
+      {siguenSin > 0 && <p role="status" data-testid="ing-retomadas" className="ing-nota">Seguís donde habías quedado: tenés {siguenSin === 1 ? '1 decisión' : `${siguenSin} decisiones`} sin mandar.</p>}
       {nota.length > 0 && <div role="status" data-testid="ing-nota" className="ing-aviso error"><div>{nota.map((t, i) => <p key={i} style={{ margin: 0 }}>{t}</p>)}</div></div>}
       {aviso && (
         <div ref={cartel} role="status" data-testid="ing-aviso" className={`ing-aviso ${aviso.tipo}`}>
@@ -397,7 +418,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     </div>
   )
 }
-const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya ligado o que no. Cuando vuelva la señal, tocá de nuevo; no se liga dos veces.'
+const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya ligado o que no. Cuando vuelva la señal, tocá de nuevo: primero se fija si entró.'
 
 function YaLigados({ vinculos, hoy, productos, ocultar, busca, ocupado, onCambiar }: {
   vinculos: readonly Vinculo[]; hoy: string; productos: ReadonlyMap<string, Producto>; ocultar: ReadonlySet<string>; busca: string; ocupado: boolean

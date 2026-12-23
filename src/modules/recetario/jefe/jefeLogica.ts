@@ -22,10 +22,14 @@ export type AccionJefe = 'asi_lo_hacemos' | 'no_se_hace_mas' | 'se_compra_hecha'
 export interface JefeOpcion { id: string; nombre: string }
 export interface InsumoJefe { id: string; nombre: string; base: BaseInsumo }
 export interface PreparacionJefe { id: string; nombre: string; publicada: boolean }
+/** Un plato que otro plato puede llevar (312). `porciones` null = su ficha todavía no lo dice: se ve y no se elige. */
+export interface PlatoJefe { id: string; nombre: string; publicada: boolean; porciones: number | null }
 
 export interface LineaServidor {
   insumoId: string | null; insumo: string | null; base: BaseInsumo | null
   subId: string | null; sub: string | null; subPublicada: boolean | null
+  /** La línea lleva un plato entero o en parte (combo, 312), no una preparación. */
+  subPlato?: boolean
   insumoNuevo: boolean
   cantidad: number | null; unidad: string | null; nota: string | null
 }
@@ -55,6 +59,8 @@ export interface DatosJefe {
   fichas: FichaJefe[] | null
   resumen: ResumenJefe | null
   insumos: InsumoJefe[]; preparaciones: PreparacionJefe[]
+  /** Vacío con una lista guardada de antes de la 312. */
+  platos?: PlatoJefe[]
 }
 
 // ── Texto libre: nunca un monto en la tablet ─────────────────────────────────────────────────────────────────────────
@@ -79,6 +85,7 @@ function lineaServidor(x: unknown): LineaServidor {
   return {
     insumoId: s(l.insumo_id), insumo: s(l.insumo), base: base(l.unidad_base),
     subId: s(l.subreceta_id), sub: s(l.subreceta), subPublicada: typeof l.sub_publicada === 'boolean' ? l.sub_publicada : null,
+    ...(l.subreceta_tipo === 'plato' ? { subPlato: true } : {}),
     insumoNuevo: l.insumo_nuevo === true,
     cantidad: n(l.cantidad), unidad: s(l.unidad), nota: sinMonto(s(l.nota)),
   }
@@ -138,6 +145,10 @@ export function parsearDatosJefe(d: unknown): DatosJefe | null {
       .filter((i): i is InsumoJefe => !!i.id && !!i.nombre && i.base !== null),
     preparaciones: a(r.preparaciones).map(x => ({ id: s(o(x).id) ?? '', nombre: s(o(x).nombre) ?? '', publicada: o(x).publicada === true }))
       .filter(p => p.id && p.nombre),
+    platos: a(r.platos).map(x => {
+      const c = n(o(x).porciones)
+      return { id: s(o(x).id) ?? '', nombre: s(o(x).nombre) ?? '', publicada: o(x).publicada === true, porciones: c !== null && c > 0 ? c : null }
+    }).filter(p => p.id && p.nombre),
   }
 }
 
@@ -193,7 +204,7 @@ export function unidadPreferida(insumoId: string, medida: BaseInsumo, fichas: re
 // ── El borrador de la revisión ───────────────────────────────────────────────────────────────────────────────────────
 export type Ref =
   | { tipo: 'insumo'; id: string; nombre: string; medida: BaseInsumo }
-  | { tipo: 'sub'; id: string; nombre: string; publicada: boolean }
+  | { tipo: 'sub'; id: string; nombre: string; publicada: boolean; plato?: boolean; sinPorciones?: boolean }
   | { tipo: 'nuevo'; nombre: string; medida: BaseInsumo }
 
 export interface LineaRev {
@@ -229,7 +240,7 @@ export interface Revision {
 const HUECO_CUAL = new Set(['insumo_fuera_glosario', 'subreceta_sin_ficha', 'subreceta_no_preparacion', 'ciclo', 'profundidad'])
 
 function refDeLinea(l: LineaServidor): Ref | null {
-  if (l.subId) return { tipo: 'sub', id: l.subId, nombre: l.sub ?? 'Preparación', publicada: l.subPublicada === true }
+  if (l.subId) return { tipo: 'sub', id: l.subId, nombre: l.sub ?? (l.subPlato ? 'Plato' : 'Preparación'), publicada: l.subPublicada === true, ...(l.subPlato ? { plato: true } : {}) }
   if (l.insumoNuevo && l.insumo && l.base) return { tipo: 'nuevo', nombre: l.insumo, medida: l.base }
   if (l.insumoId && l.base) return { tipo: 'insumo', id: l.insumoId, nombre: l.insumo ?? 'Ingrediente', medida: l.base }
   return null
@@ -317,10 +328,14 @@ export function revisionInicial(f: FichaJefe, datos: Pick<DatosJefe, 'insumos' |
   }
 }
 
+/** ¿Lleva un plato (combo)? Su cantidad va siempre en porciones (312). */
+export const esPlato = (r: Ref | null): boolean => r?.tipo === 'sub' && r.plato === true
+export const PORCIONES_MAX = 100
 /** ¿La línea está resuelta? (o el jefe dijo «No lleva» / «No sé») */
 export function lineaLista(l: LineaRev): boolean {
   if (l.noLleva || l.noSe) return true
   if (!l.ref || !l.unidad) return false
+  if (esPlato(l.ref)) return l.unidad === 'porcion' && l.cantidad !== null && l.cantidad > 0 && l.cantidad <= PORCIONES_MAX
   if (l.unidad === 'a_gusto') return true
   if (!(l.cantidad !== null && l.cantidad > 0 && l.cantidad <= 100000)) return false
   const b = baseUnidad(l.unidad)
@@ -362,23 +377,29 @@ export function muyLejos(antes: { cantidad: number; unidad: UnidadReceta } | nul
   return y > 3 * x || y * 3 < x
 }
 
-/** Las más parecidas a lo que dice la ficha (preparaciones e ingredientes de su área), para «¿cuál es?». */
-export function sugerencias(dicho: string | null, datos: Pick<DatosJefe, 'insumos' | 'preparaciones'>, tope = 3): Ref[] {
+const refPlato = (p: PlatoJefe): Ref => ({ tipo: 'sub', id: p.id, nombre: p.nombre, publicada: p.publicada, plato: true, ...(p.porciones === null ? { sinPorciones: true } : {}) })
+/** Los platos que ESA ficha puede llevar: solo un plato lleva otros platos, y nunca a sí mismo. */
+export const conSusPlatos = (f: Pick<FichaJefe, 'id' | 'tipo'>, datos: DatosJefe): DatosJefe =>
+  ({ ...datos, platos: f.tipo === 'plato' ? (datos.platos ?? []).filter(p => p.id !== f.id) : [] })
+/** Las más parecidas a lo que dice la ficha (preparaciones e ingredientes de su área), para «¿cuál es?». Un plato pesa un poco menos. */
+export function sugerencias(dicho: string | null, datos: Pick<DatosJefe, 'insumos' | 'preparaciones' | 'platos'>, tope = 3): Ref[] {
   if (!dicho) return []
   const c: { ref: Ref; p: number }[] = [
     ...datos.preparaciones.map(p => ({ ref: { tipo: 'sub', id: p.id, nombre: p.nombre, publicada: p.publicada } as Ref, p: similitud(dicho, p.nombre) })),
     ...datos.insumos.map(i => ({ ref: { tipo: 'insumo', id: i.id, nombre: i.nombre, medida: i.base } as Ref, p: similitud(dicho, i.nombre) })),
+    ...(datos.platos ?? []).map(p => ({ ref: refPlato(p), p: similitud(dicho, p.nombre) * 0.8 })),
   ]
   return c.filter(x => x.p > 0).sort((x, y) => y.p - x.p || x.ref.nombre.localeCompare(y.ref.nombre)).slice(0, tope).map(x => x.ref)
 }
 /** Buscador: todas las palabras dentro del nombre. */
-export function buscar(texto: string, datos: Pick<DatosJefe, 'insumos' | 'preparaciones'>, tope = 8): Ref[] {
+export function buscar(texto: string, datos: Pick<DatosJefe, 'insumos' | 'preparaciones' | 'platos'>, tope = 8): Ref[] {
   const pal = (normalizar(texto) ?? '').split(' ').filter(Boolean)
   if (pal.length === 0) return []
   const ok = (nombre: string) => { const x = normalizar(nombre) ?? ''; return pal.every(w => x.includes(w)) }
   return [
     ...datos.preparaciones.filter(p => ok(p.nombre)).map(p => ({ tipo: 'sub', id: p.id, nombre: p.nombre, publicada: p.publicada } as Ref)),
     ...datos.insumos.filter(i => ok(i.nombre)).map(i => ({ tipo: 'insumo', id: i.id, nombre: i.nombre, medida: i.base } as Ref)),
+    ...(datos.platos ?? []).filter(p => ok(p.nombre)).map(refPlato),
   ].slice(0, tope)
 }
 

@@ -307,3 +307,50 @@ describe('propiedades', () => {
     expect(JSON.stringify(cat)).toBe(antes)
   })
 })
+
+// ── Combos (mig 312): un plato que lleva otros platos, en porciones ──────────────────────────────────────────────────
+describe('un plato lleva otros platos', () => {
+  const p = (id: string, rinde: number, unidad: string, lineas: LineaReceta[]) => rec(id, rinde, unidad, lineas, { tipo: 'plato' })
+  const catalogo: Catalogo = {
+    insumos,
+    recetas: Object.fromEntries([
+      p('rollo', 1, 'porcion', [li('ins-a', 100, 'g'), li('ins-c', 2, 'ud')]),       // 400
+      p('bandeja', 4, 'porcion', [li('ins-a', 400, 'g')]),                           // 800 la tanda, 200 la porción
+      p('por-unidad', 8, 'ud', [li('ins-a', 800, 'g')]),
+      p('sin-costo', 1, 'porcion', [li('ins-f', 10, 'g')]),
+      p('combo', 1, 'porcion', [sub('rollo', 1, 'porcion'), sub('bandeja', 0.5, 'porcion'), li('ins-b', 20, 'ml')]),
+      p('combo-doble', 1, 'porcion', [sub('rollo', 0.5, 'porcion'), sub('rollo', 0.5, 'porcion')]),
+      p('combo-de-combos', 1, 'porcion', [sub('combo', 2, 'porcion')]),
+      p('combo-unidad', 1, 'porcion', [sub('por-unidad', 1, 'porcion')]),
+      p('combo-en-ud', 1, 'porcion', [sub('rollo', 1, 'ud')]),
+      p('combo-incompleto', 1, 'porcion', [sub('rollo', 1, 'porcion'), sub('sin-costo', 1, 'porcion')]),
+      p('combo-ciclo', 1, 'porcion', [sub('combo-ciclo-2', 1, 'porcion')]),
+      p('combo-ciclo-2', 1, 'porcion', [sub('combo-ciclo', 1, 'porcion')]),
+    ].map(r => [r.id, r])),
+  }
+  it('consumo y costo: una porción entera, media de una tanda de 4 y lo propio, cada cosa una sola vez', () => {
+    // ins-a: 100 + 400 × 0,5/4 = 150 · ins-c: 2 · ins-b: 20
+    expect(explotarReceta(catalogo, 'combo')).toMatchObject({ ok: true, completo: true, consumo: {
+      'ins-a': { cantidad: 150 }, 'ins-c': { cantidad: 2 }, 'ins-b': { cantidad: 20 } } })
+    expect(costoFicha(catalogo, costos, 'combo')).toMatchObject({ estado: 'completo', total: 150 * 2 + 2 * 100 + 20 * 0.5 })
+  })
+  it('el mismo plato en dos medias líneas es uno entero', () => {
+    expect(costoFicha(catalogo, costos, 'combo-doble')).toMatchObject({ estado: 'completo', total: 400 })
+  })
+  it('un combo dentro de otro multiplica', () => {
+    expect(costoFicha(catalogo, costos, 'combo-de-combos')).toMatchObject({ estado: 'completo', total: 1020 })
+  })
+  it('8 unidades no son 8 porciones: sin «porcion» en la línea y en el rinde, incompleto', () => {
+    for (const id of ['combo-unidad', 'combo-en-ud']) {
+      expect(costoFicha(catalogo, costos, id)).toMatchObject({ estado: 'incompleto', faltantes: [{ motivo: 'rinde_invalido' }] })
+    }
+  })
+  it('un componente incompleto deja incompleto al combo (nunca un total)', () => {
+    const r = costoFicha(catalogo, costos, 'combo-incompleto')
+    expect(r).toMatchObject({ estado: 'incompleto', parcial: 400, faltantes: [{ motivo: 'sin_costo', ruta: ['combo-incompleto', 'sin-costo'] }] })
+    expect(r).not.toHaveProperty('total')
+  })
+  it('ciclo entre platos: error, no bucle', () => {
+    expect(costoFicha(catalogo, costos, 'combo-ciclo')).toMatchObject({ ok: false, error: { codigo: 'ciclo' } })
+  })
+})

@@ -83,7 +83,7 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     pintar('manager')
     await screen.findByText(/Montos distintos/)
     const fila = screen.getByText('Factura 2').closest('tr')!
-    fireEvent.click(fila.querySelector('button')!)   // «✓ Pagado» de esa fila
+    fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)   // «✓ Pagado» de esa fila
     await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith('m2', 'aprobado'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
   })

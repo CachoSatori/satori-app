@@ -137,6 +137,23 @@ export function filaParaLaBase(codigo: string, d: Decision): Record<string, unkn
   }
 }
 
+/** Al revés de `filaParaLaBase`: para mostrar lo que se había mandado antes de cerrar la app. */
+export function decisionDeFila(f: Record<string, unknown>, fichas: readonly Ficha[], productos: readonly Producto[]): Decision {
+  const comun = { porciones: num(f.porciones) ?? 1, ...(str(f.desde) ? { desde: str(f.desde) } : {}) }
+  switch (f.destino) {
+    case 'receta': {
+      const x = fichas.find(y => y.id === f.receta_id)
+      return { ...comun, tipo: 'receta', recetaId: String(f.receta_id), nombre: x?.nombre ?? 'una ficha que ya no está en uso', area: x?.area ?? '',
+        sugerencia: f.sugerencia === 'mismo_nombre' || f.sugerencia === 'se_parece' ? f.sugerencia : 'manual', ...(num(f.similitud) !== null ? { similitud: num(f.similitud)! } : {}) }
+    }
+    case 'tal_cual':
+      return { ...comun, tipo: 'tal_cual', cantidad: num(f.cantidad) ?? 0, unidad: f.unidad as UnidadLinea, area: str(f.area),
+        producto: productos.find(y => y.id === f.producto_id) ?? { id: String(f.producto_id), nombre: 'un producto que ya no está', unidad: '', area: '', base: null, contenido: null } }
+    case 'pedir_ficha': return { ...comun, tipo: 'pedir_ficha', area: f.area as 'barra' }
+    default: return { ...comun, tipo: 'no_gasta' }
+  }
+}
+
 /** Separa lo que se puede mandar de lo que otra persona tocó desde que se leyó la lista. */
 export function separarCambiados<T extends { codigo: string }>(filas: readonly T[], visto: ReadonlyMap<string, string>, ahora: ReadonlyMap<string, string>) {
   const cambio = (f: T) => (visto.get(f.codigo) ?? '') !== (ahora.get(f.codigo) ?? '')
@@ -167,6 +184,19 @@ export function reconciliar(
     cambiaron.push(f.v.codigo)
   }
   return { elecciones: { sinDecidir, decididos: yaDecididos }, deOtro, cambiaron }
+}
+/**
+ * Lo que uno mismo movió (un envío cancelado que llegó tarde, un «Deshacer»): lo elegido después sigue en pie, pero en la
+ * lista donde ahora está ese código. Si no, quedaría marcado sin verse.
+ */
+export function reubicar(e: Elecciones, codigos: ReadonlySet<string>, ligados: ReadonlySet<string>): Elecciones {
+  const m = { sinDecidir: new Map(e.sinDecidir), decididos: new Map(e.decididos) }
+  for (const c of codigos) {
+    const x = [m.sinDecidir.get(c), m.decididos.get(c)].find(y => y?.marca)
+    m.sinDecidir.delete(c); m.decididos.delete(c)
+    if (x) m[ligados.has(c) ? 'decididos' : 'sinDecidir'].set(c, x)
+  }
+  return m
 }
 /** Los vínculos con fecha futura que un cambio «desde» ese día (vacío = desde siempre) da de baja (298: fecha igual o posterior). */
 export const seDanDeBaja = (futuros: readonly Vinculo[], desde: string | null | undefined) => futuros.filter(x => (x.desde ?? '') >= (desde ?? ''))
@@ -208,6 +238,16 @@ export const AVISO_LOTE: Record<string, string> = {
 /** Lo que este lote dio de baja y no estaba en la pantalla: otra persona lo ligó en el mismo instante. */
 export const pisados = (filas: readonly FilaLote[], visto: ReadonlyMap<string, string>): string[] =>
   filas.filter(f => f.resultado === 'ligado' && f.anteriores.some(a => !(visto.get(f.codigo) ?? '').split('|').includes(a))).map(f => f.codigo)
+
+/** Lo que este lote ligó y ya no vale: alguien lo cambió antes de que se supiera la respuesta. Con lo que vale ahora. */
+export function cambiadosDespues(r: Pick<ResultadoLote, 'lote' | 'filas'>, v: Vinculos): { codigo: string; ahora: Vinculo | null; quien: 'vos' | 'otra' | 'alguien' }[] {
+  const hoy = new Map(decididos(v).map(x => [x.vale.codigo, x.vale]))
+  return r.filas.filter(f => f.resultado === 'ligado' && !v.codigos.some(x => x.codigo === f.codigo && x.lote === r.lote)).map(f => {
+    const ahora = hoy.get(f.codigo) ?? null
+    const lote = ahora && v.lotes.find(l => l.id === ahora.lote)
+    return { codigo: f.codigo, ahora, quien: !lote ? 'alguien' : lote.yo ? 'vos' : 'otra' }
+  })
+}
 
 const cuantos = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 /** «51 ligados. La venta con decisión pasó de 0 % a 40 %.» */

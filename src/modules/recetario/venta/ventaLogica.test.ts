@@ -2,8 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { sugerir, type Ficha, type Producto, type Vendido } from './sugerencias'
 import {
-  armarFilas, decididos, decisionDe, decisionSugerida, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, leerNumero, motivoTexto, parsearDeshecho,
-  parsearLote, parsearVinculos, pct, pisados, reconciliar, seDanDeBaja, separarCambiados, vendidosSinDecidir, type Fila,
+  armarFilas, decididos, decisionDe, decisionDeFila, decisionSugerida, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, leerNumero, motivoTexto, parsearDeshecho,
+  parsearLote, parsearVinculos, pct, pisados, reconciliar, seDanDeBaja, separarCambiados, vendidosSinDecidir, type Decision, type Fila,
 } from './ventaLogica'
 
 const F: Ficha[] = [{ id: 'f1', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }]
@@ -29,6 +29,11 @@ describe('qué va marcado y qué se manda', () => {
   it('un producto de Salón o General no se liga de un toque: hay que decir el área', () => {
     const x = v('4', 'GASEOSA FICTICIA', 'bebida')
     expect(decisionSugerida(x, sugerir(x, [], [{ ...P, area: 'salon' }]))).toBeNull()
+  })
+  it('de la fila mandada se vuelve a armar la misma decisión', () => {
+    const ds: Decision[] = [{ tipo: 'receta', recetaId: 'f1', nombre: 'Plato A', area: 'cocina', sugerencia: 'se_parece', similitud: 0.8, porciones: 0.5, desde: '2026-12-15' },
+      { tipo: 'no_gasta', porciones: 1 }, { tipo: 'pedir_ficha', area: 'sushi', porciones: 1 }, { tipo: 'tal_cual', producto: P, cantidad: 150, unidad: 'ml', area: null, porciones: 1 }]
+    for (const d of ds) expect(decisionDeFila(filaParaLaBase('1', d), F, [P]), d.tipo).toEqual(d)
   })
   it('las otras decisiones, como las pide la 298', () => {
     expect(filaParaLaBase('1', decisionDe(fila(v('1', 'PLATO A')), undefined)!)).toEqual({ codigo: '1', destino: 'receta', porciones: 1, receta_id: 'f1', sugerencia: 'mismo_nombre', similitud: 1 })

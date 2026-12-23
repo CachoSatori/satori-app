@@ -8,7 +8,7 @@
 import { fi } from '../../../shared/utils'
 import { cantidadTexto, unidadTexto } from '../fichas/fichasLogica'
 
-export interface Falta { tipo: string; nombre: string | null; ingrediente: string | null }
+export interface Falta { tipo: string; nombre: string | null; ingrediente: string | null; detalle?: string | null }
 export interface SubaDeFila { ingredienteId: string; colones: number }
 export interface Suba { ingredienteId: string; ingrediente: string; fichas: string[]; productos: { nombre: string; unidad: string; antes: number; ahora: number }[] }
 export interface FilaCosto {
@@ -16,10 +16,14 @@ export interface FilaCosto {
   vendidos: number; cortesias: number; pctVenta: number; precio: number | null
   completo: boolean; costo: number | null; alMenos: number | null; pctCosto: number | null; margen: number | null
   faltan: Falta[]; estimados: string[]; costoAntes: number | null; subio: boolean; subas: SubaDeFila[]; fichaCambio: boolean
+  /** Lo demás que cambió en un plato que subió: así los renglones suman el «+₡ por plato». */
+  otrasSubas: number; bajo: number; bajaron: string[]
+  /** Completa hoy, pero de estos ingredientes no se sabe cuánto costaban hace 30 días: no se puede comparar. */
+  sinAntes: string[]
 }
 export interface ProductoLinea {
   nombre: string; unidad: string; unidadBase: string | null; contenido: number | null; referencia: number | null; fuente: string | null
-  compras: number; ultima: string | null; aprovecha: number; revisado: boolean; falta: string | null
+  compras: number; comprado: number; conversion: number | null; ultima: string | null; aprovecha: number; revisado: boolean; falta: string | null
 }
 export type EstadoLinea = 'ok' | 'no_costea' | 'no_se_compra' | 'incompleto'
 export interface LineaCosto {
@@ -27,7 +31,7 @@ export interface LineaCosto {
   estado: EstadoLinea; costo: number | null; alMenos: number | null; porBase: number | null; estimado: boolean; falta: string | null; productos: ProductoLinea[]
 }
 export interface FichaCosto {
-  id: string; nombre: string; version: number | null; vigenteDesde: string | null; deEsteLocal: boolean
+  id: string; nombre: string; tipo: string; porcionTexto: string | null; version: number | null; vigenteDesde: string | null; deEsteLocal: boolean
   rinde: number | null; rindeUnidad: string | null; tanda: number | null; tandaAlMenos: number | null; faltan: Falta[]; lineas: LineaCosto[]
 }
 export interface Costos {
@@ -41,7 +45,8 @@ const obj = (x: unknown): O => (x && typeof x === 'object' && !Array.isArray(x) 
 const lista = (x: unknown): O[] => (Array.isArray(x) ? x.map(obj) : [])
 const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x : null)
 const str = (x: unknown): string | null => (typeof x === 'string' && x !== '' ? x : null)
-const faltas = (x: unknown): Falta[] => lista(x).map(f => ({ tipo: str(f.tipo) ?? 'desconocido', nombre: str(f.nombre), ingrediente: str(f.ingrediente) }))
+const textos = (x: unknown): string[] => (Array.isArray(x) ? x : []).map(String)
+const faltas = (x: unknown): Falta[] => lista(x).map(f => ({ tipo: str(f.tipo) ?? 'desconocido', nombre: str(f.nombre), ingrediente: str(f.ingrediente), detalle: str(f.detalle) }))
 const ESTADOS: readonly string[] = ['ok', 'no_costea', 'no_se_compra', 'incompleto']
 
 export function parsearCostos(d: unknown): Costos | null {
@@ -59,8 +64,9 @@ export function parsearCostos(d: unknown): Costos | null {
         porciones: num(f.porciones) ?? 1, vendidos: num(f.vendidos) ?? 0, cortesias: num(f.cortesias) ?? 0, pctVenta: num(f.pct_venta) ?? 0, precio: num(f.precio),
         completo, costo: completo ? costo : null, alMenos: completo ? null : num(f.al_menos),
         pctCosto: completo ? num(f.pct_costo) : null, margen: completo ? num(f.margen) : null,
-        faltan, estimados: (Array.isArray(f.estimados) ? f.estimados : []).map(String), costoAntes: completo ? num(f.costo_antes) : null, subio: completo && f.subio === true,
+        faltan, estimados: textos(f.estimados), costoAntes: completo ? num(f.costo_antes) : null, subio: completo && f.subio === true,
         subas: lista(f.subas).map(s => ({ ingredienteId: str(s.ingrediente_id) ?? '', colones: num(s.colones) ?? 0 })), fichaCambio: f.ficha_cambio === true,
+        otrasSubas: num(f.otras_subas) ?? 0, bajo: num(f.bajo) ?? 0, bajaron: textos(f.bajaron), sinAntes: completo ? textos(f.sin_antes) : [],
       }
     }),
     subas: lista(r.subas).map(s => ({
@@ -68,7 +74,7 @@ export function parsearCostos(d: unknown): Costos | null {
       productos: lista(s.productos).map(p => ({ nombre: str(p.nombre) ?? '', unidad: str(p.unidad) ?? '', antes: num(p.antes) ?? 0, ahora: num(p.ahora) ?? 0 })),
     })),
     fichas: lista(r.fichas).map(f => ({
-      id: str(f.id) ?? '', nombre: str(f.nombre) ?? '', version: num(f.version), vigenteDesde: str(f.vigente_desde), deEsteLocal: f.de_este_local === true,
+      id: str(f.id) ?? '', nombre: str(f.nombre) ?? '', tipo: str(f.tipo) ?? '', porcionTexto: str(f.porcion_texto), version: num(f.version), vigenteDesde: str(f.vigente_desde), deEsteLocal: f.de_este_local === true,
       rinde: num(f.rinde), rindeUnidad: str(f.rinde_unidad), tanda: num(f.tanda), tandaAlMenos: num(f.tanda_al_menos), faltan: faltas(f.faltan),
       lineas: lista(f.lineas).map(l => ({
         orden: num(l.orden) ?? 0, nombre: str(l.nombre) ?? '—', preparacionId: str(l.preparacion_id), cantidad: num(l.cantidad), unidad: str(l.unidad) ?? '', base: str(l.base),
@@ -76,7 +82,7 @@ export function parsearCostos(d: unknown): Costos | null {
         costo: num(l.costo), alMenos: num(l.al_menos), porBase: num(l.por_base), estimado: l.estimado === true, falta: str(l.falta),
         productos: lista(l.productos).map(p => ({
           nombre: str(p.nombre) ?? '', unidad: str(p.unidad) ?? '', unidadBase: str(p.unidad_base), contenido: num(p.contenido), referencia: num(p.referencia), fuente: str(p.fuente),
-          compras: num(p.compras) ?? 0, ultima: str(p.ultima), aprovecha: num(p.aprovecha) ?? 1, revisado: p.revisado === true, falta: str(p.falta),
+          compras: num(p.compras) ?? 0, comprado: num(p.comprado) ?? 0, conversion: num(p.conversion), ultima: str(p.ultima), aprovecha: num(p.aprovecha) ?? 1, revisado: p.revisado === true, falta: str(p.falta),
         })),
       })),
     })),
@@ -115,13 +121,47 @@ const POR: Record<string, string> = { ud: 'por unidad', botella: 'por botella', 
 /** El costo de una unidad de stock. Lo que se lleva en gramos se dice por kilo: «₡8 por gramo» no le dice nada a nadie. */
 export const costoProducto = (n: number, unidad: string): string => (unidad === 'g' ? `${fi(n * 1000)} por kilo` : `${fi(n)} ${POR[unidad] ?? `por ${unidad}`}`)
 
+/** «900 g», «2 unidades»: lo que manda la base («2 ud»), en palabras. */
+const rindeTexto = (d: string | null | undefined): string => {
+  const [n, u] = (d ?? '').split(' ')
+  return u ? (u === 'ud' ? `${cantidadTexto(Number(n), null)} ${n === '1' ? 'unidad' : 'unidades'}` : cantidadTexto(Number(n), u)) : 'otra cosa que porciones'
+}
+const N = (n: number, max = 2) => new Intl.NumberFormat('es-CR', { maximumFractionDigits: max }).format(n)
+const VARIOS: Record<string, string> = { ud: 'unidades', botella: 'botellas', paquete: 'paquetes', litro: 'litros', galon: 'galones', cubeta: 'cubetas', orden: 'órdenes' }
+/** Cuánto se compró, para rehacer un promedio: «20 paquetes», «3,5 kg». */
+export const compradoTexto = (n: number, unidad: string): string => (unidad === 'g' ? `${N(n / 1000)} kg` : `${N(n)} ${n === 1 ? unidad.replace('galon', 'galón').replace('ud', 'unidad') : VARIOS[unidad] ?? unidad}`)
+/** La conversión como se cargó (unidades base del ingrediente por 1 del producto), en palabras de cocina: «1 litro pesa 1 030 g». */
+export function conversionTexto(c: number, ing: string | null, prod: string | null): string | null {
+  switch (`${prod}>${ing}`) {
+    case 'ml>g': return `1 litro pesa ${N(c * 1000, 0)} g`
+    case 'g>ml': return `1 litro pesa ${N(1000 / c, 0)} g`
+    case 'ud>g': return `1 unidad pesa ${N(c)} g`
+    case 'g>ud': return `1 unidad pesa ${N(1 / c)} g`
+    case 'ud>ml': return `1 unidad tiene ${N(c)} ml`
+    case 'ml>ud': return `1 unidad tiene ${N(1 / c)} ml`
+    default: return null
+  }
+}
+
+/** Por qué «Subieron» puede quedarse corto: lo que no se puede comparar con hace 30 días (nunca «ninguno subió» si no se sabe). */
+export function sinCompararTexto(c: Costos): string | null {
+  const v = c.filas.filter(f => f.codigo !== null), inc = v.filter(f => !f.completo).length, sin = v.filter(f => f.sinAntes.length > 0).length
+  if (inc + sin === 0) return null
+  const porque = [inc > 0 && `${inc} porque ${inc === 1 ? 'está incompleto' : 'están incompletos'}`, sin > 0 && `${sin} porque no se sabe cuánto costaba algo que ${sin === 1 ? 'lleva' : 'llevan'}`].filter(Boolean).join(' y ')
+  return `${inc + sin} de ${v.length} no se ${inc + sin === 1 ? 'puede' : 'pueden'} comparar con hace 30 días: ${porque}.`
+}
+
 export function faltaTexto(f: Falta): string {
   const x = `«${f.nombre ?? '?'}»`, i = `«${f.ingrediente ?? '?'}»`
   switch (f.tipo) {
     case 'sin_publicar': return `falta publicar la ficha ${x}`
     case 'preparacion_sin_rinde': return `falta cuánto rinde ${x}`
     case 'preparacion_otra_medida': return `${x} rinde en una medida y la ficha la pide en otra`
-    case 'preparacion_sin_porciones': return `${x} rinde en gramos o mililitros: falta cuánto es una porción`
+    case 'sin_porciones': return `${x} rinde ${rindeTexto(f.detalle)}: ¿cuántas porciones salen?`
+    case 'duda_del_jefe': return `quedó una duda del jefe sin contestar en ${x}: ${f.detalle ?? 'no sé'}`
+    case 'lineas_sin_cargar': return `${x} tiene ${f.detalle === '1' ? '1 línea' : `${f.detalle ?? 'algunas'} líneas`} de la ficha de Drive sin cargar`
+    case 'nada_se_costea': return `nada de lo que lleva ${x} tiene una cantidad que se pueda costear`
+    case 'costo_a_mano_posterior': return `no se sabe cuánto costaba ${x} ese día: el costo a mano se cargó después`
     case 'ciclo': return `${x} se lleva a sí misma: hay que corregir la ficha`
     case 'muchos_niveles': return `${x} queda a más de 4 preparaciones de distancia: hay que corregir la ficha`
     case 'ingrediente_sin_producto': return `falta decir con qué producto se hace ${i}`
@@ -148,14 +188,16 @@ export function deDonde(l: LineaCosto, sub?: FichaCosto): string[] {
   const r = l.productos.map(p => {
     if (p.falta) return faltaTexto({ tipo: p.falta, nombre: p.nombre, ingrediente: l.nombre })
     const partes = [p.nombre, `${costoProducto(p.referencia ?? 0, p.unidad)}${['g', 'ud', 'litro'].includes(p.unidad) || p.contenido === null ? '' : ` (trae ${cantidadTexto(p.contenido, p.unidadBase)})`}`]
-    partes.push(p.fuente === 'promedio_90' ? (p.compras === 1 ? '1 compra en 90 días' : `promedio de ${p.compras} compras en 90 días`)
+    partes.push(p.fuente === 'promedio_90' ? `${p.compras === 1 ? '1 compra' : `promedio de ${p.compras} compras`} en 90 días (${compradoTexto(p.comprado, p.unidad)})`
       : p.fuente === 'ultimo' ? `última compra, ${diaTexto(p.ultima)}: hace más de 90 días` : 'cargado a mano')
+    const conv = p.conversion !== null && p.unidadBase !== l.base ? conversionTexto(p.conversion, l.base, p.unidadBase) : null
+    if (conv) partes.push(conv)
     if (p.aprovecha < 1) partes.push(`se aprovecha el ${pct(p.aprovecha)}`)
     else if (!p.revisado) partes.push('falta revisar cuánto se aprovecha')
     return partes.join(' · ')
   })
-  if (l.productos.length > 1 && l.porBase !== null) {
-    r.push(`${l.estimado ? 'promedio simple' : 'promedio según lo comprado'}: ₡${new Intl.NumberFormat('es-CR', { maximumFractionDigits: 2 }).format(l.porBase)} cada ${unidadTexto(l.base ?? '')} que llega al plato`)
+  if (l.porBase !== null) {
+    r.push(`${l.productos.length === 1 ? 'sale a' : l.estimado ? 'promedio simple:' : 'promedio según lo comprado:'} ₡${N(l.porBase)} cada ${unidadTexto(l.base ?? '')} que llega al plato`)
   }
   return r
 }

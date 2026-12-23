@@ -13,7 +13,7 @@ vi.mock('../../../shared/api/recetarioCostos', () => ({ leerCostos: (...a: unkno
 import CostosVista from './CostosVista'
 
 const id = (cod: string) => R.lista.filas.find(f => f.codigo === cod)!.receta_id
-const DETALLE: Record<string, unknown> = { [id('F01')]: R.f01, [id('G01')]: R.g01, [id('F06M')]: R.f06 }
+const DETALLE: Record<string, unknown> = { [id('F01')]: R.f01, [id('G01')]: R.g01, [id('F06M')]: R.f06, [id('F14')]: R.f14, [id('H01')]: R.h01 }
 beforeEach(() => {
   H.locales = ['santa-teresa']; H.leer.mockReset()
   H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(r ? DETALLE[r] : R.lista) }))
@@ -39,11 +39,38 @@ describe('Costos', () => {
     render(<CostosVista />)
     const d = await abrir('F01')
     expect(d.textContent).toContain('▲ Subió 7 % en 30 días (+₡120 por plato)')
-    expect(d.textContent).toContain('pasó de ₡7.000 por paquete a ₡8.000 por paquete (+₡120 por plato). Esa suba toca 5 platos.')
+    expect(d.textContent).toContain('pasó de ₡7.000 por paquete a ₡8.000 por paquete (+₡120 por plato). Esa suba toca 9 platos.')
     fireEvent.click(within(d).getByText('Verlos'))
-    expect(filas().sort()).toEqual(['F01', 'F06M', 'F08', 'F09', 'G01'])
+    expect(filas().sort()).toEqual(['F01', 'F06M', 'F08', 'F09', 'F14', 'G01', 'H01', 'H08', 'H13'])
     fireEvent.click(screen.getByText('Ver todos'))
-    expect(filas()).toHaveLength(8)
+    expect(filas()).toHaveLength(12)
+  })
+  it('si algo bajó, se dice: +₡300 por plato = +₡500 − ₡200', async () => {
+    render(<CostosVista />)
+    const t = (await abrir('F14')).textContent!
+    expect(t).toContain('Subió 7 % en 30 días (+₡300 por plato)')
+    expect(t).toContain('(+₡500 por plato)')
+    expect(t).toContain('sin rinde escrito: se toma como una porción')
+    expect(t).toContain('Y bajó «Ingrediente Ficticio IB 309» (−₡200 por plato).')
+  })
+  it('«Subieron» dice cuántos no se pueden comparar; sin ninguno para comparar, no dice «nada subió»', async () => {
+    render(<CostosVista />)
+    fireEvent.click(await screen.findByText('Subieron 4'))
+    expect(screen.getByTestId('sin-comparar').textContent).toContain('5 de 12 no se pueden comparar')
+    cleanup()
+    const soloMalas = { ...R.lista, filas: R.lista.filas.filter(f => f.estado === 'incompleto') }
+    H.leer.mockResolvedValue({ ok: true, dato: parsearCostos(soloMalas) })
+    render(<CostosVista />)
+    fireEvent.click(await screen.findByText('Subieron 0'))
+    expect(screen.getByText(/Todavía no se puede saber si algo subió/)).toBeTruthy()
+    expect(screen.queryByText(/nada subió/)).toBeNull()
+  })
+  it('un plato completo que no se puede comparar dice de qué no se sabe el costo; y la diferencia con Salud está escrita', async () => {
+    const lista = { ...R.lista, filas: R.lista.filas.map(f => (f.codigo === 'F01' ? { ...f, subio: false, costo_antes: null, sin_antes: ['Ingrediente Z'] } : f)) }
+    H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(r ? DETALLE[r] : lista) }))
+    render(<CostosVista />)
+    expect(within(await abrir('F01')).getByTestId('sin-antes').textContent).toContain('no se sabe cuánto costaba hace 30 días «Ingrediente Z»')
+    expect(screen.getByTestId('cobertura').textContent).toContain('Puede dar menos que «Salud de recetas»')
   })
   it('una preparación se abre y muestra lo suyo, y la de adentro también', async () => {
     render(<CostosVista />)
@@ -64,8 +91,8 @@ describe('Costos', () => {
   })
   it('las listas: incompletos y sin ligar', async () => {
     render(<CostosVista />)
-    fireEvent.click(await screen.findByText('Incompletos 2'))
-    expect(filas().sort()).toEqual(['G01', 'G06'])
+    fireEvent.click(await screen.findByText('Incompletos 5'))
+    expect(filas().sort()).toEqual(['G01', 'G06', 'H01', 'H08', 'H13'])
     fireEvent.click(screen.getByText('Fichas sin ligar 1'))
     expect(screen.getByTestId('costos-lista').textContent).toContain('₡35')
   })

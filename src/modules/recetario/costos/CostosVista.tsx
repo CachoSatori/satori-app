@@ -12,7 +12,7 @@ import { misLocales } from '../../../shared/api/recetarioPublicar'
 import { leerCostos } from '../../../shared/api/recetarioCostos'
 import { cantidadTexto } from '../fichas/fichasLogica'
 import {
-  costoProducto, costoTexto, deDonde, diaTexto, faltaTexto, filasDe, pct, subaColones, subioTexto, tocadasPor,
+  costoProducto, costoTexto, deDonde, diaTexto, faltaTexto, filasDe, pct, sinCompararTexto, subaColones, subioTexto, tocadasPor,
   type Costos, type FichaCosto, type FilaCosto, type LineaCosto, type Lista,
 } from './costosLogica'
 import './costos.css'
@@ -21,7 +21,7 @@ const LOCAL_TXT: Record<string, string> = { 'santa-teresa': 'Santa Teresa', nosa
 const VACIA: Record<Lista, string> = {
   vendidos: 'Todavía no hay nada ligado: cuando lo que se vende tenga su ficha, el costo aparece acá.',
   caros: 'Todavía no hay ningún plato con el costo completo.',
-  subieron: 'Ningún plato subió de costo en 30 días.',
+  subieron: 'De lo que se puede comparar, nada subió de costo en 30 días.',
   incompletos: 'No falta nada: todo lo ligado tiene su costo completo.',
   sin_ligar: 'Todas las fichas publicadas están ligadas a algo que se vende.',
 }
@@ -81,6 +81,7 @@ function CostosDelLocal({ local }: { local: string }) {
   if (!datos) return error ? <Fallo texto={error} onReintentar={() => { setError(null); setIntento(i => i + 1) }} /> : <Cargando />
   const n = (l: Lista) => filasDe(datos, l).length
   const suba = datos.subas.find(s => s.ingredienteId === toca)
+  const sinComparar = sinCompararTexto(datos), nadaQueComparar = !datos.filas.some(f => f.codigo !== null && f.costoAntes !== null)
   const filas = suba ? tocadasPor(datos, suba.ingredienteId) : filasDe(datos, lista)
   const chip = (l: Lista, txt: string) => <button type="button" className="cos-chip" aria-pressed={!suba && lista === l} onClick={() => elegir(l)}>{txt}</button>
   return (
@@ -89,6 +90,7 @@ function CostosDelLocal({ local }: { local: string }) {
         <b>{pct(datos.cobertura.confiable)} de la venta tiene un costo confiable.</b>
         {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'está ligada' : 'están ligadas'} a su ficha y no ${datos.cobertura.sinDecidir === 1 ? 'sale' : 'salen'} en esta lista.`}
         <br />Precio: lo cobrado de verdad del {diaTexto(datos.desde)} al {diaTexto(datos.hasta)}, con los descuentos. Costo: sin IVA, promedio de 90 días de las facturas.
+        <br />Puede dar menos que «Salud de recetas»: acá tampoco es confiable una ficha con dudas del jefe sin contestar, con líneas de Drive sin cargar, sin nada para costear o que no dice cuántas porciones salen.
       </p>
       <div role="group" aria-label="Qué ver" className="cos-chips">
         {chip('vendidos', 'Más vendidos')}{chip('caros', 'Más caros de hacer')}{chip('subieron', `Subieron ${n('subieron')}`)}{chip('incompletos', `Incompletos ${n('incompletos')}`)}
@@ -100,7 +102,8 @@ function CostosDelLocal({ local }: { local: string }) {
           <button type="button" className="cos-btn" onClick={() => setToca(null)}>Ver todos</button>
         </div>
       )}
-      {filas.length === 0 ? <p className="cos-nota">{VACIA[lista]}</p> : (
+      {!suba && lista === 'subieron' && sinComparar && <p className="cos-nota" data-testid="sin-comparar">{sinComparar}</p>}
+      {filas.length === 0 ? <p className="cos-nota">{lista === 'subieron' && nadaQueComparar ? 'Todavía no se puede saber si algo subió: no hay ningún plato para comparar.' : VACIA[lista]}</p> : (
         <>
           <div className="cos-cabeza" aria-hidden="true">
             <span>{lista === 'sin_ligar' ? 'Ficha' : 'Lo que se vende'}</span><span className="cos-n">vendidos</span><span className="cos-n">precio</span><span className="cos-n">costo</span><span className="cos-n">% costo</span><span className="cos-n">margen</span><span>aviso</span>
@@ -148,6 +151,7 @@ function Detalle({ fila, datos, onVerlos }: { fila: FilaCosto; datos: Costos; on
   }, [local, recetaId, intento])
   const ficha = fichas?.find(f => f.id === recetaId)
   const porcion = [fila.porciones !== 1 && `${cantidadTexto(fila.porciones, null)} ${fila.porciones < 1 ? 'porción' : 'porciones'}`,
+    ficha && ficha.rinde === null && ficha.tipo === 'plato' && `sin rinde escrito: se toma como una porción${ficha.porcionTexto ? ` (la ficha dice «${ficha.porcionTexto}»)` : ''}`,
     ficha && (ficha.rinde ?? 1) !== 1 && `la ficha rinde ${cantidadTexto(ficha.rinde, ficha.rindeUnidad)}: abajo está la tanda entera`].filter(Boolean)
   return (
     <div className="cos-detalle" data-testid="costo-detalle">
@@ -174,9 +178,12 @@ function Detalle({ fila, datos, onVerlos }: { fila: FilaCosto; datos: Costos; on
                 </li>
               )
             })}
+            {fila.otrasSubas >= 0.5 && <li>Otros ingredientes también subieron (+{fi(fila.otrasSubas)} por plato).</li>}
+            {fila.bajo >= 0.5 && <li>Y {fila.bajaron.length === 1 ? 'bajó' : 'bajaron'} {fila.bajaron.map(b => `«${b}»`).join(', ')} (−{fi(fila.bajo)} por plato).</li>}
           </ul>
         </div>
       )}
+      {fila.sinAntes.length > 0 && <p className="cos-nota" data-testid="sin-antes">No se puede decir si subió: no se sabe cuánto {fila.sinAntes.length === 1 ? 'costaba' : 'costaban'} hace 30 días {fila.sinAntes.map(b => `«${b}»`).join(', ')}.</p>}
       {fila.fichaCambio && <p className="cos-nota">La ficha cambió en estos 30 días: la suba compara la ficha de hoy con los costos de antes.</p>}
       {fila.estimados.length > 0 && <p className="cos-nota">Estimado: {fila.estimados.map(e => `«${e}»`).join(', ')} no {fila.estimados.length === 1 ? 'tiene' : 'tienen'} compras en 90 días.</p>}
       {error ? <Fallo texto={error} onReintentar={() => { setError(null); setIntento(i => i + 1) }} /> : !fichas ? <p className="cos-nota">Buscando de dónde sale…</p>

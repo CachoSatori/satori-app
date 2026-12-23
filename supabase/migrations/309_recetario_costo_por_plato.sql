@@ -3,13 +3,24 @@
 -- ╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- Spec: docs/specs/SPEC-recetario-consumo-por-producto.md §2.6, §3.3 (puntos 1 a 5), §3.4 a §3.7, §4 y §5 fila 9.
--- Dos funciones nuevas, de SOLO LECTURA. No reemplaza ninguna, no crea tablas y no guarda plata (RC-1).
+-- Tres funciones nuevas, de SOLO LECTURA. No reemplaza ninguna, no crea tablas y no guarda plata (RC-1).
 --
 --   _inv_costos_a_fecha(local, fecha, productos)  interna. El costo de referencia de un producto con lo comprado HASTA un
 --     día: promedio de 90 días → última compra → costo a mano. Es la regla de `inv_costos` (222) con fecha, la misma que
 --     `inv_consumo_real` (291/304) tiene escrita adentro. Ninguna de las dos se toca: la batería compara y cae si alguna
 --     deja de dar igual. La usa también el PR 10.
 --     `_inv_costo_referencia` (218) NO sirve para esto: es la ÚLTIMA compra de hoy (la guarda ×3), sin fecha ni promedio.
+--
+--   _recetario_dudas(versión)  interna. Lo que quedó sin responder en una ficha publicada. «No sé» no entra en la versión: el
+--     jefe la manda en `dudas` de su revisión y se publica igual (D-RC-3), y esa línea falta sin que nada lo diga. Mira:
+--       · la revisión que publicó ESA versión (`version_publicada`). Si hubo varias sobre la misma, alcanza con una duda:
+--         sobre una ficha ya publicada la pantalla del jefe NO le muestra la duda anterior (292: sin «huecos»), así que un
+--         segundo «así lo hacemos» no la contesta;
+--       · la versión sobre la que se revisó (`sobre_version`): su duda pasa a la nueva, salvo que la nueva lleve al menos un
+--         ingrediente o preparación más por cada duda (ahí se da por contestada). Si se deshace, se devuelve y el jefe la
+--         contesta, la misma revisión vuelve sin la duda;
+--       · si se publicó tal cual la dejó el importador, las líneas de Drive que quedaron afuera (248): solo cuántas (el texto lo
+--         ven dueño y contador en «Fichas»). Si el jefe la revisa cuando es borrador, sí las ve y las contesta una por una. Una versión escrita a mano por gerencia o por «se vende tal cual» no tiene dudas.
 --
 --   inv_receta_costos(local, fecha = hoy, receta = null)  gerencia de ese local.
 --     Sin receta: una fila por cada cosa que se vende y está ligada a una ficha (y las fichas publicadas sin ligar), con
@@ -24,7 +35,11 @@
 --     Σ(comprado × lo que da). Si ninguno tiene compras en 90 días: promedio simple y «estimado».
 --     La división se hace SOLO en _inv_costo_base (222).
 --   · Preparación: costo de su tanda ÷ su rinde × cantidad, hasta 4 niveles. Onza de receta = 30 ml (_recetario_unidad).
---   · Lo que se vende: porciones del vínculo × costo de UNA porción (si la ficha rinde 8 porciones, la tanda ÷ 8).
+--   · Lo que se vende: porciones del vínculo × costo de UNA porción. Se divide SOLO si la ficha rinde en «porción» (rinde 8
+--     porciones: la tanda ÷ 8). Un plato sin rinde escrito es una porción entera. Si rinde en otra unidad («2 unidades»,
+--     «900 g»), no se adivina: incompleto, «¿cuántas porciones salen?».
+--   · Costo a mano: la base guarda solo el último y cuándo se cargó. Para un día anterior a esa carga NO se sabe cuánto era:
+--     no se usa el de hoy (inv_consumo_real sí lo hace; está anotado para el PR 10).
 --   · Precio: lo cobrado de verdad en los 30 días cerrados antes de la fecha ÷ unidades cobradas (regla de la 198). Lo que
 --     salió en ₡0 no baja el precio: es cortesía (D-RC-7).
 --   · Subió: el costo es al menos 5 % y ₡50 mayor que con los costos de hace 30 días, con la MISMA ficha y los mismos
@@ -32,9 +47,10 @@
 --
 -- Nunca un cero inventado (RC-5, RC-6): si falta un dato la fila es «incompleto», `costo`, `pct_costo` y `margen` van null y
 -- lo que sí se sabe va en `al_menos`. Falta cuando: ficha sin publicar o retirada · preparación sin rinde o en otra
--- medida · ingrediente sin producto · producto sin contenido, inactivo, sin conversión, que cambió de medida o sin costo ·
--- preparaciones en círculo o con más de 4 niveles · se vende una preparación que rinde en gramos o mililitros. Los mismos
--- motivos que `inv_recetas_salud` (298) y tres que Salud no mira (los tres últimos): ahí esta función es más estricta.
+-- medida · ingrediente sin producto · producto sin contenido, inactivo, sin conversión, que cambió de medida o sin costo. Hasta
+-- ahí, los mismos motivos que `inv_recetas_salud` (298). Y seis que Salud no mira, donde esta función es más estricta: una duda
+-- del jefe sin contestar · líneas de Drive sin cargar que nadie revisó · una ficha donde NADA se costea (todo «a gusto») · no se
+-- sabe cuántas porciones salen · preparaciones en círculo · más de 4 niveles. Un ingrediente que «no se compra» sí es ₡0.
 --
 -- Permisos (§3.5, §3.6): dueño y contador; manager solo de SU local (locales estrictos). Cualquier otro: 42501 antes de leer
 -- nada. Sin grant a anon. No devuelve proveedor ni persona.
@@ -53,7 +69,8 @@ begin
      or to_regprocedure('public._inv_vinculo_factor(text,text,numeric,numeric,numeric,text,text,numeric)') is null
      or to_regprocedure('public._inv_vinculo_cambio_medida(text,text,numeric,numeric,text,text,numeric)') is null
      or to_regprocedure('public._inv_vinculos_rol(text)') is null
-     or to_regclass('public.inv_receta_pos') is null then
+     or to_regclass('public.inv_receta_pos') is null or to_regclass('public.inv_receta_propuestas') is null
+     or to_regclass('public.inv_receta_importacion') is null then
     raise exception '309: falta la 292 o la 298 (versión que vale, vínculos): se para sin tocar nada';
   end if;
   if to_regprocedure('public._inv_costo_base(numeric,numeric)') is null
@@ -61,6 +78,7 @@ begin
     raise exception '309: falta la 207 o la 222 (_fe_puede_local, _inv_costo_base): se para sin tocar nada';
   end if;
   if to_regprocedure('public._inv_costos_a_fecha(text,date,uuid[])') is not null
+     or to_regprocedure('public._recetario_dudas(uuid)') is not null
      or to_regprocedure('public.inv_receta_costos(text,date,uuid)') is not null then
     raise exception '309: lo de la 309 ya existe: se para sin tocar nada';
   end if;
@@ -68,7 +86,7 @@ end $guarda309$;
 
 -- ── 1. El costo de un producto con lo comprado hasta un día ────────────────────────────────────────────────────────
 create function public._inv_costos_a_fecha(p_local text, p_fecha date, p_productos uuid[])
-returns table (producto_id uuid, referencia numeric, fuente text, compras bigint, comprado numeric, ultima date, manual_en timestamptz)
+returns table (producto_id uuid, referencia numeric, fuente text, compras bigint, comprado numeric, ultima date, manual_posterior boolean)
 language sql stable security definer set search_path = public, pg_temp as $$
   with m as materialized (   -- una sola lectura de las compras (una por producto costaba 0,9 s con 400 productos, P2)
     select x.producto_id, x.cantidad, x.costo_crc, x.fecha, x.creado_en, x.id
@@ -80,17 +98,58 @@ language sql stable security definer set search_path = public, pg_temp as $$
   ), ult as (
     select distinct on (m.producto_id) m.producto_id, m.costo_crc, m.fecha from m order by m.producto_id, m.fecha desc, m.creado_en desc, m.id desc
   )
-  select p.id, coalesce(pr.promedio, u.costo_crc, p.costo_manual),
-         case when pr.promedio is not null then 'promedio_90' when u.costo_crc is not null then 'ultimo'
-              when p.costo_manual is not null then 'manual' end,
-         coalesce(pr.n, 0), coalesce(pr.comprado, 0), u.fecha, p.costo_manual_en
+  select p.id, coalesce(pr.promedio, u.costo_crc, a.costo),
+         case when pr.promedio is not null then 'promedio_90' when u.costo_crc is not null then 'ultimo' when a.costo is not null then 'manual' end,
+         coalesce(pr.n, 0), coalesce(pr.comprado, 0), u.fecha,
+         p.costo_manual is not null and a.costo is null and u.costo_crc is null
     from public.inv_productos p left join prom pr on pr.producto_id = p.id left join ult u on u.producto_id = p.id
+    -- el costo a mano no tiene historial: vale desde el día en que se cargó; antes, no se sabe
+    cross join lateral (select case when p_fecha >= public._recetario_hoy() or (p.costo_manual_en at time zone 'America/Costa_Rica')::date <= p_fecha
+                                    then p.costo_manual end as costo) a
    where p.location_id = p_local and p.id = any (p_productos)
 $$;
 comment on function public._inv_costos_a_fecha(text, date, uuid[]) is
-  'Mig 309. Costo de referencia de un producto (₡ sin IVA por unidad de stock) con lo comprado hasta un día: promedio de 90 días, última compra o costo a mano. La regla de inv_costos (222), con fecha. Interna: no mira permisos.';
+  'Mig 309. Costo de referencia de un producto (₡ sin IVA por unidad de stock) con lo comprado hasta un día: promedio de 90 días, última compra o costo a mano (solo desde el día en que se cargó: no hay historial). La regla de inv_costos (222), con fecha. Interna: no mira permisos.';
 
--- ── 2. Costo por plato ─────────────────────────────────────────────────────────────────────────────────────────────
+-- ── 2. Lo que quedó sin responder en una versión publicada ─────────────────────────────────────────────────────────
+-- → { jefe: [textos], drive: cuántas líneas }
+create function public._recetario_dudas(p_version uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v uuid := p_version; v_vistas uuid[] := '{}'; v_jefe text[] := '{}'; v_drive int := 0; v_propias text[]; v_n int; v_nuevas int;
+        v_revisada boolean; v_sobre uuid; v_ver public.inv_receta_versiones;
+begin
+  while v is not null and not (v = any (v_vistas)) and cardinality(v_vistas) < 20 loop
+    v_vistas := v_vistas || v;
+    select * into v_ver from public.inv_receta_versiones where id = v;
+    -- una sola lectura de las revisiones que publicaron esta versión: sobre cuál se revisó y qué dudas dejaron
+    select count(*) > 0,
+           (array_agg(p.sobre_version order by p.resuelto_en desc) filter (where p.sobre_version <> v
+              and exists (select 1 from public.inv_receta_versiones s where s.id = p.sobre_version and s.estado = 'publicada')))[1],
+           array(select distinct d->>'texto' from jsonb_array_elements(coalesce(jsonb_path_query_array(jsonb_agg(p.contenido->'dudas'), '$[*][*]'), '[]')) d where coalesce(d->>'texto', '') <> '')
+      into v_revisada, v_sobre, v_propias
+      from public.inv_receta_propuestas p where p.version_publicada = v and p.estado = 'publicada';
+    -- lo que la versión pedida lleva y esta no: una duda de esta se da por contestada si hay al menos una cosa nueva por duda
+    select count(*) into v_nuevas from (
+      select l.insumo_id, l.subreceta_id from public.inv_receta_lineas l where l.version_id = p_version
+      except select l.insumo_id, l.subreceta_id from public.inv_receta_lineas l where l.version_id = v) x;
+    if v_nuevas < cardinality(v_propias) then v_jefe := v_jefe || v_propias; end if;
+    -- la que publicó el importador (o alguien tal cual la dejó): aunque el jefe la haya revisado después, no vio lo de afuera
+    if v_ver.nota_cambio like 'Importada de Drive (corrida %' or exists (select 1 from public.inv_receta_importacion i where i.version_id = v) then
+      select count(distinct coalesce(d->>'linea', d->>'tipo')) into v_n
+        from public.inv_receta_importacion i cross join lateral jsonb_array_elements(i.dudas) d
+       where i.receta_id = v_ver.receta_id
+         and d->>'tipo' not in ('adoptada', 'identidad_editada_a_mano', 'identidad_no_actualizada', 'alergeno_desconocido');
+      if v_nuevas < v_n then v_drive := v_n; end if;
+    end if;
+    v := case when v_revisada then coalesce(v_sobre, (select w.id from public.inv_receta_versiones w where w.receta_id = v_ver.receta_id
+           and w.location_id is not distinct from v_ver.location_id and w.estado = 'publicada' and w.numero = v_ver.numero - 1)) end;
+  end loop;
+  return jsonb_build_object('jefe', to_jsonb(array(select distinct x from unnest(v_jefe) x order by x)), 'drive', v_drive);
+end $$;
+comment on function public._recetario_dudas(uuid) is
+  'Mig 309. Lo que quedó sin responder en una ficha publicada: dudas del jefe (también las de la versión anterior que la nueva no contestó) y líneas de Drive sin cargar que nadie revisó. Interna.';
+
+-- ── 3. Costo por plato ─────────────────────────────────────────────────────────────────────────────────────────────
 create function public.inv_receta_costos(p_local text, p_fecha date default null, p_receta uuid default null)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp set jit = off as $$
 declare
@@ -149,7 +208,7 @@ begin
       from (select unnest(array['g', 'kg', 'ml', 'l', 'gal', 'oz', 'cdta', 'cda', 'ud', 'hoja', 'porcion', 'dash', 'pizca', 'a_gusto']) as unidad) q
       left join lateral public._recetario_unidad(q.unidad) u on true),
   fic as materialized (
-    select g.*, w.numero, w.vigente_desde, w.location_id as variante, w.rinde_cantidad, w.rinde_unidad,
+    select g.*, w.numero, w.vigente_desde, w.location_id as variante, w.rinde_cantidad, w.rinde_unidad, w.porcion_texto,
            un.base as rinde_base, w.rinde_cantidad * un.mult as rinde_en_base
       from vig g left join public.inv_receta_versiones w on w.id = g.ver left join un on un.unidad = w.rinde_unidad),
   lin as materialized (
@@ -176,10 +235,7 @@ begin
       cross join lateral public._inv_insumo_vinculos(p_local, q.insumo_id, v_f) w
       left join public.inv_productos p on p.id = w.producto_id),
   pc as materialized (select * from public._inv_costos_a_fecha(p_local, v_f, v_prods)),
-  pa as materialized (       -- un costo a mano cargado DESPUÉS de esa fecha no se sabía entonces: no se compara contra él
-    select a.producto_id, a.comprado,
-           case when a.fuente = 'manual' and (a.manual_en at time zone 'America/Costa_Rica')::date > v_antes then null else a.referencia end as referencia
-      from public._inv_costos_a_fecha(p_local, v_antes, v_prods) a),
+  pa as materialized (select * from public._inv_costos_a_fecha(p_local, v_antes, v_prods)),
   ip as materialized (
     select n4.*, pc.referencia, pc.fuente, pc.compras, pc.comprado, pc.ultima, pa.referencia as ref_antes, coalesce(pa.comprado, 0) as comprado_antes,
            case when n4.destino <> 'producto' then null
@@ -188,6 +244,7 @@ begin
                 when n4.da is null and public._inv_vinculo_cambio_medida(n4.ins_base, n4.unidad_base, n4.contenido_base, n4.conversion,
                                                                          n4.insumo_base, n4.producto_base, n4.producto_contenido) then 'cambio_de_medida'
                 when n4.da is null then 'falta_conversion'
+                when pc.referencia is null and pc.manual_posterior then 'costo_a_mano_posterior'
                 when pc.referencia is null then 'producto_sin_costo' end as falta
       from n4 left join pc on pc.producto_id = n4.producto_id left join pa on pa.producto_id = n4.producto_id),
   ic as materialized (       -- un producto con algo que falta deja sin costo al ingrediente: no se promedia con los otros
@@ -215,43 +272,57 @@ begin
       from exp e join lin l on l.receta_id = e.receta_id
      where e.corte is null and l.insumo_id is not null and l.base is not null
      group by e.raiz, l.insumo_id),
+  dud as materialized (
+    select f.id, public._recetario_dudas(f.ver) as d from fic f
+     where f.ver is not null and f.id in (      -- solo las que alguna vez tuvieron una duda (P2)
+       select p.receta_id from public.inv_receta_propuestas p where p.estado = 'publicada' and jsonb_array_length(coalesce(p.contenido->'dudas', '[]')) > 0
+       union select i.receta_id from public.inv_receta_importacion i where jsonb_array_length(i.dudas) > 0)),
+  quedo as materialized (    -- lo que una ficha publicada tiene sin decir, aunque todas sus líneas tengan costo
+    select dud.id as receta_id, 'duda_del_jefe'::text as tipo, t.texto as detalle from dud cross join lateral jsonb_array_elements_text(dud.d->'jefe') t(texto)
+    union all
+    select dud.id, 'lineas_sin_cargar', dud.d->>'drive' from dud where (dud.d->>'drive')::int > 0
+    union all
+    select f.id, 'nada_se_costea', null from fic f where f.ver is not null and not exists (select 1 from lin where lin.receta_id = f.id and lin.base is not null)),
   falta as materialized (    -- lo que falta en cada ficha y en todo lo que lleva
-    select f.id as raiz, 'sin_publicar'::text as tipo, f.id as id, null::uuid as insumo_id from fic f where f.ver is null
+    select f.id as raiz, 'sin_publicar'::text as tipo, f.id as id, null::uuid as insumo_id, null::text as detalle from fic f where f.ver is null
     union
-    select e.raiz, l.falta_sub, l.subreceta_id, null from exp e join lin l on l.receta_id = e.receta_id
+    select e.raiz, q.tipo, q.receta_id, null, q.detalle from exp e join quedo q on q.receta_id = e.receta_id where e.corte is null
+    union
+    select e.raiz, l.falta_sub, l.subreceta_id, null, null from exp e join lin l on l.receta_id = e.receta_id
      where e.corte is null and l.falta_sub is not null
     union
-    select e.raiz, e.corte, e.receta_id, null from exp e where e.corte is not null
+    select e.raiz, e.corte, e.receta_id, null, null from exp e where e.corte is not null
     union
-    select u.raiz, 'ingrediente_sin_producto', u.insumo_id, u.insumo_id from usa u where not exists (select 1 from ic where ic.insumo_id = u.insumo_id)
+    select u.raiz, 'ingrediente_sin_producto', u.insumo_id, u.insumo_id, null from usa u where not exists (select 1 from ic where ic.insumo_id = u.insumo_id)
     union
-    select u.raiz, ip.falta, ip.producto_id, u.insumo_id from usa u join ip on ip.insumo_id = u.insumo_id where ip.falta is not null),
+    select u.raiz, ip.falta, ip.producto_id, u.insumo_id, null from usa u join ip on ip.insumo_id = u.insumo_id where ip.falta is not null),
   fj as materialized (
     select x.raiz,
-           jsonb_agg(jsonb_build_object('tipo', x.tipo, 'id', x.id, 'nombre', coalesce(r.nombre, p.nombre, i.nombre), 'ingrediente', i.nombre)
-                     order by x.tipo, coalesce(r.nombre, p.nombre, i.nombre), x.id) as j
+           jsonb_agg(jsonb_build_object('tipo', x.tipo, 'id', x.id, 'nombre', coalesce(r.nombre, p.nombre, i.nombre), 'ingrediente', i.nombre, 'detalle', x.detalle)
+                     order by x.tipo, coalesce(r.nombre, p.nombre, i.nombre), x.id, x.detalle) as j
       from falta x
       left join fic r on r.id = x.id and x.insumo_id is null
       left join public.inv_productos p on p.id = x.id and x.insumo_id is not null and x.tipo <> 'ingrediente_sin_producto'
       left join public.inv_receta_insumos i on i.id = x.insumo_id
      group by x.raiz),
-  su as materialized (       -- cuánto subió una tanda por cada ingrediente (misma ficha, otro costo), de mayor a menor
-    select u.raiz, u.insumo_id, u.cantidad * (ic.costo - ic.costo_antes) as sube,
+  su as materialized (       -- cuánto cambió una tanda por cada ingrediente (misma ficha, otro costo): lo que subió, de mayor a menor, y lo que bajó
+    select u.raiz, u.insumo_id, ic.nombre, u.cantidad * (ic.costo - ic.costo_antes) as sube,
            row_number() over (partition by u.raiz order by u.cantidad * (ic.costo - ic.costo_antes) desc, u.insumo_id) as n
-      from usa u join ic on ic.insumo_id = u.insumo_id where ic.costo > ic.costo_antes),
+      from usa u join ic on ic.insumo_id = u.insumo_id where ic.costo <> ic.costo_antes),
   suma as materialized (
     select u.raiz, sum(u.cantidad * ic.costo) as parcial, sum(u.cantidad * ic.costo_antes) as antes, bool_and(ic.costo_antes is not null) as antes_ok,
-           jsonb_agg(ic.nombre order by ic.nombre) filter (where ic.estimado and ic.costo is not null) as estimados
+           jsonb_agg(ic.nombre order by ic.nombre) filter (where ic.estimado and ic.costo is not null) as estimados,
+           jsonb_agg(ic.nombre order by ic.nombre) filter (where ic.costo is not null and ic.costo_antes is null) as sin_antes
       from usa u left join ic on ic.insumo_id = u.insumo_id group by u.raiz),
   cambio as materialized (   -- la ficha o alguna de sus preparaciones tiene otra versión que hace 30 días
     select e.raiz, bool_or(s.ver_antes is distinct from s.ver) as si from exp e join fic s on s.id = e.receta_id group by e.raiz),
   tanda as materialized (    -- una tanda de cada ficha
     select f.id, coalesce(c.parcial, 0) as parcial, fj.raiz is null as completa, coalesce(fj.j, '[]'::jsonb) as faltan,
-           case when c.antes_ok then c.antes end as antes, coalesce(c.estimados, '[]'::jsonb) as estimados, coalesce(k.si, false) as cambio_ficha
+           case when c.antes_ok then c.antes end as antes, coalesce(c.estimados, '[]'::jsonb) as estimados, coalesce(c.sin_antes, '[]'::jsonb) as sin_antes, coalesce(k.si, false) as cambio_ficha
       from fic f left join fj on fj.raiz = f.id left join suma c on c.raiz = f.id left join cambio k on k.raiz = f.id),
   -- ── una fila por cosa que se vende; y las fichas publicadas que nadie ligó todavía ──
-  porcion as (               -- cuántas porciones da una tanda. Un plato sin rinde (o que rinde en g o ml) es una porción
-    select f.id, case when f.rinde_base = 'ud' then f.rinde_en_base when f.tipo <> 'preparacion' then 1 end as porciones from fic f),
+  porcion as (               -- cuántas porciones da una tanda. Solo «porción» divide; un plato sin rinde escrito es una; otra unidad, no se sabe
+    select f.id, case when f.rinde_unidad = 'porcion' then f.rinde_cantidad when f.rinde_unidad is null and f.tipo <> 'preparacion' then 1 end as porciones from fic f),
   cod as materialized (      -- por código: su vínculo, lo que se vendió y su nombre. Agrupando y no con joins: el planificador cree que hay 1 fila (P2)
     select z.codigo, coalesce(max(z.nombre), max(z.nombre_pos)) as nombre, max(z.destino) as destino, max(z.porciones) as porciones,
            (array_agg(z.receta_id) filter (where z.receta_id is not null))[1] as receta_id,
@@ -267,10 +338,11 @@ begin
      where f.ver is not null and f.tipo <> 'preparacion' and f.activa
        and not exists (select 1 from lk where lk.receta_id = f.id)),
   fila as materialized (
-    select b.*, f.nombre as ficha, f.area, f.tipo, k.cambio_ficha, k.estimados, k.antes,
+    select b.*, f.nombre as ficha, f.area, f.tipo, k.cambio_ficha, k.estimados, k.sin_antes, k.antes,
            k.completa and q.porciones is not null as completo,
            k.faltan || case when q.porciones is null and f.ver is not null
-                            then jsonb_build_array(jsonb_build_object('tipo', 'preparacion_sin_porciones', 'id', f.id, 'nombre', f.nombre, 'ingrediente', null))
+                            then jsonb_build_array(jsonb_build_object('tipo', 'sin_porciones', 'id', f.id, 'nombre', f.nombre, 'ingrediente', null,
+                                                                        'detalle', trim_scale(f.rinde_cantidad) || ' ' || f.rinde_unidad))
                             else '[]'::jsonb end as faltan,
            b.porciones / q.porciones as por_tanda, b.porciones / q.porciones * k.parcial as costo,
            b.porciones / q.porciones * k.antes as costo_antes,
@@ -280,7 +352,11 @@ begin
   fila2 as materialized (
     select fila.*, coalesce(completo and costo_antes > 0 and costo >= costo_antes * 1.05 and costo - costo_antes >= 50, false) as subio from fila),
   sub3 as materialized (     -- en cada plato que subió, los 3 ingredientes que más pesan en la suba
-    select x.receta_id, x.codigo, su.insumo_id, su.sube * x.por_tanda as colones from fila2 x join su on su.raiz = x.receta_id and su.n <= 3 where x.subio),
+    select x.receta_id, x.codigo, su.insumo_id, su.sube * x.por_tanda as colones from fila2 x join su on su.raiz = x.receta_id and su.n <= 3 and su.sube > 0 where x.subio),
+  resto as materialized (    -- lo demás que cambió en un plato que subió: así los renglones suman el «+₡ por plato»
+    select x.receta_id, x.codigo, coalesce(sum(su.sube * x.por_tanda) filter (where su.sube > 0 and su.n > 3), 0) as otras,
+           -sum(su.sube * x.por_tanda) filter (where su.sube < 0) as bajo, jsonb_agg(su.nombre order by su.sube, su.nombre) filter (where su.sube < 0) as bajaron
+      from fila2 x join su on su.raiz = x.receta_id where x.subio group by x.receta_id, x.codigo),
   sub3j as materialized (
     select receta_id, codigo, jsonb_agg(jsonb_build_object('ingrediente_id', insumo_id, 'colones', round(colones, 2)) order by colones desc, insumo_id) as j
       from sub3 group by receta_id, codigo),
@@ -305,9 +381,12 @@ begin
         'pct_costo', case when x.completo then round(x.costo / x.precio, 4) end,
         'margen', case when x.completo then round(x.precio - x.costo, 2) end,
         'faltan', x.faltan, 'estimados', x.estimados, 'ficha_cambio', x.cambio_ficha,
-        'costo_antes', case when x.completo then round(x.costo_antes, 2) end, 'subio', x.subio, 'subas', coalesce(z.j, '[]'::jsonb))
+        'costo_antes', case when x.completo then round(x.costo_antes, 2) end, 'subio', x.subio, 'subas', coalesce(z.j, '[]'::jsonb),
+        'otras_subas', round(coalesce(o.otras, 0), 2), 'bajo', round(coalesce(o.bajo, 0), 2), 'bajaron', coalesce(o.bajaron, '[]'::jsonb),
+        'sin_antes', case when x.completo then x.sin_antes else '[]'::jsonb end)
         order by x.pct desc, x.uds desc, lower(x.nombre), x.codigo)
       from fila2 x left join sub3j z on z.receta_id = x.receta_id and z.codigo is not distinct from x.codigo
+                   left join resto o on o.receta_id = x.receta_id and o.codigo is not distinct from x.codigo
      where p_receta is null or x.receta_id = p_receta), '[]'::jsonb),
     -- qué ingredientes subieron, de cuánto a cuánto sus productos, y en qué fichas entran («Esa suba toca 3 platos · Verlos»)
     'subas', coalesce((select jsonb_agg(jsonb_build_object('ingrediente_id', i.id, 'ingrediente', i.nombre,
@@ -317,7 +396,7 @@ begin
       from public.inv_receta_insumos i where i.id in (select insumo_id from sub3)), '[]'::jsonb),
     'fichas', case when p_receta is not null then (select jsonb_agg(jsonb_build_object(
         'id', f.id, 'nombre', f.nombre, 'area', f.area, 'tipo', f.tipo, 'version', f.numero, 'vigente_desde', (f.vigente_desde at time zone 'America/Costa_Rica')::date,
-        'de_este_local', f.variante is not null, 'rinde', trim_scale(f.rinde_cantidad), 'rinde_unidad', f.rinde_unidad,
+        'de_este_local', f.variante is not null, 'rinde', trim_scale(f.rinde_cantidad), 'rinde_unidad', f.rinde_unidad, 'porcion_texto', f.porcion_texto,
         'estado', case when k.completa then 'completo' else 'incompleto' end,
         'tanda', case when k.completa then round(k.parcial, 2) end, 'tanda_al_menos', case when not k.completa and k.parcial > 0 then round(k.parcial, 2) end,
         'faltan', k.faltan,
@@ -349,9 +428,11 @@ end $$;
 comment on function public.inv_receta_costos(text, date, uuid) is
   'Mig 309. Costo por plato: precio cobrado, costo, % y margen de lo que se vende; de dónde sale, qué subió y qué falta. Incompleto: costo null y «al_menos». Solo lectura. Dueño, contador y manager de ese local.';
 
--- ── 3. Permisos ────────────────────────────────────────────────────────────────────────────────────────────────────
+-- ── 4. Permisos ────────────────────────────────────────────────────────────────────────────────────────────────────
 revoke all on function public._inv_costos_a_fecha(text, date, uuid[]) from public, anon, authenticated;
 grant execute on function public._inv_costos_a_fecha(text, date, uuid[]) to service_role;
+revoke all on function public._recetario_dudas(uuid) from public, anon, authenticated;
+grant execute on function public._recetario_dudas(uuid) to service_role;
 revoke all on function public.inv_receta_costos(text, date, uuid) from public, anon;
 grant execute on function public.inv_receta_costos(text, date, uuid) to authenticated, service_role;
 

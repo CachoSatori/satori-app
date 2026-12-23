@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { costoFicha, type Catalogo, type CostoInsumo, type LineaReceta } from '../logica/explosion'
 import { aCostoInsumo, costoPromedioInsumo } from '../logica/promedio'
-import { costoProducto, costoTexto, deDonde, faltaTexto, filasDe, parsearCostos, pct, subioTexto, tocadasPor } from './costosLogica'
+import { conversionTexto, costoProducto, costoTexto, deDonde, faltaTexto, filasDe, parsearCostos, pct, sinCompararTexto, subioTexto, tocadasPor } from './costosLogica'
 import { RESPUESTA_309 as R } from './respuesta309.testutil'
 
 const c = parsearCostos(R.lista)!
@@ -18,6 +18,12 @@ describe('Costos · un incompleto nunca se muestra como completo', () => {
     expect(g.faltan.map(faltaTexto)).toEqual(['falta decir con qué producto se hace «Ingrediente Ficticio I9 309»'])
   })
   it('sin nada que sumar dice «—», nunca ₡0', () => expect(costoTexto(fila('G06'))).toBe('—'))
+  it('una duda del jefe sin contestar, líneas de Drive sin cargar y un rinde que no son porciones: incompleta, con su motivo', () => {
+    const que = (cod: string) => { const f = fila(cod); return [costoTexto(f), f.pctCosto, f.margen, ...f.faltan.map(faltaTexto)] }
+    expect(que('H01')).toEqual(['al menos ₡800', null, null, 'quedó una duda del jefe sin contestar en «Ficha Ficticia H01 309»: No sé: «Ingrediente X»'])
+    expect(que('H08')).toEqual(['al menos ₡800', null, null, '«Ficha Ficticia H08 309» tiene 1 línea de la ficha de Drive sin cargar'])
+    expect(que('H13')).toEqual(['—', null, null, '«Ficha Ficticia H13 309» rinde 2 unidades: ¿cuántas porciones salen?'])
+  })
   it('aunque la respuesta venga mal (incompleto con costo, % y margen, o completo con algo que falta), se queda sin total', () => {
     const base = { codigo: 'X', receta_id: 'r', costo: 900, pct_costo: 0.3, margen: 2100, subio: true, al_menos: 900 }
     for (const mala of [{ ...base, estado: 'incompleto', faltan: [] }, { ...base, estado: 'completo', faltan: [{ tipo: 'sin_publicar', nombre: 'Y' }] }, { ...base, estado: 'completo', costo: null, faltan: [] }]) {
@@ -34,16 +40,25 @@ describe('Costos · un incompleto nunca se muestra como completo', () => {
 describe('Costos · listas', () => {
   it('más vendidos, más caros (sin incompletos), subieron, incompletos y sin ligar', () => {
     const cod = (l: Parameters<typeof filasDe>[1]) => filasDe(c, l).map(f => f.codigo)
-    expect(cod('vendidos')).toHaveLength(8)
+    expect(cod('vendidos')).toHaveLength(12)
     expect(cod('vendidos')[0]).toBe('F01')
-    expect(cod('caros')).toEqual(['F08', 'F01', 'F03', 'F04', 'F06M', 'F09'])
-    expect(cod('subieron')).toEqual(['F08', 'F01', 'F06M'])
-    expect(cod('incompletos').sort()).toEqual(['G01', 'G06'])
+    expect(cod('caros')).toEqual(['F14', 'F08', 'F01', 'F03', 'F04', 'F06M', 'F09'])
+    expect(cod('subieron')).toEqual(['F14', 'F08', 'F01', 'F06M'])
+    expect(cod('incompletos').sort()).toEqual(['G01', 'G06', 'H01', 'H08', 'H13'])
     expect(filasDe(c, 'sin_ligar').map(f => f.costo)).toEqual([35])
   })
   it('«Verlos»: lo que se vende y lleva el ingrediente que subió; una ficha sin ligar no cuenta', () => {
-    expect(tocadasPor(c, c.subas[0].ingredienteId).map(f => f.codigo).sort()).toEqual(['F01', 'F06M', 'F08', 'F09', 'G01'])
+    expect(tocadasPor(c, c.subas[0].ingredienteId).map(f => f.codigo).sort()).toEqual(['F01', 'F06M', 'F08', 'F09', 'F14', 'G01', 'H01', 'H08', 'H13'])
     expect(tocadasPor(c, 'otro')).toEqual([])
+  })
+})
+
+describe('Costos · lo que no se puede comparar', () => {
+  it('dice cuántos y por qué; si todo se compara, nada', () => {
+    expect(sinCompararTexto(c)).toBe('5 de 12 no se pueden comparar con hace 30 días: 5 porque están incompletos.')
+    const con = { ...c, filas: c.filas.map(f => (f.codigo === 'F04' ? { ...f, sinAntes: ['X'], costoAntes: null } : f)) }
+    expect(sinCompararTexto(con)).toBe('6 de 12 no se pueden comparar con hace 30 días: 5 porque están incompletos y 1 porque no se sabe cuánto costaba algo que lleva.')
+    expect(sinCompararTexto({ ...c, filas: c.filas.filter(f => f.completo) })).toBeNull()
   })
 })
 
@@ -51,22 +66,28 @@ describe('Costos · de dónde sale cada colón', () => {
   const f01 = parsearCostos(R.f01)!.fichas, f = (k: string) => f01.find(x => x.nombre.includes(` ${k} `))!
   const l = (k: string, i: number) => f(k).lineas[i]
   it('F01, línea por línea', () => {
-    expect(deDonde(l('F01', 0))).toEqual(['Producto Ficticio P1 · ₡8.000 por paquete (trae 1000 g) · promedio de 2 compras en 90 días · falta revisar cuánto se aprovecha'.replace('1000', new Intl.NumberFormat('es-CR').format(1000))])
+    expect(deDonde(l('F01', 0))).toEqual(['Producto Ficticio P1 · ₡8.000 por paquete (trae 1000 g) · promedio de 2 compras en 90 días (20 paquetes) · falta revisar cuánto se aprovecha'.replace('1000', new Intl.NumberFormat('es-CR').format(1000)), 'sale a ₡8 cada g que llega al plato'])
     expect(deDonde(l('F01', 2), f('P'))).toEqual(['su tanda cuesta ₡4.727 y rinde 900 g'])
-    expect(deDonde(l('F01', 3))[0]).toContain('1 compra en 90 días · se aprovecha el 80 %')
+    expect(deDonde(l('F01', 3))[0]).toContain('1 compra en 90 días (5 paquetes) · se aprovecha el 80 %')
     expect(deDonde(l('F01', 4))).toEqual(['no se costea'])
+    expect(deDonde(l('Q', 0))[0], 'la conversión, para rehacer la cuenta').toContain(`(6 paquetes) · 1 litro pesa ${new Intl.NumberFormat('es-CR').format(1030)} g`)
     expect(deDonde(l('P', 0))[2]).toBe(`promedio según lo comprado: ₡${new Intl.NumberFormat('es-CR').format(7.72)} cada g que llega al plato`)
   })
   it('agua: ₡0 por decisión; un ingrediente sin producto lo dice', () => {
     expect(deDonde(parsearCostos(R.f02)!.fichas[0].lineas[1])).toEqual(['no se compra: ₡0 por decisión'])
     expect(deDonde(parsearCostos(R.g01)!.fichas[0].lineas[1])).toEqual(['falta decir con qué producto se hace «Ingrediente Ficticio I9 309»'])
   })
+  it('la conversión en palabras, en las seis combinaciones; con la misma medida no hay', () => {
+    const n = (x: number) => new Intl.NumberFormat('es-CR').format(x)
+    expect([conversionTexto(1.03, 'g', 'ml'), conversionTexto(1.25, 'ml', 'g'), conversionTexto(50, 'g', 'ud'), conversionTexto(0.02, 'ud', 'g'), conversionTexto(330, 'ml', 'ud'), conversionTexto(0.01, 'ud', 'ml'), conversionTexto(1, 'g', 'g')])
+      .toEqual([`1 litro pesa ${n(1030)} g`, '1 litro pesa 800 g', '1 unidad pesa 50 g', '1 unidad pesa 50 g', '1 unidad tiene 330 ml', '1 unidad tiene 100 ml', null])
+  })
   it('textos: por kilo lo que se lleva en gramos, % sin decimales, cada motivo con sus palabras', () => {
     expect(costoProducto(8.234567, 'g')).toBe('₡8.235 por kilo')
     expect(costoProducto(2625, 'botella')).toBe('₡2.625 por botella')
     expect([pct(0.33), pct(0.004), pct(0)]).toEqual(['33 %', 'menos de 1 %', '0 %'])
     expect(subioTexto(fila('F01'))).toBe('subió 7 %')
-    const tipos = ['sin_publicar', 'preparacion_sin_rinde', 'preparacion_otra_medida', 'preparacion_sin_porciones', 'ciclo', 'muchos_niveles', 'ingrediente_sin_producto', 'producto_sin_contenido',
+    const tipos = ['sin_publicar', 'preparacion_sin_rinde', 'preparacion_otra_medida', 'sin_porciones', 'duda_del_jefe', 'lineas_sin_cargar', 'nada_se_costea', 'costo_a_mano_posterior', 'ciclo', 'muchos_niveles', 'ingrediente_sin_producto', 'producto_sin_contenido',
       'producto_inactivo', 'cambio_de_medida', 'falta_conversion', 'producto_sin_costo']
     const textos = tipos.map(tipo => faltaTexto({ tipo, nombre: 'N', ingrediente: 'I' }))
     expect(new Set(textos).size).toBe(tipos.length)

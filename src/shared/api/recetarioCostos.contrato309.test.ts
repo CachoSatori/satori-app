@@ -17,15 +17,16 @@ describe('contrato 309', () => {
     expect(H.args).toEqual(['inv_receta_costos', { p_local: 'l', p_fecha: null, p_receta: 'r' }])
     expect(Object.keys((H.args as [string, object])[1])).toEqual(firma)
   })
-  it('crea solo dos funciones, de solo lectura; no reemplaza ninguna ni escribe', () => {
+  it('crea solo tres funciones, de solo lectura; no reemplaza ninguna ni escribe', () => {
     const codigo = sql.replace(/--.*$/gm, '')
-    expect([...codigo.matchAll(/create (or replace )?function public\.(\w+)/g)].map(m => [m[1], m[2]])).toEqual([[undefined, '_inv_costos_a_fecha'], [undefined, 'inv_receta_costos']])
-    expect(codigo.match(/language (sql|plpgsql) stable security definer set search_path = public, pg_temp/g)).toHaveLength(2)
+    expect([...codigo.matchAll(/create (or replace )?function public\.(\w+)/g)].map(m => [m[1], m[2]])).toEqual([[undefined, '_inv_costos_a_fecha'], [undefined, '_recetario_dudas'], [undefined, 'inv_receta_costos']])
+    expect(codigo.match(/language (sql|plpgsql) stable security definer set search_path = public, pg_temp/g)).toHaveLength(3)
     expect(codigo).not.toMatch(/\b(insert into|update public|delete from|create table|alter table|cash_movements|net\.)/i)
   })
   it('ni anon ni public la ejecutan; la interna, nadie con sesión; mira el permiso antes de leer', () => {
     expect(sql).toMatch(/revoke all on function public\.inv_receta_costos\(text, date, uuid\) from public, anon;/)
     expect(sql).toMatch(/revoke all on function public\._inv_costos_a_fecha\(text, date, uuid\[\]\) from public, anon, authenticated;/)
+    expect(sql).toMatch(/revoke all on function public\._recetario_dudas\(uuid\) from public, anon, authenticated;/)
     expect(sql.replace(/--.*$/gm, '')).not.toMatch(/grant [^;]*\banon\b/)
     const cuerpo = sql.slice(sql.indexOf('create function public.inv_receta_costos'))
     expect(cuerpo.indexOf('_inv_vinculos_rol(p_local)')).toBeLessThan(cuerpo.indexOf('from public.'))

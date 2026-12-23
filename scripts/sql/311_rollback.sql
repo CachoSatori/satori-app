@@ -11,6 +11,7 @@ declare v_mal text;
 begin
   select string_agg(x.f, ', ') into v_mal
     from (values ('public._recetario_insumo_cambio()', '33e8075d7237dfe00a102d448ae96580'),
+                 ('public._recetario_alergenos_derivados(uuid)', 'aa56d35dde3cdb04e26bf08eb1408999'),
                  ('public.recetario_version_publicar(uuid,timestamptz)', 'ed1a04b51e44c5f4dc208a03d1ca5d1a'),
                  ('public.recetario_importar_lote(jsonb)', '9e7ff9a453aaa455c212dd13411f34ce')) x(f, h)
     left join pg_proc p on p.oid = to_regprocedure(x.f)
@@ -379,6 +380,32 @@ begin
   update public.inv_receta_import_corridas set resumen = v_resumen where id = v_corrida;
   return v_resumen;
 end $$;
+
+create or replace function public._recetario_alergenos_derivados(p_version uuid)
+returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  with recursive vs (version_id, nivel) as (
+    select p_version, 0
+    union
+    select coalesce(
+             (select v2.id from public.inv_receta_versiones v2
+               where v2.receta_id = l.subreceta_id and v2.estado = 'publicada' and v2.location_id = v0.location_id
+               order by v2.numero desc limit 1),
+             (select v2.id from public.inv_receta_versiones v2
+               where v2.receta_id = l.subreceta_id and v2.estado = 'publicada' and v2.location_id is null
+               order by v2.numero desc limit 1)), vs.nivel + 1
+      from vs join public.inv_receta_lineas l on l.version_id = vs.version_id
+      join public.inv_receta_versiones v0 on v0.id = p_version
+     where l.subreceta_id is not null and vs.nivel < 5
+  )
+  select coalesce(array_agg(distinct a order by a), '{}')
+    from (select unnest(i.alergenos) a
+            from vs join public.inv_receta_lineas l on l.version_id = vs.version_id
+            join public.inv_receta_insumos i on i.id = l.insumo_id
+          union
+          select unnest(v.alergenos)
+            from vs join public.inv_receta_versiones v on v.id = vs.version_id
+           where vs.nivel > 0 and v.alergenos is not null) x
+$$;
 
 drop function public._recetario_alergenos_faltan(uuid[], uuid[], text);
 drop function public._recetario_alergenos_arbol(uuid[], uuid[], text);

@@ -18,7 +18,10 @@
 --      (null, D7: todas las de hoy) se publica como hasta ahora y se lee «falta confirmar».
 --   5. `recetario_importar_lote`: aunque la ficha de Drive diga «revisados», si falta confirmar un ingrediente queda en
 --      borrador «por completar» con la duda `alergenos_sin_confirmar`. Importar nunca confirma un ingrediente.
---   6. `recetario_alergenos`: lectura para gerencia (owner, contador, manager): ingredientes con cuántas recetas los llevan, y
+--   6. `_recetario_alergenos_derivados` (246) tomaba la última versión publicada de la preparación aunque estuviera deshecha: con
+--      la que vale hoy llevando maní se podía declarar «ninguno». Ahora sale de las mismas versiones que el punto 4.
+--      Lo publicado no guarda una lista vieja: `recetario_alergenos` la calcula al leer, con los ingredientes y versiones de ahora.
+--   7. `recetario_alergenos`: lectura para gerencia (owner, contador, manager): ingredientes con cuántas recetas los llevan, y
 --      por receta si está confirmada, qué contiene y cuánto falta. Sin plata.
 --
 -- Qué cuenta como «falta» (`_recetario_alergenos_faltan`, la única definición): un ingrediente sin confirmar, una preparación
@@ -26,7 +29,7 @@
 -- futura y las variantes de cada local; de lo que no está publicado, sus borradores. Sin tope de niveles (corta los ciclos).
 --
 -- No toca: versiones publicadas (siguen inmutables; las que ya están no se despublican), caja (I5), permisos, stock ni sagrados.
--- Sin pg_net. No depende de la 308, la 309 ni la 310. Las 2 funciones que se editan llevan guarda md5 y se editan por trozo.
+-- Sin pg_net. No depende de la 308, la 309 ni la 310. Las 4 funciones que cambian llevan guarda md5; publicar e importar se editan por trozo.
 -- Vuelta atrás: scripts/sql/311_rollback.sql. Pruebas, mutaciones y P2: scripts/sql/311_pruebas.sql (+ .py).
 
 begin;
@@ -45,6 +48,7 @@ begin
   end if;
   select string_agg(x.f, ', ') into v_mal
     from (values ('public._recetario_insumo_cambio()', '60347f4be1e60b6a2f9bb6f13cc68b49'),
+                 ('public._recetario_alergenos_derivados(uuid)', 'e72e7d9901cc8df2d47c4608fb2c1722'),
                  ('public.recetario_version_publicar(uuid,timestamptz)', '33670582b89651cb1bdc000ea94bf9ae'),
                  ('public.recetario_importar_lote(jsonb)', '79c26ee4bb43488512581416e3dd4287')) x(f, h)
     left join pg_proc p on p.oid = to_regprocedure(x.f)
@@ -160,6 +164,21 @@ returns table (raiz uuid, tipo text, id uuid, nombre text) language sql stable s
   select distinct a.raiz, 'dudas', r.id, r.nombre
     from a join public.inv_receta_propuestas p on p.version_publicada = a.version_id join public.inv_recetas r on r.id = p.receta_id
    where jsonb_array_length(coalesce(p.contenido->'dudas', '[]'::jsonb)) > 0
+$$;
+
+-- Lo que se sabe que contiene lo que lleva una versión (246, misma firma y permisos). Cambia de dónde sale: las versiones que
+-- cuentan de verdad (la que vale hoy y las que empiezan después), nunca una deshecha.
+create or replace function public._recetario_alergenos_derivados(p_version uuid)
+returns text[] language sql stable security definer set search_path = public, pg_temp as $$
+  with a as materialized (
+    select t.version_id from public.inv_receta_versiones v
+      cross join lateral public._recetario_alergenos_arbol(array[v.id], array[v.id], v.location_id) t where v.id = p_version
+  )
+  select coalesce(array_agg(distinct x.a order by x.a), '{}')
+    from (select unnest(i.alergenos) as a from a join public.inv_receta_lineas l on l.version_id = a.version_id
+            join public.inv_receta_insumos i on i.id = l.insumo_id
+          union
+          select unnest(w.alergenos) from a join public.inv_receta_versiones w on w.id = a.version_id where w.id <> p_version) x
 $$;
 
 -- ── 3. Confirmar (solo owner) ───────────────────────────────────────────────────────────────────────────────────────

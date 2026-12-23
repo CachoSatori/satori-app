@@ -35,6 +35,15 @@ create function pg_temp.ins(p_ins text) returns jsonb language sql as $f$
 select pg_temp.t('A0 antes: «ninguno» se publicaba sin que nadie mirara (la prueba distingue)', (pg_temp.pd('OW', 'X7', '[]', '[{"insumo_id":"{N5}","cantidad":1,"unidad":"g"}]'))->>'resultado' = 'publicada');
 select pg_temp.pd('OW', 'X6', 'null', '[{"insumo_id":"{N5}","cantidad":1,"unidad":"g"}]');
 
+-- el caso del verificador del #652: P4 v1 lleva maní; v2 no; v2 se deshace → vale la v1, y «ninguno» se publicaba igual
+insert into _k292 (k, id) select x, gen_random_uuid() from unnest(array['P4','P5','X8','X9','N6','N7','LV']) x;
+insert into public.inv_receta_insumos (id, nombre, unidad_base, alergenos) values (pg_temp.k('N6'), 'Ficticio 311 seis', 'g', '{mani}'), (pg_temp.k('N7'), 'Ficticio 311 siete', 'g', '{}');
+insert into public.inv_recetas (id, nombre, area, tipo) select pg_temp.k(x), 'Ficticio 311 ' || x, 'cocina', case when x like 'P%' then 'preparacion' else 'plato' end from unnest(array['P4','P5','X8','X9']) x;
+select pg_temp.pd('OW', 'P4', 'null', '[{"insumo_id":"{N6}","cantidad":1,"unidad":"g"}]');
+select pg_temp.pd('OW', 'P4', 'null', '[{"insumo_id":"{N7}","cantidad":1,"unidad":"g"}]');
+insert into public.inv_receta_retiros (version_id, motivo, hecho_por) select id, 'deshacer', pg_temp.k('OW') from public.inv_receta_versiones where receta_id = pg_temp.k('P4') and numero = 2;
+select pg_temp.t('A00 antes: con la que vale llevando maní, «ninguno» se publicaba (la prueba distingue)', (pg_temp.pd('OW', 'X8', '[]', '[{"subreceta_id":"{P4}","cantidad":1,"unidad":"g"}]'))->>'resultado' = 'publicada');
+
 -- @@311@@
 
 do $a$ declare v jsonb; v_en timestamptz; begin
@@ -118,6 +127,21 @@ do $b$ declare v jsonb; begin
   perform pg_temp.conf('OW', 'I1', '{}');
   v := pg_temp.ficha('PC'); perform pg_temp.t('D16 un borrador no se da por confirmado aunque lo suyo lo esté', (v->>'faltan')::int = 0 and not (v->>'confirmada')::boolean, v::text);
   v := pg_temp.ficha('SP'); perform pg_temp.t('D17 una sin escribir tampoco', not (v->>'confirmada')::boolean, v::text);
+  -- G: la lista sale de lo que vale, y lo publicado se lee siempre al día
+  v := pg_temp.ficha('X8'); perform pg_temp.t('G1 lo publicado como «ninguno» con maní adentro ya dice maní', v->'contiene' = '["mani"]' and not (v->>'confirmada')::boolean, v::text);
+  perform pg_temp.conf('OW', 'N6', '{mani}', '{mani}'); perform pg_temp.conf('OW', 'N7', '{}');
+  v := pg_temp.pd('OW', 'X8', '[]', '[{"subreceta_id":"{P4}","cantidad":2,"unidad":"g"}]');
+  perform pg_temp.t('G2 todo confirmado y la última deshecha: «ninguno» no pasa, nombra el maní', pg_temp.err(v) = '22023' and v->>'error' like '%mani%', v::text);
+  v := pg_temp.pd('OW', 'X8', '["mani"]', '[{"subreceta_id":"{P4}","cantidad":2,"unidad":"g"}]'); perform pg_temp.t('G3 declarándolo, sí', v->>'resultado' = 'publicada', v::text);
+  perform pg_temp.pd('OW', 'P5', 'null', '[{"insumo_id":"{N7}","cantidad":1,"unidad":"g"}]');
+  perform pg_temp.pd('OW', 'X9', '[]', '[{"subreceta_id":"{P5}","cantidad":1,"unidad":"g"}]');
+  v := pg_temp.ficha('X9'); perform pg_temp.t('G4 publicada con «ninguno» confirmado', (v->>'confirmada')::boolean and v->'contiene' = '[]', v::text);
+  perform pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 311 siete'', ''g'', ''{sesamo}'', true)', pg_temp.k('N7')));
+  v := pg_temp.ficha('X9'); perform pg_temp.t('G5 cambia el ingrediente de adentro: la publicada dice sésamo y «falta confirmar», sin publicarla de nuevo', not (v->>'confirmada')::boolean and v->'contiene' = '["sesamo"]' and pg_temp.nver('X9') = 1, v::text);
+  perform pg_temp.conf('OW', 'N7', '{sesamo}', '{sesamo}');
+  v := pg_temp.ficha('X9'); perform pg_temp.t('G6 confirmado el cambio: confirmada con la lista de ahora, no la vieja', (v->>'confirmada')::boolean and v->'contiene' = '["sesamo"]', v::text);
+  perform pg_temp.pd('OW', 'P5', 'null', '[{"insumo_id":"{N7}","cantidad":1,"unidad":"g"},{"insumo_id":"{N6}","cantidad":1,"unidad":"g"}]');
+  v := pg_temp.ficha('X9'); perform pg_temp.t('G7 cambia la preparación (versión nueva): la publicada suma el maní', v->'contiene' = '["mani","sesamo"]', v::text);
   -- quién lee
   v := pg_temp.c('MA', 'public.recetario_alergenos()'); perform pg_temp.t('E1 el manager y el contador ven y no confirman', not (v->>'puede_confirmar')::boolean and not (pg_temp.c('CO', 'public.recetario_alergenos()')->>'puede_confirmar')::boolean and (pg_temp.c('OW', 'public.recetario_alergenos()')->>'puede_confirmar')::boolean);
   perform pg_temp.t('E2 cocina, manager sin local y sin sesión no la leen', pg_temp.err(pg_temp.c('CK', 'public.recetario_alergenos()')) = '42501' and pg_temp.err(pg_temp.c('MS', 'public.recetario_alergenos()')) = '42501' and pg_temp.err(pg_temp.c(null, 'public.recetario_alergenos()')) = '42501');
@@ -190,6 +214,10 @@ begin
   perform pg_temp.mut('confirma sin mirar la lista de antes', con, 'if not (v.alergenos <@ p_antes and p_antes <@ v.alergenos)', 'if false', $q$pg_temp.err(pg_temp.conf('OW','N2','{}','{mani}')) = '22023'$q$);
   perform pg_temp.mut('la marca no se cae al cambiar la lista', cam, 'not (new.alergenos <@ old.alergenos and old.alergenos <@ new.alergenos)', 'false', $q$(pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 311 dos'', ''g'', ''{}'', true)', pg_temp.k('N2'))) is not null and not pg_temp.si('N2'))$q$);
   perform pg_temp.mut('ni al cambiar el nombre', cam, 'lower(btrim(new.nombre)) <> lower(btrim(old.nombre))', 'false', $q$(pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 311 zz'', ''g'', ''{gluten,soja}'', true)', pg_temp.k('N2'))) is not null and not pg_temp.si('N2'))$q$);
+  perform pg_temp.mut('una versión deshecha cuenta como la que vale', ver, 'public._recetario_vigente(p_receta, loc.l, public._recetario_hoy())',
+    '(select z.id from public.inv_receta_versiones z where z.receta_id = p_receta and z.estado = ''publicada'' and z.location_id is not distinct from loc.l order by z.numero desc limit 1)',
+    $q$pg_temp.pd('OW','X1','[]','[{"subreceta_id":"{P4}","cantidad":9,"unidad":"g"}]')->>'error' like '%mani%'$q$);
+  perform pg_temp.mut('la lectura no suma los ingredientes de ahora', lis, 'select u.receta, unnest(i.alergenos) as a from u', 'select u.receta, null::text as a from u', $q$pg_temp.ficha('X9')->'contiene' = '["mani","sesamo"]'$q$);
   perform pg_temp.mut('importar no mira la marca', imp, 'n.alergenos_revisado_en is null', 'false', 'pg_temp.imp_duda()');
 end $m$;
 
@@ -216,8 +244,8 @@ end $p2$;
 
 -- @@311R@@
 
-select pg_temp.t('R1 rollback: los tres cuerpos de antes, sin funciones ni columnas nuevas, y el registro queda',
-  (select count(*) = 3 from pg_proc where (proname, md5(prosrc)) in (('_recetario_insumo_cambio', '60347f4be1e60b6a2f9bb6f13cc68b49'), ('recetario_version_publicar', '33670582b89651cb1bdc000ea94bf9ae'), ('recetario_importar_lote', '79c26ee4bb43488512581416e3dd4287')))
+select pg_temp.t('R1 rollback: los cuatro cuerpos de antes, sin funciones ni columnas nuevas, y el registro queda',
+  (select count(*) = 4 from pg_proc where (proname, md5(prosrc)) in (('_recetario_alergenos_derivados', 'e72e7d9901cc8df2d47c4608fb2c1722'), ('_recetario_insumo_cambio', '60347f4be1e60b6a2f9bb6f13cc68b49'), ('recetario_version_publicar', '33670582b89651cb1bdc000ea94bf9ae'), ('recetario_importar_lote', '79c26ee4bb43488512581416e3dd4287')))
   and to_regprocedure('public.recetario_alergenos()') is null and not exists (select 1 from information_schema.columns where table_name = 'inv_receta_insumos' and column_name like 'alergenos_rev%')
   and exists (select 1 from public.inv_receta_insumo_cambios where campo = 'alergenos_revisado')
   and has_function_privilege('authenticated', 'public.recetario_version_publicar(uuid,timestamptz)', 'execute') and not has_function_privilege('anon', 'public.recetario_version_publicar(uuid,timestamptz)', 'execute'));

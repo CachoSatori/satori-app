@@ -110,9 +110,9 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     if (!d.vinculos.lotes.some(x => x.id === p.lote)) return 'no_esta'
     const r = await ligarVenta(p.lote, local, p.filas)
     if (!vivo.current || (!r.ok && r.red)) return 'sin_saber'
+    if (r.ok) { await contar(r.dato, p, 'Lo que mandaste sí llegó. '); return 'entro' }
     guardar({ pendiente: null })
-    if (r.ok) await contar(r.dato, p, 'Lo que mandaste sí llegó. ')
-    else setAviso({ tipo: 'error', texto: `Lo que mandaste llegó, pero no se pudo leer qué pasó con cada uno: mirá «Últimos lotes». ${r.error}` })
+    setAviso({ tipo: 'error', texto: `Lo que mandaste llegó, pero no se pudo leer qué pasó con cada uno: mirá «Últimos lotes». ${r.error}` })
     return 'entro'
   }
   /** Al volver la señal o a la pantalla. Toma el candado: un toque a la vez no se cruza con esto. */
@@ -172,32 +172,37 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     try { await mandar() } finally { terminar() }
   }
   async function mandar() {
-    const firma = JSON.stringify(marcadas.map(m => filaParaLaBase(m.codigo, m.decision)))
-    let lote: string | null = null
     const p0 = borrador().pendiente
     if (p0) {
-      // Quedó un lote sin respuesta: primero se mira si entró. Si no, y es lo mismo, va con el mismo id.
+      // Quedó un lote sin respuesta: primero se mira si entró.
       const que = await revisarPendiente(p0)
       if (que === 'entro') return
       if (que === 'sin_saber') { setAviso({ tipo: 'error', texto: SIN_RESPUESTA }); return }
-      if (p0.firma === firma) lote = p0.lote
       setOcupadoAca('ligando')
     }
     // Dos personas a la vez: lo que alguien ligó o cambió desde que se leyó esta lista no se manda.
     const ahora = await leerVinculos(local)
     if (!vivo.current) return   // salió antes de mandar: lo elegido sigue en el borrador
     if (!ahora.ok) { setAviso({ tipo: 'error', texto: `${ahora.error} No se ligó nada.` }); return }
+    // Entró justo entre las dos lecturas: es lo nuestro, no de otra persona.
+    if (p0 && ahora.dato.lotes.some(x => x.id === p0.lote)) {
+      if (await revisarPendiente(p0) !== 'entro') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
+      return
+    }
     const { van, cambiados } = separarCambiados(marcadas, d.visto, huellas(ahora.dato.codigos))
     const deOtro = cambiados.length === 0 ? [] : [`Otra persona acaba de decidir ${cambiados.length === 1 ? 'este código, y no se tocó' : 'estos códigos, y no se tocaron'}: ${cambiados.map(nombrador(d)).join(', ')}.`]
     // Se desmarcan: si no, el segundo toque pisaría lo de la otra persona.
     if (cambiados.length > 0) cambiar(lista, m => { for (const c of cambiados) m.delete(c) })
     if (van.length === 0) {
-      guardar({ pendiente: null })
       await cargar()
       setAviso({ tipo: 'error', texto: 'No se ligó nada.', detalles: deOtro })
       return
     }
-    const p: Pendiente = { lote: lote ?? crypto.randomUUID(), firma, filas: van.map(m => filaParaLaBase(m.codigo, m.decision)), lista, visto: d.visto, deOtro, conDecision: d.salud.conDecision }
+    // Mientras haya un lote sin respuesta se usa SIEMPRE su id, también si ahora se manda otra cosa: la base acepta un id una
+    // sola vez, así que el envío viejo que llega tarde ya no liga (o, si llegó primero, contesta «repetido» con lo suyo).
+    const enviar = van.map(m => filaParaLaBase(m.codigo, m.decision))
+    const p: Pendiente = { lote: p0?.lote ?? crypto.randomUUID(), filas: enviar,
+      mezcla: !!p0 && (p0.mezcla || JSON.stringify(p0.filas) !== JSON.stringify(enviar)), lista, visto: d.visto, deOtro, conDecision: d.salud.conDecision }
     guardar({ pendiente: p })
     const r = await ligarVenta(p.lote, local, p.filas)
     if (!vivo.current) return   // salió mientras ligaba: queda pendiente y se comprueba al volver
@@ -206,20 +211,25 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       if (await revisarPendiente(p) !== 'entro') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
       return
     }
-    guardar({ pendiente: null })
     await contar(r.dato, p, '')
   }
   async function contar(r: ResultadoLote, p: Pendiente, antes: string) {
     const malas = r.filas.filter(f => f.resultado === 'rechazado')
     // Lo ligado sale de la lista; lo que no se ligó queda con su decisión, pero sin marcar.
+    for (const l of ['sinDecidir', 'decididos'] as const) cambiar(l, m => { for (const f of r.filas) if (f.resultado !== 'rechazado') m.delete(f.codigo) })
     cambiar(p.lista, m => {
-      for (const f of r.filas) if (f.resultado !== 'rechazado') m.delete(f.codigo)
       for (const f of malas) m.set(f.codigo, { decision: m.get(f.codigo)?.decision ?? null, marca: false })
     })
     const despues = await cargar()
+    // Recién acá deja de estar pendiente: si la persona salió durante la relectura, se vuelve a contar cuando entre.
+    if (!vivo.current) return
+    guardar({ pendiente: null })
     const nombre = nombrador(despues ?? datosRef.current)
     const encima = pisados(r.filas, p.visto)
+    const anterior = p.mezcla && r.repetido
+    const ligados = r.filas.filter(f => f.resultado === 'ligado').map(f => nombre(f.codigo))
     const detalles = [
+      ...(anterior && ligados.length > 0 ? [`Quedó ligado: ${ligados.join(', ')}. Miralo en «Ya decididos»: puede no ser lo último que elegiste.`] : []),
       ...p.deOtro,
       ...malas.map(f => `${nombre(f.codigo)}: ${motivoTexto(f)}`),
       ...(encima.length > 0 ? [`Otra persona ligó lo mismo en el mismo momento y quedó lo tuyo: ${encima.map(nombre).join(', ')}. Miralo con ella; «Deshacer» devuelve lo suyo.`] : []),
@@ -230,7 +240,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       setAviso({ tipo: 'error', texto: 'Ese lote se ligó y después alguien lo deshizo: no quedó ligado.' }); return
     }
     setAviso({ tipo: r.ligados > 0 ? 'ok' : 'error', detalles, deshacer: r.ligados > 0 ? r.lote : undefined,
-      texto: antes + fraseLigados(r, p.conDecision, despues?.salud.conDecision ?? null) + (despues ? '' : ' No se pudo releer la lista: tocá «Reintentar».') })
+      texto: (anterior ? 'Entró un envío tuyo de antes. ' : antes) + fraseLigados(r, p.conDecision, despues?.salud.conDecision ?? null) + (despues ? '' : ' No se pudo releer la lista: tocá «Reintentar».') })
   }
   async function deshacer(lote: string) {
     if (!empezar('deshaciendo')) return

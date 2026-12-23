@@ -5,15 +5,19 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { parecidos, type Ficha, type Producto, type Vendido } from './sugerencias'
-import { AREA_TXT, UNIDAD_TXT, areaDe, cantidad, decisionTexto, leerNumero, type Decision, type UnidadLinea } from './ventaLogica'
+import {
+  AREA_TXT, UNIDAD_TXT, areaDe, cantidad, decisionTexto, leerNumero, seDanDeBaja, vinculoTexto, type Decision, type UnidadLinea, type Vinculo,
+} from './ventaLogica'
 import { normalizar } from '../../../shared/fe/sugerencias'
 
 type Paso = 'menu' | 'ficha' | 'producto' | 'tal_cual' | 'porciones' | 'pedir' | 'fecha'
 const AREAS = ['cocina', 'sushi', 'barra'] as const
 const NUMERO_MAL = 'Escribilo con números y sin punto de miles: 150, 1500 o 0,5.'
 
-export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, conFecha, actual, onDecidir, onDespues, onCerrar }: {
+export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, conFecha, futuros, actual, onDecidir, onDespues, onCerrar }: {
   v: Vendido; paso: 'menu' | 'tal_cual'; fichas: readonly Ficha[]; productos: readonly Producto[]; hoy: string; conFecha: boolean
+  /** Los vínculos de este código que empiezan después de hoy. */
+  futuros: readonly Vinculo[]
   actual: Decision | null; onDecidir: (d: Decision) => void; onDespues: () => void; onCerrar: () => void
 }) {
   const sugerido = useMemo(() => parecidos(v.nombre, productos)[0]?.x ?? null, [v.nombre, productos])
@@ -60,7 +64,7 @@ export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, 
             <div className="sal-fila-botones">{AREAS.map(a => <button key={a} type="button" className="sal-btn" onClick={() => listo({ tipo: 'pedir_ficha', area: a, porciones: 1 })}>{AREA_TXT[a]}</button>)}</div>
           </div>
         )}
-        {paso === 'fecha' && elegida && <DesdeCuando hoy={hoy} d={elegida} onListo={onDecidir} />}
+        {paso === 'fecha' && elegida && <DesdeCuando hoy={hoy} futuros={futuros} d={elegida} onListo={onDecidir} />}
         <div className="sal-fila-botones" style={{ marginTop: '0.9rem' }}>
           {paso !== 'menu' && <button type="button" className="sal-btn" onClick={() => setPaso('menu')}>← Volver</button>}
           <button type="button" className="sal-btn" onClick={onCerrar}>Cerrar</button>
@@ -144,11 +148,19 @@ function Porciones({ onListo }: { onListo: (n: number) => void }) {
   )
 }
 
-function DesdeCuando({ hoy, d, onListo }: { hoy: string; d: Decision; onListo: (d: Decision) => void }) {
+function DesdeCuando({ hoy, futuros, d, onListo }: { hoy: string; futuros: readonly Vinculo[]; d: Decision; onListo: (d: Decision) => void }) {
   const [desde, setDesde] = useState(hoy)
+  const baja = seDanDeBaja(futuros, desde)
   return (
     <div style={{ marginTop: '0.5rem', fontSize: '0.85rem' }}>
       <p>Pasa a ser: <b>{decisionTexto(d)}</b>. ¿Desde cuándo?</p>
+      {futuros.length > 0 && (
+        <p role="alert" data-testid="futuros" className="field-error">
+          Este código ya tiene un cambio programado: {futuros.map(vinculoTexto).join('; ')}. {baja.length > 0
+            ? `Si elegís «Desde siempre» o este día, se da de baja: ${baja.map(vinculoTexto).join('; ')}.`
+            : 'Con este día sigue en pie; con «Desde siempre» se da de baja.'}
+        </p>
+      )}
       <button type="button" className="lig-opcion" onClick={() => onListo({ ...d, desde: null })}>Desde siempre: lo de antes estaba mal</button>
       <div className="sal-fila-botones" style={{ paddingTop: '0.6rem' }}>
         <label>Desde el día <input type="date" className="lig-campo" value={desde} onChange={e => setDesde(e.target.value)} /></label>

@@ -5,7 +5,7 @@
  */
 import { esLineaDeVenta } from '../../ventas/netaVenta'
 import type { VentasProductosRpc } from '../../../shared/api/posNdf'
-import { unidadEntera, vieneMarcada, type Producto, type Sugerencia, type Vendido } from './sugerencias'
+import { sugerir, unidadEntera, vieneMarcada, type Ficha, type Producto, type Sugerencia, type Vendido } from './sugerencias'
 
 export const o = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {})
 export const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
@@ -16,7 +16,7 @@ export const num = (v: unknown): number | null =>
 // ── Lo ligado hoy (inv_vinculos) ───────────────────────────────────────────────────────────────────────────────────
 export interface Vinculo {
   id: string; codigo: string; destino: 'receta' | 'no_gasta'; receta: string | null; recetaTipo: string | null; porciones: number
-  desde: string | null; nombreAntes: string | null; nombreHoy: string | null; cambioDeNombre: boolean; sugerencia: string | null
+  desde: string | null; nombreAntes: string | null; nombreHoy: string | null; cambioDeNombre: boolean; sugerencia: string | null; lote: string | null
 }
 export interface LoteVenta { id: string; hechoEn: string; yo: boolean; ligados: number }
 export interface Vinculos { local: string; hoy: string; codigos: Vinculo[]; lotes: LoteVenta[] }
@@ -31,7 +31,7 @@ export function parsearVinculos(d: unknown): Vinculos | null {
     codigos.push({
       id: String(x.id), codigo: String(x.codigo), destino: x.destino, receta: str(x.receta), recetaTipo: str(x.receta_tipo),
       porciones: num(x.porciones) ?? 1, desde: str(x.desde), nombreAntes: str(x.nombre_pos), nombreHoy: str(x.nombre_pos_hoy),
-      cambioDeNombre: x.cambio_de_nombre === true, sugerencia: str(x.sugerencia),
+      cambioDeNombre: x.cambio_de_nombre === true, sugerencia: str(x.sugerencia), lote: str(x.lote),
     })
   }
   const lotes = r.lotes.map(o).filter(l => l.tipo === 'venta' && str(l.id) && str(l.hecho_en))
@@ -67,11 +67,11 @@ export function vendidosSinDecidir(
   ventas: Pick<VentasProductosRpc, 'productos' | 'catalogo'> | null, ligados: ReadonlySet<string>,
 ): Vendido[] {
   const cat = new Map((ventas?.catalogo ?? []).map(c => [c.codigo, c]))
-  const acc = new Map<string, { nombre: string | null; cts: number; uds: number }>()
+  const acc = new Map<string, { nombre: string | null; cts: number; uds: number; seCobra: boolean }>()
   for (const p of ventas?.productos ?? []) {
     if (p.codigo === null || !esLineaDeVenta(p.familia)) continue
-    const a = acc.get(p.codigo) ?? { nombre: p.nombre, cts: 0, uds: 0 }
-    a.cts += p.montoCts; a.uds += p.unidades
+    const a = acc.get(p.codigo) ?? { nombre: p.nombre, cts: 0, uds: 0, seCobra: false }
+    a.cts += p.montoCts; a.uds += p.unidades; a.seCobra ||= p.montoCts !== 0
     acc.set(p.codigo, a)
   }
   const total = [...acc.values()].reduce((s, a) => s + Math.max(a.cts, 0), 0)
@@ -79,12 +79,12 @@ export function vendidosSinDecidir(
   for (const [codigo, a] of acc) {
     if (ligados.has(codigo) || !(a.cts > 0 || a.uds > 0)) continue
     m.set(codigo, { codigo, nombre: cat.get(codigo)?.nombre ?? a.nombre ?? codigo, pct: total > 0 ? Math.max(a.cts, 0) / total : 0,
-      vendidos: a.uds, categoria: cat.get(codigo)?.categoria ?? null })
+      vendidos: a.uds, categoria: cat.get(codigo)?.categoria ?? null, seCobra: a.seCobra })
   }
   for (const s of deSalud) {
     if (ligados.has(s.codigo)) continue
-    m.set(s.codigo, { codigo: s.codigo, nombre: s.nombre ?? m.get(s.codigo)?.nombre ?? s.codigo, pct: s.pct, vendidos: s.vendidos,
-      categoria: cat.get(s.codigo)?.categoria ?? null })
+    m.set(s.codigo, { codigo: s.codigo, nombre: s.nombre ?? m.get(s.codigo)?.nombre ?? s.codigo, pct: s.pct > 0 ? s.pct : m.get(s.codigo)?.pct ?? 0,
+      vendidos: s.vendidos, categoria: cat.get(s.codigo)?.categoria ?? null, seCobra: acc.get(s.codigo)?.seCobra ?? true })
   }
   return [...m.values()].sort((a, b) => b.pct - a.pct || b.vendidos - a.vendidos || a.codigo.localeCompare(b.codigo))
 }
@@ -96,8 +96,12 @@ export type Decision = { porciones: number; desde?: string | null } & (
   | { tipo: 'no_gasta' }
   | { tipo: 'tal_cual'; producto: Producto; cantidad: number; unidad: UnidadLinea; area: string | null }
   | { tipo: 'pedir_ficha'; area: 'cocina' | 'sushi' | 'barra' })
-/** Lo que la persona hizo con una fila. Sin elección, vale la sugerencia y solo vienen marcadas las dos secciones seguras. */
-export interface Eleccion { marca: boolean; decision: Decision | null }
+/** Lo que la persona hizo con una fila. Sin elección, vale la sugerencia y solo vienen marcadas las dos secciones seguras.
+ *  Al marcar, `decision` es la que se estaba viendo: queda fija aunque después cambie la sugerencia. `cambio`: venía marcada
+ *  sola y la propuesta cambió al releer; se desmarca hasta que alguien la mire. */
+export interface Eleccion { marca: boolean; decision: Decision | null; cambio?: boolean }
+export type Lista = 'sinDecidir' | 'decididos'
+export type Elecciones = Readonly<Record<Lista, ReadonlyMap<string, Eleccion>>>
 
 /** La decisión que propone la sugerencia, o null si hay que elegir algo (cuánto lleva, qué ficha). */
 export function decisionSugerida(v: Vendido, s: Sugerencia): Decision | null {
@@ -112,6 +116,8 @@ export function decisionSugerida(v: Vendido, s: Sugerencia): Decision | null {
   return null
 }
 export interface Fila { v: Vendido; s: Sugerencia }
+export const armarFilas = (vendidos: readonly Vendido[], fichas: readonly Ficha[], productos: readonly Producto[]): Fila[] =>
+  vendidos.map(v => ({ v, s: sugerir(v, fichas, productos) }))
 export const decisionDe = (f: Fila, e: Eleccion | undefined): Decision | null => e?.decision ?? decisionSugerida(f.v, f.s)
 /** Marcada: lo que la persona tocó; si no tocó nada, solo «mismo nombre» y «no gasta producto» (RC-3). */
 export const estaMarcada = (f: Fila, e: Eleccion | undefined): boolean =>
@@ -136,6 +142,35 @@ export function separarCambiados<T extends { codigo: string }>(filas: readonly T
   const cambio = (f: T) => (visto.get(f.codigo) ?? '') !== (ahora.get(f.codigo) ?? '')
   return { van: filas.filter(f => !cambio(f)), cambiados: filas.filter(cambio).map(f => f.codigo) }
 }
+
+/**
+ * Al releer la lista: qué elecciones siguen valiendo. Lo que otra persona ligó, cambió o deshizo pierde su elección (el
+ * segundo toque no lo pisa). Lo que viene marcado solo y ya no propone lo mismo que se estaba viendo queda sin marcar.
+ */
+export function reconciliar(
+  antes: { filas: readonly Fila[]; visto: ReadonlyMap<string, string> | null }, ahora: { filas: readonly Fila[]; visto: ReadonlyMap<string, string> }, e: Elecciones,
+  propios: ReadonlySet<string> = new Set(),
+): { elecciones: Elecciones; deOtro: string[]; cambiaron: string[] } {
+  const deOtro: string[] = [], cambiaron: string[] = []
+  const quedan = (m: ReadonlyMap<string, Eleccion>) => new Map([...m].filter(([c, x]) => {
+    if (antes.visto === null || propios.has(c) || (antes.visto.get(c) ?? '') === (ahora.visto.get(c) ?? '')) return true
+    if (x.marca) deOtro.push(c)
+    return false
+  }))
+  const sinDecidir = quedan(e.sinDecidir), yaDecididos = quedan(e.decididos)
+  const vieja = new Map(antes.filas.map(f => [f.v.codigo, f]))
+  const propone = (f: Fila) => { const d = vieneMarcada(f.s) ? decisionSugerida(f.v, f.s) : null; return d && JSON.stringify(filaParaLaBase('', d)) }
+  for (const f of ahora.filas) {
+    const v = vieja.get(f.v.codigo)
+    if (!v || sinDecidir.has(f.v.codigo) || !vieneMarcada(f.s) || propone(v) === propone(f)) continue
+    sinDecidir.set(f.v.codigo, { marca: false, decision: null, cambio: true })
+    cambiaron.push(f.v.codigo)
+  }
+  return { elecciones: { sinDecidir, decididos: yaDecididos }, deOtro, cambiaron }
+}
+/** Los vínculos con fecha futura que un cambio «desde» ese día (vacío = desde siempre) da de baja (298: fecha igual o posterior). */
+export const seDanDeBaja = (futuros: readonly Vinculo[], desde: string | null | undefined) => futuros.filter(x => (x.desde ?? '') >= (desde ?? ''))
+export const vinculoTexto = (x: Vinculo) => `${x.destino === 'no_gasta' ? 'no gasta producto' : x.receta ?? 'una ficha'}${x.porciones !== 1 ? ` · ${cantidad(x.porciones)} porciones` : ''}${x.desde ? ` · desde el ${x.desde.split('-').reverse().join('/')}` : ''}`
 
 // ── Lo que contesta la base ────────────────────────────────────────────────────────────────────────────────────────
 export interface FilaLote { i: number; codigo: string; resultado: 'ligado' | 'ya_estaba' | 'rechazado'; motivo: string | null; detalle: string | null; anteriores: string[]; avisos: string[] }
@@ -177,7 +212,8 @@ export const pisados = (filas: readonly FilaLote[], visto: ReadonlyMap<string, s
 const cuantos = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 /** «51 ligados. La venta con decisión pasó de 0 % a 40 %.» */
 export function fraseLigados(r: Pick<ResultadoLote, 'ligados' | 'yaEstaban' | 'rechazados'>, antes: number | null, despues: number | null): string {
-  const p = [cuantos(r.ligados, 'ligado', 'ligados')]
+  if (r.ligados === 0 && r.yaEstaban === 0) return `No se ligó ninguno${r.rechazados > 0 ? ' (abajo, por qué)' : ''}.`
+  const p = [r.ligados === 0 ? 'No se ligó ninguno nuevo' : cuantos(r.ligados, 'ligado', 'ligados')]
   if (r.yaEstaban > 0) p.push(cuantos(r.yaEstaban, 'ya estaba', 'ya estaban'))
   if (r.rechazados > 0) p.push(`${cuantos(r.rechazados, 'no se ligó', 'no se ligaron')} (abajo, por qué)`)
   const venta = r.ligados > 0 && antes !== null && despues !== null && pct(antes) !== pct(despues)

@@ -30,7 +30,18 @@ export function trajoPlata(d: unknown): boolean {
   return clavesDePlata(d).some(k => !CLAVES_SIN_PLATA.includes(k)) || (g?.subieron_de_costo ?? null) !== null
 }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<Res<T>> {
+/** Topes: una conexión colgada no contesta ni falla. Vencido, no se sabe si entró (`red`): la pantalla lo comprueba. */
+export const TOPE_LEER_MS = 20_000
+export const TOPE_ESCRIBIR_MS = 30_000
+const VENCIDO = { ok: false, error: 'No llegó la respuesta a tiempo: probá de nuevo.', red: true } as const
+function conTope<T, V>(p: Promise<T>, ms: number, vencido: V): Promise<T | V> {
+  let t: ReturnType<typeof setTimeout>
+  return Promise.race([p, new Promise<V>(r => { t = setTimeout(() => r(vencido), ms) })]).finally(() => clearTimeout(t))
+}
+
+const rpc = <T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, ms = TOPE_LEER_MS): Promise<Res<T>> =>
+  conTope(pedir(fn, args, porDefecto, leer), ms, VENCIDO)
+async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<Res<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
     if (error) return { ok: false, ...errorEnPalabras(error, porDefecto) }
@@ -50,16 +61,18 @@ export const leerVinculos = (local: string): Promise<Res<Vinculos>> =>
 
 /** Un toque = un lote. `lote` lo pone la pantalla: el reintento de lo mismo va con el mismo id y no liga dos veces. */
 export const ligarVenta = (lote: string, local: string, filas: Record<string, unknown>[]): Promise<Res<ResultadoLote>> =>
-  rpc('inv_receta_pos_lote', { p_lote: lote, p_local: local, p_filas: filas }, 'No se pudo ligar. No cambió nada: probá de nuevo.', parsearLote)
+  rpc('inv_receta_pos_lote', { p_lote: lote, p_local: local, p_filas: filas }, 'No se pudo ligar. No cambió nada: probá de nuevo.', parsearLote, TOPE_ESCRIBIR_MS)
 
 export const deshacerVinculos = (lote: string): Promise<Res<Deshecho>> =>
-  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshecho)
+  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshecho, TOPE_ESCRIBIR_MS)
 
 export const COLS_FICHAS_VENTA = 'id, nombre, area, tipo'
 export const COLS_PRODUCTOS_VENTA = 'id, nombre, unidad, area, unidad_base, contenido_base'
 
 /** Con qué se puede ligar: platos y reventas en uso (también en borrador) y los productos activos del local. */
-export async function leerCandidatos(local: string): Promise<Res<{ fichas: Ficha[]; productos: Producto[] }>> {
+type Candidatos = { fichas: Ficha[]; productos: Producto[] }
+export const leerCandidatos = (local: string): Promise<Res<Candidatos>> => conTope(pedirCandidatos(local), TOPE_LEER_MS, VENCIDO)
+async function pedirCandidatos(local: string): Promise<Res<Candidatos>> {
   const error = 'No se pudieron leer las fichas y los productos. Probá de nuevo en un rato.'
   try {
     const [recetas, apagadas, productos] = await Promise.all([
@@ -82,5 +95,5 @@ export async function leerCandidatos(local: string): Promise<Res<{ fichas: Ficha
 
 /** Los vendidos del mismo período que Salud, para completar más allá de sus 100. null: la pantalla sigue con esos y lo dice. */
 export async function leerVendidos(local: string, desde: string, hasta: string): Promise<VentasProductosRpc | null> {
-  try { return await getVentasProductos(local, desde, hasta) } catch { return null }
+  try { return await conTope(getVentasProductos(local, desde, hasta), TOPE_LEER_MS, null) } catch { return null }
 }

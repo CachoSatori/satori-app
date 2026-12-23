@@ -6,7 +6,7 @@ import { claveNombre, esParaLlevar, parecidos, sugerir, unidadEntera, vieneMarca
 
 const ficha = (id: string, nombre: string, area = 'cocina', tipo = 'plato'): Ficha => ({ id, nombre, area, tipo })
 const prod = (id: string, nombre: string, x: Partial<Producto> = {}): Producto => ({ id, nombre, unidad: 'botella', area: 'barra', base: 'ml', contenido: 330, ...x })
-const v = (nombre: string, categoria: string | null = 'comida', pct = 0.01): Vendido => ({ codigo: 'c', nombre, categoria, pct, vendidos: 5 })
+const v = (nombre: string, categoria: string | null = 'comida', pct = 0.01, seCobra = pct > 0): Vendido => ({ codigo: 'c', nombre, categoria, pct, vendidos: 5, seCobra })
 const FICHAS = [ficha('a', 'Plátano Ficticio con Queso'), ficha('b', 'Tazón Prueba'), ficha('c1', 'Combo 1'), ficha('t', 'Trago Ficticio', 'barra')]
 
 describe('mismo nombre (viene marcado)', () => {
@@ -64,6 +64,7 @@ describe('no gasta producto y se vende tal cual', () => {
   it('una palabra suelta no alcanza, y lo que se cobra en la familia de personas lo decide alguien', () => {
     expect(sugerir(v('PERSONAS ROLLO ESPECIAL'), FICHAS, []).seccion).not.toBe('no_gasta')
     expect(sugerir(v('EVENTO', 'pax', 0.01), FICHAS, []).seccion).toBe('sin_ficha')
+    expect(sugerir(v('EVENTO', 'pax', 0, true), FICHAS, []).seccion).toBe('sin_ficha')   // se cobró poco: la parte redondea a 0
   })
   it('sin ficha y con producto parecido: tal cual, sin marcar', () => {
     const s = sugerir(v('GASEOSA FICTICIA', 'bebida'), FICHAS, [prod('p', 'Gaseosa Ficticia 330 ml')])

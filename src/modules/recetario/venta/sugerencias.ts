@@ -21,7 +21,8 @@ export type Porque = 'mismo_nombre' | 'para_llevar' | 'otro_tamano' | 'varias_ig
 
 export interface Ficha { id: string; nombre: string; area: string; tipo: string }
 export interface Producto { id: string; nombre: string; unidad: string; area: string; base: string | null; contenido: number | null }
-export interface Vendido { codigo: string; nombre: string; pct: number; vendidos: number; categoria: string | null }
+/** `seCobra`: alguna línea tuvo monto (el real, no la parte redondeada). Sin saberlo, true: es el lado seguro. */
+export interface Vendido { codigo: string; nombre: string; pct: number; vendidos: number; categoria: string | null; seCobra: boolean }
 export interface Sugerencia {
   seccion: Seccion
   ficha: Ficha | null
@@ -60,8 +61,8 @@ const NO_GASTA = new Set(['persona', 'pax', 'numero persona', 'cantidad persona'
   'tarjeta regalo', 'gift card', 'giftcard', 'certificado regalo', 'cortesia', 'descuento', 'ajuste', 'redondeo'].map(claveNombre))
 /** Por la categoría que fija la familia del PoS (198: nadie la cambia a mano). «pax» solo si no se cobra: en esa familia
  *  hay cosas que sí se venden (un evento), y esas las decide una persona. */
-export const noGastaProducto = (v: Pick<Vendido, 'nombre' | 'categoria' | 'pct'>) =>
-  v.categoria === 'giftcard' || (v.categoria === 'pax' && v.pct === 0) || NO_GASTA.has(claveNombre(v.nombre))
+export const noGastaProducto = (v: Pick<Vendido, 'nombre' | 'categoria' | 'seCobra'>) =>
+  v.categoria === 'giftcard' || (v.categoria === 'pax' && !v.seCobra) || NO_GASTA.has(claveNombre(v.nombre))
 
 /** Una bebida no es una ficha de Cocina ni un plato es una de Barra: hay tragos y platos que se llaman igual. */
 export const otraArea = (categoria: string | null, area: string) =>

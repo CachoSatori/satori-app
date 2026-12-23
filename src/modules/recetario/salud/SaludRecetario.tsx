@@ -14,8 +14,8 @@ import './salud.css'
 
 interface Local { id: string; nombre: string }
 
-export default function SaludRecetario({ vista, rol, vistas, onIr }: {
-  vista: 'salud' | 'venta'; rol: string
+export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
+  vista: 'salud' | 'venta'; rol: string; usuario: string
   /** Las vistas de Recetario que existen hoy: un grupo cuya vista no está no muestra un enlace roto. */
   vistas: readonly string[]; onIr: (vista: string) => void
 }) {
@@ -50,7 +50,7 @@ export default function SaludRecetario({ vista, rol, vistas, onIr }: {
         </div>
       )}
       {vista === 'venta'
-        ? <LigarVenta key={local} local={local} rol={rol} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
+        ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
         : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v) }} />}
     </div>
   )
@@ -70,10 +70,12 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
   const [error, setError] = useState<string | null>(null)
   const [abierto, setAbierto] = useState<string | null>(null)
   const vivo = useRef(true)
+  const pedido = useRef(0)   // gana la última lectura pedida
 
   const cargar = useCallback(async () => {
+    const n = ++pedido.current
     const r = await leerSalud(local)
-    if (!vivo.current) return
+    if (!vivo.current || n !== pedido.current) return
     if (!r.ok) { setError(r.error); return }
     setError(null); setSalud({ dato: r.dato, leida: new Date() })
   }, [local])

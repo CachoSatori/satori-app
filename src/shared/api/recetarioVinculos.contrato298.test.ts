@@ -8,9 +8,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { saludCruda } from '../../modules/recetario/salud/saludFicticia.testutil'
 import { motivoTexto } from '../../modules/recetario/venta/ventaLogica'
 
-const H = vi.hoisted(() => ({ data: null as unknown, error: null as unknown }))
-vi.mock('./supabase', () => ({ supabase: { rpc: async () => ({ data: H.data, error: H.error }) } }))
-import { COLS_FICHAS_VENTA, COLS_PRODUCTOS_VENTA, leerSalud, trajoPlata } from './recetarioVinculos'
+const H = vi.hoisted(() => ({ data: null as unknown, error: null as unknown, cuelga: false }))
+vi.mock('./supabase', () => ({ supabase: { rpc: () => (H.cuelga ? new Promise(() => {}) : Promise.resolve({ data: H.data, error: H.error })) } }))
+import { COLS_FICHAS_VENTA, COLS_PRODUCTOS_VENTA, leerSalud, ligarVenta, TOPE_ESCRIBIR_MS, trajoPlata } from './recetarioVinculos'
 
 const raiz = path.resolve(__dirname, '../../..')
 const m298 = fs.readFileSync(path.join(raiz, 'supabase/migrations/298_recetario_esquema_vinculos.sql'), 'utf8')
@@ -37,7 +37,7 @@ describe('contrato 298 — salud y ligar lo que se vende', () => {
     const salud = cuerpo('inv_recetas_salud')
     const c = saludCruda()
     for (const k of [...Object.keys(c.metrica), ...Object.keys(c.grupos)]) expect(salud, k).toContain(`'${k}'`)
-    for (const k of ['cambio_de_nombre', 'nombre_pos_hoy', 'receta_tipo', 'hecho_en', 'ligados']) expect(cuerpo('inv_vinculos')).toContain(`'${k}'`)
+    for (const k of ['cambio_de_nombre', 'nombre_pos_hoy', 'receta_tipo', 'lote', 'hecho_en', 'ligados']) expect(cuerpo('inv_vinculos')).toContain(`'${k}'`)
   })
   it('«se vende tal cual» crea el vínculo ingrediente → producto en la misma fila', () => {
     const c = cuerpo('inv_receta_pos_lote')
@@ -48,6 +48,17 @@ describe('contrato 298 — salud y ligar lo que se vende', () => {
     const motivos = [...new Set([...cuerpo('inv_receta_pos_lote').matchAll(/message = '(\w+)'/g)].map(x => x[1]))].filter(m => m !== 'falta_codigo' && m !== 'destino_desconocido')
     expect(motivos.length).toBeGreaterThan(8)
     for (const m of motivos) expect(motivoTexto({ motivo: m, detalle: null }), m).not.toContain('la base no la aceptó')
+  })
+})
+
+describe('una respuesta que nunca llega', () => {
+  it('ligar vence y contesta «no se sabe» (red), no «no cambió nada»', async () => {
+    vi.useFakeTimers(); H.cuelga = true
+    try {
+      const r = ligarVenta('lote', 'l', [])
+      await vi.advanceTimersByTimeAsync(TOPE_ESCRIBIR_MS)
+      expect(await r).toMatchObject({ ok: false, red: true })
+    } finally { vi.useRealTimers(); H.cuelga = false }
   })
 })
 

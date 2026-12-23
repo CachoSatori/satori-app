@@ -18,7 +18,7 @@ import SaludRecetario from './SaludRecetario'
 const ok = (g = {}, m = {}) => ({ ok: true, dato: parsearSalud(saludCruda(g, m)) })
 async function abrir(vistas = ['salud', 'venta', 'publicar']) {
   const onIr = vi.fn()
-  const r = render(<SaludRecetario vista="salud" rol="owner" vistas={vistas} onIr={onIr} />)
+  const r = render(<SaludRecetario vista="salud" rol="owner" usuario="u" vistas={vistas} onIr={onIr} />)
   await act(async () => {})
   return { onIr, ...r }
 }
@@ -58,7 +58,7 @@ describe('Salud', () => {
     H.salud.mockResolvedValue(ok(GRUPOS_LLENOS))
     const { onIr, rerender } = await abrir()
     fireEvent.click(screen.getByRole('button', { name: /Abrir: Códigos que cambiaron/ }))
-    rerender(<SaludRecetario vista="venta" rol="owner" vistas={['venta']} onIr={onIr} />)
+    rerender(<SaludRecetario vista="venta" rol="owner" usuario="u" vistas={['venta']} onIr={onIr} />)
     expect(screen.getByTestId('ligar-venta').textContent).toBe('local-ficticio:decididos')
   })
   it('«¿Cuánto trae?»: un número ilegible no se guarda; dos toques guardan una vez', async () => {

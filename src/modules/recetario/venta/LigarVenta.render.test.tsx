@@ -438,6 +438,7 @@ describe('cancelar un envío que igual puede llegar', () => {
       expect(screen.queryByTestId('tardio')).toBeNull()
       await act(async () => { await vi.advanceTimersByTimeAsync(VIGILAR_CADA_MS) })
       await waitFor(() => expect(screen.getByTestId('tardio').textContent).toContain('Llegó tarde el envío que habías cancelado. Quedó ligado: 1, 4.'))
+      expect(screen.queryByTestId('aviso')).toBeNull()   // el «2 ligados» de lo nuevo ya no es cierto
       B.deshacer.mockResolvedValue({ ok: true, dato: parsearDeshecho({ deshechos: 2, quedaron: [] }) })
       fireEvent.click(within(screen.getByTestId('tardio')).getByRole('button', { name: 'Deshacer' }))
       await waitFor(() => expect(B.deshacer).toHaveBeenCalledWith(viejo.lote))

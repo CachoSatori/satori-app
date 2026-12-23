@@ -199,7 +199,10 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       if (enCurso.current || borrador().pendiente) return   // con un envío en duda lo mira la comprobación
       void leerVinculos(local).then(r => {
         const b = borrador()
-        if (r.ok && vivo.current && !enCurso.current && r.dato.codigos.some(x => vivos.some(c => c.lote === x.lote) && !(b.visto?.get(x.codigo) ?? '').split('|').includes(x.id))) void cargar()
+        if (r.ok && vivo.current && !enCurso.current && r.dato.codigos.some(x => vivos.some(c => c.lote === x.lote) && !(b.visto?.get(x.codigo) ?? '').split('|').includes(x.id))) {
+          setAviso(null)   // «N ligados» ya no es cierto: ahora manda el cartel del que llegó tarde
+          void cargar()
+        }
       })
     }, VIGILAR_CADA_MS)
     return () => clearInterval(t)
@@ -387,6 +390,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
 
       {(lista === 'sinDecidir' ? filas.length > 0 : marcadas.length > 0) && (
         <div className="lig-pie">
+          {tardios.length > 0 && <p className="field-error" style={{ margin: '0 0 0.4rem' }}>Llegó un envío que habías cancelado: mirá el aviso de arriba.</p>}
           <button type="button" className="sal-btn fuerte" data-testid="ligar" disabled={quieto || marcadas.length === 0} onClick={() => void ligar()}>
             {ocupado === 'ligando' ? 'Ligando…' : ocupado === 'comprobando' ? 'Comprobando si entró…' : marcadas.length === 0 ? 'Ninguno marcado'
               : lista === 'decididos' ? (marcadas.length === 1 ? 'Guardar el cambio' : `Guardar los ${marcadas.length} cambios`)

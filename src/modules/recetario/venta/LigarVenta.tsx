@@ -4,23 +4,27 @@
  *
  *  · Vienen marcadas solo «mismo nombre» y «no gasta producto» (`estaMarcada`). «Sí» marca una parecida; no liga sola.
  *  · Marcar fija la decisión que se está viendo. Lo que viene marcado solo y cambia al releer se desmarca (`reconciliar`).
- *  · Doble toque: un candado en memoria y el mismo id de lote. Corte de red o respuesta que no llega (tope en el cliente): el
- *    lote se busca en los últimos lotes y, si entró, se repite su id: la 298 contesta «repetido» con lo que pasó.
- *  · Salir no pierde nada: lo elegido y el lote sin respuesta quedan en `borrador.ts`.
+ *  · Doble toque: un candado en memoria y el mismo id de lote.
+ *  · Un envío sin respuesta (hay tope): sus filas quedan fijas y no se manda nada más hasta saber si entró
+ *    (`envio/envioEnDuda.ts`): se comprueba, se manda lo mismo con el mismo id, o se cancela. Si el cancelado llega tarde
+ *    igual, se dice qué quedó ligado, con «Deshacer»; por eso se vigila un rato y su id queda anotado en el aparato.
+ *  · Salir no pierde nada: lo elegido y el envío sin respuesta quedan en `borrador.ts`.
  *  · Dos personas a la vez: antes de mandar se relee lo ligado; lo que otro tocó desde que se leyó la lista no se manda y se
  *    dice. La base no compara con lo visto: si coinciden en el mismo instante vale el último, y acá se avisa (`pisados`).
  *  · Sin señal se ve la última lista y no se liga nada (§2.8).
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deshacerVinculos, leerCandidatos, leerSalud, leerVendidos, leerVinculos, ligarVenta } from '../../../shared/api/recetarioVinculos'
+import AvisoEnDuda from '../envio/AvisoEnDuda'
+import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
 import type { Salud } from '../salud/saludLogica'
 import HojaDecidir from './HojaDecidir'
-import { guardarBorrador, leerBorrador, sinMandar, type Pendiente } from './borrador'
+import { fijasDe, guardarBorrador, leerBorrador, sinMandar, type Borrador, type Pendiente } from './borrador'
 import { SECCIONES, type Ficha, type Porque, type Producto, type Seccion, type Vendido } from './sugerencias'
 import {
-  AVISO_LOTE, armarFilas, cantidad, decididos, decisionDe, decisionTexto, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, motivoTexto,
-  pct, pisados, reconciliar, seDanDeBaja, separarCambiados, vendidosSinDecidir, vinculoTexto,
-  type Decision, type Eleccion, type Elecciones, type Fila, type Lista, type ResultadoLote, type Vinculo, type Vinculos,
+  AVISO_LOTE, armarFilas, cambiadosDespues, cantidad, decididos, decisionDe, decisionTexto, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, motivoTexto,
+  pct, pisados, reconciliar, reubicar, seDanDeBaja, separarCambiados, vendidosSinDecidir, vinculoTexto,
+  type Decision, type Eleccion, type Fila, type Lista, type ResultadoLote, type Vinculo, type Vinculos,
 } from './ventaLogica'
 
 interface Datos { salud: Salud; vinculos: Vinculos; filas: Fila[]; visto: ReadonlyMap<string, string>; completa: boolean; fichas: Ficha[]; productos: Producto[] }
@@ -33,7 +37,9 @@ const TITULO: Record<Seccion, string> = {
 const PORQUE: Partial<Record<Porque, string>> = {
   para_llevar: 'el mismo, para llevar', otro_tamano: 'otro tamaño: mirá las porciones', varias_iguales: 'hay más de una ficha con ese nombre',
 }
-const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya ligado o que no. Cuando vuelva la señal, tocá de nuevo; no se liga dos veces.'
+/** Un envío cancelado que entra lo hace en segundos: se mira cada tanto, por un rato. */
+export const VIGILAR_CADA_MS = 15_000
+export const VIGILAR_HASTA_MS = 180_000
 const cuando = (iso: string) => new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 type Ocupado = 'ligando' | 'comprobando' | 'deshaciendo'
 
@@ -45,13 +51,14 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const [lista, setLista] = useState<Lista>(empezarEn)
   // Lo elegido vive en el borrador (sobrevive a cambiar de local, pestaña o módulo); el estado es su copia para dibujar.
   const borrador = useCallback(() => leerBorrador(usuario, local), [usuario, local])
-  const guardar = useCallback((x: Parameters<typeof guardarBorrador>[2]) => guardarBorrador(usuario, local, x), [usuario, local])
-  const [elecciones, setElecciones] = useState<Elecciones>(() => borrador().elecciones)
-  const [retomadas, setRetomadas] = useState(() => sinMandar(borrador().elecciones))
+  const [copia, setCopia] = useState<Borrador>(borrador)
+  const guardar = useCallback((x: Partial<Borrador>) => { guardarBorrador(usuario, local, x); setCopia(leerBorrador(usuario, local)) }, [usuario, local])
+  const [retomadas, setRetomadas] = useState(() => sinMandar(borrador()))
   const [nota, setNota] = useState<string[]>([])
   const [hoja, setHoja] = useState<{ codigo: string; paso: 'menu' | 'tal_cual' } | null>(null)
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [ocupado, setOcupadoAca] = useState<Ocupado | null>(null)
+  const [duda, setDuda] = useState<Duda>('sin_saber')
   const [enLinea, setEnLinea] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
   const enCurso = useRef(false)
   const vivo = useRef(true)
@@ -60,6 +67,9 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   // El botón está siempre a mano pero el aviso sale arriba: con 250 filas no se vería qué pasó ni «Deshacer».
   const avisoRef = useRef<HTMLDivElement>(null)
   useEffect(() => { if (aviso) avisoRef.current?.scrollIntoView?.({ block: 'center' }) }, [aviso])
+  const dudaRef = useRef<HTMLDivElement>(null)
+  const enDuda = copia.pendiente !== null && ocupado === null
+  useEffect(() => { if (enDuda) dudaRef.current?.scrollIntoView?.({ block: 'center' }) }, [enDuda])
 
   const empezar = (que: Ocupado) => {
     if (enCurso.current) return false
@@ -70,57 +80,101 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const cambiar = useCallback((en: Lista, f: (m: Map<string, Eleccion>) => void) => {
     const m = new Map(borrador().elecciones[en])
     f(m)
-    const e = { ...borrador().elecciones, [en]: m }
-    guardar({ elecciones: e }); setElecciones(e)
+    guardar({ elecciones: { ...borrador().elecciones, [en]: m } })
   }, [borrador, guardar])
 
-  /** Lee todo. Si mientras tanto se pidió otra lectura, gana la última pedida: esta se devuelve pero no toca la pantalla. */
-  const cargar = useCallback(async (): Promise<Datos | null> => {
+  /** Lee todo y revisa qué elecciones siguen valiendo. Si mientras tanto se pidió otra lectura, gana la última pedida: esta no
+   *  toca la pantalla. `contado`: el envío que ya se sabe que entró; recién si se pudo releer deja de estar en duda (si la
+   *  persona sale antes, se vuelve a contar cuando entre). `nuestros`: lo que deshizo uno mismo. */
+  const cargar = useCallback(async ({ contado, nuestros = [] }: { contado?: ResultadoLote; nuestros?: readonly string[] } = {}): Promise<Datos | null> => {
     const n = ++pedido.current
     const vale = () => vivo.current && n === pedido.current
     const [s, v, c] = await Promise.all([leerSalud(local), leerVinculos(local), leerCandidatos(local)])
     const mal = [s, v, c].find(r => !r.ok)
     if (!s.ok || !v.ok || !c.ok) { if (vale() && mal && !mal.ok) setError(mal.error); return null }
     const ventas = await leerVendidos(local, s.dato.desde, s.dato.hasta)
-    const vendidos = vendidosSinDecidir(s.dato.sinDecidir, ventas, new Set(v.dato.codigos.map(x => x.codigo)))
-    const d: Datos = { salud: s.dato, vinculos: v.dato, filas: armarFilas(vendidos, c.dato.fichas, c.dato.productos), visto: huellas(v.dato.codigos),
+    if (!vale()) return null
+    const ligados = new Set(v.dato.codigos.map(x => x.codigo))
+    const visto = huellas(v.dato.codigos)
+    const vendidos = vendidosSinDecidir(s.dato.sinDecidir, ventas, ligados)
+    const d: Datos = { salud: s.dato, vinculos: v.dato, filas: armarFilas(vendidos, c.dato.fichas, c.dato.productos), visto,
       completa: ventas !== null || s.dato.sinDecidirTotal <= s.dato.sinDecidir.length, ...c.dato }
-    if (!vale()) return d
-    // Lo que puso nuestro propio lote sin respuesta no es «de otro»: lo cuenta `contar`.
     const b = borrador()
-    const propios = new Set(v.dato.codigos.filter(x => x.lote !== null && x.lote === b.pendiente?.lote).map(x => x.codigo))
-    const r = reconciliar({ filas: datosRef.current?.filas ?? [], visto: b.visto }, d, b.elecciones, propios)
-    guardar({ elecciones: r.elecciones, visto: d.visto }); datosRef.current = d
+    const fijas = contado ? new Set<string>() : fijasDe(b)
+    const e = { sinDecidir: new Map(b.elecciones.sinDecidir), decididos: new Map(b.elecciones.decididos) }
+    // Lo ligado sale de la lista; lo rechazado queda sin marcar, con lo que se había elegido (salvo que esa ficha ya no esté: ahí
+    // vuelve a la propuesta de hoy).
+    for (const f of contado?.filas ?? []) {
+      e.sinDecidir.delete(f.codigo); e.decididos.delete(f.codigo)
+      if (f.resultado === 'rechazado' && b.pendiente) e[b.pendiente.lista].set(f.codigo, { decision: f.motivo === 'ficha_no_existe' ? null : b.pendiente.decisiones.get(f.codigo) ?? null, marca: false })
+    }
+    // Un envío cancelado que llegó tarde no es «de otro»: lo que se eligió después sigue en pie.
+    const mover = new Set(nuestros)
+    for (const x of b.cancelados) for (const w of v.dato.codigos) {
+      if (w.lote !== x.lote || fijas.has(w.codigo) || visto.get(w.codigo) === b.visto?.get(w.codigo)) continue
+      mover.add(w.codigo)
+      const igual = JSON.stringify(x.decisiones.get(w.codigo))
+      for (const m of [e.sinDecidir, e.decididos]) if (m.has(w.codigo) && JSON.stringify(m.get(w.codigo)!.decision) === igual) m.delete(w.codigo)
+    }
+    const propios = new Set([...mover, ...fijas, ...(contado?.filas ?? []).map(f => f.codigo)])
+    const r = reconciliar({ filas: datosRef.current?.filas ?? [], visto: b.visto }, d, reubicar(e, mover, ligados), propios)
+    // Lo del envío en duda se sigue comparando con lo que había al mandarlo.
+    const queda = new Map(visto)
+    for (const c of fijas) { const h = b.visto?.get(c); if (h === undefined) queda.delete(c); else queda.set(c, h) }
+    guardar({ elecciones: r.elecciones, visto: queda, ...(contado ? { pendiente: null } : {}) }); datosRef.current = d
     const nombre = nombrador(d)
     const dice = [
       ...(r.deOtro.length > 0 ? [`Lo que tenías marcado cambió mientras tanto, y se desmarcó: ${r.deOtro.map(nombre).join(', ')}. Miralo en «Ya decididos».`] : []),
       ...(r.cambiaron.length > 0 ? [`La propuesta cambió al releer la lista y quedó sin marcar, para que la mires: ${r.cambiaron.map(nombre).join(', ')}.`] : []),
     ]
-    setError(null); setDatos(d); setElecciones(r.elecciones)
+    setError(null); setDatos(d)
     if (dice.length > 0) setNota(x => [...x, ...dice])
     return d
   }, [local, borrador, guardar])
 
-  /** Relee y se fija si el lote sin respuesta entró. Si entró, repite el MISMO id: la 298 no liga de nuevo y contesta lo que
-   *  pasó con cada fila («repetido»). */
-  async function revisarPendiente(p: Pendiente): Promise<'entro' | 'no_esta' | 'sin_saber'> {
-    if (vivo.current) setOcupadoAca('comprobando')
-    const d = await cargar()
-    if (!d || !vivo.current) return 'sin_saber'
-    if (!d.vinculos.lotes.some(x => x.id === p.lote)) return 'no_esta'
-    const r = await ligarVenta(p.lote, local, p.filas)
-    if (!vivo.current || (!r.ok && r.red)) return 'sin_saber'
-    if (r.ok) { await contar(r.dato, p, 'Lo que mandaste sí llegó. '); return 'entro' }
-    guardar({ pendiente: null })
-    setAviso({ tipo: 'error', texto: `Lo que mandaste llegó, pero no se pudo leer qué pasó con cada uno: mirá «Últimos lotes». ${r.error}` })
-    return 'entro'
+  /** Resuelve el envío en duda: lo manda (la primera vez o de nuevo, siempre igual) o solo comprueba si entró. */
+  async function resolver(p: Pendiente, como: typeof mandarEnvio | typeof comprobarEnvio) {
+    const s = await como<ResultadoLote>({
+      lote: p.lote, mandar: () => ligarVenta(p.lote, local, p.filas),
+      lotes: async () => { if (vivo.current) setOcupadoAca('comprobando'); return (await cargar())?.vinculos.lotes.map(l => l.id) ?? null },
+    })
+    if (!vivo.current) return   // salió: sigue en duda y se comprueba al volver
+    if (s.que === 'entro') await contar(s.r, p)
+    else if (s.que === 'rechazado') { guardar({ pendiente: null }); setAviso({ tipo: 'error', texto: s.error, detalles: p.deOtro }) }
+    else { setDuda(s.que); setAviso(p.deOtro.length > 0 ? { tipo: 'error', texto: p.deOtro.join(' ') } : null) }
   }
-  /** Al volver la señal o a la pantalla. Toma el candado: un toque a la vez no se cruza con esto. */
+  /** Al volver la señal, al volver a la pantalla o con «Comprobar ahora». Toma el candado: un toque a la vez no se cruza. */
   async function comprobar() {
     const p = borrador().pendiente
     if (!p || !empezar('comprobando')) return
-    try { if (await revisarPendiente(p) !== 'entro' && vivo.current) setAviso({ tipo: 'error', texto: SIN_RESPUESTA }) } finally { terminar() }
+    try { await resolver(p, comprobarEnvio) } finally { terminar() }
   }
+  async function reintentar() {
+    const p = borrador().pendiente
+    if (!p || !empezar('comprobando')) return
+    try {
+      const d = await cargar()
+      if (!vivo.current) return
+      if (!d) { setDuda('sin_saber'); return }
+      // Si mientras tanto se ligó otra cosa, mandar lo mismo la pisaría.
+      const { cambiados } = separarCambiados([...p.decisiones.keys()].map(codigo => ({ codigo })), p.visto, d.visto)
+      if (cambiados.length > 0 && !d.vinculos.lotes.some(l => l.id === p.lote)) {
+        setDuda('no_entro')
+        setAviso({ tipo: 'error', texto: `No se mandó de nuevo: mientras tanto cambió ${cambiados.map(nombrador(d)).join(', ')}. Cancelá el envío y elegí de nuevo.` })
+        return
+      }
+      setOcupadoAca('ligando')
+      await resolver(p, mandarEnvio)
+    } finally { terminar() }
+  }
+  async function cancelar() {
+    const p = borrador().pendiente
+    if (!p || !empezar('comprobando')) return
+    guardar({ pendiente: null, cancelados: [...borrador().cancelados, { lote: p.lote, en: Date.now(), decisiones: p.decisiones }] })
+    setAviso({ tipo: 'ok', texto: 'Envío cancelado: ya podés cambiarlo. Si igual llega tarde, te lo digo acá.' })
+    try { await cargar() } finally { terminar() }
+  }
+  const olvidarCancelado = (lote: string) => guardar({ cancelados: borrador().cancelados.filter(c => c.lote !== lote) })
   const comprobarRef = useRef(comprobar)
   useEffect(() => { comprobarRef.current = comprobar })
 
@@ -135,8 +189,23 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     window.addEventListener('online', on); window.addEventListener('offline', off)
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
+  // Un cancelado que entra después de lo nuevo lo pisa sin que esta pantalla se entere: se mira cada tanto, por un rato.
+  const { cancelados } = copia
+  useEffect(() => {
+    if (cancelados.length === 0) return
+    const t = setInterval(() => {
+      const vivos = cancelados.filter(c => Date.now() - c.en < VIGILAR_HASTA_MS)
+      if (vivos.length === 0) { clearInterval(t); return }
+      if (enCurso.current || borrador().pendiente) return   // con un envío en duda lo mira la comprobación
+      void leerVinculos(local).then(r => {
+        const b = borrador()
+        if (r.ok && vivo.current && !enCurso.current && r.dato.codigos.some(x => vivos.some(c => c.lote === x.lote) && !(b.visto?.get(x.codigo) ?? '').split('|').includes(x.id))) void cargar()
+      })
+    }, VIGILAR_CADA_MS)
+    return () => clearInterval(t)
+  }, [cancelados, local, borrador, cargar])
   // Cerrar o recargar sí pierde lo elegido: pregunta el navegador.
-  const porPerder = sinMandar(elecciones) > 0 || ocupado === 'ligando'
+  const porPerder = sinMandar(copia) > 0 || copia.pendiente !== null
   useEffect(() => {
     if (!porPerder) return
     const f = (e: BeforeUnloadEvent) => { e.preventDefault() }
@@ -157,39 +226,33 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   }
   const d = datos
   const filas = d.filas
-  const elec = elecciones[lista]
-  const quieto = ocupado !== null || !enLinea
+  const elec = copia.elecciones[lista]
+  const fijas = fijasDe(copia)
+  const quieto = ocupado !== null || !enLinea || copia.pendiente !== null
 
   // Lo que se manda: solo lo de la lista que se está viendo.
   const marcadas: { codigo: string; pct: number; decision: Decision }[] = lista === 'sinDecidir'
-    ? filas.filter(f => estaMarcada(f, elec.get(f.v.codigo))).map(f => ({ codigo: f.v.codigo, pct: f.v.pct, decision: decisionDe(f, elec.get(f.v.codigo))! }))
-    : yaDecididos.flatMap(({ vale }) => { const e = elec.get(vale.codigo); return e?.marca && e.decision ? [{ codigo: vale.codigo, pct: 0, decision: e.decision }] : [] })
+    ? filas.filter(f => !fijas.has(f.v.codigo) && estaMarcada(f, elec.get(f.v.codigo))).map(f => ({ codigo: f.v.codigo, pct: f.v.pct, decision: decisionDe(f, elec.get(f.v.codigo))! }))
+    : yaDecididos.flatMap(({ vale }) => { const e = elec.get(vale.codigo); return e?.marca && e.decision && !fijas.has(vale.codigo) ? [{ codigo: vale.codigo, pct: 0, decision: e.decision }] : [] })
   const parte = marcadas.reduce((s, m) => s + m.pct, 0)
 
   async function ligar() {
-    if (marcadas.length === 0 || !empezar('ligando')) return
+    if (marcadas.length === 0 || borrador().pendiente || !empezar('ligando')) return
     setAviso(null); setNota([]); setRetomadas(0)
     try { await mandar() } finally { terminar() }
   }
   async function mandar() {
-    const p0 = borrador().pendiente
-    if (p0) {
-      // Quedó un lote sin respuesta: primero se mira si entró.
-      const que = await revisarPendiente(p0)
-      if (que === 'entro') return
-      if (que === 'sin_saber') { setAviso({ tipo: 'error', texto: SIN_RESPUESTA }); return }
-      setOcupadoAca('ligando')
-    }
     // Dos personas a la vez: lo que alguien ligó o cambió desde que se leyó esta lista no se manda.
     const ahora = await leerVinculos(local)
     if (!vivo.current) return   // salió antes de mandar: lo elegido sigue en el borrador
     if (!ahora.ok) { setAviso({ tipo: 'error', texto: `${ahora.error} No se ligó nada.` }); return }
-    // Entró justo entre las dos lecturas: es lo nuestro, no de otra persona.
-    if (p0 && ahora.dato.lotes.some(x => x.id === p0.lote)) {
-      if (await revisarPendiente(p0) !== 'entro') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
+    const { van, cambiados } = separarCambiados(marcadas, d.visto, huellas(ahora.dato.codigos))
+    // Llegó el que se había cancelado: es lo nuestro, no de otra persona. Se muestra antes de mandar algo encima.
+    if (ahora.dato.codigos.some(x => cambiados.includes(x.codigo) && cancelados.some(c => c.lote === x.lote))) {
+      await cargar()
+      setAviso({ tipo: 'error', texto: 'No se ligó nada: justo llegó el envío que habías cancelado. Lo que elegiste después sigue marcado: miralo y tocá de nuevo.' })
       return
     }
-    const { van, cambiados } = separarCambiados(marcadas, d.visto, huellas(ahora.dato.codigos))
     const deOtro = cambiados.length === 0 ? [] : [`Otra persona acaba de decidir ${cambiados.length === 1 ? 'este código, y no se tocó' : 'estos códigos, y no se tocaron'}: ${cambiados.map(nombrador(d)).join(', ')}.`]
     // Se desmarcan: si no, el segundo toque pisaría lo de la otra persona.
     if (cambiados.length > 0) cambiar(lista, m => { for (const c of cambiados) m.delete(c) })
@@ -198,56 +261,50 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       setAviso({ tipo: 'error', texto: 'No se ligó nada.', detalles: deOtro })
       return
     }
-    // Mientras haya un lote sin respuesta se usa SIEMPRE su id, también si ahora se manda otra cosa: la base acepta un id una
-    // sola vez, así que el envío viejo que llega tarde ya no liga (o, si llegó primero, contesta «repetido» con lo suyo).
-    const enviar = van.map(m => filaParaLaBase(m.codigo, m.decision))
-    const p: Pendiente = { lote: p0?.lote ?? crypto.randomUUID(), filas: enviar,
-      mezcla: !!p0 && (p0.mezcla || JSON.stringify(p0.filas) !== JSON.stringify(enviar)), lista, visto: d.visto, deOtro, conDecision: d.salud.conDecision }
+    // Lo que se acepta es lo que se ve al tocar: queda fijo, también lo que venía marcado solo.
+    cambiar(lista, m => { for (const x of van) m.set(x.codigo, { decision: x.decision, marca: true }) })
+    const p: Pendiente = { lote: crypto.randomUUID(), filas: van.map(m => filaParaLaBase(m.codigo, m.decision)), lista,
+      decisiones: new Map(van.map(m => [m.codigo, m.decision])), visto: d.visto, deOtro, conDecision: d.salud.conDecision }
     guardar({ pendiente: p })
-    const r = await ligarVenta(p.lote, local, p.filas)
-    if (!vivo.current) return   // salió mientras ligaba: queda pendiente y se comprueba al volver
-    if (!r.ok) {
-      if (!r.red) { guardar({ pendiente: null }); setAviso({ tipo: 'error', texto: r.error }); return }
-      if (await revisarPendiente(p) !== 'entro') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
-      return
-    }
-    await contar(r.dato, p, '')
+    await resolver(p, mandarEnvio)
   }
-  async function contar(r: ResultadoLote, p: Pendiente, antes: string) {
-    const malas = r.filas.filter(f => f.resultado === 'rechazado')
-    // Lo ligado sale de la lista; lo que no se ligó queda con su decisión, pero sin marcar.
-    for (const l of ['sinDecidir', 'decididos'] as const) cambiar(l, m => { for (const f of r.filas) if (f.resultado !== 'rechazado') m.delete(f.codigo) })
-    cambiar(p.lista, m => {
-      for (const f of malas) m.set(f.codigo, { decision: m.get(f.codigo)?.decision ?? null, marca: false })
-    })
-    const despues = await cargar()
-    // Recién acá deja de estar pendiente: si la persona salió durante la relectura, se vuelve a contar cuando entre.
+  /** Lo que pasó con cada fila. */
+  async function contar(r: ResultadoLote, p: Pendiente) {
+    const despues = await cargar({ contado: r })
     if (!vivo.current) return
-    guardar({ pendiente: null })
+    if (!despues) setDuda('sin_saber')   // sin releer sigue en duda: «Comprobar ahora» lo vuelve a contar
     const nombre = nombrador(despues ?? datosRef.current)
-    const encima = pisados(r.filas, p.visto)
-    const anterior = p.mezcla && r.repetido
-    const ligados = r.filas.filter(f => f.resultado === 'ligado').map(f => nombre(f.codigo))
-    const detalles = [
-      ...(anterior && ligados.length > 0 ? [`Quedó ligado: ${ligados.join(', ')}. Miralo en «Ya decididos»: puede no ser lo último que elegiste.`] : []),
-      ...p.deOtro,
-      ...malas.map(f => `${nombre(f.codigo)}: ${motivoTexto(f)}`),
-      ...(encima.length > 0 ? [`Otra persona ligó lo mismo en el mismo momento y quedó lo tuyo: ${encima.map(nombre).join(', ')}. Miralo con ella; «Deshacer» devuelve lo suyo.`] : []),
-      ...r.filas.flatMap(f => f.avisos.map(a => `${nombre(f.codigo)}: ${AVISO_LOTE[a] ?? 'quedó ligado, pero falta un dato para costearlo.'}`)),
-    ]
     // La respuesta repetida cuenta lo que pasó ENTONCES: si alguien ya lo deshizo, no está ligado.
     if (r.repetido && r.ligados > 0 && despues && !despues.vinculos.lotes.some(l => l.id === r.lote)) {
       setAviso({ tipo: 'error', texto: 'Ese lote se ligó y después alguien lo deshizo: no quedó ligado.' }); return
     }
-    setAviso({ tipo: r.ligados > 0 ? 'ok' : 'error', detalles, deshacer: r.ligados > 0 ? r.lote : undefined,
-      texto: (anterior ? 'Entró un envío tuyo de antes. ' : antes) + fraseLigados(r, p.conDecision, despues?.salud.conDecision ?? null) + (despues ? '' : ' No se pudo releer la lista: tocá «Reintentar».') })
+    const otros = despues ? cambiadosDespues(r, despues.vinculos) : []
+    const encima = pisados(r.filas, p.visto)
+    // Entre lo que este lote reemplazó puede estar el que se canceló, si entró justo antes.
+    const delCancelado = encima.filter(c => borrador().cancelados.some(x => x.decisiones.has(c) && despues?.vinculos.lotes.some(l => l.id === x.lote)))
+    const deOtraPersona = encima.filter(c => !delCancelado.includes(c))
+    const QUIEN = { vos: 'lo cambiaste vos en otro envío', otra: 'otra persona lo cambió', alguien: 'alguien lo cambió' }
+    const detalles = [
+      ...otros.map(x => `${nombre(x.codigo)}: se ligó, pero después ${QUIEN[x.quien]}. Ahora vale: ${x.ahora ? vinculoTexto(x.ahora) : 'nada, quedó sin decidir'}.`),
+      ...p.deOtro,
+      ...r.filas.filter(f => f.resultado === 'rechazado').map(f => `${nombre(f.codigo)}: ${motivoTexto(f)}`),
+      ...(delCancelado.length > 0 ? [`Justo antes había llegado el envío que cancelaste; quedó lo nuevo: ${delCancelado.map(nombre).join(', ')}.`] : []),
+      ...(deOtraPersona.length > 0 ? [`Otra persona ligó lo mismo en el mismo momento y quedó lo tuyo: ${deOtraPersona.map(nombre).join(', ')}. Miralo con ella; «Deshacer» devuelve lo suyo.`] : []),
+      ...r.filas.flatMap(f => f.avisos.map(a => `${nombre(f.codigo)}: ${AVISO_LOTE[a] ?? 'quedó ligado, pero falta un dato para costearlo.'}`)),
+    ]
+    const quedan = r.ligados - otros.length
+    setAviso({ tipo: quedan > 0 ? 'ok' : 'error', detalles, deshacer: quedan > 0 ? r.lote : undefined,
+      texto: (r.repetido ? 'Lo que mandaste sí llegó. ' : '') + fraseLigados(r, p.conDecision, despues?.salud.conDecision ?? null)
+        + (otros.length > 0 ? ` Ojo: ${quedan === 0 ? 'ya no vale lo tuyo' : otros.length === 1 ? '1 ya cambió después' : `${otros.length} ya cambiaron después`} (abajo).` : '')
+        + (despues ? '' : ' No se pudo releer la lista: tocá «Comprobar ahora».') })
   }
   async function deshacer(lote: string) {
     if (!empezar('deshaciendo')) return
     setNota([])
     try {
       const r = await deshacerVinculos(lote)
-      await cargar()
+      if (r.ok && cancelados.some(c => c.lote === lote)) olvidarCancelado(lote)
+      await cargar({ nuestros: d.vinculos.codigos.filter(x => x.lote === lote).map(x => x.codigo) })
       setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshecho(r.dato) }
         : { tipo: 'error', texto: r.red ? 'No llegó la respuesta: puede que se haya deshecho o que no. Tocá «Deshacer» de nuevo: no se deshace dos veces.' : r.error, deshacer: r.red ? lote : undefined })
     } finally { terminar() }
@@ -255,7 +312,8 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
 
   const futurosDe = (codigo: string) => { const x = yaDecididos.find(y => y.vale.codigo === codigo); return x ? [x.vale, ...x.despues].filter(y => (y.desde ?? '') > d.vinculos.hoy) : [] }
   const enHoja = hoja && (lista === 'sinDecidir' ? filas.find(f => f.v.codigo === hoja.codigo)?.v : comoVendido(yaDecididos.find(x => x.vale.codigo === hoja.codigo)?.vale))
-  const mismas = filas.filter(f => f.s.seccion === 'mismo_nombre')
+  const mismas = filas.filter(f => f.s.seccion === 'mismo_nombre' && !fijas.has(f.v.codigo))
+  const tardios = cancelados.flatMap(c => { const cs = d.vinculos.codigos.filter(x => x.lote === c.lote).map(x => x.codigo); return cs.length > 0 ? [{ lote: c.lote, codigos: [...new Set(cs)] }] : [] })
   const mismasTodas = mismas.length > 0 && mismas.every(f => estaMarcada(f, elec.get(f.v.codigo)))
   return (
     <div>
@@ -269,9 +327,22 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
         <button type="button" className="sal-chip" aria-pressed={lista === 'decididos'} disabled={ocupado !== null} onClick={() => setLista('decididos')}>Ya decididos {yaDecididos.length}</button>
       </div>
       {!enLinea && <p role="status" className="field-error" style={{ margin: '0 0 0.6rem' }}>Sin señal: ves la última lista. Ligar y deshacer esperan la señal.</p>}
-      {error && enLinea && <div role="alert" className="sal-aviso error"><span>{error} Lo que ves es la última lista.</span><button type="button" className="sal-btn" onClick={() => void (borrador().pendiente ? comprobar() : cargar())}>Reintentar</button></div>}
+      {error && enLinea && <div role="alert" className="sal-aviso error"><span>{error} Lo que ves es la última lista.</span><button type="button" className="sal-btn" disabled={ocupado !== null} onClick={() => void (borrador().pendiente ? comprobar() : cargar())}>Reintentar</button></div>}
       {retomadas > 0 && <p role="status" data-testid="retomadas" className="sal-gris">Seguís donde habías quedado: tenés {retomadas === 1 ? '1 decisión' : `${retomadas} decisiones`} sin mandar.</p>}
       {nota.length > 0 && <div role="status" data-testid="nota" className="sal-aviso error"><span>{nota.join(' ')}</span></div>}
+      <div ref={dudaRef}>
+        {copia.pendiente && ocupado !== 'ligando' && (
+          <AvisoEnDuda cuantos={copia.pendiente.filas.length} duda={duda} comprobando={ocupado === 'comprobando'} bloqueado={ocupado !== null || !enLinea}
+            clase="sal-aviso error" claseBoton="sal-btn" onComprobar={() => void comprobar()} onReintentar={() => void reintentar()} onCancelar={() => void cancelar()} />
+        )}
+      </div>
+      {tardios.map(t => (
+        <div key={t.lote} role="status" data-testid="tardio" className="sal-aviso error">
+          <span>Llegó tarde el envío que habías cancelado. Quedó ligado: {t.codigos.map(nombrador(d)).join(', ')}.{t.codigos.some(c => copia.elecciones.decididos.get(c)?.marca) ? ' Lo que elegiste después sigue marcado en «Ya decididos».' : ''}</span>
+          <button type="button" className="sal-btn" disabled={quieto} onClick={() => void deshacer(t.lote)}>Deshacer</button>
+          <button type="button" className="sal-btn" disabled={ocupado !== null} onClick={() => olvidarCancelado(t.lote)}>Entendido</button>
+        </div>
+      ))}
       {aviso && (
         <div ref={avisoRef} role="status" data-testid="aviso" className={`sal-aviso${aviso.tipo === 'error' ? ' error' : ''}`}>
           <span>{aviso.texto}</span>
@@ -298,7 +369,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
                   )}
                 </div>
                 <ul className="sal-lista">
-                  {fs.map(f => <FilaVenta key={f.v.codigo} f={f} e={elec.get(f.v.codigo)} bloqueada={ocupado !== null} onElegir={elegir} onAbrir={abrir} />)}
+                  {fs.map(f => <FilaVenta key={f.v.codigo} f={f} e={elec.get(f.v.codigo)} bloqueada={ocupado !== null || fijas.has(f.v.codigo)} enDuda={fijas.has(f.v.codigo)} onElegir={elegir} onAbrir={abrir} />)}
                 </ul>
               </section>
             )
@@ -309,7 +380,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
         <ul className="sal-lista" data-testid="decididos">
           {yaDecididos.length === 0 && <li>Todavía no se ligó nada.</li>}
           {yaDecididos.map(({ vale, despues }) => (
-            <FilaDecidida key={vale.codigo} v={vale} despues={despues} hoy={d.vinculos.hoy} e={elec.get(vale.codigo)} bloqueada={ocupado !== null} onElegir={elegir} onAbrir={abrir} />
+            <FilaDecidida key={vale.codigo} v={vale} despues={despues} hoy={d.vinculos.hoy} e={elec.get(vale.codigo)} bloqueada={ocupado !== null || fijas.has(vale.codigo)} enDuda={fijas.has(vale.codigo)} onElegir={elegir} onAbrir={abrir} />
           ))}
         </ul>
       )}
@@ -361,8 +432,8 @@ const nombrador = (d: Datos | null) => {
 type AlElegir = (codigo: string, e: Eleccion | null) => void
 type AlAbrir = (codigo: string, paso: 'menu' | 'tal_cual') => void
 
-const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, onElegir, onAbrir }: {
-  f: Fila; e: Eleccion | undefined; bloqueada: boolean; onElegir: AlElegir; onAbrir: AlAbrir
+const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, enDuda, onElegir, onAbrir }: {
+  f: Fila; e: Eleccion | undefined; bloqueada: boolean; enDuda: boolean; onElegir: AlElegir; onAbrir: AlAbrir
 }) {
   const { v, s } = f
   const dec = decisionDe(f, e)
@@ -370,7 +441,7 @@ const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, onElegir, onAbrir }
   // Marcar fija lo que se está viendo: si después cambia la sugerencia, lo aceptado sigue siendo esto.
   const aceptar = () => onElegir(v.codigo, { decision: dec, marca: true })
   const esLaSugerida = !e?.decision || (e.decision.tipo === 'receta' && e.decision.recetaId === s.ficha?.id)
-  const porque = e?.cambio ? 'la propuesta cambió: miralo antes de marcar' : esLaSugerida && s.porque ? PORQUE[s.porque] : undefined
+  const porque = enDuda ? 'mandado, falta saber si entró' : e?.cambio ? 'la propuesta cambió: miralo antes de marcar' : esLaSugerida && s.porque ? PORQUE[s.porque] : undefined
   return (
     <li className="lig-fila" data-testid={`fila-${v.codigo}`}>
       <label className="lig-marca">
@@ -391,8 +462,8 @@ const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, onElegir, onAbrir }
   )
 })
 
-const FilaDecidida = memo(function FilaDecidida({ v, despues, hoy, e, bloqueada, onElegir, onAbrir }: {
-  v: Vinculo; despues: Vinculo[]; hoy: string; e: Eleccion | undefined; bloqueada: boolean; onElegir: AlElegir; onAbrir: AlAbrir
+const FilaDecidida = memo(function FilaDecidida({ v, despues, hoy, e, bloqueada, enDuda, onElegir, onAbrir }: {
+  v: Vinculo; despues: Vinculo[]; hoy: string; e: Eleccion | undefined; bloqueada: boolean; enDuda: boolean; onElegir: AlElegir; onAbrir: AlAbrir
 }) {
   const baja = e?.decision ? seDanDeBaja([v, ...despues].filter(x => (x.desde ?? '') > hoy), e.decision.desde) : []
   return (
@@ -401,7 +472,7 @@ const FilaDecidida = memo(function FilaDecidida({ v, despues, hoy, e, bloqueada,
         <b>{nombreDe(v)}</b> <span className="sal-gris">{v.codigo}</span>
         <div>→ {vinculoTexto(v)}{despues.map(x => <span key={x.id} className="sal-gris"> · después: {vinculoTexto(x)}</span>)}</div>
         {v.cambioDeNombre && <div style={{ color: 'var(--c-oro-texto)', fontSize: '0.78rem' }}>⚠ En el PoS cambió de nombre: antes «{v.nombreAntes ?? '—'}», ahora «{v.nombreHoy ?? '—'}». Si es otra cosa, tocá «Cambiar» y poné desde qué día. Si sigue siendo la misma ficha, dejalo así (el aviso queda).</div>}
-        {e?.decision && <div data-testid="cambio">Cambia a: <b>{decisionTexto(e.decision)}</b>{baja.length > 0 && <span className="field-error"> · se da de baja lo programado: {baja.map(vinculoTexto).join('; ')}</span>}</div>}
+        {e?.decision && <div data-testid="cambio">Cambia a: <b>{decisionTexto(e.decision)}</b>{enDuda && <span className="sal-gris"> (mandado, falta saber si entró)</span>}{baja.length > 0 && <span className="field-error"> · se da de baja lo programado: {baja.map(vinculoTexto).join('; ')}</span>}</div>}
       </div>
       <div className="sal-fila-botones">
         {e?.decision && <button type="button" className="sal-btn" disabled={bloqueada} onClick={() => onElegir(v.codigo, null)}>No cambiar</button>}

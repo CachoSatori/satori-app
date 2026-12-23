@@ -168,6 +168,19 @@ export function reconciliar(
   }
   return { elecciones: { sinDecidir, decididos: yaDecididos }, deOtro, cambiaron }
 }
+/**
+ * Lo que uno mismo movió (un envío cancelado que llegó tarde, un «Deshacer»): lo elegido después sigue en pie, pero en la
+ * lista donde ahora está ese código. Si no, quedaría marcado sin verse.
+ */
+export function reubicar(e: Elecciones, codigos: ReadonlySet<string>, ligados: ReadonlySet<string>): Elecciones {
+  const m = { sinDecidir: new Map(e.sinDecidir), decididos: new Map(e.decididos) }
+  for (const c of codigos) {
+    const x = [m.sinDecidir.get(c), m.decididos.get(c)].find(y => y?.marca)
+    m.sinDecidir.delete(c); m.decididos.delete(c)
+    if (x) m[ligados.has(c) ? 'decididos' : 'sinDecidir'].set(c, x)
+  }
+  return m
+}
 /** Los vínculos con fecha futura que un cambio «desde» ese día (vacío = desde siempre) da de baja (298: fecha igual o posterior). */
 export const seDanDeBaja = (futuros: readonly Vinculo[], desde: string | null | undefined) => futuros.filter(x => (x.desde ?? '') >= (desde ?? ''))
 export const vinculoTexto = (x: Vinculo) => `${x.destino === 'no_gasta' ? 'no gasta producto' : x.receta ?? 'una ficha'}${x.porciones !== 1 ? ` · ${cantidad(x.porciones)} porciones` : ''}${x.desde ? ` · desde el ${x.desde.split('-').reverse().join('/')}` : ''}`
@@ -208,6 +221,16 @@ export const AVISO_LOTE: Record<string, string> = {
 /** Lo que este lote dio de baja y no estaba en la pantalla: otra persona lo ligó en el mismo instante. */
 export const pisados = (filas: readonly FilaLote[], visto: ReadonlyMap<string, string>): string[] =>
   filas.filter(f => f.resultado === 'ligado' && f.anteriores.some(a => !(visto.get(f.codigo) ?? '').split('|').includes(a))).map(f => f.codigo)
+
+/** Lo que este lote ligó y ya no vale: alguien lo cambió antes de que se supiera la respuesta. Con lo que vale ahora. */
+export function cambiadosDespues(r: Pick<ResultadoLote, 'lote' | 'filas'>, v: Vinculos): { codigo: string; ahora: Vinculo | null; quien: 'vos' | 'otra' | 'alguien' }[] {
+  const hoy = new Map(decididos(v).map(x => [x.vale.codigo, x.vale]))
+  return r.filas.filter(f => f.resultado === 'ligado' && !v.codigos.some(x => x.codigo === f.codigo && x.lote === r.lote)).map(f => {
+    const ahora = hoy.get(f.codigo) ?? null
+    const lote = ahora && v.lotes.find(l => l.id === ahora.lote)
+    return { codigo: f.codigo, ahora, quien: !lote ? 'alguien' : lote.yo ? 'vos' : 'otra' }
+  })
+}
 
 const cuantos = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 /** «51 ligados. La venta con decisión pasó de 0 % a 40 %.» */

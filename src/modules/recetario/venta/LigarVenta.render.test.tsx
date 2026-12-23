@@ -74,7 +74,7 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
     deshacerVinculos: (l: string) => B.deshacer(l),
   }
 })
-import LigarVenta from './LigarVenta'
+import LigarVenta, { VIGILAR_CADA_MS } from './LigarVenta'
 import { olvidarBorradores } from './borrador'
 
 const nada = () => {}
@@ -85,7 +85,40 @@ const abrir = async (rol = 'owner') => {
 const boton = () => screen.getByTestId('ligar') as HTMLButtonElement
 const marca = (c: string) => within(screen.getByTestId(`fila-${c}`)).getByRole('checkbox') as HTMLInputElement
 const mandados = () => B.mandados.map(m => m.filas.map(f => (f as FilaMandada).codigo))
+const duda = () => screen.getByTestId('envio-en-duda').textContent
+const enDuda = (n: string) => within(screen.getByTestId('envio-en-duda')).getByRole('button', { name: n }) as HTMLButtonElement
+// El primer envío (códigos 1 y 4) «se corta»; `llega` lo hace entrar después, como un pedido que quedó en el camino. Igual
+// que la 298: reemplaza lo que haya en ese código y su id vale una sola vez.
+async function cortado() {
+  await abrir()
+  B.corte = 'antes'
+  fireEvent.click(boton())
+  await waitFor(() => expect(duda()).toContain('No entraron'))
+  B.corte = null
+  const viejo = B.mandados[0]
+  const llega = () => {
+    if (B.lotes.has(viejo.lote)) return
+    const res = (viejo.filas as FilaMandada[]).map((f, i) => {
+      const antes = B.vinculos.get(f.codigo)
+      B.vinculos.set(f.codigo, { id: `v${++B.n}`, destino: 'receta', lote: viejo.lote })
+      return { i: i + 1, codigo: f.codigo, resultado: 'ligado', anteriores: antes ? [antes.id] : [] }
+    })
+    B.lotes.set(viejo.lote, { filas: res, yo: true, res: { lote: viejo.lote, ligados: res.length, filas: res } })
+  }
+  return { viejo, llega }
+}
+/** Con «Otra», deja un código en otra ficha. */
+const elegirOtra = (nombre: string) => {
+  fireEvent.click(screen.getByRole('button', { name: `Otra: ${nombre}` }))
+  fireEvent.click(screen.getByText('Buscar otra ficha…'))
+  fireEvent.click(screen.getByRole('button', { name: /Plato Bonito/ }))
+}
+const cancelar = async () => {
+  fireEvent.click(enDuda('Cancelar el envío'))
+  await waitFor(() => expect(boton().textContent).toContain('Ligar'))
+}
 beforeEach(() => {
+  localStorage.clear()
   B.codigos = [
     { codigo: '1', nombre: 'PLATO A', pct: 0.4, vendidos: 10 }, { codigo: '2', nombre: 'PLATO BONITO GRANDE', pct: 0.3, vendidos: 5 },
     { codigo: '3', nombre: 'GASEOSA FICTICIA', pct: 0.2, vendidos: 9 }, { codigo: '4', nombre: 'PERSONAS', pct: 0, vendidos: 99 }, { codigo: '5', nombre: 'ALGO NUEVO', pct: 0.1, vendidos: 1 },
@@ -133,6 +166,17 @@ describe('qué viene marcado', () => {
     await waitFor(() => expect(screen.getByTestId('detalles').textContent).toContain('PLATO A: esa ficha ya no está en uso'))
     expect(marca('1').checked).toBe(false)
   })
+  it.each([['otra_persona_esta_ligando_ese_ingrediente', 'fa'], ['ficha_no_existe', 'nueva-a']])('rechazada por «%s»: al marcarla de nuevo va %s', async (motivo, ficha) => {
+    B.rechazar.set('1', motivo)
+    await abrir()
+    B.fichas = [{ id: 'nueva-a', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }]
+    fireEvent.click(boton())
+    await screen.findByTestId('detalles')
+    fireEvent.click(marca('1'))
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    expect(B.mandados[1].filas[0]).toMatchObject({ codigo: '1', receta_id: ficha })
+  })
 })
 
 it('el aviso se trae a la vista: con la lista bajada, el resultado y «Deshacer» quedarían arriba sin verse', async () => {
@@ -154,16 +198,17 @@ describe('no se liga de más', () => {
     await screen.findByTestId('aviso')
     expect(B.mandados.length).toBe(1)
   })
-  it('se corta y no entró: lo dice; el reintento de lo mismo va con el MISMO id', async () => {
+  it('se corta y no entró: lo dice en plural, y «Mandar de nuevo» manda lo mismo con el MISMO id', async () => {
     await abrir()
     B.corte = 'antes'
     fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('puede que se haya ligado o que no'))
+    await waitFor(() => expect(duda()).toContain('No entraron los 2 que mandaste. Mandalos de nuevo tal cual, o cancelá el envío para cambiarlos.'))
     B.corte = null
-    fireEvent.click(boton())
+    fireEvent.click(enDuda('Mandar de nuevo'))
     await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
     expect(B.mandados.length).toBe(2)
     expect(B.mandados[1]).toEqual(B.mandados[0])
+    expect(screen.queryByTestId('envio-en-duda')).toBeNull()
   })
   it('se corta pero entró: lo encuentra en los lotes, repite el MISMO id para saber qué pasó y no liga dos veces', async () => {
     await abrir()
@@ -194,68 +239,16 @@ describe('no se liga de más', () => {
     expect(within(screen.getByTestId('aviso')).queryByRole('button', { name: 'Deshacer' })).toBeNull()
   })
   it('vuelve la señal y se toca a la vez: no se cruzan ni explota', async () => {
-    await abrir()
-    B.corte = 'antes'
-    fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('puede que'))
-    B.corte = null
+    await cortado()
     const fallas: unknown[] = []
     const anotar = (e: unknown) => { fallas.push(e) }
     process.on('unhandledRejection', anotar)
-    act(() => { window.dispatchEvent(new Event('online')); boton().click() })
-    expect(boton().textContent).toBe('Comprobando si entró…')
-    await waitFor(() => expect(boton().textContent).toContain('Ligar los 2'))
-    fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    act(() => { window.dispatchEvent(new Event('online')); enDuda('Mandar de nuevo').click() })
+    expect(duda()).toContain('Comprobando si entraron')
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    expect(B.mandados.length).toBe(1)
     process.off('unhandledRejection', anotar)
     expect(fallas).toEqual([])
-    expect(B.n).toBe(2)
-  })
-  // El primer envío «se corta»; `llega` lo hace entrar después, como un pedido que quedó en el camino.
-  async function cortado() {
-    await abrir()
-    B.corte = 'antes'
-    fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('puede que'))
-    await waitFor(() => expect(boton().disabled).toBe(false))
-    B.corte = null
-    const viejo = B.mandados[0]
-    const llega = () => {
-      const res = (viejo.filas as FilaMandada[]).map((f, i) => { B.vinculos.set(f.codigo, { id: `v${++B.n}`, destino: 'receta', lote: viejo.lote }); return { i: i + 1, codigo: f.codigo, resultado: 'ligado', anteriores: [] } })
-      B.lotes.set(viejo.lote, { filas: res, yo: true, res: { lote: viejo.lote, ligados: res.length, filas: res } })
-    }
-    return { viejo, llega }
-  }
-  it('el lote propio entra entre las dos lecturas del reintento: lo cuenta como propio, no como de otra persona', async () => {
-    const { llega } = await cortado()
-    B.antesDeLeer = { en: 2, f: llega }
-    fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Lo que mandaste sí llegó. 2 ligados'))
-    expect(document.body.textContent).not.toContain('Otra persona')
-    expect(B.n).toBe(2)
-  })
-  it('se manda otra cosa con un envío sin respuesta: mismo id, así el viejo que llega tarde ya no puede ligar', async () => {
-    const { viejo } = await cortado()
-    fireEvent.click(marca('1'))
-    fireEvent.click(boton())
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('1 ligado'))
-    expect(B.mandados[1]).toEqual({ lote: viejo.lote, filas: [{ codigo: '4', destino: 'no_gasta', porciones: 1 }] })
-    expect(B.vinculos.has('1')).toBe(false)
-  })
-  it('…y si el viejo llegó primero, dice qué quedó ligado y conserva lo nuevo marcado', async () => {
-    const { llega } = await cortado()
-    fireEvent.click(marca('1'))
-    fireEvent.click(screen.getByRole('button', { name: 'Sí: PLATO BONITO GRANDE' }))
-    let soltar = () => {}
-    B.tarda = new Promise<void>(ok => { soltar = ok })
-    fireEvent.click(boton())
-    await waitFor(() => expect(B.mandados.length).toBe(2))
-    llega()
-    await act(async () => { soltar() })
-    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Entró un envío tuyo de antes. 2 ligados'))
-    expect(screen.getByTestId('detalles').textContent).toContain('Quedó ligado: 1, 4.')
-    expect(marca('2').checked).toBe(true)
-    expect(B.vinculos.has('2')).toBe(false)
   })
   it('sin señal no se liga', async () => {
     await abrir()
@@ -263,6 +256,220 @@ describe('no se liga de más', () => {
     expect(boton().disabled).toBe(true)
     expect(screen.getByText(/Sin señal: ves la última lista/)).toBeTruthy()
     act(() => { window.dispatchEvent(new Event('online')) })
+  })
+})
+
+describe('un envío sin respuesta queda fijo hasta saber si entró', () => {
+  it('sus filas no se tocan y no se manda nada más; el resto se puede elegir', async () => {
+    await cortado()
+    expect(marca('1').disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Otra: PLATO A' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('fila-1').textContent).toContain('mandado, falta saber si entró')
+    fireEvent.click(screen.getByRole('button', { name: 'Sí: PLATO BONITO GRANDE' }))
+    expect(marca('2').checked).toBe(true)
+    expect(boton().textContent).toContain('Ligar el marcado')
+    expect(boton().disabled).toBe(true)
+    fireEvent.click(boton())
+    expect(B.mandados.length).toBe(1)
+  })
+  it('una fila fija no cambia de decisión aunque al releer la sugerencia sea otra', async () => {
+    const { viejo } = await cortado()
+    B.fichas = [{ id: 'nueva-a', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }]
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    expect(B.mandados[1]).toEqual(viejo)
+    expect(viejo.filas[0]).toMatchObject({ receta_id: 'fa' })
+  })
+  it('viejo primero: «Mandar de nuevo» lo reconoce, no liga dos veces y lo elegido aparte sigue ahí', async () => {
+    const { llega } = await cortado()
+    fireEvent.click(screen.getByRole('button', { name: 'Sí: PLATO BONITO GRANDE' }))
+    llega()
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Lo que mandaste sí llegó. 2 ligados'))
+    expect(document.body.textContent).not.toContain('Otra persona')
+    expect([B.n, marca('2').checked]).toEqual([2, true])
+  })
+  it('durante: entra entre la comprobación y el reintento, y tampoco liga dos veces', async () => {
+    const { llega } = await cortado()
+    let soltar = () => {}
+    B.tarda = new Promise<void>(ok => { soltar = ok })
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    llega()
+    await act(async () => { soltar() })
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('sí llegó. 2 ligados'))
+    expect(B.n).toBe(2)
+  })
+  it('nuevo primero: el viejo que llega después no cambia nada (mismo id)', async () => {
+    const { viejo, llega } = await cortado()
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    llega()
+    expect(B.mandados[1].lote).toBe(viejo.lote)
+    expect(B.n).toBe(2)
+  })
+  it('dos cortes seguidos: sigue fijo, con el mismo id', async () => {
+    const { viejo } = await cortado()
+    B.corte = 'antes'
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    B.corte = null
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    expect(B.mandados.map(m => m.lote)).toEqual([viejo.lote, viejo.lote, viejo.lote])
+  })
+  it('no se puede ni comprobar: ofrece solo «Comprobar ahora», y cuando se puede, sale', async () => {
+    await abrir()
+    B.corte = 'antes'
+    B.antesDeLeer = { en: 1, f: () => { B.falla = true } }
+    fireEvent.click(boton())
+    await waitFor(() => expect(duda()).toContain('todavía no se sabe si entraron los 2 que mandaste. Quedan fijos'))
+    expect(within(screen.getByTestId('envio-en-duda')).getAllByRole('button').map(b => b.textContent)).toEqual(['Comprobar ahora'])
+    B.falla = false; B.corte = null
+    fireEvent.click(enDuda('Comprobar ahora'))
+    await waitFor(() => expect(enDuda('Cancelar el envío')).toBeTruthy())
+    await cancelar()
+    expect(marca('1').disabled).toBe(false)
+  })
+  it('salir y volver con la duda: sigue fijo; si entró mientras tanto, lo cuenta; no lo suma a «sin mandar»', async () => {
+    const { llega } = await cortado()
+    cleanup()
+    await abrir()
+    await waitFor(() => expect(duda()).toContain('No entraron'))
+    expect(marca('1').disabled).toBe(true)
+    expect(screen.queryByTestId('retomadas')).toBeNull()
+    cleanup(); llega()
+    await abrir()
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('sí llegó. 2 ligados'))
+    expect(screen.queryByTestId('envio-en-duda')).toBeNull()
+  })
+  it('se ligó y falló la relectura: sigue en duda y al comprobar no lo toma por ajeno', async () => {
+    await abrir()
+    let soltar = () => {}
+    B.tarda = new Promise<void>(ok => { soltar = ok })
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(1))
+    B.falla = true
+    await act(async () => { soltar() })
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('tocá «Comprobar ahora»'))
+    B.falla = false
+    fireEvent.click(enDuda('Comprobar ahora'))
+    await waitFor(() => expect(screen.queryByTestId('envio-en-duda')).toBeNull())
+    expect(screen.getByTestId('aviso').textContent).toContain('2 ligados')
+    expect(document.body.textContent).not.toMatch(/Otra persona|cambió mientras tanto/)
+  })
+  it('otra persona ligó lo mismo mientras estaba en duda: no se manda de nuevo encima, y se sale cancelando', async () => {
+    await cortado()
+    B.vinculos.set('1', { id: 'ajeno', destino: 'receta', lote: 'de-otra' })
+    fireEvent.click(enDuda('Mandar de nuevo'))
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('No se mandó de nuevo: mientras tanto cambió 1.'))
+    expect([B.mandados.length, B.vinculos.get('1')!.id]).toEqual([1, 'ajeno'])
+    await cancelar()
+    expect(screen.queryByTestId('envio-en-duda')).toBeNull()
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    expect([mandados()[1], B.vinculos.get('1')!.id]).toEqual([['4'], 'ajeno'])
+  })
+  it('N2 · lo nuestro entró y otra persona lo cambió antes de comprobar: dice que vale lo suyo, no solo «ligado»', async () => {
+    const { llega } = await cortado()
+    llega()
+    B.vinculos.set('1', { id: 'ajeno', destino: 'no_gasta', lote: 'de-otra' })
+    B.lotes.set('de-otra', { filas: [1], yo: false })
+    act(() => { window.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('Ojo: 1 ya cambió después'))
+    expect(screen.getByTestId('detalles').textContent).toContain('1: se ligó, pero después otra persona lo cambió. Ahora vale: no gasta producto.')
+  })
+})
+
+describe('cancelar un envío que igual puede llegar', () => {
+  it('cancelar suelta las filas y lo nuevo va con otro id', async () => {
+    const { viejo } = await cortado()
+    await cancelar()
+    elegirOtra('PLATO A')
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    expect(B.mandados[1].lote).not.toBe(viejo.lote)
+    expect(B.mandados[1].filas[0]).toMatchObject({ codigo: '1', receta_id: 'fb' })
+  })
+  it('el cancelado entra antes de mandar lo nuevo: no se pisa a ciegas; lo elegido después sigue marcado, a la vista', async () => {
+    const { llega } = await cortado()
+    await cancelar()
+    elegirOtra('PLATO A')
+    llega()
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('tardio').textContent).toContain('Quedó ligado: 1, 4. Lo que elegiste después sigue marcado en «Ya decididos».'))
+    expect(B.mandados.length).toBe(1)
+    expect(document.body.textContent).not.toContain('Otra persona')
+    fireEvent.click(screen.getByRole('button', { name: /Ya decididos/ }))
+    expect(screen.getByTestId('cambio').textContent).toContain('Plato Bonito')
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    expect(B.mandados[1].filas).toEqual([expect.objectContaining({ codigo: '1', receta_id: 'fb' })])
+  })
+  it('entra justo en el medio: queda lo nuevo y dice que el otro era el cancelado, no de otra persona', async () => {
+    const { llega } = await cortado()
+    await cancelar()
+    elegirOtra('PLATO A')
+    let soltar = () => {}
+    B.tarda = new Promise<void>(ok => { soltar = ok })
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.mandados.length).toBe(2))
+    llega()
+    await act(async () => { soltar() })
+    await waitFor(() => expect(screen.getByTestId('detalles').textContent).toContain('Justo antes había llegado el envío que cancelaste'))
+    expect(screen.getByTestId('detalles').textContent).not.toContain('Otra persona')
+    expect(B.vinculos.get('1')!.lote).toBe(B.mandados[1].lote)
+  })
+  /** Cancela, liga otra cosa y recién ahí entra el viejo, que pisa lo nuevo. */
+  async function pisado() {
+    const { viejo, llega } = await cortado()
+    await cancelar()
+    elegirOtra('PLATO A')
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    llega()
+    return viejo
+  }
+  it('N1 · entra después de lo nuevo: la pantalla se entera sola y ofrece «Deshacer» ese lote', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const viejo = await pisado()
+      expect(screen.queryByTestId('tardio')).toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(VIGILAR_CADA_MS) })
+      await waitFor(() => expect(screen.getByTestId('tardio').textContent).toContain('Llegó tarde el envío que habías cancelado. Quedó ligado: 1, 4.'))
+      B.deshacer.mockResolvedValue({ ok: true, dato: parsearDeshecho({ deshechos: 2, quedaron: [] }) })
+      fireEvent.click(within(screen.getByTestId('tardio')).getByRole('button', { name: 'Deshacer' }))
+      await waitFor(() => expect(B.deshacer).toHaveBeenCalledWith(viejo.lote))
+    } finally { vi.useRealTimers() }
+  })
+  it('N1 · se cerró la app antes de que entrara: al volver lo dice igual, y «Entendido» lo saca', async () => {
+    await pisado()
+    cleanup(); olvidarBorradores()
+    await abrir()
+    expect(screen.getByTestId('tardio').textContent).toContain('Quedó ligado: 1, 4.')
+    fireEvent.click(within(screen.getByTestId('tardio')).getByRole('button', { name: 'Entendido' }))
+    cleanup(); olvidarBorradores()
+    await abrir()
+    expect(screen.queryByTestId('tardio')).toBeNull()
+  })
+  it('en el aparato queda solo el id: ni nombres ni decisiones', async () => {
+    const { viejo } = await cortado()
+    await cancelar()
+    const x = JSON.parse(localStorage.getItem('satori.recetario.cancelados')!)
+    expect(x).toEqual([{ k: '["u","l"]', lote: viejo.lote, en: expect.any(Number) }])
+  })
+  it('«Deshacer» el tardío no pierde lo elegido después: vuelve a «Sin decidir», marcado', async () => {
+    const { viejo, llega } = await cortado()
+    await cancelar()
+    elegirOtra('PLATO A')
+    llega()
+    fireEvent.click(boton())
+    await screen.findByTestId('tardio')
+    B.deshacer.mockImplementation(async () => { B.vinculos.clear(); B.lotes.delete(viejo.lote); return { ok: true, dato: parsearDeshecho({ deshechos: 2, quedaron: [] }) } })
+    fireEvent.click(within(screen.getByTestId('tardio')).getByRole('button', { name: 'Deshacer' }))
+    await waitFor(() => expect(marca('1').checked).toBe(true))
+    expect(screen.getByTestId('fila-1').textContent).toContain('Plato Bonito')
   })
 })
 

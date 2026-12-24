@@ -7,7 +7,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRealtimeRefetch } from '../../shared/hooks/useRealtimeRefetch'
 import { createTipSession, deleteTipSession } from '../../shared/api/tips'
-import { calcTurno, NO_PROPINA_ROLES, type DraftLine } from '../../shared/utils/tipCalculations'
+import { calcTurno, formatCRC, NO_PROPINA_ROLES, type DraftLine } from '../../shared/utils/tipCalculations'
 import type { TipSession, TipEntry, Employee, RoleTipPoints, UserRole } from '../../shared/types/database'
 import {
   aplicarFila, aplicarPozo, cerrarTurno, conTope, descartarTurno, esPasajero, leerAbiertos, leerEntradas, leerTurno, leerTurnos, TIEMPOS, type LecturaTurno,
@@ -584,14 +584,12 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
         workedLines.reduce((a, x) => a + (Number(x.propina_crc) || 0) + (Number(x.propina_usd) || 0) * tc, 0)
         + (Number(p.barraElecCRC) || 0)
       )
-      const crc = (n: number) => `₡ ${n.toLocaleString('es-CR')}`
-
       const ok = window.confirm(
         `¿Cerrar turno y guardar payouts?\n\n` +
         `Empleados: ${workedLines.length}\n` +
-        `Total asignado: ${crc(totalAsignado)}\n` +
-        `  · Efectivo ya en mano del equipo: ${crc(efectivoEquipo)}\n` +
-        `  · Electrónico a entregar por el encargado: ${crc(electronico)}\n\n` +
+        `Total asignado: ${formatCRC(totalAsignado)}\n` +
+        `  · Efectivo ya en mano del equipo: ${formatCRC(efectivoEquipo)}\n` +
+        `  · Electrónico a entregar por el encargado: ${formatCRC(electronico)}\n\n` +
         `El efectivo se lo queda el equipo. Solo el electrónico genera "Propinas por pagar" en Caja.\n\n` +
         `Esta acción no se puede deshacer.`
       )

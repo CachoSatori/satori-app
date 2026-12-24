@@ -69,7 +69,8 @@ export async function claveDelPago(ids: string[], cuerpo: string, sufijo: string
  * `salio` solo si Resend confirmó con el id del correo. Si no:
  *  · sinConfirmar = false → RECHAZO CLARO en todos los intentos: seguro que no salió. La documentación no dice si Resend
  *    guarda el rechazo con la clave (el diagrama de su blog sugiere que sí), y entonces repetirla daría el mismo rechazo
- *    por 24 h: el próximo intento de una persona va con clave nueva (`intento`), que no puede duplicar nada.
+ *    por 24 h: el próximo intento de una persona va con clave nueva (`intento`), que no
+ *    duplica ESE pedido. Queda una esquina: si uno anterior salió sin respuesta ni sello, y quien llama ya no lo recuerda.
  *  · sinConfirmar = true → pudo haber salido (corte, tiempo vencido, 5xx, 408, 409): se repite SIEMPRE la misma clave.
  */
 export type Resultado = { salio: true; id: string }

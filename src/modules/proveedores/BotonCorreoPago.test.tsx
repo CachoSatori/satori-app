@@ -37,9 +37,9 @@ describe('«Reenviar» (ya avisado)', () => {
   it('duda: lo dice y volver a tocar repite el mismo uuid, aunque en el medio contesten un rechazo', async () => {
     contesta('duda', 'rechazado', 'salio')
     await tocar('Reenviar')
-    expect(screen.getByRole('status').textContent).toMatch(/No se pudo confirmar/)
+    expect(screen.getByRole('status').textContent).toMatch(/No pudimos confirmar .*Preguntale al proveedor/)
     await tocar('Reenviar')
-    expect(screen.getByRole('status').textContent).toMatch(/No se pudo confirmar/)
+    expect(screen.getByRole('status').textContent).toMatch(/No pudimos confirmar .*Preguntale al proveedor/)
     await tocar('Reenviar')
     expect(new Set(marcas().map(m => m.reenvio)).size).toBe(1)
     expect(screen.queryByRole('status')).toBeNull()
@@ -83,4 +83,26 @@ describe('«Enviar comprobante» (sin avisar)', () => {
     await tocar('Enviar comprobante')
     expect(screen.getByRole('status').textContent).toMatch(/No salió/)
   })
+})
+
+describe('el pago queda avisado después de una falla (la función selló y se cortó la respuesta)', () => {
+  it('el aviso viejo se borra, y «Reenviar» arranca de cero: marca propia y un rechazo se dice como rechazo', async () => {
+    const { rerender } = render(<BotonCorreoPago id="m1" avisado={false} alTerminar={fin} />)
+    contesta('duda', 'rechazado')
+    await tocar('Enviar comprobante')
+    expect(screen.getByRole('status').textContent).toMatch(/No pudimos confirmar/)
+    rerender(<BotonCorreoPago id="m1" avisado alTerminar={fin} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    await tocar('Reenviar')
+    expect(marcas()).toEqual([{}, { reenvio: UUID }])
+    expect(screen.getByRole('status').textContent).toMatch(/fue rechazado: no salió/)
+  })
+})
+it('ningún aviso promete que no llega repetido', async () => {
+  render(<BotonCorreoPago id="m1" avisado={false} alTerminar={fin} />)
+  for (const r of ['duda', 'fallo'] as const) {
+    contesta(r)
+    await tocar('Enviar comprobante')
+    expect(screen.getByRole('status').textContent).not.toMatch(/dos veces|no (le )?llega|una sola vez/)
+  }
 })

@@ -235,8 +235,8 @@ describe('pago-notificar · nunca sellado sin haber salido', () => {
     expect(r).not.toHaveProperty('rechazado')
     expect(sello(ids.a)).toBeNull()
   })
-  it('Resend con error propio (500) todo el tiempo: dudoso, no rechazado', async () => {
-    Object.assign(R, { rechazar: 9, codigo: 500 })
+  it.each([500, 408])('Resend contesta %i todo el tiempo: dudoso, no rechazado', async (codigo) => {
+    Object.assign(R, { rechazar: 9, codigo })
     const r = await pedir('owner', lote)
     expect(r).toMatchObject({ ok: false, sin_confirmar: true })
     expect(r).not.toHaveProperty('rechazado')
@@ -270,6 +270,13 @@ describe('pago-notificar · nunca sellado sin haber salido', () => {
     expect(R.pedidos).toBe(0)
     expect(sello(ids.a)).toBeNull()
     expect(etapas()).toEqual([etapa])
+  })
+  it('un error que nadie esperaba: dudoso, nunca «rechazado» ni «no salió»; el registro solo dice el tipo', async () => {
+    vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new RangeError('proveedor@ejemplo.test'))
+    const r = await pedir('owner', lote)
+    expect(r).toMatchObject({ ok: false, sin_confirmar: true })
+    expect(r).not.toHaveProperty('rechazado')
+    expect(JSON.parse(log.mock.calls[0][0] as string)).toEqual({ fn: 'pago-notificar', etapa: 'no_controlado', status: 200, facturas: 2, tipo: 'RangeError' })
   })
   it('sin service_role no podría sellar: no manda y queda registrado', async () => {
     delete env.SUPABASE_SERVICE_ROLE_KEY

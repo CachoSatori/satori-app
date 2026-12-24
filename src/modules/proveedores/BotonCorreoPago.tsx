@@ -1,21 +1,23 @@
 // «Enviar comprobante» / «Reenviar» por correo en el historial de pagos (Caja → Proveedores y /proveedores).
 // (24-dic) Un correo por toque: mientras envía no acepta otro. Si no se supo si salió, volver a tocar repite el MISMO
-// pedido (al proveedor no le llega dos veces); si lo rechazaron (seguro que no salió), el próximo intento es uno nuevo.
+// pedido, que es lo que menos lo duplica (no lo garantiza: puede cambiar un dato, pasar un día o recargarse la app); si lo
+// rechazaron, el próximo intento es uno nuevo. Cuando el pago pasa a estar avisado, lo anterior se olvida: aviso, duda y marcas.
 import { useRef, useState } from 'react'
 import { enviarComprobanteAMano, type ResultadoCorreo } from '../../shared/api/cash'
 
 const AVISO: Record<Exclude<ResultadoCorreo, 'salio'>, string> = {
   rechazado: 'El correo fue rechazado: no salió. Revisá la dirección del proveedor y volvé a intentarlo.',
   fallo: 'No salió. Volvé a intentarlo.',
-  duda: 'No se pudo confirmar que saliera. Si volvés a tocar, no le llega dos veces.',
+  duda: 'No pudimos confirmar que el correo saliera. Preguntale al proveedor si le llegó antes de volver a tocar: podría recibirlo repetido.',
 }
 
 export default function BotonCorreoPago({ id, avisado, alTerminar }: { id: string; avisado: boolean; alTerminar: () => void }) {
   const [enviando, setEnviando] = useState(false)
-  const [aviso, setAviso] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<{ texto: string; avisado: boolean } | null>(null)
   const reenvio = useRef<string | null>(null)
   const intento = useRef<string | null>(null)
   const huboDuda = useRef(false)   // tras una duda, un rechazo no prueba que la anterior no salió: se sigue con el mismo pedido
+  const era = useRef(avisado)
 
   const pedir = async (marca: { reenvio?: string; intento?: string }): Promise<ResultadoCorreo> => {
     const r = await enviarComprobanteAMano(id, marca)
@@ -25,6 +27,7 @@ export default function BotonCorreoPago({ id, avisado, alTerminar }: { id: strin
   }
 
   const mandar = async (): Promise<ResultadoCorreo> => {
+    if (era.current !== avisado) { era.current = avisado; reenvio.current = null; intento.current = null; huboDuda.current = false }
     if (avisado) {
       reenvio.current ??= crypto.randomUUID()
       const r = await pedir({ reenvio: reenvio.current })
@@ -45,7 +48,7 @@ export default function BotonCorreoPago({ id, avisado, alTerminar }: { id: strin
     setEnviando(true); setAviso(null)
     const r = await mandar()
     setEnviando(false)
-    setAviso(r === 'salio' ? null : AVISO[r])
+    setAviso(r === 'salio' ? null : { texto: AVISO[r], avisado })
     alTerminar()
   }
 
@@ -55,7 +58,8 @@ export default function BotonCorreoPago({ id, avisado, alTerminar }: { id: strin
         style={{ background: 'none', border: 'none', color: 'var(--c-teal)', cursor: enviando ? 'default' : 'pointer', fontSize: '0.62rem', padding: 0, textDecoration: 'underline' }}>
         {enviando ? 'Enviando…' : avisado ? 'Reenviar' : 'Enviar comprobante'}
       </button>
-      {aviso && <span role="status" style={{ color: 'var(--c-oro-texto)' }}>{aviso}</span>}
+      {/* El aviso vale para el botón que se tocó: si mientras tanto el pago quedó avisado, el correo salió y ya no corresponde. */}
+      {aviso?.avisado === avisado && <span role="status" style={{ color: 'var(--c-oro-texto)' }}>{aviso.texto}</span>}
     </>
   )
 }

@@ -8,9 +8,9 @@
 //  Fecha del pago (no hay columna: approved_at nunca se llena; el pago es un cambio de status). Fuente, en este orden:
 //    1. movement_edits (auditoría tamper-evident de la 052): la ÚLTIMA fila del movimiento cuyo `changed.status.new`
 //       es 'aprobado' → el momento exacto en que se marcó pagado ('auditoria').
-//    2. Si no hay fila legible → el día CR de created_at del movimiento ('registro'), lo que mostraba la v15. Cubre los
-//       pagos que nacieron pagados o son anteriores a la auditoría y al cajero, que no
-//       puede leer movement_edits (RLS owner/manager/contador).
+//    2. Si no hay fila → el día CR de created_at del movimiento ('registro'), lo que mostraba la v15. Cubre los pagos
+//       que nacieron pagados o son anteriores a la auditoría. (24-dic: index.ts lee la auditoría igual para todos los
+//       roles; antes el cajero no la veía y mandaba OTRA fecha: el mismo pago daba dos correos distintos.)
 //    3. Solo si tampoco hay created_at válido → el momento del envío ('envio'), y el correo lo rotula «enviado el»,
 //       NUNCA «fecha del pago» (ronda 2: el envío rotulado como pago era una regresión frente a la v15).
 //  Un reenvío días después no mueve la fecha del pago: ninguna de las fuentes 1 y 2 depende del momento del envío.
@@ -61,6 +61,7 @@ export interface MovimientoPago {
   created_at: string
   status: string
   session_id?: string | null
+  proveedor_notificado_at?: string | null
 }
 
 /**

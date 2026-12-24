@@ -20,8 +20,9 @@ import EditarProveedor from './EditarProveedor'
 import MarcaFacturaElectronica from './MarcaFacturaElectronica'
 import CuentasReceptor from './CuentasReceptor'
 import BotonesReenvio from './BotonesReenvio'
+import BotonCorreoPago from './BotonCorreoPago'
 import { PagoFoto } from '../cash/CashProveedores'
-import { deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
+import { deactivateSupplier } from '../../shared/api/cash'
 import { listLinkedDocs, type DocumentRow } from '../../shared/api/documents'
 import {
   leerAplicaciones, leerBitacoraProveedor, leerCreditos, leerFechasTurnos, leerMisLocales, leerPagosProveedores, leerProveedores,
@@ -532,10 +533,7 @@ function HistorialPagos({ datos, s, usuario, recargar }: { datos: DatosModulo; s
               {m.proveedor_notificado_at
                 ? <span style={{ color: 'var(--c-teal)' }}>📧 Comprobante enviado · {m.proveedor_notificado_at.slice(0, 10)}</span>
                 : <span style={{ color: 'var(--c-oro-texto)' }}>📧 No enviado</span>}
-              <button type="button" onClick={async () => { await sendPagoProveedorEmail([m.id]); recargar() }}
-                style={{ background: 'none', border: 'none', color: 'var(--c-teal)', cursor: 'pointer', fontSize: '0.62rem', padding: 0, textDecoration: 'underline' }}>
-                {m.proveedor_notificado_at ? 'Reenviar' : 'Enviar comprobante'}
-              </button>
+              <BotonCorreoPago id={m.id} avisado={!!m.proveedor_notificado_at} alTerminar={recargar} />
             </div>
           )}
           <div style={{ marginTop: 3, fontSize: '0.62rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>

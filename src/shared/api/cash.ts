@@ -1096,6 +1096,7 @@ export async function sendCierreEmail(cierreId: string): Promise<void> {
 // functions.invoke reenvía el JWT; la Edge Function 'pago-notificar' EXIGE auth, relee movimiento+proveedor
 // server-side (anti-IDOR) y envía por Resend. NUNCA lanza: LA PLATA MANDA — el pago ya quedó pagado; si el
 // email falla, `proveedor_notificado_at` queda NULL y la UI ofrece reintento. NO pasar contenido libre.
+// (24-dic) Repetir la llamada no manda otro correo (la función mira el sello y usa clave de idempotencia).
 // (19-nov, dueño) UN correo por pago: se llama UNA vez por proveedor con TODOS los ids pagados en esa acción
 // (`{ movimiento_ids }`); la función arma la lista de facturas, la fecha real del pago y lo pagado con crédito.
 // Pase: primero la Edge nueva (acepta los dos formatos), después esta app. Red de seguridad por si la app llega
@@ -1125,6 +1126,21 @@ export async function sendPagoProveedorEmail(movementIds: string[]): Promise<voi
     }
   } catch {
     /* función no desplegada / sin RESEND_API_KEY / envío falló → se ignora; queda para reintento */
+  }
+}
+
+/**
+ * «Reenviar» el comprobante de UN pago que ya se había avisado (24-dic). Va aparte de `sendPagoProveedorEmail`: aquella es
+ * la automática y la función NO la repite si el pago ya se avisó; esta la pide una persona y sale siempre.
+ * `pedido` = un uuid por cada vez que alguien quiere reenviar: repetir la llamada con el MISMO uuid no manda otro correo.
+ * Devuelve si la función confirmó que salió (`false` = no salió o no se sabe). No lanza.
+ */
+export async function reenviarComprobantePago(movementId: string, pedido: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.functions.invoke('pago-notificar', { body: { movimiento_ids: [movementId], reenvio: pedido } })
+    return !error && (data as { ok?: unknown } | null)?.ok === true
+  } catch {
+    return false
   }
 }
 

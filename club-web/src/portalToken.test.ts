@@ -1,7 +1,7 @@
 // Revisión de seguridad #214, hallazgo 2: el token del portal sale de la barra de direcciones (como /b/).
 import { test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { ALTA_LISTA_MS, CLAVE_ALTA_LISTA, crearAltaLista, crearTokenPortal, crearTokenPase, CLAVE_TOKEN_PORTAL, CLAVE_TOKEN_PASE, type Almacen } from './portalToken'
+import { ALTA_LISTA_MS, CLAVE_ALTA_LISTA, crearAltaLista, crearOlvido, crearTokenPortal, crearTokenPase, CLAVE_TOKEN_PORTAL, CLAVE_TOKEN_PASE, type Almacen } from './portalToken'
 
 function almacen(): Almacen & { m: Map<string, string> } {
   const m = new Map<string, string>()
@@ -108,15 +108,58 @@ test('alta lista: abrir /alta de nuevo (sin recargar) la borra; borrar también;
   expect(sin.leer(false)).toBe(tok)   // en pantalla: cambiar de idioma no la pierde
 })
 
-test('portal: olvidar lo borra de memoria y pestaña; soltarSiCambio avisa si en la pestaña ya no está el mismo', () => {
+test('portal: olvidar lo borra de memoria y pestaña', () => {
   const al = almacen(); const hi = historial(); const tp = crearTokenPortal(() => al)
   tp(`/p/${TOK}`, hi)
-  expect(tp.soltarSiCambio()).toBe(false)
-  expect(tp('/p/', hi)).toBe(TOK)
-  al.m.set(CLAVE_TOKEN_PORTAL, 'deotrapersona')
-  expect(tp.soltarSiCambio()).toBe(true)
-  expect(tp('/p/', hi)).toBe('deotrapersona')
   tp.olvidar()
   expect(al.m.size).toBe(0)
   expect(tp('/p/', hi)).toBeNull()
+})
+
+// (24-dic) En Chrome, volver con «atrás» después de otro sitio trae una copia VIEJA de sessionStorage: se imita con dos almacenes.
+/** Las cookies del navegador: una sola para todas las páginas, siempre al día. */
+function navegador() {
+  const m = new Map<string, string>()
+  const doc = { get cookie() { return [...m].map(([k, v]) => `${k}=${v}`).join('; ') }, set cookie(c: string) { const [par] = c.split(';'); const i = par.indexOf('='); m.set(par.slice(0, i), par.slice(i + 1)) } }
+  return { m, doc }
+}
+const OTRO = 'otroficticio0123456789abcdef'
+test('atrás con el almacén viejo: lo que se olvidó en /alta no vuelve, ni congelado, ni recargando, ni cambiando de idioma', () => {
+  const nav = navegador(); let hora = 1000; const reloj = () => ++hora
+  const vieja = almacen(); const nuevo = () => crearTokenPortal(() => vieja, crearOlvido('p', () => vieja, () => nav.doc, reloj))
+  const tp = nuevo(); tp(`/p/${TOK}`, historial())
+  expect(tp.soltarSiCambio()).toBe(false)              // su dueño vuelve de otro sitio: sigue
+  expect(nuevo()('/p/', historial())).toBe(TOK)        // y recargando también
+  const alDia = almacen(); for (const [k, v] of vieja.m) alDia.m.set(k, v)   // /alta corre en otro proceso, con su copia
+  crearTokenPortal(() => alDia, crearOlvido('p', () => alDia, () => nav.doc, reloj)).olvidar()
+  expect(alDia.m.has(CLAVE_TOKEN_PORTAL)).toBe(false); expect(vieja.m.get(CLAVE_TOKEN_PORTAL)).toBe(TOK)
+  expect(tp.soltarSiCambio()).toBe(true)
+  expect(tp('/p/', historial())).toBeNull()
+  expect(nuevo()('/p/', historial())).toBeNull()
+})
+test('abrir el portal de otra persona en la misma pestaña olvida el anterior; /alta en otra pestaña no', () => {
+  const nav = navegador(); let hora = 1000; const reloj = () => ++hora
+  const pagina = (al: ReturnType<typeof almacen>) => crearTokenPortal(() => al, crearOlvido('p', () => al, () => nav.doc, reloj))
+  const una = almacen(); const ana = pagina(una); ana(`/p/${TOK}`, historial())
+  const otraPestana = almacen(); pagina(otraPestana)('/p/x', historial()); pagina(otraPestana).olvidar()
+  expect(ana.soltarSiCambio()).toBe(false)
+  const copia = almacen(); for (const [k, v] of una.m) copia.m.set(k, v)
+  const beto = pagina(copia); beto(`/p/${OTRO}`, historial())
+  expect(ana.soltarSiCambio()).toBe(true); expect(ana('/p/', historial())).toBeNull()
+  expect(beto.soltarSiCambio()).toBe(false)
+})
+test('si no se puede saber (sin cookies o sin almacén), una página congelada no repone el portal; recargar sigue andando', () => {
+  const al = almacen(); const mudo = { get cookie() { return '' }, set cookie(_: string) { /* bloqueadas */ } }
+  const tp = crearTokenPortal(() => al, crearOlvido('p', () => al, () => mudo)); tp(`/p/${TOK}`, historial())
+  expect(tp.soltarSiCambio()).toBe(true); expect(tp('/p/', historial())).toBeNull()
+  expect(crearTokenPortal(() => al, crearOlvido('p', () => al, () => mudo))('/p/', historial())).toBe(TOK)
+  const sin = crearTokenPortal(() => null, crearOlvido('p', () => null, () => navegador().doc)); sin(`/p/${TOK}`, historial())
+  expect(sin('/p/', historial())).toBe(TOK); expect(sin.soltarSiCambio()).toBe(true)
+})
+test('la cookie no lleva la llave ni nada de la persona; un portal guardado por la versión anterior sigue al recargar', () => {
+  const nav = navegador(); const al = almacen(); const tp = () => crearTokenPortal(() => al, crearOlvido('p', () => al, () => nav.doc))
+  al.m.set(CLAVE_TOKEN_PORTAL, TOK)
+  expect(tp()('/p/', historial())).toBe(TOK)
+  tp()(`/p/${TOK}`, historial())
+  expect(nav.doc.cookie).toMatch(/^club_p_[a-z0-9]{16}=\d+$/); expect(nav.doc.cookie).not.toContain(TOK)
 })

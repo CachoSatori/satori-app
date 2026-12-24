@@ -6,7 +6,7 @@ Es un mini-sitio aparte de la app. No tiene React, ni PWA, ni service worker. Lo
 |---|---|
 | `/r/{codigo8}` | El turista obtiene su cupón 10 % (o ve el que ya tiene en ese teléfono). |
 | `/c/{codigo10}` | El cupón. Si está vigente, lo muestra; si está usado o vencido, muestra un aviso. |
-| `/p/{token64}` | El portal: del anfitrión (saldo, personas que le faltan para el próximo medio crédito, su QR para compartir, «Canjear» e historial) y del socio del Local Club (estado y «Darme de baja»). El botón de Wallet queda oculto hasta la F1e. |
+| `/p/{token64}` | El portal, un pase con dos modos (24-dic): Anfitrión (saldo, personas que le faltan para el próximo medio crédito, «Invitar a un huésped», «Usar mis créditos», su gente y, si es encargado, «Mi equipo») y Socio del Local Club (su pase y «Darme de baja»). Con los dos roles, el interruptor de abajo; el saldo se ve en los dos. El botón de Wallet queda oculto hasta la F1e. |
 | `/k/{codigo6}` · `/s/{codigo9}` | Código de canje y QR del socio: los lee la caja; en un navegador, solo un aviso. |
 | `/alta` (`?ref={codigo8}`, `?local={id}`, `?tablet=1` en la tablet del local: no deja el QR de nadie) | Autoalta del socio del Local Club (LC-DES-07): nombre, WhatsApp, aviso de privacidad versionado y Turnstile. Al terminar se ve su pase; queda **pendiente** hasta que lo usa la primera vez. |
 | `/w/{token64}` | Botón «Canjear» del pase de Wallet (CLUB-AUD-69): con el **token de pase**, solo genera el código de canje. |

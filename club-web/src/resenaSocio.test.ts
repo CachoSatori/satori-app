@@ -110,6 +110,6 @@ test('167: textos en ES y EN; el botón es el mismo de la 158', () => {
 test('167: el portal la pone solo en «Mi Club» del socio ACTIVO y con lo que devuelve club_portal (`resena`)', () => {
   const main = readFileSync(join(__dirname, 'main.ts'), 'utf8')
   expect(main).toMatch(/function tarjetaResena\(token: string, p: Portal\): HTMLElement \| null \{\n\s+if \(p\.socio\?\.estado !== 'activo'\) return null/)
-  expect(main).toMatch(/pestanas\(p\.socio \? \[tarjetaResena\(token, p\), seccionSocio\(token, p\.socio\)\]/)
+  expect(main).toMatch(/p\.socio \? \{ socio: \(\) => \[saldo\(\), tarjetaResena\(token, p\), seccionSocio\(/)
   expect(main).toMatch(/tarjetaResenaSocio\(p\.resena,/)
 })

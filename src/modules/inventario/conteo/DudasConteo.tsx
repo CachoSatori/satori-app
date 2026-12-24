@@ -6,7 +6,7 @@ import { Teclado } from './Teclado'
 import { alAbrir, conTecla, numeroQueSeVe, type Tecleo } from './tecleo'
 import { coincide, type ProductoConteo } from './conteoLogica'
 import { CAUSAS, FALTA_MANDAR, TEXTO_CAUSA, horaTexto, textoCeros, textoDuda, textoRespuesta, textoSerie, tituloBloque, tituloDuda, type Causa, type Duda, type VerDudas } from './dudasLogica'
-import type { RespuestaDuda } from './colaDudas'
+import { respuestaDe, type RespuestaDuda } from './colaDudas'
 import type { Respuestas } from './useRespuestasDudas'
 
 export interface ProductoArea { id: string; nombre: string; unidad: string }
@@ -20,11 +20,6 @@ export interface AccionesDuda {
   responder: (r: Pick<RespuestaDuda, 'causa' | 'cantidad' | 'otro'>, d: Duda) => void
   productos: () => Promise<{ ok: true; data: ProductoArea[] } | { ok: false; error: string; red?: boolean }>
 }
-const respuestaDe = (d: Duda, r: Respuestas['de']) => {
-  const x = r.get(d.id)
-  return x && x.huella === d.huella ? x : null       // contestó sobre otro número: la tarjeta se vuelve a preguntar
-}
-export const sinContestar = (v: VerDudas, r: Respuestas['de']): number => v.dudas.filter(d => !d.causa && !respuestaDe(d, r)).length
 
 export function DudasConteo({ ver, hoy, respuestas, acciones, ocupado }: { ver: VerDudas; hoy: string; respuestas: Respuestas['de']; acciones: AccionesDuda; ocupado: boolean }) {
   if (ver.dudas.length === 0) return null

@@ -214,6 +214,16 @@ describe('sin señal', () => {
     expect(await screen.findByText('Sin señal: todavía no se puede cerrar.')).toBeTruthy()
     expect(screen.getByText('Sin señal: todavía no se pueden ver los avisos. Lo contado está guardado.')).toBeTruthy()
   })
+  it('una respuesta que todavía no salió no vale para un número que cambió', async () => {
+    const s = armar(); const { u } = await entrar(s); await tarjeta('d1')
+    s.responder.mockResolvedValue({ tipo: 'red' })
+    await u.click(boton(await tarjeta('d1'), 'Está bien: ¿qué pasó?')); await u.click(boton(await tarjeta('d1'), 'No sé'))
+    await waitFor(async () => expect((await tarjeta('d1')).textContent).toMatch(/falta mandar/))
+    s.srv.corregirDesdeOtro('L1', 'p1', 70)
+    await u.click(screen.getByRole('button', { name: 'Mirar de nuevo' }))
+    await waitFor(async () => expect((await tarjeta('d1')).textContent).toContain('Pasó de 43 a 70 botellas'))
+    expect((await tarjeta('d1')).textContent).not.toMatch(/falta mandar/)
+  })
   it('si mientras tanto se recontó en otra tablet, se vuelve a preguntar con el número nuevo', async () => {
     const s = armar(); const { u } = await entrar(s); await tarjeta('d1')
     s.srv.corregirDesdeOtro('L1', 'p1', 70)

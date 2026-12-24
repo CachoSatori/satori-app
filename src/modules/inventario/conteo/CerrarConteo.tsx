@@ -6,9 +6,9 @@ import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 import { todayCR } from '../../../shared/utils'
-import { DudasConteo, sinContestar, type AccionesDuda, type DondeContar } from './DudasConteo'
+import { DudasConteo, type AccionesDuda, type DondeContar } from './DudasConteo'
 import { SIN_SENAL_AVISOS, textoSinContestar, type Duda, type VerDudas } from './dudasLogica'
-import type { RespuestaDuda, ResultadoRespuesta } from './colaDudas'
+import { sinContestar, type RespuestaDuda, type ResultadoRespuesta } from './colaDudas'
 import type { Respuestas } from './useRespuestasDudas'
 
 export interface FuenteCierre {

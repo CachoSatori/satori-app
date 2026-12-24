@@ -2,7 +2,7 @@
 // volver la señal y cada tanto). Una por duda: la última que tocó. Reintentar no duplica (la base contesta «repetida»). Va aparte de la
 // cola de envíos: una respuesta es una nota, y no puede trabar ni un conteo ni un cierre.
 import type { Area } from './conteoLogica'
-import type { Causa } from './dudasLogica'
+import type { Causa, Duda, VerDudas } from './dudasLogica'
 
 export interface RespuestaDuda {
   duda: string; huella: string; area: Area; empleado: string; quien: string
@@ -40,3 +40,7 @@ export async function mandarRespuestas(alm: AlmacenRespuestas, mandar: (r: Respu
   }
   return res
 }
+
+/** La respuesta de este aparato a esa duda. Si contestó sobre otro número (se recontó), no vale: la tarjeta se vuelve a preguntar. */
+export const respuestaDe = <T extends RespuestaDuda>(d: Duda, r: ReadonlyMap<string, T>): T | null => { const x = r.get(d.id); return x && x.huella === d.huella ? x : null }
+export const sinContestar = (v: VerDudas, r: ReadonlyMap<string, RespuestaDuda>): number => v.dudas.filter(d => !d.causa && !respuestaDe(d, r)).length

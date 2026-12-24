@@ -11,7 +11,7 @@
 
 ## 🟥 P0 — Abierto sin turno (la cola en orden: ESTADO)
 
-**Resto de la cola anterior (movido de ESTADO el 22-dic):** preguntas de G-038 para el contador · cambiar la clave secreta de prod (dueño) · importar las 101 fichas (firma), fases 4 y 5 de la 276, fase 3 de la 274, catálogo con el maestro de insumos del contador, validaciones #534–#539 y #552–#555, Proveedores PR 7, puente #530/#523, Edge Hacienda #509, Admin para asignar local, menores de #572 y #573, «Checks protegidos» en GitHub.
+**Resto de la cola anterior (movido de ESTADO el 22-dic):** preguntas de G-038 para el contador · cambiar la clave secreta de prod (dueño) · fases 4 y 5 de la 276, fase 3 de la 274, catálogo con el maestro de insumos del contador, validaciones #534–#539 y #552–#555, Proveedores PR 7, puente #530/#523, Edge Hacienda #509, Admin para asignar local, menores de #572 y #573, «Checks protegidos» en GitHub.
 
 **Cola (en orden):**
 2, 17, 29, 31, 41, 49. **Absorbidos por la spec de compras y stock** (`claude/SPEC-flujo-compras-stock-2026-12-05.md` en el proyecto, no en el repo): texto íntegro en el [histórico](docs/historico/PROMPT-CONTINUACION-HISTORICO.md). Orden: ESTADO.

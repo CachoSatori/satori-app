@@ -15,10 +15,15 @@ beforeEach(() => { fn.invoke.mockClear(); fn.invoke.mockResolvedValue({ data: { 
 describe('sendPagoProveedorEmail', () => {
   it('una sola llamada con TODOS los ids del pago (deduplicados)', async () => {
     fn.invoke.mockResolvedValue({ data: { ok: true, agrupado: true }, error: null })
-    await sendPagoProveedorEmail(['a1', 'a2', 'a1'])
+    expect(await sendPagoProveedorEmail(['a1', 'a2', 'a1'])).toBe(true)
     expect(fn.invoke).toHaveBeenCalledTimes(1)
     expect(fn.invoke).toHaveBeenCalledWith('pago-notificar', { body: { movimiento_ids: ['a1', 'a2'] } })
   })
+  it.each([['Resend dijo que no', { data: { ok: false, error: 'Resend' }, error: null }], ['sin respuesta', { data: null, error: { message: 'x' } }]])(
+    '%s → devuelve false: nadie puede decir que salió', async (_n, r) => {
+      fn.invoke.mockResolvedValue(r)
+      expect(await sendPagoProveedorEmail(['a1'])).toBe(false)
+    })
   it('sin ids → no llama', async () => {
     await sendPagoProveedorEmail([])
     expect(fn.invoke).not.toHaveBeenCalled()
@@ -40,7 +45,7 @@ describe('sendPagoProveedorEmail', () => {
   it('nunca lanza (la plata manda): sin red sigue de largo', async () => {
     fn.invoke.mockImplementation(async () => { throw new Error('Failed to fetch') })
     const r = await sendPagoProveedorEmail(['a1'])
-    expect(r).toBeUndefined()
+    expect(r).toBe(false)
     expect(fn.invoke).toHaveBeenCalledTimes(1)
   })
 })

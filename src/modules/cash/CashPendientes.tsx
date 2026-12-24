@@ -1,6 +1,6 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react'
 import type { CashMovement, CashSession, Supplier, SupplierCredit, CreditApplication } from '../../shared/types/database'
-import { resolverPendiente, sendPagoProveedorEmail } from '../../shared/api/cash'
+import { enviarComprobanteFaltante, resolverPendiente, revisarPendientes, sendPagoProveedorEmail } from '../../shared/api/cash'
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
@@ -17,7 +17,10 @@ import { textoPagoSuelto } from '../../shared/fe/cruce'
 import PagosRepetidos from './PagosRepetidos'
 import DetallePago from './DetallePago'
 import ConfirmarPago from './ConfirmarPago'
-import { seReintenta, textoProblema, tituloResultado, type Accion, type Problema } from './resultadoPago'
+import {
+  SIN_PAGO, esperarSello, seReintenta, sumarResultado, textoProblema, tituloResultado, trasEnviar,
+  type Accion, type Destino, type FilaPendiente as Row, type PagoEnPantalla, type PorPagar, type Problema,
+} from './resultadoPago'
 import { Aviso, Boton } from '../../shared/ui/estandar'
 import { esSinProveedor, TITULO_SIN_PROVEEDOR } from './detallePendiente'
 
@@ -32,6 +35,8 @@ interface Props {
   // (mig 207, compras F2) rol del usuario: con owner/manager/contador se muestra el estado del cruce de la factura
   // electrónica en cada pendiente. Sin rol, nada (y la pantalla queda igual que antes).
   rol?: string
+  /** (E11 r2) El pago en curso y su resultado, guardados arriba para que cambiar de pestaña no los borre. Sin esto, acá mismo. */
+  pago?: [PagoEnPantalla, Dispatch<SetStateAction<PagoEnPantalla>>]
 }
 
 const N = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
@@ -40,16 +45,6 @@ const N = (v: unknown): number => { const n = Number(v); return Number.isFinite(
 // liquidación de crédito); se re-exporta acá para no romper importadores/tests existentes.
 export { waNumber }
 
-interface Row {
-  id: string
-  fecha: string
-  turno: string
-  crc: number       // amount_crc ORIGINAL (para tachar si hay crédito aplicado)
-  usd: number
-  ref: string
-  aplicado: number  // crédito aplicado (no reversado) a esta factura (mig 053)
-  residual: number  // crc − aplicado = lo que falta pagar
-}
 interface Group {
   key: string
   name: string      // va al comprobante (PNG, WhatsApp): no se cambia por el título de la tarjeta
@@ -61,15 +56,11 @@ interface Group {
   totalUSD: number
 }
 
-/** El grupo, con lo que hace falta después de que salga de la lista. */
-interface Destino { key: string; name: string; titulo: string; esPropinas: boolean; whatsapp: string | null }
-interface Resultado { accion: Accion; g: Destino; hechos: Row[]; problemas: Problema<Row>[] }
-
 // Las propinas pendientes NO son un proveedor: caen todas en UN grupo, con cada turno como fila.
 // Clave sentinela (no puede colisionar con el nombre lowercase de un proveedor real).
 const PROPINAS_KEY = '__propinas__'
 
-export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false, rol }: Props) {
+export default function CashPendientes({ movements, sessions, suppliers, credits, applications, onRefresh, refrescando = false, rol, pago: pagoDeArriba }: Props) {
   const requireManager = useManagerOverride()
   const hoy = todayCR()   // (mig 272) para «Vence en N días» de los pendientes generados por la FE
   // (mig 272) pagos cargados a mano que ya cubren la FE de un servicio marcado: se avisa en su fila
@@ -102,17 +93,15 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     s ? credits.filter(c => c.supplier_id === s.id).reduce((sum, c) => sum + saldoCredito(c, applications), 0) : 0
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [saving, setSaving] = useState(false)
+  const pagoPropio = useState<PagoEnPantalla>(SIN_PAGO)
+  // porPagar: lo que se le mostró a la persona; nada se paga sin pasar por acá (E11). resultado: qué pasó con lo pagado o
+  // rechazado; es una foto: al pagar la última factura el grupo sale de Pendientes y sin esto no habría comprobante.
+  const [{ porPagar, trabajando, resultado }, setPago] = pagoDeArriba ?? pagoPropio
   // Pagar, rechazar y aplicar crédito esperan a que termine el refresco silencioso: hasta entonces la lista puede
   // mostrar como pendiente algo que ya se pagó (y se pagaría dos veces).
-  const ocupado = saving || refrescando
-  // Pago por confirmar: lo que se le mostró a la persona. Nada se paga sin pasar por acá (E11).
-  const [porPagar, setPorPagar] = useState<{ g: Destino; rows: Row[] } | null>(null)
-  // Qué pasó con lo pagado o rechazado. Es un snapshot: al pagar la última factura el grupo sale de Pendientes y sin esto
-  // no se podría emitir el comprobante. `hechos` = solo lo que la base confirmó; un reintento suma sobre lo anterior.
-  const [resultado, setResultado] = useState<Resultado | null>(null)
-  const enCurso = useRef(false)                      // dos toques en el mismo instante: `saving` todavía no llegó
-  const dudosos = useRef<Map<string, Accion>>(new Map())   // intentos que quedaron sin confirmar por un corte
+  const ocupado = !!trabajando || refrescando
+  const enCurso = useRef(false)                      // dos toques en el mismo instante: `trabajando` todavía no llegó
+  const hechosAca = useRef<Map<string, 'aprobado' | 'rechazado'>>(new Map())   // lo que ESTA pantalla resolvió, confirmado por la base
   const [detalleId, setDetalleId] = useState<string | null>(null)   // pago abierto («Ver factura»): solo lectura
   // Lo que la fila ya dice de la factura electrónica fuera del cruce: el detalle lo repite para no contradecirla.
   const avisosFeDe = (m: CashMovement): string[] => {
@@ -186,6 +175,9 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     const n = new Set(prev); g.rows.forEach(r => on ? n.add(r.id) : n.delete(r.id)); return n
   })
 
+  const problema = (row: Row, res: Problema<Row>['res']): Problema<Row> =>
+    ({ row, res, propio: res.estado === 'ya_resuelto' && hechosAca.current.get(row.id) === res.quedo })
+
   // ── Marcar pagado ──────────────────────────────────────────
   // Una propina que se dejó PENDIENTE se salda por BANCO (aprobacionPropinaFields — la MISMA vía
   // que usa el select de estado en Movimientos; el porqué vive allá): el turno ya cerró y ese
@@ -197,41 +189,33 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
   //
   // (E11) Se paga SOLO SI SIGUE PENDIENTE y nunca queda en la cola (resolverPendiente). Cada fila dice qué le pasó: se
   // cuenta, se manda correo y se arma el comprobante únicamente con lo que la base confirmó en este intento.
-  const resolver = async (accion: Accion, g: Destino, rows: Row[]) => {
-    if (!rows.length || enCurso.current) return
+  // `versiones`: la versión de cada fila que la persona confirmó (solo al pagar).
+  const resolver = async (accion: Accion, g: Destino, rows: Row[], versiones?: Map<string, string>) => {
+    const res = await Promise.all(rows.map(async row => {
+      const cambios = accion === 'rechazar' ? { status: 'rechazado' as const }
+        : esPropina(row.id) ? aprobacionPropinaFields() : { status: 'aprobado' as const }
+      const r = await resolverPendiente(row.id, cambios, versiones?.get(row.id))
+      if (r.estado === 'hecho') hechosAca.current.set(row.id, cambios.status)
+      return { row, res: r }
+    }))
+    const hechos: Row[] = [], problemas: Problema<Row>[] = []
+    for (const { row, res: r } of res) { if (r.estado === 'hecho') hechos.push(row); else problemas.push(problema(row, r)) }
+    // LA PLATA MANDA: el email va DESPUÉS del pago, fire-and-forget — nunca lo bloquea ni lo revierte.
+    if (accion === 'pagar') enviosDe(hechos).forEach(r => { void sendPagoProveedorEmail(r.ids) })
+    // Lo que falló queda seleccionado; lo demás ya no está para seleccionar.
+    const quedan = new Set(problemas.filter(p => p.res.estado === 'fallo').map(p => p.row.id))
+    setSelected(prev => new Set([...prev].filter(id => quedan.has(id) || !rows.some(r => r.id === id))))
+    setPago(p => ({ ...p, porPagar: null, resultado: sumarResultado(p.resultado, accion, g, hechos, problemas) }))
+    onRefresh()
+    if (accion === 'rechazar') cruce.recargar()   // 300: la factura de un pago rechazado queda libre (puede ser la de otro)
+  }
+
+  /** De a una cosa por vez, y que se vea: mientras corre, la pantalla dice qué está haciendo. */
+  const trabajar = async (que: Accion | 'enviar', f: () => Promise<void>) => {
+    if (enCurso.current) return
     enCurso.current = true
-    setSaving(true)
-    try {
-      const res = await Promise.all(rows.map(async row => {
-        const cambios = accion === 'rechazar' ? { status: 'rechazado' as const }
-          : esPropina(row.id) ? aprobacionPropinaFields() : { status: 'aprobado' as const }
-        return { row, res: await resolverPendiente(row.id, cambios, dudosos.current.get(row.id) === accion) }
-      }))
-      const hechos: Row[] = [], problemas: Problema<Row>[] = []
-      for (const { row, res: r } of res) {
-        if (r.estado === 'hecho') { hechos.push(row); dudosos.current.delete(row.id); continue }
-        problemas.push({ row, res: r })
-        if (r.estado === 'sin_confirmar' || (r.estado === 'fallo' && r.dudoso)) dudosos.current.set(row.id, accion)
-      }
-      // LA PLATA MANDA: el email va DESPUÉS del pago, fire-and-forget — nunca lo bloquea ni lo revierte.
-      if (accion === 'pagar') enviosDe(hechos).forEach(r => { void sendPagoProveedorEmail(r.ids) })
-      // Lo que falló queda seleccionado; lo demás ya no está para seleccionar.
-      const quedan = new Set(problemas.filter(p => p.res.estado === 'fallo').map(p => p.row.id))
-      setSelected(prev => new Set([...prev].filter(id => quedan.has(id) || !rows.some(r => r.id === id))))
-      setResultado(prev => {
-        // Reintento: se suma a lo ya hecho en el mismo pago, para que el comprobante lleve todas las facturas.
-        const ids = new Set(rows.map(r => r.id))
-        const sigue = prev && prev.accion === accion && prev.g.key === g.key ? prev : null
-        const total: Resultado = {
-          accion, g, hechos: [...(sigue?.hechos ?? []), ...hechos],
-          problemas: [...(sigue?.problemas ?? []).filter(p => !ids.has(p.row.id)), ...problemas],
-        }
-        const hayComprobante = accion === 'pagar' && !g.esPropinas && total.hechos.length > 0
-        return sigue || total.problemas.length || hayComprobante ? total : null
-      })
-      onRefresh()
-      if (accion === 'rechazar') cruce.recargar()   // 300: la factura de un pago rechazado queda libre (puede ser la de otro)
-    } finally { enCurso.current = false; setSaving(false) }
+    setPago(p => ({ ...p, trabajando: que }))
+    try { await f() } finally { enCurso.current = false; setPago(p => ({ ...p, trabajando: null })) }
   }
 
   // Destinatarios del comprobante por email: SOLO proveedores con notificar_pago='email' + email.
@@ -246,17 +230,33 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
 
   const pedirPago = (g: Destino, rows: Row[]) => {
     if (!rows.length || ocupado) return
-    setPorPagar({ g, rows })
+    setPago(p => ({ ...p, porPagar: { g, rows, vez: 0 } }))
   }
 
-  // Lo mostrado en la confirmación contra lo que hay ahora (otro aparato pudo pagar, editar o aplicar crédito mientras tanto).
-  const filasVivas = useMemo(() => new Map(groups.flatMap(g => g.rows.map(r => [r.id, r] as const))), [groups])
-  const confirmarPago = () => {
-    if (!porPagar || ocupado) return
-    const { g, rows } = porPagar
-    setPorPagar(null)
-    void resolver('pagar', g, rows)
-  }
+  // «Sí»: antes de pagar se mira la base. Si lo que la persona vio ya no es lo que hay (otro aparato pagó, corrigió el monto
+  // o aplicó crédito), no se paga nada: se muestra lo de ahora y se vuelve a preguntar.
+  const confirmarPago = ({ g, rows, vez }: PorPagar) => trabajar('pagar', async () => {
+    let base: Awaited<ReturnType<typeof revisarPendientes>>
+    try { base = await revisarPendientes(rows.map(r => r.id)) }
+    catch { setPago(p => ({ ...p, porPagar: { g, rows, vez, aviso: 'sin_leer' } })); return }
+    const vivas: Row[] = [], problemas: Problema<Row>[] = [], versiones = new Map<string, string>()
+    for (const row of rows) {
+      const f = base.filas.get(row.id)!
+      if (f.estado !== 'pendiente') problemas.push(problema(row, f))
+      else if (f.mov.supplier_id !== (movById.get(row.id)?.supplier_id ?? null)) problemas.push(problema(row,
+        { estado: 'fallo', sinReintento: true, motivo: 'Le cambiaron el proveedor: no se pagó. Cerrá esto y buscalo de nuevo en la lista.' }))
+      else {
+        vivas.push({ ...row, crc: N(f.mov.amount_crc), usd: N(f.mov.amount_usd), aplicado: facturaAplicado(row.id, base.creditos), residual: saldoResidual(f.mov, base.creditos) })
+        versiones.set(row.id, f.mov.updated_at)
+      }
+    }
+    if (!problemas.length && vivas.every((v, i) => v.residual === rows[i].residual && v.usd === rows[i].usd)) return resolver('pagar', g, vivas, versiones)
+    setPago(p => ({
+      ...p, porPagar: vivas.length ? { g, rows: vivas, vez: vez + 1, aviso: 'cambio' } : null,
+      resultado: problemas.length ? sumarResultado(p.resultado, 'pagar', g, [], problemas) : p.resultado,
+    }))
+    onRefresh()
+  })
 
   // ── Rechazar (FIRMADO): marca el pendiente como 'rechazado' — no se paga ni se borra, queda
   // trazable. Funciona por id de movimiento → sirve para los huérfanos (supplier_id NULL).
@@ -269,16 +269,29 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
       : `¿Rechazar ${rows.length} pendientes? Quedan registrados como rechazados (no se pagan, no se borran). Requiere autorización de gerencia.`
     if (!window.confirm(msg)) return
     if (!(await requireManager()).ok) return
-    await resolver('rechazar', g, rows)
+    await trabajar('rechazar', () => resolver('rechazar', g, rows))
   }
 
   // Solo lo que falló o no se sabe; pagar vuelve a pasar por la confirmación (con lo que hay ahora en la lista).
   const reintentar = () => {
     if (!resultado) return
-    const filas = resultado.problemas.filter(seReintenta).map(p => filasVivas.get(p.row.id) ?? p.row)
+    const vivas = new Map(groups.flatMap(g => g.rows.map(r => [r.id, r] as const)))
+    const filas = resultado.problemas.filter(seReintenta).map(p => vivas.get(p.row.id) ?? p.row)
     if (resultado.accion === 'pagar') pedirPago(resultado.g, filas)
     else void rechazar(resultado.g, filas)
   }
+
+  // (E11 r2) Figuran pagados, el proveedor recibe correo y no hay sello: el comprobante no salió. Se manda a mano, uno por proveedor.
+  const sinComprobante = resultado?.accion === 'pagar'
+    ? resultado.problemas.filter(p => p.res.estado === 'ya_resuelto' && p.res.quedo === 'aprobado' && !p.res.avisado && enviosDe([p.row]).length > 0).map(p => p.row) : []
+  const enviarComprobante = () => trabajar('enviar', async () => {
+    if (!resultado) return
+    // Si el correo automático venía en camino, se le da tiempo a sellar: enviarComprobanteFaltante mira el sello y no manda otro.
+    await esperarSello(resultado)
+    const avisados = (await Promise.all(enviosDe(sinComprobante).map(e => enviarComprobanteFaltante(e.ids)))).flat()
+    setPago(p => ({ ...p, resultado: p.resultado && trasEnviar(p.resultado, sinComprobante.map(r => r.id), avisados) }))
+    onRefresh()
+  })
 
   // ── Comprobante (PNG + texto WhatsApp) — vía el módulo compartido ./comprobante ──
   // Arma el ComprobanteData a partir de un set EXPLÍCITO de filas (también para snapshots post-pago). (19-nov) El armado
@@ -323,9 +336,15 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
 
       {/* Resultado: qué se pagó y qué no, y el comprobante de lo pagado. El grupo ya pudo salir de Pendientes. Cierra solo con «Cerrar». */}
       {resultado && (() => {
-        const { accion, g, hechos, problemas } = resultado
+        const { accion, g, hechos, problemas, correoFallo } = resultado
         const data = accion === 'pagar' && !g.esPropinas && hechos.length ? comprobanteDeRows(g, hechos) : null
         const reintentables = problemas.filter(seReintenta)
+        // El mismo motivo se dice una vez, con todas sus facturas arriba.
+        const porTexto = new Map<string, Problema<Row>[]>()
+        problemas.forEach(p => {
+          const t = textoProblema(accion, p, enviosDe([p.row]).length > 0)
+          porTexto.set(t, [...(porTexto.get(t) ?? []), p])
+        })
         return (
           <div className="cd-modal-overlay">
             <div className="cd-modal est" role="dialog" aria-modal="true" aria-label="Resultado" onClick={e => e.stopPropagation()}>
@@ -337,16 +356,25 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                 : (
                   <Aviso tipo={reintentables.length ? 'error' : 'atencion'} titulo={tituloResultado(accion, hechos.length, problemas)}>
                     <ul className="cd-pago-problemas">
-                      {problemas.map(p => (
-                        <li key={p.row.id} data-problema={p.res.estado}>
-                          <strong>{[p.row.ref || p.row.fecha, p.row.residual || !p.row.usd ? fi(p.row.residual) : '', p.row.usd ? fd(p.row.usd) : ''].filter(Boolean).join(' · ')}</strong>
-                          <div>{textoProblema(accion, p.res, enviosDe([p.row]).length > 0)}</div>
+                      {[...porTexto].map(([texto, ps]) => (
+                        <li key={texto} data-problema={ps[0].res.estado}>
+                          {ps.map(({ row }) => (
+                            <strong key={row.id}>{[row.ref || row.fecha, row.residual || !row.usd ? fi(row.residual) : '', row.usd ? fd(row.usd) : ''].filter(Boolean).join(' · ')}</strong>
+                          ))}
+                          <div>{texto}</div>
                         </li>
                       ))}
                     </ul>
+                    {correoFallo && sinComprobante.length > 0 && <p role="status">No pudimos confirmar que el correo saliera. Volvé a intentarlo.</p>}
                     {reintentables.length > 0 && (
                       <Boton onClick={reintentar} disabled={ocupado}>
                         Reintentar{reintentables.length > 1 ? ` (${reintentables.length})` : ''}
+                      </Boton>
+                    )}{' '}
+                    {sinComprobante.length > 0 && (
+                      <Boton onClick={() => { void enviarComprobante() }} disabled={!!trabajando}>
+                        {trabajando === 'enviar' ? 'Revisando que no haya salido y enviando…'
+                          : `📧 Enviar comprobante${sinComprobante.length > 1 ? ` (${sinComprobante.length} facturas)` : ''}`}
                       </Boton>
                     )}
                   </Aviso>
@@ -364,6 +392,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                 </div>
                 <div style={{ margin: '0.75rem 0', fontSize: '0.85rem' }}>
                   Total pagado: <strong style={{ color: 'var(--c-teal)' }}>{data.totalTexto}</strong>
+                  {problemas.length > 0 && <div style={{ color: 'var(--c-gris)' }}>Este comprobante no incluye las facturas del aviso de arriba.</div>}
                 </div>
               </>)}
               <div className="cd-modal-actions" style={{ flexWrap: 'wrap' }}>
@@ -374,24 +403,21 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                     💬 WhatsApp
                   </button>
                 )}
-                <button className="tips-btn-teal" disabled={saving} onClick={() => setResultado(null)}>Cerrar</button>
+                <button className="tips-btn-teal" disabled={!!trabajando} onClick={() => setPago(p => ({ ...p, resultado: null }))}>Cerrar</button>
               </div>
             </div>
           </div>
         )
       })()}
 
-      {porPagar && (() => {
-        const vivas = porPagar.rows.map(r => filasVivas.get(r.id)).filter((r): r is Row => !!r)
-        const cambio = vivas.length !== porPagar.rows.length
-          || vivas.some((v, i) => v.residual !== porPagar.rows[i].residual || v.usd !== porPagar.rows[i].usd)
-        return (
-          <ConfirmarPago titulo={porPagar.g.titulo} esPropinas={porPagar.g.esPropinas} filas={porPagar.rows}
-            envios={enviosDe(porPagar.rows)} ocupado={ocupado} cambio={cambio} quedan={vivas.length}
-            onVerActual={() => setPorPagar({ g: porPagar.g, rows: vivas })}
-            onConfirmar={confirmarPago} onCancelar={() => setPorPagar(null)} />
-        )
-      })()}
+      {porPagar && (
+        <ConfirmarPago key={porPagar.vez} titulo={porPagar.g.titulo} esPropinas={porPagar.g.esPropinas} filas={porPagar.rows}
+          envios={enviosDe(porPagar.rows)} trabajando={trabajando === 'pagar'} ocupado={ocupado} aviso={porPagar.aviso}
+          onConfirmar={() => { void confirmarPago(porPagar) }} onCancelar={() => setPago(p => ({ ...p, porPagar: null }))} />
+      )}
+      {trabajando === 'rechazar' && (
+        <div className="cd-modal-overlay"><div className="cd-modal est" role="status" style={{ maxWidth: 440 }}>Rechazando… Con mala señal puede tardar hasta un minuto.</div></div>
+      )}
     </>
   )
 

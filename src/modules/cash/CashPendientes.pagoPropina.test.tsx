@@ -10,18 +10,19 @@ import { fireEvent } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 
 const api = vi.hoisted(() => ({
-  resolverPendiente: vi.fn<(id: string, cambios: Record<string, unknown>, previo?: boolean) => Promise<{ estado: 'hecho' }>>(async () => ({ estado: 'hecho' })),
+  resolverPendiente: vi.fn<(id: string, cambios: Record<string, unknown>, version?: string) => Promise<{ estado: 'hecho' }>>(async () => ({ estado: 'hecho' })),
 }))
-vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/cash', async () => ({ ...api, revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual }))
 vi.mock('../../shared/ManagerOverride', () => ({
   useManagerOverride: () => vi.fn(async () => ({ ok: true })),
 }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 const { resolverPendiente } = api
 const confirmarModal = async () => fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
 
-const mov = (over: Partial<CashMovement>): CashMovement => ({
+const mov = (over: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 10000, amount_usd: 0,
   created_at: '2026-07-15T18:00:00Z', description: '', subcategory: '', shift: null,
   method: 'Efectivo', caja_origen: 'Registradora', supplier_name: null, employee_name: null,

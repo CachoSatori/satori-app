@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   credits: [] as SupplierCredit[],
   sups: [] as Supplier[],
   lecturas: 0,
+  frenoPago: null as Promise<void> | null,   // si está, el pago espera (señal lenta)
   freno: null as Promise<void> | null,   // si está, la lectura de movimientos espera a que se suelte (refresco en curso)
 }))
 const copia = <T,>(xs: T[]): T[] => xs.map(x => ({ ...x }))
@@ -35,10 +36,15 @@ vi.mock('../../shared/api/cash', () => ({
   getCreditApplications: async () => copia(db.apps),
   getCierresDia: async () => [],
   resolverPendiente: async (id: string, { status }: { status: string }) => {
+    if (db.frenoPago) await db.frenoPago
     db.movs = db.movs.map(m => m.id === id ? { ...m, status } as CashMovement : m)
     return { estado: 'hecho' }
   },
-  sendPagoProveedorEmail: async () => {},
+  revisarPendientes: async (ids: string[]) => ({
+    creditos: copia(db.apps),
+    filas: new Map(ids.map(id => [id, { estado: 'pendiente', mov: { ...db.movs.find(m => m.id === id)!, updated_at: 'v1', proveedor_notificado_at: null } }])),
+  }),
+  sendPagoProveedorEmail: async () => true,
   createSupplierCredit: async () => 'c',
   applySupplierCredit: async (p: { credit_id: string; movement_id: string; amount: number }) => {
     db.apps = [...db.apps, {
@@ -58,6 +64,7 @@ vi.mock('./CashProveedores', () => ({ default: () => <p>pantalla proveedores</p>
 vi.mock('./CashResumen',     () => ({ default: () => <p>pantalla resumen</p> }))
 
 import CashModule from './CashModule'
+import { ASENTAR } from './resultadoPago'
 import './CashPendientes'   // CashModule la carga con lazy(): ya importada, el primer caso no compite con el tope de findBy
 
 const fac = (id: string, crc: number, dia: number): CashMovement => ({
@@ -85,7 +92,7 @@ async function aplicarCredito() {
 
 beforeEach(() => {
   cleanup()
-  db.movs = []; db.apps = []; db.credits = []; db.sups = [sup]; db.lecturas = 0; db.freno = null
+  db.movs = []; db.apps = []; db.credits = []; db.sups = [sup]; db.lecturas = 0; db.freno = null; db.frenoPago = null; ASENTAR.ms = 0
 })
 
 describe('CashModule real — el comprobante no se pierde con el refresco', () => {
@@ -158,5 +165,39 @@ describe('CashModule real — el comprobante no se pierde con el refresco', () =
     await screen.findByText(/1 factura · 1 proveedor/)
     expect((screen.getByRole('button', { name: /✓ Pagado/ }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: /Marcar todos pagados/ }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  // (E11 r2) Antes la confirmación se cerraba al tocar «Sí» y no quedaba ninguna señal; y si la persona cambiaba de pestaña
+  // mientras tanto, el resultado se perdía.
+  it('mientras paga dice «Marcando…» y no deja cerrar ni volver a tocar; al cambiar de pestaña no se pierde ni la espera ni el resultado', async () => {
+    db.movs = [fac('f1', 30000, 5)]
+    montar()
+    let soltar = () => {}
+    db.frenoPago = new Promise<void>(r => { soltar = r })
+    fireEvent.click(await screen.findByRole('button', { name: /Marcar todos pagados/ }))
+    await confirmarModal()
+    const espera = await screen.findByRole('dialog', { name: 'Confirmar pago' })
+    const trabajando = () => {
+      const d = screen.getByRole('dialog', { name: 'Confirmar pago' })
+      expect(d.textContent).toContain('Marcando el pago')
+      ;['Marcando…', 'Cancelar'].forEach(n => expect((within(d).getByRole('button', { name: n }) as HTMLButtonElement).disabled).toBe(true))
+    }
+    trabajando()
+    fireEvent.keyDown(espera, { key: 'Escape' })
+    trabajando()
+
+    fireEvent.click(screen.getByText('Movimientos'))
+    await screen.findByText('pantalla movimientos')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('Pendientes'))
+    await screen.findByRole('dialog', { name: 'Confirmar pago' })
+    trabajando()                                                     // volvió antes de que termine: sigue esperando
+
+    fireEvent.click(screen.getByText('Movimientos'))
+    await screen.findByText('pantalla movimientos')
+    soltar()                                                         // el pago entra con la persona en otra pestaña
+    await waitFor(() => expect(db.movs[0].status).toBe('aprobado'))
+    fireEvent.click(screen.getByText('Pendientes'))
+    expect((await screen.findByRole('dialog', { name: 'Resultado' })).textContent).toContain(`Total pagado: ${fi(30000)}`)
   })
 })

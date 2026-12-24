@@ -11,13 +11,14 @@ const api = vi.hoisted(() => ({
   resolverPendiente:      vi.fn(async () => ({ estado: 'hecho' as const })),
   sendPagoProveedorEmail: vi.fn<(ids: string[]) => Promise<void>>(async () => {}),
 }))
-vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/cash', async () => ({ ...api, revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 const { resolverPendiente, sendPagoProveedorEmail } = api
 
-const mov = (over: Partial<CashMovement>): CashMovement => ({
+const mov = (over: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 10000, amount_usd: 0,
   created_at: '2026-07-15T18:00:00Z', description: '', subcategory: '', shift: null,
   method: 'Transferencia', caja_origen: 'Banco', supplier_id: null, supplier_name: null, employee_name: null,
@@ -57,7 +58,7 @@ describe('CashPendientes · notificación de pago al proveedor (mig 047)', () =>
     expect((await dialogo()).textContent).toContain('alfa@ejemplo.test')
     expect(resolverPendiente).not.toHaveBeenCalled()
     await confirmarModal()
-    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledWith('a1', { status: 'aprobado' }, false))
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledWith('a1', { status: 'aprobado' }, 'v-a1'))
     expect(window.confirm).not.toHaveBeenCalled()          // una sola confirmación
     expect(sendPagoProveedorEmail).toHaveBeenCalledTimes(1)
     expect(sendPagoProveedorEmail).toHaveBeenCalledWith(['a1'])   // «✓ Pagado» de una sola = lista de 1
@@ -68,7 +69,7 @@ describe('CashPendientes · notificación de pago al proveedor (mig 047)', () =>
     pagarFila('Fact B')
     expect((await dialogo()).textContent).not.toContain('📧')
     await confirmarModal()
-    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledWith('b1', { status: 'aprobado' }, false))
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledWith('b1', { status: 'aprobado' }, 'v-b1'))
     expect(sendPagoProveedorEmail).not.toHaveBeenCalled()
   })
 

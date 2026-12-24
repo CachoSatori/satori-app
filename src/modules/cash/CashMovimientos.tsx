@@ -691,8 +691,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
                       value={estadoTexto(m)}
                       onChange={e => handleFieldChange(m.id, 'status', e.target.value === 'Pendiente' ? 'pendiente' : 'aprobado', m)}
                       disabled={saving === m.id}>
-                      {m.status === 'rechazado' && <option disabled>Rechazado</option>}
-                      <option>Pagado</option>
+                      {/* (E11 r2) Un rechazado no pasa a «Pagado» en un toque: primero vuelve a «Pendiente». */}
+                      {m.status === 'rechazado' ? <option disabled>Rechazado</option> : <option>Pagado</option>}
                       <option>Pendiente</option>
                     </select>
                   </td>

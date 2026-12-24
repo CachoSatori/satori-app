@@ -18,6 +18,7 @@ import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
+import { SIN_PAGO } from './resultadoPago'
 
 const CashTurno       = lazy(() => import('./CashTurno'))
 const CashMovimientos = lazy(() => import('./CashMovimientos'))
@@ -151,6 +152,7 @@ export default function CashModule() {
 
   // (19-nov) Refrescos silenciosos en curso (contador: pueden solaparse con el de tiempo real). Pendientes deshabilita
   // pagar mientras haya uno, para no pagar dos veces lo que la lista vieja todavía muestra.
+  const pagoEnPantalla = useState(SIN_PAGO)   // (E11 r2) acá y no en Pendientes: cambiar de pestaña no pierde la espera ni el resultado
   const silenciosos = useRef(0)
   const [refrescando, setRefrescando] = useState(false)
   // (#390 I1) Cada carga tiene su número: la respuesta de una carga vieja que llega tarde se descarta.
@@ -382,6 +384,7 @@ export default function CashModule() {
             onRefresh={refrescarSilencioso}
             refrescando={refrescando}
             rol={profile?.role}
+            pago={pagoEnPantalla}
           />
         )}
         {tab === 'resumen' && (

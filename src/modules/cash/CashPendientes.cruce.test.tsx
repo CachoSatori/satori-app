@@ -16,13 +16,14 @@ const cruce = vi.hoisted(() => ({
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
   confirmarPagoExacto: vi.fn(async () => ({ ok: true, data: { resultado: 'confirmado' } })),
 }))
-vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/cash', async () => ({ ...api, revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual }))
 vi.mock('../../shared/api/feCruce', () => cruce)
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 
-const mov = (over: Partial<CashMovement>): CashMovement => ({
+const mov = (over: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 1000, amount_usd: 0, created_at: '2026-11-25T18:00:00Z',
   description: '', subcategory: '', shift: null, supplier_name: 'Proveedor de prueba 1', employee_name: null,
   supplier_id: 'sup-1', location_id: 'local-a', ...over,
@@ -84,7 +85,7 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     const fila = screen.getByText('Factura 2').closest('tr')!
     fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)   // «✓ Pagado» de esa fila
     fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
-    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('m2', { status: 'aprobado' }, false))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('m2', { status: 'aprobado' }, 'v-m2'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
   })
   it('sin rol, o cajero: no se pide nada y no aparece ninguna señal (la pantalla queda como antes)', async () => {
@@ -201,7 +202,7 @@ describe('CashPendientes — las exactas se unen solas (mig 300)', () => {
     pintar('manager')
     await screen.findByText('✓ Conciliada')
     fireEvent.click(screen.getAllByTitle(/Rechazar \(requiere/)[0])
-    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith(expect.any(String), { status: 'rechazado' }, false))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith(expect.any(String), { status: 'rechazado' }, undefined))
     await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
 })

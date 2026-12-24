@@ -6,15 +6,16 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 
 const api = vi.hoisted(() => ({ resolverPendiente: vi.fn(async () => ({ estado: 'hecho' as const })), sendPagoProveedorEmail: vi.fn() }))
-vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/cash', async () => ({ ...api, revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../shared/utils', async (orig) => ({ ...(await orig<typeof import('../../shared/utils')>()), todayCR: () => '2026-12-20' }))
 const mano = vi.hoisted(() => ({ leer: vi.fn(async () => ({ cubiertas: new Map(), sinPago: [] as unknown[] })) }))
 vi.mock('./pendienteFe', async (orig) => ({ ...(await orig<typeof import('./pendienteFe')>()), leerFeServicios: mano.leer }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 
-const mov = (over: Partial<CashMovement>): CashMovement => ({
+const mov = (over: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 0, amount_usd: 0, created_at: '2026-12-16T18:00:00Z',
   description: '', subcategory: 'Proveedor mercadería', shift: '', supplier_name: 'Servicio de prueba', employee_name: '',
   supplier_id: 'sup-1', location_id: 'local-a', method: 'Transferencia', caja_origen: 'Banco', ...over,
@@ -87,6 +88,6 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     const fila = screen.getByText(/Vence en 41 días/).closest('tr')!
     fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)
     fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
-    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('fe1', { status: 'aprobado' }, false))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('fe1', { status: 'aprobado' }, 'v-fe1'))
   })
 })

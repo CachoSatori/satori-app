@@ -3086,7 +3086,8 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
 .cd-btn-rechazar:disabled { opacity: 0.4; cursor: default; }
 .cd-btn-rechazar:focus-visible { outline: 2px solid var(--c-laca); outline-offset: 2px; }
 .cd-rechazar-lote { flex-basis: 100%; margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--c-linea); text-align: right; }
-.cd-pago-problemas { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.6rem; overflow-wrap: anywhere; }
+.cd-pago-problemas { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.6rem; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }
+.cd-pago-problemas strong { display: block; }
 /* Caja → Pendientes: abrir un pago (DetallePago.tsx). */
 .cd-ver-pago, .cd-ref-pago {
   background: none; border: none; padding: 0.25rem 0; cursor: pointer; font: inherit; text-align: left;

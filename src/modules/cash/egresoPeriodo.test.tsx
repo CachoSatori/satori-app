@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // (E11) Un rechazado no suma en «Egresos», y Movimientos y Resumen dan el mismo egreso (también con pagos sin turno).
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import type { CashMovement, CashSession } from '../../shared/types/database'
 import { fi } from './cashUtils'
 
@@ -16,6 +16,7 @@ vi.mock('../../shared/FacturaThumbs', () => ({ default: () => null }))
 vi.mock('../../shared/api/facturas', () => ({ movementAttachments: () => [] }))
 import CashMovimientos from './CashMovimientos'
 import CashResumen from './CashResumen'
+import { SUBCAT_APERTURA_POZO } from './cierrePozo'
 
 const ses = [{ id: 's1', session_date: '2026-08-10', shift_type: 'Noche', status: 'open' }] as unknown as CashSession[]
 const mov = (id: string, crc: number, o: Partial<CashMovement> = {}) => ({
@@ -46,5 +47,33 @@ describe('egresos', () => {
     render(<CashResumen movements={movs} sessions={ses} />)
     expect(tarjeta('Total Egresos')).toBe(fi(12000))
     expect(screen.getByTestId('egreso-con-sin-turno').textContent).toContain(fi(17000))
+  })
+
+  it('la apertura del pozo no es un gasto: no suma en ninguna de las dos', () => {
+    const movs = [...conTurno, mov('apertura', 90000, { subcategory: SUBCAT_APERTURA_POZO, session_id: null, movement_type: 'egreso_operativo' })]
+    render(<CashMovimientos movements={movs} sessions={ses} onRefresh={vi.fn()} />)
+    expect(tarjeta('Egresos (período)')).toBe(fi(12000))
+    cleanup()
+    render(<CashResumen movements={movs} sessions={ses} />)
+    expect(screen.queryByTestId('egreso-con-sin-turno')).toBeNull()
+  })
+
+  it('el CSV dice «Rechazado», no «Pagado»', async () => {
+    let csv: Blob | null = null
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(b => { csv = b as Blob; return 'blob:x' })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<CashMovimientos movements={conTurno} sessions={ses} onRefresh={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '⬇ CSV' }))
+    const filas = (await csv!.text()).split('\n')
+    const estadoDe = (desc: string) => filas.find(f => f.includes(`"${desc}"`))!.split(',')[9]
+    expect(['pagado', 'pendiente', 'rechazado'].map(estadoDe)).toEqual(['"Pagado"', '"Pendiente"', '"Rechazado"'])
+    vi.restoreAllMocks()
+  })
+
+  it('un rechazado no pasa a «Pagado» en un toque: la fila solo ofrece volver a «Pendiente»', () => {
+    render(<CashMovimientos movements={conTurno} sessions={ses} onRefresh={vi.fn()} />)
+    const opciones = (v: string) => [...(screen.getByDisplayValue(v) as HTMLSelectElement).options].filter(o => !o.disabled).map(o => o.text)
+    expect(opciones('Rechazado')).toEqual(['Pendiente'])
+    expect(opciones('Pendiente')).toEqual(['Pagado', 'Pendiente'])
   })
 })

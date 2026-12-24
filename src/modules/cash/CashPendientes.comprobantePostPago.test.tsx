@@ -10,7 +10,8 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import type { CashMovement, Supplier } from '../../shared/types/database'
 
 const { pagoSpy } = vi.hoisted(() => ({ pagoSpy: vi.fn() }))
-vi.mock('../../shared/api/cash', () => ({
+vi.mock('../../shared/api/cash', async () => ({
+  revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual,
   resolverPendiente: (...a: unknown[]) => pagoSpy(...a),
   sendPagoProveedorEmail: vi.fn(),
   createSupplierCredit: vi.fn(),
@@ -19,8 +20,9 @@ vi.mock('../../shared/api/cash', () => ({
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 
-const mov = (o: Partial<CashMovement>): CashMovement => ({
+const mov = (o: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 30000, amount_usd: 0,
   created_at: '2026-07-05T18:00:00Z', description: 'Factura 12', subcategory: 'Compra', shift: null,
   supplier_name: 'Proveedor de prueba 1', supplier_id: 'SUP', employee_name: null,
@@ -48,7 +50,7 @@ describe('CashPendientes — comprobante POST-pago', () => {
 
     // El pago corre igual que siempre (no se tocó la lógica) y se refresca.
     const titulo = await screen.findByText(/Comprobante de pago ·/)
-    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, false)
+    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, 'v-f1')
     expect(onRefresh).toHaveBeenCalled()
 
     // El result view (scoped al modal — "Descargar comprobante"/"WhatsApp" también viven en el grupo).
@@ -105,7 +107,7 @@ describe('CashPendientes — pagar y aplicar crédito esperan el refresco', () =
     fireEvent.click(screen.getByRole('button', { name: /✓ Pagado/ }))
     await confirmarModal()
     await screen.findByText(/Comprobante de pago ·/)
-    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, false)
+    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, 'v-f1')
   })
 
   it('el «Aplicar» del modal de crédito queda gris mientras corre el refresco y vuelve cuando termina', async () => {

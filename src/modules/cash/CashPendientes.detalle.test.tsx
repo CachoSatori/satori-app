@@ -9,7 +9,7 @@ import type { CashMovement, Supplier } from '../../shared/types/database'
 import type { DocumentRow } from '../../shared/api/documents'
 import { parsearConciliacion } from '../../shared/fe/cruce'
 
-const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(async () => {}), sendPagoProveedorEmail: vi.fn() }))
+const api = vi.hoisted(() => ({ resolverPendiente: vi.fn(async () => ({ estado: 'hecho' as const })), sendPagoProveedorEmail: vi.fn() }))
 const docs = vi.hoisted(() => ({ listDocsForMovements: vi.fn(), signedUrl: vi.fn() }))
 const serv = vi.hoisted(() => ({ cubiertas: new Map<string, unknown>() }))
 const fe = vi.hoisted(() => ({ getCruceAlDia: vi.fn() }))
@@ -56,8 +56,7 @@ beforeEach(() => {
   conCruce([]); serv.cubiertas = new Map()
 })
 afterEach(() => {
-  expect(api.updateMovementStatus).not.toHaveBeenCalled()
-  expect(api.updateCashMovement).not.toHaveBeenCalled()
+  expect(api.resolverPendiente).not.toHaveBeenCalled()
   vi.restoreAllMocks()
 })
 

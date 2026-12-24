@@ -8,8 +8,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import type { CashMovement, CashSession, Supplier, SupplierCredit } from '../../shared/types/database'
 
 const api = vi.hoisted(() => ({
-  updateMovementStatus:   vi.fn(async () => {}),
-  updateCashMovement:     vi.fn(async () => {}),
+  resolverPendiente:      vi.fn(async () => ({ estado: 'hecho' as const })),
   sendPagoProveedorEmail: vi.fn(async () => {}),
   createSupplierCredit:   vi.fn(async () => 'c'),
   applySupplierCredit:    vi.fn<(p: { movement_id: string; amount: number }) => Promise<string>>(async () => 'app'),

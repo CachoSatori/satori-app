@@ -9,7 +9,7 @@ import type { CashMovement } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))
-const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
+const api = vi.hoisted(() => ({ resolverPendiente: vi.fn(async () => ({ estado: 'hecho' as const })), sendPagoProveedorEmail: vi.fn() }))
 const cruce = vi.hoisted(() => ({
   getCruceAlDia: vi.fn(async () => (H.conc ? { ok: true, data: { conc: H.conc, exactas: H.exactas, app: H.app, soltadas: H.soltadas, errorUnir: H.errorUnir } } : { ok: false, error: 'x' })),
   deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
@@ -75,8 +75,7 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     pintar('contador')
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
     await waitFor(() => expect(cruce.confirmarPagoGrupo).toHaveBeenCalledWith('m3', ['c29', 'c30']))
-    expect(api.updateMovementStatus).not.toHaveBeenCalled()
-    expect(api.updateCashMovement).not.toHaveBeenCalled()
+    expect(api.resolverPendiente).not.toHaveBeenCalled()
     await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
   it('pagar sigue igual aunque el cruce diga «montos distintos» (la señal no bloquea ni cambia el pago)', async () => {
@@ -84,7 +83,8 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
     await screen.findByText(/Montos distintos/)
     const fila = screen.getByText('Factura 2').closest('tr')!
     fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)   // «✓ Pagado» de esa fila
-    await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith('m2', 'aprobado'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('m2', { status: 'aprobado' }, false))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
   })
   it('sin rol, o cajero: no se pide nada y no aparece ninguna señal (la pantalla queda como antes)', async () => {
@@ -121,7 +121,7 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
     await waitFor(() => expect(cruce.confirmarPagoExacto).toHaveBeenCalledWith('m3'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
-    expect(api.updateMovementStatus).not.toHaveBeenCalled()
+    expect(api.resolverPendiente).not.toHaveBeenCalled()
     // P2: UNA llamada por carga
     await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
@@ -167,7 +167,7 @@ describe('CashPendientes — las exactas se unen solas (mig 300)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'No es esta factura' }))
     await waitFor(() => expect(cruce.deshacerPagoGrupo).toHaveBeenCalledWith('m3', expect.any(String)))
     await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
-    expect(api.updateMovementStatus).not.toHaveBeenCalled()
+    expect(api.resolverPendiente).not.toHaveBeenCalled()
   })
   it('pago repetido: el segundo avisa que ya hay otro unido', async () => {
     H.conc = { ...C, comprobantes: [fe({ id: 'c31', esperado: 25000, pago_via: 'grupo', pago_movimiento: 'm9' })] }
@@ -201,7 +201,7 @@ describe('CashPendientes — las exactas se unen solas (mig 300)', () => {
     pintar('manager')
     await screen.findByText('✓ Conciliada')
     fireEvent.click(screen.getAllByTitle(/Rechazar \(requiere/)[0])
-    await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith(expect.any(String), 'rechazado'))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith(expect.any(String), { status: 'rechazado' }, false))
     await waitFor(() => expect(cruce.getCruceAlDia).toHaveBeenCalledTimes(2))
   })
 })

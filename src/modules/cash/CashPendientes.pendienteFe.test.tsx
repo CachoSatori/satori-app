@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 
-const api = vi.hoisted(() => ({ updateMovementStatus: vi.fn(async () => {}), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
+const api = vi.hoisted(() => ({ resolverPendiente: vi.fn(async () => ({ estado: 'hecho' as const })), sendPagoProveedorEmail: vi.fn() }))
 vi.mock('../../shared/api/cash', () => api)
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../shared/utils', async (orig) => ({ ...(await orig<typeof import('../../shared/utils')>()), todayCR: () => '2026-12-20' }))
@@ -86,7 +86,7 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     expect(screen.getAllByText(/250,50|250\.50/).length).toBeGreaterThan(0)
     const fila = screen.getByText(/Vence en 41 días/).closest('tr')!
     fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)
-    await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith('fe1', 'aprobado'))
-    expect(api.updateCashMovement).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
+    await waitFor(() => expect(api.resolverPendiente).toHaveBeenCalledWith('fe1', { status: 'aprobado' }, false))
   })
 })

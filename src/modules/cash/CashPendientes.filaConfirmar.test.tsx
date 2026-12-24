@@ -26,7 +26,7 @@ const cruce = vi.hoisted(() => ({
   })),
   confirmarPagoGrupo: vi.fn(async () => ({ ok: true, data: {} })), deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: {} })),
 }))
-vi.mock('../../shared/api/cash', () => ({ updateMovementStatus: vi.fn(), updateCashMovement: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
+vi.mock('../../shared/api/cash', () => ({ resolverPendiente: vi.fn(), sendPagoProveedorEmail: vi.fn() }))
 vi.mock('../../shared/api/feCruce', () => cruce)
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 

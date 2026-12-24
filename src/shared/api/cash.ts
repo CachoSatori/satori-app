@@ -485,6 +485,73 @@ export async function updateMovementStatus(id: string, status: 'aprobado' | 'pen
   return updateCashMovement(id, { status } as Partial<CashMovement>)
 }
 
+/**
+ * (E11) Qué pasó con UN pendiente al pagarlo o rechazarlo. Nunca se da por hecho lo que la base no confirmó:
+ *  · hecho         → la base cambió la fila en ESTE intento (solo esto se cuenta como pagado y manda correo)
+ *  · ya_resuelto   → ya no estaba pendiente: otro aparato lo resolvió; acá no se cambió nada
+ *  · sin_confirmar → se cortó la señal y no se puede saber si lo que hay en la base lo hizo este intento
+ *  · fallo         → sigue pendiente (o no se tocó); `dudoso` = la señal se cortó y el pedido podría entrar tarde
+ */
+export type ResultadoPendiente =
+  | { estado: 'hecho' }
+  | { estado: 'ya_resuelto'; quedo: 'aprobado' | 'rechazado' | 'borrado' }
+  | { estado: 'sin_confirmar'; quedo: 'aprobado' | 'rechazado' | 'borrado' | null }
+  | { estado: 'fallo'; motivo: string; dudoso?: boolean }
+
+export const PENDIENTE_SIN_SENAL = 'No hay señal. No se guardó nada para después: volvé a intentarlo cuando vuelva.'
+export const PENDIENTE_EN_COLA = 'Este movimiento tiene cambios de este aparato que todavía no se subieron. Esperá a que se sincronicen y volvé a intentarlo.'
+export const PENDIENTE_SIN_PERMISO = 'Sigue pendiente: tu usuario no tiene permiso para cambiarlo.'
+export const PENDIENTE_CORTE = 'Se cortó la señal y sigue pendiente.'
+
+/**
+ * (E11) Paga o rechaza un pendiente SOLO SI SIGUE PENDIENTE: el `status = 'pendiente'` va en el mismo UPDATE, así que con
+ * dos aparatos a la vez Postgres deja pasar a uno y el otro cambia 0 filas. A diferencia de updateCashMovement, NUNCA va a
+ * la cola: un pago guardado para después saldría cuando ya nadie lo está mirando. No lanza: siempre dice qué pasó.
+ * `intentoPrevio`: un intento anterior de esta pantalla quedó dudoso; si ya está resuelto, no se le echa la culpa a otro.
+ */
+export async function resolverPendiente(
+  id: string,
+  cambios: { status: 'aprobado' | 'rechazado'; method?: string; caja_origen?: string },
+  intentoPrevio = false,
+): Promise<ResultadoPendiente> {
+  if (isOffline()) return { estado: 'fallo', motivo: PENDIENTE_SIN_SENAL }
+  if (await estadoFilaAhora(cashKey(id))) return { estado: 'fallo', motivo: PENDIENTE_EN_COLA }
+
+  let cortado = false
+  try {
+    const { data, error, status } = await withWriteTimeout(signal => supabase
+      .from('cash_movements')
+      .update(cambios as Tables['cash_movements']['Update'])
+      .eq('id', id)
+      .eq('status', 'pendiente')
+      .select('id')
+      .abortSignal(signal))
+    // 4xx: la base contestó que no. Cualquier otro error (sin respuesta, 5xx del camino) no dice si entró.
+    if (error && status >= 400 && status < 500) return { estado: 'fallo', motivo: error.message }
+    if (error) cortado = true
+    else if (data && data.length > 0) return { estado: 'hecho' }
+  } catch { cortado = true }
+
+  // 0 filas o corte: se relee la fila para decir la verdad.
+  let quedo: string
+  try {
+    const { data, error } = await withWriteTimeout(signal => supabase
+      .from('cash_movements').select('status').eq('id', id).abortSignal(signal).maybeSingle())
+    if (error) throw new Error(error.message)
+    quedo = (data as { status: string } | null)?.status ?? 'borrado'
+  } catch {
+    return cortado ? { estado: 'sin_confirmar', quedo: null }
+      : { estado: 'fallo', motivo: 'No se cambió nada y no se pudo leer cómo está. Volvé a intentarlo.' }
+  }
+  if (quedo === 'pendiente') return cortado
+    ? { estado: 'fallo', motivo: PENDIENTE_CORTE, dudoso: true }
+    : { estado: 'fallo', motivo: PENDIENTE_SIN_PERMISO }
+  const final = quedo as 'aprobado' | 'rechazado' | 'borrado'
+  // Solo puede ser de este aparato si quedó como este intento lo pedía.
+  return (cortado || intentoPrevio) && final === cambios.status
+    ? { estado: 'sin_confirmar', quedo: final } : { estado: 'ya_resuelto', quedo: final }
+}
+
 // Edición de SOLO metadatos de un movimiento desde la Revisión de inventario (F4 unificación).
 // Acotada POR TIPOS: el llamador no puede tocar amount_crc/amount_usd/method/caja_origen/status/
 // classification (plata o disparadores del trigger). Reusa el plumbing offline-safe de updateCashMovement.

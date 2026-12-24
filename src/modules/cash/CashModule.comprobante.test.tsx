@@ -34,10 +34,10 @@ vi.mock('../../shared/api/cash', () => ({
   getSupplierCredits: async () => copia(db.credits),
   getCreditApplications: async () => copia(db.apps),
   getCierresDia: async () => [],
-  updateMovementStatus: async (id: string, status: string) => {
+  resolverPendiente: async (id: string, { status }: { status: string }) => {
     db.movs = db.movs.map(m => m.id === id ? { ...m, status } as CashMovement : m)
+    return { estado: 'hecho' }
   },
-  updateCashMovement: async () => {},
   sendPagoProveedorEmail: async () => {},
   createSupplierCredit: async () => 'c',
   applySupplierCredit: async (p: { credit_id: string; movement_id: string; amount: number }) => {
@@ -58,6 +58,7 @@ vi.mock('./CashProveedores', () => ({ default: () => <p>pantalla proveedores</p>
 vi.mock('./CashResumen',     () => ({ default: () => <p>pantalla resumen</p> }))
 
 import CashModule from './CashModule'
+import './CashPendientes'   // CashModule la carga con lazy(): ya importada, el primer caso no compite con el tope de findBy
 
 const fac = (id: string, crc: number, dia: number): CashMovement => ({
   id, session_id: null, status: 'pendiente', amount_crc: crc, amount_usd: 0,
@@ -71,6 +72,7 @@ const cred = (monto: number): SupplierCredit => ({
   created_by: null, created_at: '2026-07-01T12:00:00Z', client_op_id: null,
 })
 
+const confirmarModal = async () => fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
 const montar = () => render(<MemoryRouter initialEntries={['/caja?vista=pendientes']}><CashModule /></MemoryRouter>)
 
 // Aplica el crédito con el reparto FIFO que propone el modal y espera a que el padre termine de refrescar.
@@ -128,6 +130,7 @@ describe('CashModule real — el comprobante no se pierde con el refresco', () =
     db.movs = [fac('f1', 30000, 5)]
     montar()
     fireEvent.click(await screen.findByRole('button', { name: /Marcar todos pagados/ }))
+    await confirmarModal()
     await screen.findByText('Sin facturas pendientes')
     const modal = screen.getByText(/Comprobante de pago ·/).closest('.cd-modal') as HTMLElement
     expect(within(modal).getByText(/Total pagado/).textContent).toContain(fi(30000))
@@ -144,6 +147,7 @@ describe('CashModule real — el comprobante no se pierde con el refresco', () =
     let soltar = () => {}
     db.freno = new Promise<void>(r => { soltar = r })
     fireEvent.click(primero)
+    await confirmarModal()
     await screen.findByText(/Comprobante de pago ·/)
     // Lista todavía vieja: f1 (ya pagada) sigue en pantalla.
     expect(screen.getByText(/2 facturas · 1 proveedor/)).toBeTruthy()

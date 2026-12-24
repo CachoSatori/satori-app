@@ -9,11 +9,12 @@ import {
 } from '../../shared/api/documents'
 import { revisarDocumentos, politicaBandeja, mensajeBloqueo } from '../../shared/utils/facturaDuplicada'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
-import { getSuppliers, getAllCashMovements, updateMovementStatus, getOpenCashSession, createCashMovement } from '../../shared/api/cash'
+import { getSuppliers, updateMovementStatus, getOpenCashSession, createCashMovement } from '../../shared/api/cash'
+import { getMovimientosPendientes, type MovimientoPendiente } from '../../shared/api/movimientosLivianos'
 import AltaProveedor from '../../shared/AltaProveedor'
 import { cedulaDeFoto } from '../../shared/utils/altaProveedor'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
-import type { Supplier, CashMovement, UserRole } from '../../shared/types/database'
+import type { Supplier, UserRole } from '../../shared/types/database'
 import { fi, fd } from '../cash/cashUtils'
 import { tipShiftToCaja, todayCR, dateCR } from '../../shared/utils'
 import { avisoFechaFactura, fechaLarga, preguntaFechaAmbigua } from '../../shared/utils/fechaFactura'
@@ -44,7 +45,7 @@ export default function InboxModule() {
   const [thumbs, setThumbs]   = useState<Record<string, string>>({})
   const [accounts, setAccounts] = useState<FinanceAccount[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
-  const [pendientes, setPendientes] = useState<CashMovement[]>([])
+  const [pendientes, setPendientes] = useState<MovimientoPendiente[]>([])
   const [tc, setTc] = useState(640)
   useEffect(() => { getCurrentRate().then(r => { if (r > 0) setTc(r) }).catch(() => {}) }, [])
   const [loading, setLoading] = useState(true)
@@ -62,13 +63,13 @@ export default function InboxModule() {
     try {
       // (7-dic, hallazgo 366) La Bandeja ya no carga ni muestra «Inventario pendiente»: el ingreso a stock vive en
       // Compras e inventario. listDocsNeedingInventory queda sin llamadores (retiro en K-R1).
-      const [d, accs, sups, movs] = await Promise.all([
-        listInbox('nuevo'), getFinanceAccounts(), getSuppliers(), getAllCashMovements(),
+      const [d, accs, sups, pend] = await Promise.all([
+        listInbox('nuevo'), getFinanceAccounts(), getSuppliers(), getMovimientosPendientes(),
       ])
       setDocs(d)
       setAccounts(accs.filter(a => a.is_leaf))
       setSuppliers(sups)
-      setPendientes(movs.filter(m => m.status === 'pendiente'))
+      setPendientes(pend)
       // miniaturas firmadas
       const t: Record<string, string> = {}
       await Promise.all(d.map(async doc => { const u = await signedUrl(doc.image_path); if (u) t[doc.id] = u }))
@@ -329,7 +330,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   doc: DocumentRow
   accounts: FinanceAccount[]
   suppliers: Supplier[]
-  pendientes: CashMovement[]
+  pendientes: MovimientoPendiente[]
   tc: number
   createdBy: string
   role: UserRole

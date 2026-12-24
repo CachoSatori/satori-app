@@ -5,12 +5,12 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
-const api = vi.hoisted(() => ({ cuentas: vi.fn(), budget: vi.fn(), manual: vi.fn(), vivo: vi.fn() }))
+const api = vi.hoisted(() => ({ cuentas: vi.fn(), budget: vi.fn(), manual: vi.fn(), vivo: vi.fn(), porId: vi.fn(), docs: vi.fn() }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { role: 'owner' } }) }))
 vi.mock('../../shared/api/finance', () => ({
   getFinanceAccounts: api.cuentas, getFinanceBudget: api.budget, getFinanceActuals: api.manual, getLiveActuals: api.vivo }))
-vi.mock('../../shared/api/cash', () => ({ getAllCashMovements: async () => [] }))
-vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: async () => [] }))
+vi.mock('../../shared/api/movimientosLivianos', () => ({ getMovimientosPorId: api.porId }))
+vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: api.docs }))
 vi.mock('../../shared/FacturaVerify', () => ({ default: () => null }))
 import FinanzasModule from './FinanzasModule'
 
@@ -25,6 +25,7 @@ beforeEach(() => {
   api.cuentas.mockResolvedValue(CUENTAS)
   api.budget.mockImplementation(async (y: number) => (y === 2026 ? BUD : []))
   api.manual.mockResolvedValue([])
+  api.docs.mockResolvedValue([]); api.porId.mockResolvedValue([])
   api.vivo.mockResolvedValue([celda('ventas_salon', 900), celda('comida', 350), celda('alquiler', 150)])
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
@@ -174,5 +175,17 @@ describe('Finanzas · real y presupuesto', () => {
     await montar()
     expect(api.vivo).toHaveBeenLastCalledWith(2026)
     expect(screen.queryByRole('option', { name: '2027' })).toBeNull()
+  })
+})
+
+describe('Finanzas · facturas para verificar', () => {
+  it('pide solo los movimientos que tienen documento y los lista del más nuevo al más viejo', async () => {
+    api.docs.mockResolvedValue([{ id: 'd1', linked_movement_id: 'm1' }, { id: 'd2', linked_movement_id: 'm2' }, { id: 'd3', linked_movement_id: null }])
+    const mov = (id: string, created_at: string, supplier_name: string) => ({ id, created_at, supplier_name, description: '', amount_crc: 1000, method: 'SINPE', status: 'aprobado' })
+    api.porId.mockResolvedValue([mov('m1', '2026-01-05T18:00:00Z', 'Proveedor ficticio viejo'), mov('m2', '2026-01-09T18:00:00Z', 'Proveedor ficticio nuevo')])
+    await montar()
+    await screen.findByText(/Facturas para verificar \(2\)/)
+    expect(api.porId).toHaveBeenLastCalledWith(['m1', 'm2'])
+    expect(screen.getAllByText(/^Proveedor ficticio/).map(x => x.textContent)).toEqual(['Proveedor ficticio nuevo', 'Proveedor ficticio viejo'])
   })
 })

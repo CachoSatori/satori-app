@@ -10,10 +10,9 @@ import {
   getFinanceAccounts, getFinanceBudget, getFinanceActuals, getLiveActuals,
   type FinanceAccount, type FinanceCell,
 } from '../../shared/api/finance'
-import { getAllCashMovements } from '../../shared/api/cash'
+import { getMovimientosPorId, type MovimientoConFactura } from '../../shared/api/movimientosLivianos'
 import { listLinkedDocs, type DocumentRow } from '../../shared/api/documents'
 import FacturaVerify from '../../shared/FacturaVerify'
-import type { CashMovement } from '../../shared/types/database'
 import { todayCR } from '../../shared/utils'
 import {
   aniosDisponibles, colorVariacion, gastosSinReal, GRIS, mesesEmpezados, MESES, periodoEnCurso, periodoTexto, ROJO, rotuloPresupuesto,
@@ -58,7 +57,7 @@ export default function FinanzasModule() {
   /** Falló la lectura de ventas o de Caja: el real no se sabe (no es cero). */
   const [realCaido, setRealCaido] = useState(false)
   // Gastos con factura enlazada → verificado de factura (feat/bandeja-fusion)
-  const [gastos, setGastos]     = useState<CashMovement[]>([])
+  const [gastos, setGastos]     = useState<MovimientoConFactura[]>([])
   const [gastoDocs, setGastoDocs] = useState<Record<string, DocumentRow>>({})
 
   const load = useCallback(async () => {
@@ -85,15 +84,16 @@ export default function FinanzasModule() {
   useEffect(() => { load() }, [load])
 
   // Gastos con factura cargada (linked_movement_id) → para que el contador/owner
-  // verifique la factura desde Finanzas. Una sola consulta de movimientos + docs.
+  // verifique la factura desde Finanzas. Se piden los docs y después solo los movimientos que tienen uno.
   useEffect(() => {
     let on = true
-    Promise.all([getAllCashMovements(), listLinkedDocs()]).then(([movs, docs]) => {
-      if (!on) return
+    listLinkedDocs().then(async docs => {
       const m: Record<string, DocumentRow> = {}
       for (const d of docs) if (d.linked_movement_id) m[d.linked_movement_id] = d
+      const movs = await getMovimientosPorId(Object.keys(m))
+      if (!on) return
       setGastoDocs(m)
-      setGastos(movs.filter(mv => m[mv.id]).sort((a, b) => b.created_at.localeCompare(a.created_at)))
+      setGastos([...movs].sort((a, b) => b.created_at.localeCompare(a.created_at)))
     }).catch(() => {})
     return () => { on = false }
   }, [])

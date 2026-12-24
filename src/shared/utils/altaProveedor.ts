@@ -16,6 +16,12 @@ export function motivoSinFe(motivo: MotivoSinFe | '', nota: string): string | nu
 /** Solo letras y números, en mayúsculas (igual que `_cedula_norm` de la 231). Vacío → ''. */
 export const cedulaNorm = (s: string | null | undefined): string => String(s ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase()
 
+/** Los proveedores activos con esa cédula (la compara normalizada; sin cédula, ninguno). Solo lectura: Caja la usa para sugerir. */
+export function proveedoresActivosDeCedula<P extends { is_active: boolean; cedula?: string | null }>(lista: readonly P[], cedula: string | null | undefined): P[] {
+  const c = cedulaNorm(cedula)
+  return c ? lista.filter(p => p.is_active && cedulaNorm(p.cedula) === c) : []
+}
+
 /** ¿Lo escrito es una cédula (solo dígitos, espacios, puntos o guiones)? */
 export const pareceCedula = (s: string): boolean => /^[0-9 .-]+$/.test(s.trim()) && /\d/.test(s)
 

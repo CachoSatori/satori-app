@@ -4,7 +4,7 @@ import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from
 import { aprobacionPropinaFields } from './propinaPago'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
-import { infoPendienteFe, textoVence, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
+import { infoPendienteFe, textoVence, textoFeCubierta, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { saldoResidual, saldoCredito, facturaAplicado, diaDelMovimiento } from './supplierCredits'
 import { RegistrarCreditoModal, AplicarCreditoModal } from './CreditoModals'
@@ -13,7 +13,10 @@ import { comprobantePago } from './comprobanteProveedor'
 import { agruparEnvios, type ReceptorPago } from './envioPagoProveedor'
 import { AvisoErrorUnir, AvisoSuelto, SenalCruce, SugerenciaGrupo } from './cruceFePendientes'
 import { useCruceFe } from './useCruceFe'
+import { textoPagoSuelto } from '../../shared/fe/cruce'
 import PagosRepetidos from './PagosRepetidos'
+import DetallePago from './DetallePago'
+import { esSinProveedor, TITULO_SIN_PROVEEDOR } from './detallePendiente'
 
 interface Props {
   movements: CashMovement[]
@@ -46,7 +49,9 @@ interface Row {
 }
 interface Group {
   key: string
-  name: string
+  name: string      // va al comprobante (PNG, WhatsApp): no se cambia por el título de la tarjeta
+  titulo: string    // lo que se ve arriba de la tarjeta
+  sinProveedor: boolean
   esPropinas: boolean
   rows: Row[]
   totalCRC: number  // Σ RESIDUAL del grupo (NO Σ amount_crc)
@@ -97,6 +102,14 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
   // Comprobante POST-pago: snapshot de lo pagado. Al pagar la última factura (o "Marcar todos"), el
   // grupo desaparece de Pendientes → sin este snapshot no se podría emitir el comprobante después.
   const [pagoResultado, setPagoResultado] = useState<{ data: ComprobanteData; whatsapp: string | null } | null>(null)
+  const [detalleId, setDetalleId] = useState<string | null>(null)   // pago abierto («Ver factura»): solo lectura
+  // Lo que la fila ya dice de la factura electrónica fuera del cruce: el detalle lo repite para no contradecirla.
+  const avisosFeDe = (m: CashMovement): string[] => {
+    const generado = infoPendienteFe(m.description, hoy), cubierta = feCubiertas.get(m.id), suelta = cruce.soltadas.get(m.id)
+    return [generado && `🧾 Desde la factura electrónica · ${textoVence(generado)}${generado.revisar ? ' · revisar antes de pagar' : ''}`,
+      cubierta && textoFeCubierta(cubierta), suelta && textoPagoSuelto(suelta)].filter((x): x is string => !!x)
+  }
+  const cerrarDetalle = useCallback(() => setDetalleId(null), [])
   const [regModal, setRegModal] = useState<Supplier | null>(null)   // "Registrar saldo a favor"
   const [aplModal, setAplModal] = useState<Supplier | null>(null)   // "Aplicar crédito"
   // Crear/aplicar crédito = gerencia-gated (la RPC además exige owner/manager server-side).
@@ -115,12 +128,15 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
         const name = esPropinas
           ? 'Propinas'
           : (m.supplier_name || m.employee_name || m.description || 'Sin proveedor').trim()
-        const key = esPropinas ? PROPINAS_KEY : name.toLowerCase()
+        // Sin proveedor, cada pago va en su propia tarjeta: dos sin proveedor no son del mismo, aunque la referencia sea igual.
+        const sinProveedor = esSinProveedor(m)
+        const key = esPropinas ? PROPINAS_KEY : sinProveedor ? `__sin_proveedor__:${m.id}` : name.toLowerCase()
+        const titulo = sinProveedor ? TITULO_SIN_PROVEEDOR : name
         const ses = sesionMap.get(m.session_id ?? '')
         // Nivel-día (sin turno): fecha LOCAL CR del registro (dateCR), no slice UTC.
         const fecha = ses?.session_date ?? dateCR(m.created_at)
         const turno = m.shift || ses?.shift_type || ''
-        if (!map.has(key)) map.set(key, { key, name, esPropinas, rows: [], totalCRC: 0, totalUSD: 0 })
+        if (!map.has(key)) map.set(key, { key, name, titulo, sinProveedor, esPropinas, rows: [], totalCRC: 0, totalUSD: 0 })
         const g = map.get(key)!
         const aplicado = facturaAplicado(m.id, applications)   // crédito aplicado a esta factura (mig 053)
         const residual = saldoResidual(m, applications)
@@ -251,6 +267,15 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
           onDone={onRefresh} onClose={() => setAplModal(null)} ocupado={ocupado} />
       )}
 
+      {(() => {
+        const pago = detalleId ? movById.get(detalleId) : undefined
+        return pago && (
+          <DetallePago key={pago.id} pago={pago} fecha={fechaMov(pago)} turno={pago.shift || sesionMap.get(pago.session_id ?? '')?.shift_type || ''}
+            falta={saldoResidual(pago, applications)} suppliers={suppliers} conc={cruce.conc} exactas={cruce.exactas} estadoCruce={cruce.estado}
+            releerCruce={cruce.recargar} avisosFe={avisosFeDe(pago)} rol={rol} onClose={cerrarDetalle} />
+        )
+      })()}
+
       {/* Comprobante POST-pago: el grupo ya salió de Pendientes, pero el snapshot deja emitirlo. Cierra solo con «Cerrar». */}
       {pagoResultado && (
         <div className="cd-modal-overlay">
@@ -337,15 +362,16 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
           <div key={g.key} className="cd-prov-card" style={{ marginBottom: '1.25rem', padding: 0, overflow: 'hidden' }}>
             {/* Header proveedor */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '0.9rem 1.1rem', borderBottom: isCollapsed ? 'none' : '1px solid var(--c-linea)' }}>
-              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', overflowWrap: 'anywhere' }}>
                 {g.esPropinas
                   ? <span style={{ fontSize: '1rem', lineHeight: 1 }}>🎁</span>
                   : <span style={{ width: 9, height: 9, borderRadius: 99, background: 'var(--c-oro-texto)', display: 'inline-block' }} />}
                 <div>
-                  <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.1rem', fontWeight: 700, color: 'var(--c-tinta)' }}>{g.name}</div>
+                  <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.1rem', fontWeight: 700, color: 'var(--c-tinta)' }}>{g.titulo}</div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)' }}>
                     {g.esPropinas
                       ? `Propinas · ${g.rows.length} turno${g.rows.length !== 1 ? 's' : ''} pendiente${g.rows.length !== 1 ? 's' : ''}`
+                      : g.sinProveedor ? `Ref. ${g.rows[0].ref || '—'} · 1 pago pendiente`
                       : `Proveedor · ${g.rows.length} pago${g.rows.length !== 1 ? 's' : ''} pendiente${g.rows.length !== 1 ? 's' : ''}`}
                   </div>
                   {saldoDisp > 0 && (
@@ -390,6 +416,10 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                           </td>
                           <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>
                             {r.fecha || '—'}
+                            {/* junto a la fecha: en el teléfono la referencia queda afuera, a la derecha */}
+                            {!g.esPropinas && (
+                              <div><button type="button" className="cd-ver-pago" aria-label={`Ver factura: ${r.ref || g.titulo}`} onClick={() => setDetalleId(r.id)}>Ver factura</button></div>
+                            )}
                             {/* (mig 272) en el celular la referencia queda a la derecha: el vencimiento y el «revisar» van junto a la fecha */}
                             {!g.esPropinas && (() => {
                               const fe = infoPendienteFe(r.ref, hoy)
@@ -412,7 +442,9 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                           </td>
                           <td style={{ textAlign: 'right', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', color: 'var(--c-azul)' }}>{r.usd ? fd(r.usd) : '—'}</td>
                           <td style={{ fontSize: '0.78rem', color: 'var(--c-tinta)' }}>
-                            {r.ref || '—'}
+                            {!g.esPropinas && r.ref
+                              ? <button type="button" className="cd-ref-pago" title="Ver qué es este pago" onClick={() => setDetalleId(r.id)}>{r.ref}</button>
+                              : r.ref || '—'}
                             {/* (16-dic, mig 272) generado por la factura electrónica de un servicio: de dónde vino y cuándo vence */}
                             {!g.esPropinas && (() => {
                               const fe = infoPendienteFe(r.ref, hoy)
@@ -425,8 +457,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                             })()}
                             {!g.esPropinas && feCubiertas.has(r.id) && (
                               <div data-fe-cubierta style={{ fontSize: '0.68rem', fontWeight: 600, marginTop: 2, color: 'var(--c-teal)' }}>
-                                🧾 Este pago ya cubre la factura electrónica{feCubiertas.get(r.id)!.consecutivo ? ` FE ${feCubiertas.get(r.id)!.consecutivo}` : ''}
-                                {feCubiertas.get(r.id)!.vence ? ` (vence ${feCubiertas.get(r.id)!.vence})` : ''}: no se creó otro pendiente
+                                {textoFeCubierta(feCubiertas.get(r.id)!)}
                               </div>
                             )}
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} app={cruce.app} onDeshecho={cruce.recargar} />}

@@ -50,7 +50,8 @@ async function alta(ruta = '/alta', o = {}) {
 
 beforeEach(() => {
   // el iframe de OpenTable del portal no sale a la red en la prueba
-  Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, { disableIframePageLoading: true, handleDisabledFileLoadingAsSuccess: true })
+  Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, { disableIframePageLoading: true, handleDisabledFileLoadingAsSuccess: true,
+    navigation: { disableMainFrameNavigation: true, disableChildFrameNavigation: true, disableChildPageNavigation: true, disableFallbackToSetURL: true, crossOriginPolicy: 'anyOrigin' } })
   bajados.length = pedidos.length = 0
   localStorage.clear(); sessionStorage.clear(); localStorage.setItem('club.lang', 'es')
   Object.defineProperty(navigator, 'userAgent', { value: ANDROID, configurable: true })
@@ -71,7 +72,7 @@ beforeEach(() => {
     return v === undefined ? new Response('{"error":"servicio"}', { status: 502 }) : new Response(JSON.stringify({ data: v }), { status: 200 })
   }) as unknown as typeof fetch
 })
-afterEach(() => { vi.useRealTimers(); vi.doUnmock('./config') })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.doUnmock('./config') })
 
 // ── El alta termina en el pase ──
 test('tras el alta, sin tocar nada: el QR de socio (el que lee la caja), su nombre, el beneficio y «Cómo se usa»', async () => {
@@ -138,6 +139,40 @@ test('con billetera: un botón abre dos opciones; en iPhone, solo la imagen', as
   expect(document.body.textContent).not.toContain('Google')
 })
 
+const volver = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+test('«atrás» desde Google Wallet: otra vez el pase, congelado o cargado de nuevo; una sola vez, y nada fuera de la pestaña', async () => {
+  api[`POST portal/${TOK}/wallet`] = { url: 'https://pay.google.com/gp/v/save/x' }
+  const ir = async () => {   // la salida a Google no navega en la prueba
+    await alta('/alta', { wallet: true }); await hay('.pase canvas')
+    boton(t.wallet_boton).click()
+    await vi.waitFor(() => expect(sessionStorage.getItem('club.alta')).toContain('"b":1'))
+    history.replaceState(null, '', '/alta')
+  }
+  await ir(); volver()
+  await vi.waitFor(() => expect(boton(t.wallet_boton)).toBeTruthy())
+  expect(document.querySelector('form')).toBeNull()
+  expect(JSON.stringify({ ...localStorage })).not.toContain(TOK)
+  volver()   // de otra página cualquiera: el formulario, como siempre
+  expect(document.querySelector('form')).toBeTruthy()
+  await ir(); await montar('/alta', { wallet: true, tipo: 'back_forward' })
+  expect(leer(await hay('.pase canvas'))).toBe(`${CLUB_BASE_URL}/s/SQCK27MA4`)
+  await ir(); await montar('/alta', { tipo: 'navigate' }); await hay('form')
+  expect(sessionStorage.getItem('club.alta')).toBeNull()
+  // en la tablet, nunca: ni con la marca puesta
+  for (const tipo of ['back_forward', 'congelada']) {
+    await ir(); const marca = sessionStorage.getItem('club.alta')!
+    if (tipo === 'congelada') { history.replaceState(null, '', '/alta?tablet=1'); volver() } else await montar('/alta?tablet=1', { tipo })
+    expect(marca).toContain(TOK)
+    await hay('form'); expect(document.querySelector('.pase')).toBeNull()
+  }
+})
+test('al volver al formulario, el texto oculto del lector de pantalla no nombra a la persona anterior', async () => {
+  await alta(); await hay('.pase canvas')
+  expect(document.getElementById('aviso')!.textContent).toContain('Ana')
+  volver()
+  expect(document.getElementById('aviso')!.textContent).toBe('')
+})
+
 // ── La tablet del local ──
 test('tablet: sin QR hasta pedirlo; se muestra para la foto, sin descargar, sin billetera y sin portal', async () => {
   await alta('/alta?tablet=1', { wallet: true }); await hay('.guardar-qr')
@@ -160,8 +195,31 @@ test('tablet: al minuto sin tocarla vuelve el formulario; tocarla lo corre; dorm
   mas += 6000; document.dispatchEvent(new Event('visibilitychange'))
   expect(document.querySelector('.qr-imagen img')).toBeNull()
   expect(document.querySelector('form')).toBeTruthy()
-  await pasar(); mas += TABLET_BORRAR_MS; tocarPantalla()
+  await pasar(); mas += TABLET_BORRAR_MS
+  const otroOyente = vi.fn(); document.body.addEventListener('pointerdown', otroOyente); tocarPantalla()
   expect(document.querySelector('.qr-imagen img')).toBeNull()
+  expect(otroOyente).not.toHaveBeenCalled()   // ese toque solo borra: no actúa sobre la pantalla nueva
+  expect(TABLET_BORRAR_MS).toBe(60_000)       // lo que promete `tablet_borra`
+  reloj.mockRestore()
+})
+test('tablet: el formulario a medio llenar se vacía al minuto; vacío, mientras se escribe o se envía, no se toca; en un teléfono, nunca', async () => {
+  const real = Date.now; let mas = 0
+  const reloj = vi.spyOn(Date, 'now').mockImplementation(() => real() + mas)
+  const pasa = (ms: number) => { mas += ms; document.dispatchEvent(new Event('visibilitychange')) }
+  const nombre = () => document.getElementById('a-nombre') as HTMLInputElement
+  const escribir = (v: string) => { nombre().value = v; nombre().dispatchEvent(new Event('input', { bubbles: true })) }
+  // el reloj de «¡Listo!» no sigue vivo: el formulario vacío que sigue no se dibuja de nuevo
+  await alta('/alta?tablet=1'); await hay('.guardar-qr'); boton(t.alta_otra).click()
+  const form = await hay('form')
+  pasa(TABLET_BORRAR_MS); pasa(TABLET_BORRAR_MS)
+  expect(document.querySelector('form')).toBe(form)
+  escribir('Lu'); pasa(TABLET_BORRAR_MS - 5000); escribir('Luis'); pasa(TABLET_BORRAR_MS - 5000)
+  expect(nombre().value).toBe('Luis')
+  const enviar = document.querySelector<HTMLButtonElement>('form button[type=submit]')!
+  enviar.disabled = true; pasa(TABLET_BORRAR_MS); expect(nombre().value).toBe('Luis')
+  enviar.disabled = false; pasa(TABLET_BORRAR_MS); expect(nombre().value).toBe('')
+  await montar('/alta'); await hay('form'); escribir('Luis'); pasa(10 * TABLET_BORRAR_MS)
+  expect(nombre().value).toBe('Luis')
   reloj.mockRestore()
 })
 test('tablet: recargar no trae a la persona anterior y no queda nada guardado', async () => {
@@ -186,6 +244,21 @@ test.each(['es', 'en'] as const)('%s: el cupón dice «antes de pedir la cuenta�
   expect(txt).not.toMatch(/al pagar|en caja|when you pay|at the register/i)
   expect(document.querySelector('#app input')).toBeNull()
   expect(botones()).toEqual([x.guardar_telefono, x.reservar_titulo, x.ver_mapa])
+})
+test('la imagen guardada del cupón lleva el QR del cupón; si el QR no se puede armar, sale el código y no se queda en «Generando…»', async () => {
+  const dibujados: unknown[] = []
+  const base = HTMLCanvasElement.prototype.getContext as unknown as (this: object) => object
+  HTMLCanvasElement.prototype.getContext = function (this: object) { const c = base.call(this); return new Proxy(c, { get: (o, k) => k === 'drawImage' ? (q: Element) => { dibujados.push(leer(q)) } : Reflect.get(o, k) }) } as never
+  const sacar = async () => { await montar(`/r/${REF}`); await hay('#app button'); await new Promise(r => setTimeout(r, 0)); boton(t.obtener).click(); return hay('.cupon') }
+  await sacar(); boton(t.guardar_telefono).click(); await hay('.qr-imagen img')
+  expect(dibujados).toEqual([`${CLUB_BASE_URL}/c/${CUPON}`])
+  await vi.waitFor(() => expect(bajados).toEqual([`satori-cupon-${CUPON}.png`]))
+  HTMLCanvasElement.prototype.getContext = () => { throw new Error('sin QR') }
+  localStorage.removeItem(`club.cupon.${REF}`)
+  const c = await sacar()
+  expect(c.textContent).toContain('ABCDE 23456')
+  expect(c.textContent).toContain(t.pase_sin_qr)
+  expect(document.body.textContent).not.toContain(t.obteniendo)
 })
 test('wifi del hotel al tope: dice qué hacer; link inactivo: pedir otro, sin botón para insistir', async () => {
   const con = async (r: unknown) => { api['POST cupon'] = r; await montar(`/r/${REF}`); await hay('#app button'); await new Promise(r => setTimeout(r, 0)); boton(t.obtener).click(); return (await hay('.aviso.err')).textContent }

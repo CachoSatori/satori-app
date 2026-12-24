@@ -32,8 +32,8 @@ export function lugarDelMensaje(locales: ReadonlyArray<{ nombre: string }> | nul
 export function mensajeWhatsapp(idioma: IdiomaMensaje, marca: string, lugar: string | null, link: string): string {
   const donde = lugar ? `${marca} (${lugar})` : marca
   return idioma === 'es'
-    ? `¡Bienvenidos! Con este link tienen 10 % de descuento en ${donde}. Ábranlo y muestren el cupón al pedir la cuenta: ${link}`
-    : `Welcome! This link gets you 10% off at ${donde}. Open it and show the coupon when you ask for the bill: ${link}`
+    ? `¡Bienvenidos! Con este link tienen 10 % de descuento en ${donde}. Ábranlo y muestren el cupón antes de pedir la cuenta: ${link}`
+    : `Welcome! This link gets you 10% off at ${donde}. Open it and show the coupon before you ask for the check: ${link}`
 }
 
 /** WhatsApp con el texto cargado y SIN destinatario: el anfitrión elige el chat del huésped. */

@@ -39,6 +39,10 @@
 
 .club-res-frase { margin: 0 0 0.4rem; max-width: 46rem; font: 500 1.35rem/1.35 var(--font-sans); letter-spacing: 0; color: var(--c-tinta); }
 .club-res-frase strong { font-weight: 700; }
+.club-res-socios { margin: 0 0 0.6rem; max-width: 46rem; font-size: 1rem; line-height: 1.4; color: var(--c-tinta); }
+.club-res-falta { margin: 0 0 0.5rem; padding-left: 1.1rem; max-width: 46rem; font-size: 0.88rem; line-height: 1.4; color: var(--c-gris); }
+.club-res-falta li { padding: 0.1rem 0; }
+.club-res-falta button { margin: -0.8rem 0; padding: 0.8rem 0.4rem; border: 0; background: none; color: var(--c-oro-texto); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .club-res-nota { margin: 0 0 0.3rem; max-width: 46rem; font-size: 0.88rem; line-height: 1.4; color: var(--c-gris); }
 .club-res-vacio { padding: 2rem 1rem; text-align: center; line-height: 1.5; color: var(--c-gris); }
 .club-res-vacio strong { display: block; margin-bottom: 0.3rem; color: var(--c-tinta); }
@@ -101,7 +105,6 @@
 
 @media (min-width: 700px) {
   .club-res-frase { font-size: 1.6rem; }
-  .club-res .tiles { grid-template-columns: repeat(3, 1fr); }
   .club-res-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .club-res-grid > * { grid-column: span 12; }
   .club-res-grid > .c5 { grid-column: span 5; }

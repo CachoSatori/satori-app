@@ -45,6 +45,9 @@ MUT: dict[str, tuple[str, str, str, str]] = {
     'M23': ('un cambio de lista cuenta como descuento', 'and coalesce(dl.parte_dia, 0) < 0.6) as es_desc', 'and true) as es_desc', 'A1 A2'),
     'M24': ('se mezclan los locales', LOC, LOC.replace('m.location_id = p_location and ', ''), 'B1 C1'),
     'M25': ('los meses se cortan en hora UTC', "v_fin := (v_mes + interval '1 month')::timestamp at time zone 'America/Costa_Rica';", "v_fin := (v_mes + interval '1 month')::timestamp at time zone 'UTC';", 'B12 C1'),
+    'M27': ('un socio sin factura cuenta cero personas sin medir', 'select greatest(coalesce(sum(x.personas), 0), 1) as p', 'select coalesce(sum(x.personas), 0) as p', 'B20 C1'),
+    'M28': ('una mesa ya medida sale también como sin medir', '               and not exists (select 1 from reg y where y.visita = x.visita and y.ticket_id is not null)\n', '', 'B21 C1'),
+    'M29': ('con dos tarjetas de distinta cobertura se suma la gente anotada', 'max(x.pax_reg) as pax_reg', 'min(x.pax_reg) as pax_reg', 'B22 C1'),
     'M26': ('la vuelta atrás deja la función interna', 'drop function public._club_registros_facturas(text, timestamptz, timestamptz);', '', 'F1'),
 }
 

@@ -154,7 +154,16 @@ insert into _b (caso, mes, f, p, v, quien, sin_m, sin_p, que) values
 ('la caja todavía no cerró (R): sin medir hasta que cierre', '05', 0, 0, 0, null, 1, 2,
  $q$select pg_temp.tk('315119', '05-18 21:00', 10000, 10, 2, '17', 'R', '61', '05-18 19:00'), pg_temp.mov('tarjeta', 'R1', 2, '05-18 19:10', pg_temp.ped('61', '05-18 19:00', '17'))$q$),
 ('la factura salió pasada la medianoche del 31: es del mes siguiente', '06', 1, 2, 9000, 'anfitriones', 0, 0,
- $q$select pg_temp.tk('315117', '06-01 00:10', 10000, 10, 2, '15', 'C', '70', '05-31 22:00'), pg_temp.mov('tarjeta', 'CP', 2, '05-31 23:50', pg_temp.ped('70', '05-31 22:00', '15'))$q$);
+ $q$select pg_temp.tk('315117', '06-01 00:10', 10000, 10, 2, '15', 'C', '70', '05-31 22:00'), pg_temp.mov('tarjeta', 'CP', 2, '05-31 23:50', pg_temp.ped('70', '05-31 22:00', '15'))$q$),
+-- B20 a B22: los tres casos que faltaban (verificador del #664, ronda 1)
+('socio en un pedido que nunca tuvo factura: una mesa sin medir, y al menos una persona', '05', 0, 0, 0, null, 1, 1,
+ $q$select pg_temp.soc('S3', '05-19 19:10', pg_temp.ped('80', '05-19 19:00', '18'))$q$),
+('la misma mesa con dos tarjetas y la factura elegida a mano solo en una: está medida, no sale también como sin medir', '05', 1, 2, 10000, 'anfitriones', 0, 0,
+ $q$select pg_temp.tk('315120', '05-20 21:00', 10000, 0, 2, '19', 'C', '82', '05-20 20:30'), pg_temp.mov('tarjeta', 'R1', 1, '05-20 19:10', pg_temp.ped('81', '05-20 19:00', '97'), p_manual => '315120'),
+    pg_temp.mov('tarjeta', 'R2', 1, '05-20 19:11', pg_temp.ped('81', '05-20 19:00', '97'))$q$),
+('una tarjeta cubre una factura sin gente y la otra, las dos de la cuenta dividida: vale la gente del PoS, no se suma la anotada', '05', 2, 3, 15000, 'anfitriones', 0, 0,
+ $q$select pg_temp.tk('315121', '05-21 21:00', 10000, 0, 0, '21', 'C', '90', '05-21 19:00'), pg_temp.tk('315122', '05-21 21:05', 5000, 0, 3, '21'),
+    pg_temp.mov('tarjeta', 'R1', 2, '05-21 21:10', pg_temp.fac('315121', '21')), pg_temp.mov('tarjeta', 'R2', 2, '05-21 19:10', pg_temp.ped('90', '05-21 19:00', '21'))$q$);
 do $b$
 declare b record;
 begin
@@ -247,7 +256,7 @@ begin
   select string_agg(split_part(caso, ' ', 1) || coalesce(' [' || detalle || ']', ''), E'\n' order by _r.n) into v from _r where not ok;
   select count(*) into n from _r;
   if v is not null then raise exception '315-FALLAN % de %: %', (select count(*) from _r where not ok), n, v; end if;
-  if n <> 38 then raise exception '315-FALLAN: % casos y se esperaban 38 (NO PROBADO)', n; end if;
+  if n <> 41 then raise exception '315-FALLAN: % casos y se esperaban 41 (NO PROBADO)', n; end if;
   raise exception '315-OK % casos', n;
 end $fin$;
 rollback;

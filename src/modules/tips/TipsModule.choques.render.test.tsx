@@ -473,6 +473,7 @@ describe('Dos pestañas del mismo aparato y el aparato lleno', () => {
     cleanup(); srv.fallar = null; h.rol = 'contador'; const n = srv.escrituras().length
     const p = abrir(); await p.findByText('Ana Sala'); await quieto(200)
     expect(srv.escrituras().length).toBe(n); expect(anotado()).toHaveLength(1)
+    expect(cuadros(p, 'Ana Sala')[1].value).toBe('0')                // ve lo que hay en la base, no lo que el cajero no pudo mandar
     cleanup(); h.rol = 'cajero'; abrir()
     await waitFor(() => expect(srv.fila('e1')!.tip_amount_crc).toBe(40000))
   })

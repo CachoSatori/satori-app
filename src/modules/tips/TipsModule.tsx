@@ -42,7 +42,7 @@ export default function TipsModule() {
   const {
     employees, allEmployees, rolePoints, sessions, openSession, fecha, setFecha, shiftType, setShiftType,
     tcNuevo, setTcNuevo, falloTC, falloTurnos, otrosAbiertos, perdidas, olvidarPerdida,
-    pozo, filas, fallas, ocultas, remonte, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
+    pozo, filas, fallas, sinCopia, ocultas, remonte, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
     loading, error, setError, showNewSession, setShowNewSession, closing,
     datosListos, fallo, leyendo, loadData, pendientes,
     guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
@@ -277,7 +277,7 @@ export default function TipsModule() {
               </div>
 
               <div style={{ padding: '0 1.25rem' }}>
-                {pozo && <AvisoDePozo estado={pozo} falla={fallas.pozo} onReintentar={() => { void guardarPozo() }} onElegir={resolverPozo} />}
+                {pozo && <AvisoDePozo estado={pozo} falla={fallas.pozo} sinCopia={sinCopia.pozo} onReintentar={() => { void guardarPozo() }} onElegir={resolverPozo} />}
               </div>
 
               {/* Empleados por sección */}
@@ -365,7 +365,7 @@ export default function TipsModule() {
                               onPropinaChange={(field, val, ilegible) => handlePropinaChange(line.employeeId, field, val, ilegible)}
                               onBlur={() => { void guardarFila(line.employeeId) }}
                             />
-                            <AvisoDeFila nombre={line.employeeName} rolNatural={line.role} estado={estado} falla={fallas[line.employeeId]}
+                            <AvisoDeFila nombre={line.employeeName} rolNatural={line.role} estado={estado} falla={fallas[line.employeeId]} sinCopia={sinCopia[line.employeeId]}
                               sinHoras={canOperate && line.active && !Number.isNaN(line.hours) && Number(line.hours) === 0}
                               onReintentar={() => { void guardarFila(line.employeeId) }}
                               onElegir={(k, mio) => resolverFila(line.employeeId, k, mio)}

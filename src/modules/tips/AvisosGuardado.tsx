@@ -24,18 +24,21 @@ function Pregunta({ que, mio, otro, nota, onElegir }: { que: string; mio: string
   )
 }
 
-const SinGuardar = ({ que, falla, onReintentar }: { que: string; falla: Falla; onReintentar: () => void }) => {
+/** El aparato no dejó anotar (sin espacio): lo escrito vive solo en la pantalla. */
+const SinCopia = () => <Aviso tipo="error" titulo="No se pudo anotar en este aparato (no tiene espacio).">No cierres la app hasta que esto se guarde.</Aviso>
+
+const SinGuardar = ({ que, falla, sinCopia, onReintentar }: { que: string; falla: Falla; sinCopia?: boolean; onReintentar: () => void }) => {
   const sinSenal = typeof navigator !== 'undefined' && navigator.onLine === false
   return (
     <Aviso tipo={falla.sola ? 'atencion' : 'error'} titulo={sinSenal ? 'Esperando señal.' : `No se guardó ${que}:`}>
-      {sinSenal ? 'Queda anotado en este aparato y se guarda solo al volver la conexión.' : `${falla.motivo}${falla.sola ? ' Queda anotado en este aparato y se reintenta solo.' : ''}`}
+      {sinSenal ? `${sinCopia ? 'S' : 'Queda anotado en este aparato y s'}e guarda solo al volver la conexión.` : `${falla.motivo}${falla.sola ? (sinCopia ? ' Se reintenta solo.' : ' Queda anotado en este aparato y se reintenta solo.') : ''}`}
       <div style={{ marginTop: 8 }}><Boton onClick={onReintentar}>Reintentar</Boton></div>
     </Aviso>
   )
 }
 
-export function AvisoDeFila({ nombre, rolNatural, estado, falla, sinHoras, onReintentar, onElegir, onQuitarPropina }: {
-  nombre: string; rolNatural: string; estado?: EstadoFila; falla?: Falla; sinHoras: boolean
+export function AvisoDeFila({ nombre, rolNatural, estado, falla, sinCopia, sinHoras, onReintentar, onElegir, onQuitarPropina }: {
+  nombre: string; rolNatural: string; estado?: EstadoFila; falla?: Falla; sinCopia?: boolean; sinHoras: boolean
   onReintentar: () => void; onElegir: (k: ChoqueFila, mio: boolean) => void; onQuitarPropina: () => void
 }) {
   if (!estado) return null
@@ -66,7 +69,8 @@ export function AvisoDeFila({ nombre, rolNatural, estado, falla, sinHoras, onRei
           <div style={{ marginTop: 8 }}><Boton onClick={onQuitarPropina}>Quitar {platasDe(local)}</Boton></div>
         </Aviso>
       )}
-      {falla && <SinGuardar que={`a ${nombre}`} falla={falla} onReintentar={onReintentar} />}
+      {sinCopia && <SinCopia />}
+      {falla && <SinGuardar que={`a ${nombre}`} falla={falla} sinCopia={sinCopia} onReintentar={onReintentar} />}
       {sinHoras && !falla && !choques.length && (
         <Aviso tipo="atencion" titulo="Falta cargar las horas.">Hasta entonces {nombre} no queda en el turno.</Aviso>
       )}
@@ -74,8 +78,8 @@ export function AvisoDeFila({ nombre, rolNatural, estado, falla, sinHoras, onRei
   )
 }
 
-export function AvisoDePozo({ estado, falla, onReintentar, onElegir }: {
-  estado: EstadoPozo; falla?: Falla; onReintentar: () => void; onElegir: (k: keyof PozoTurno, mio: boolean) => void
+export function AvisoDePozo({ estado, falla, sinCopia, onReintentar, onElegir }: {
+  estado: EstadoPozo; falla?: Falla; sinCopia?: boolean; onReintentar: () => void; onElegir: (k: keyof PozoTurno, mio: boolean) => void
 }) {
   if (!estado.choques.length && !falla) return null
   return (
@@ -88,7 +92,8 @@ export function AvisoDePozo({ estado, falla, onReintentar, onElegir }: {
           ))}
         </Aviso>
       )}
-      {falla && <SinGuardar que="el pozo" falla={falla} onReintentar={onReintentar} />}
+      {sinCopia && <SinCopia />}
+      {falla && <SinGuardar que="el pozo" falla={falla} sinCopia={sinCopia} onReintentar={onReintentar} />}
     </Caja>
   )
 }

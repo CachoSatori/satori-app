@@ -70,6 +70,10 @@ export const leerAbiertos = () => pedir<TipSession[]>(s =>
 export const leerEntradas = (sessionId: string) => pedir<TipEntry[]>(s =>
   supabase.from('tip_entries').select('*').eq('session_id', sessionId).abortSignal(s))
 
+/** ¿Este usuario ve los turnos de ese local? (la base le esconde los demás sin dar error). */
+export const veLocal = async (local: string) => !!(await pedir<unknown[]>(s =>
+  supabase.from('tip_sessions').select('id').eq('location_id' as 'id', local).limit(1).abortSignal(s))).length
+
 /** Lo que hace falta para mostrar el turno, ni una lectura más. Siempre del servidor: con una copia vieja no se afirma nada. */
 export async function leerTurno(actual?: string): Promise<LecturaTurno> {
   const [abiertos, personas, puntos] = await Promise.all([

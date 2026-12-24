@@ -24,7 +24,7 @@ vi.mock('../../shared/api/cash', () => ({ reconcilePropinaEgreso: vi.fn(async ()
 
 import TipsModule from './TipsModule'
 import { TIEMPOS } from '../../shared/api/tipsTurno'
-import { leerPendientes } from './pendientesPropinas'
+import { anotado, anotarPieza } from './pendientesPropinas'
 import { entrada, SESION, type Pedido } from './servidorTurno.testutil'
 import { CAIDA, casilla, cerrar, conSenal, cuadros, cuadrosPozo, escribir, quieto, tocar, vuelveLaSenal, type Pantalla } from './pantallaTurno.testutil'
 const { srv, idb } = await mundo()
@@ -33,6 +33,11 @@ const abrir = (): Pantalla => within(render(<TipsModule />).container as HTMLEle
 const recargar = async () => { await act(async () => { h.refetch[0]() }); await quieto() }
 const avisoDe = (p: Pantalla, n = 'Ana Sala') => p.findByTestId(`aviso-fila-${n}`)
 const sinAviso = (p: Pantalla, id = 'aviso-fila-Ana Sala') => waitFor(() => expect(p.queryByTestId(id)).toBeNull())
+/** El almacenamiento del aparato se llena: leer y borrar andan, escribir no. */
+const sinLugar = () => { const l = localStorage; vi.stubGlobal('localStorage', {
+  get length() { return l.length }, key: (i: number) => l.key(i), getItem: (k: string) => l.getItem(k), removeItem: (k: string) => l.removeItem(k), clear: () => l.clear(),
+  setItem: () => { throw new Error('QuotaExceededError') },
+}) }
 const DE_FABRICA = { ...TIEMPOS }
 const guardar = (q: Pedido) => q.op !== 'select'
 /** El otro aparato desmarcó a Ana y la agregó cubriendo barra (8 h, sin propina). */
@@ -164,7 +169,7 @@ describe.each(CAMINOS)('Mismo cuadro en dos aparatos (%s): se pregunta solo por 
     await waitFor(() => expect(srv.fila('e1')).toMatchObject({ hours_worked: 5, tip_amount_crc: 45000 }))
     await sinAviso(p); await waitFor(() => expect(b.disabled).toBe(false))
     expect(cuadros(p, 'Ana Sala').map(i => i.value)).toEqual(['5', '45000', '0'])
-    expect(leerPendientes()).toEqual({})
+    await waitFor(() => expect(anotado()).toEqual([]))
   })
   it('persona, corregir a mano con lo mismo que el otro: se va la pregunta y se puede cerrar', async () => {
     const { p, b } = await llegarFila()
@@ -305,12 +310,13 @@ describe('Un pedido que falla o no vuelve', () => {
   })
   it('sin poder anotar en el aparato (almacenamiento lleno o bloqueado): se sigue igual', async () => {
     TIEMPOS.esperaMin = 150
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+    sinLugar()
     const p = abrir(); await cerrar(p)
     let una = true
     srv.fallar = q => (guardar(q) && una ? (una = false, CAIDA) : null)
     escribir(cuadros(p, 'Ana Sala')[0], '7')
-    await avisoDe(p)
+    expect((await avisoDe(p)).textContent).toContain('No se pudo anotar en este aparato (no tiene espacio). No cierres la app hasta que esto se guarde.')
+    expect((await avisoDe(p)).textContent).not.toContain('Queda anotado')
     await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(7), { timeout: 2000 })
   })
   it('un movimiento de Caja trabado en la cola del aparato no frena las propinas', async () => {
@@ -364,7 +370,7 @@ describe('Lo anotado en el aparato', () => {
     srv.antes = null; await act(async () => { soltar() })
     await waitFor(() => expect(srv.fila('e1')!.tip_amount_crc).toBe(8000))
     await waitFor(() => expect(srv.fila('e2')).toBeUndefined())
-    await waitFor(() => expect(leerPendientes()).toEqual({}))
+    await waitFor(() => expect(anotado()).toEqual([]))
   })
   it('un choque sin contestar sigue preguntando después de cerrar y abrir la app', async () => {
     const a = abrir(); await cerrar(a)
@@ -387,7 +393,7 @@ describe('Lo anotado en el aparato', () => {
     expect((await p.findByTestId('aviso-perdidas')).textContent).toContain('Ana Sala: 6 h · ₡40.000')
     tocar(p.getByTestId('aviso-perdidas'), /Ya lo anoté/)
     expect(p.queryByTestId('aviso-perdidas')).toBeNull()
-    expect(leerPendientes()).toEqual({})
+    expect(anotado()).toEqual([])
   })
   it('lo que se estaba escribiendo en el pozo cuando el otro cerró, también', async () => {
     const p = abrir(); await cerrar(p)
@@ -395,6 +401,80 @@ describe('Lo anotado en el aparato', () => {
     srv.sesion().status = 'closed'
     await recargar()
     expect((await p.findByTestId('aviso-perdidas')).textContent).toContain('el pozo: 💵 Efectivo ₡ ₡15.000')
+  })
+})
+
+describe('Dos pestañas del mismo aparato y el aparato lleno', () => {
+  const sinRed = () => { TIEMPOS.esperaMin = 60_000; srv.fallar = q => (guardar(q) ? CAIDA : null) }
+  const caidaDe = (p: Pantalla, n: string) => waitFor(async () => expect((await avisoDe(p, n)).textContent).toContain('Queda anotado'))
+  it('una relee y guarda lo suyo: lo anotado por la otra sigue, y al recargarla entra (R2)', async () => {
+    const a = abrir(), b = abrir(); await cerrar(a); await cerrar(b); sinRed()
+    escribir(cuadros(a, 'Ana Sala')[1], '77000'); await caidaDe(a, 'Ana Sala')
+    escribir(cuadros(b, 'Ana Sala')[0], '5'); await caidaDe(b, 'Ana Sala')
+    await act(async () => { h.refetch[1]() }); await quieto()
+    srv.fallar = null
+    escribir(cuadros(b, 'Ana Sala')[0], '5'); await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(5))
+    expect(anotado().map(x => x.t.filas.e1?.local?.crc)).toEqual([77000])
+    cleanup()
+    const p = abrir(); await cerrar(p)
+    await waitFor(() => expect(srv.fila('e1')).toMatchObject({ hours_worked: 5, tip_amount_crc: 77000 }))
+    await waitFor(() => expect(anotado()).toEqual([]))
+  })
+  it('un choque sin contestar en una no se borra porque la otra relea', async () => {
+    const a = abrir(), b = abrir(); await cerrar(a); await cerrar(b)
+    srv.fila('e1')!.hours_worked = 7
+    escribir(cuadros(a, 'Ana Sala')[0], '5'); await a.findByText('Otro aparato también cargó a Ana Sala.')
+    await act(async () => { h.refetch[1]() }); await quieto()
+    expect(b.queryByText(/también cargó/)).toBeNull()
+    cleanup(); const p = abrir()
+    expect((await avisoDe(p)).textContent).toContain('Horas: acá 5 h · en el otro aparato 7 h.')
+  })
+  it('las dos dejaron el MISMO cuadro con valores distintos: entra uno y por el otro se pregunta', async () => {
+    const a = abrir(), b = abrir(); await cerrar(a); await cerrar(b); sinRed()
+    escribir(cuadros(a, 'Ana Sala')[1], '1000'); await caidaDe(a, 'Ana Sala')
+    escribir(cuadros(b, 'Ana Sala')[1], '2000'); await caidaDe(b, 'Ana Sala')
+    cleanup(); srv.fallar = null
+    const p = abrir()
+    const txt = (await avisoDe(p)).textContent!
+    expect(txt).toContain('₡1.000'); expect(txt).toContain('₡2.000')
+    expect([1000, 2000]).toContain(srv.fila('e1')!.tip_amount_crc)
+  })
+  it('se llena después de anotar: la anotación vieja no queda, y al reabrir no se manda (R4)', async () => {
+    const a = abrir(); await cerrar(a); sinRed()
+    escribir(cuadros(a, 'Ana Sala')[1], '40000'); await caidaDe(a, 'Ana Sala')
+    sinLugar()
+    escribir(cuadros(a, 'Ana Sala')[1], '4000')
+    await waitFor(async () => expect((await avisoDe(a)).textContent).toContain('No se pudo anotar en este aparato'))
+    expect(anotado()).toEqual([])
+    cleanup(); srv.fallar = null
+    const p = abrir(); await cerrar(p); await quieto(200)
+    expect(srv.fila('e1')!.tip_amount_crc).toBe(0); expect(cuadros(p, 'Ana Sala')[1].value).toBe('0')
+  })
+  it('sin lugar y el otro cierra el turno: igual dice qué no entró, de quién y cuánto', async () => {
+    const p = abrir(); await cerrar(p); sinLugar()
+    srv.sesion().status = 'closed'
+    escribir(cuadros(p, 'Ana Sala')[1], '40000')
+    await waitFor(() => expect(p.getByTestId('aviso-perdidas').textContent).toContain('Ana Sala: 6 h · ₡40.000'))
+    tocar(p.getByTestId('aviso-perdidas'), /Ya lo anoté/)
+    expect(p.queryByTestId('aviso-perdidas')).toBeNull()
+  })
+  const deOtroTurno = (local: string) => anotarPieza('x', 's-otro', { turno: '2026-11-15 · Noche', local }, 'e1',
+    { nombre: 'Ana Sala', local: { hours: 6, crc: 5000, usd: 0, covered: null }, base: null, choques: [] })
+  it('lo anotado de un local que este usuario no ve: no se dice «se cerró» ni se ofrece borrarlo (R1)', async () => {
+    srv.sesion().location_id = 'local-a'; deOtroTurno('local-b')
+    const p = abrir(); await cerrar(p); await quieto()
+    expect(p.queryByTestId('aviso-perdidas')).toBeNull(); expect(anotado()).toHaveLength(1)
+    cleanup(); localStorage.clear(); deOtroTurno('local-a')
+    expect(await abrir().findByTestId('aviso-perdidas')).toBeTruthy()
+  })
+  it('el contador entra a Propinas: lo anotado ni se manda, ni se borra, ni se le muestra (R1)', async () => {
+    const a = abrir(); await cerrar(a); sinRed()
+    escribir(cuadros(a, 'Ana Sala')[1], '40000'); await caidaDe(a, 'Ana Sala')
+    cleanup(); srv.fallar = null; h.rol = 'contador'; const n = srv.escrituras().length
+    const p = abrir(); await p.findByText('Ana Sala'); await quieto(200)
+    expect(srv.escrituras().length).toBe(n); expect(anotado()).toHaveLength(1)
+    cleanup(); h.rol = 'cajero'; abrir()
+    await waitFor(() => expect(srv.fila('e1')!.tip_amount_crc).toBe(40000))
   })
 })
 

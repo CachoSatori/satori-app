@@ -65,7 +65,6 @@ export const crearTokenPase = (almacen: () => Almacen | null) => crearTokenRuta(
  *  · Al cargar /alta solo se recupera si la persona RECARGÓ; si se abre /alta de nuevo o se vuelve con «atrás» (la tablet
  *    del local con otra persona), se borra y sale el formulario.
  *  · Lo borran también las demás páginas del Club y «Anotar a otra persona» (main.ts).
- *  · La excepción es volver de Google Wallet (la marca `b`): sin guardar allá, la persona perdía su QR. Nunca en la tablet.
  *  · En la tablet del local (`?tablet=1`) no se guarda en la pestaña: ni recargando vuelve (tabletLocal.ts).
  */
 export const CLAVE_ALTA_LISTA = 'club.alta'
@@ -78,14 +77,6 @@ export function crearAltaLista(almacen: () => Almacen | null, ahora: () => numbe
     enMemoria = null
     try { almacen()?.removeItem?.(CLAVE_ALTA_LISTA) } catch { /* sin storage */ }
   }
-  /** Lo guardado en la pestaña, si está sano y no venció. */
-  const guardado = (): { t: string; h: number; b?: unknown } | null => {
-    try {
-      const v = JSON.parse(almacen()?.getItem(CLAVE_ALTA_LISTA) || 'null') as { t?: unknown; h?: unknown; b?: unknown } | null
-      if (v && typeof v.t === 'string' && TOKEN_ALTA.test(v.t) && typeof v.h === 'number' && v.h > ahora() && v.h <= ahora() + ALTA_LISTA_MS) return { t: v.t, h: v.h, b: v.b }
-    } catch { /* dato roto o sin storage */ }
-    return null
-  }
   return {
     /** `soloMemoria` (24-dic, la tablet del local): no sobrevive a una recarga; la puede hacer la persona siguiente. */
     guardar(token: string, soloMemoria = false) {
@@ -94,24 +85,14 @@ export function crearAltaLista(almacen: () => Almacen | null, ahora: () => numbe
       if (soloMemoria) return
       try { almacen()?.setItem(CLAVE_ALTA_LISTA, JSON.stringify({ t: token, h: ahora() + ALTA_LISTA_MS })) } catch { /* queda en memoria */ }
     },
-    /** Sale a Google Wallet desde el pase: si vuelve con «atrás» en los próximos 10 minutos, sigue siendo la misma persona. */
-    irABilletera() {
-      if (!enMemoria) return
-      try { almacen()?.setItem(CLAVE_ALTA_LISTA, JSON.stringify({ t: enMemoria, h: ahora() + ALTA_LISTA_MS, b: 1 })) } catch { /* queda en memoria */ }
-    },
-    /** ¿Volvió con «atrás» de la billetera? Vale una sola vez: la marca se gasta. */
-    volvioDeBilletera(): boolean {
-      const v = guardado()
-      if (!v || v.b !== 1 || (enMemoria !== null && enMemoria !== v.t)) return false
-      enMemoria = v.t
-      try { almacen()?.setItem(CLAVE_ALTA_LISTA, JSON.stringify({ t: v.t, h: v.h })) } catch { /* queda en memoria */ }
-      return true
-    },
     /** El token ('' = alta sin link) o null si no hay un alta recién terminada. */
     leer(recargada: boolean): string | null {
       if (enMemoria !== null) return enMemoria
-      const v = recargada ? guardado() : null
-      if (v) return (enMemoria = v.t)
+      try {
+        const v = JSON.parse(almacen()?.getItem(CLAVE_ALTA_LISTA) || 'null') as { t?: unknown; h?: unknown } | null
+        if (recargada && v && typeof v.t === 'string' && TOKEN_ALTA.test(v.t) && typeof v.h === 'number'
+            && v.h > ahora() && v.h <= ahora() + ALTA_LISTA_MS) return (enMemoria = v.t)
+      } catch { /* dato roto o sin storage */ }
       borrar()
       return null
     },

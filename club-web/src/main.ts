@@ -605,14 +605,21 @@ function seccionEncargado(token: string): HTMLElement {
 }
 
 // ── B2: «Agregar a Google Wallet» (apagado por flag hasta desplegar el Edge) ──
-function botonWallet(token: string, principal = false, alSalir?: () => void): HTMLElement | null {
+/** Google Wallet va en OTRA pestaña: el pase (o el portal) queda en la suya y no hay nada que recuperar con «atrás». Si el navegador
+ * bloquea la pestaña nueva, el botón ya es un link de verdad: el segundo toque la abre siempre. */
+function botonWallet(token: string, principal = false): HTMLElement | null {
   if (!WALLET_GOOGLE_ACTIVO || !/^[0-9a-f]{64}$/.test(token)) return null
   const err = h('div')
   const b = h('button', { type: 'button', class: principal ? 'btn' : 'btn sec' }, t.wallet_boton) as HTMLButtonElement
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = t.wallet_generando; err.replaceChildren()
     const r = await api<{ url: string }>(`portal/${token}/wallet`, { method: 'POST' })
-    if (r.ok && r.data?.url?.startsWith('https://pay.google.com/gp/v/save/')) { alSalir?.(); location.href = r.data.url; return }
+    if (r.ok && r.data?.url?.startsWith('https://pay.google.com/gp/v/save/')) {
+      const link = h('a', { class: b.className, href: r.data.url, target: '_blank', rel: 'noopener noreferrer' }, t.wallet_boton)
+      b.replaceWith(link); link.focus(); err.append(h('p', { class: 'sub chico', role: 'status' }, t.wallet_otra_pestana))
+      window.open(r.data.url, '_blank', 'noopener,noreferrer')
+      return
+    }
     b.disabled = false; b.textContent = t.wallet_boton
     err.append(avisoEl('err', r.ok ? t.wallet_error : r.error === 'servicio' || r.error === 'servicio_no_disponible' ? t.wallet_error : msgError(r.error)))
   })
@@ -873,7 +880,7 @@ function guardarConBilletera(tok: string, imagen: HTMLElement): HTMLElement[] {
   const hoja = h('dialog', { class: 'hoja', 'aria-labelledby': 'hoja-titulo' },
     h('div', { class: 'hoja-dentro' },
       h('div', { class: 'hoja-cab' }, h('h2', { id: 'hoja-titulo' }, t.donde_titulo), cerrar),
-      botonWallet(tok, true, () => altaLista.irABilletera()), h('p', { class: 'sub chico' }, t.donde_billetera_txt),
+      botonWallet(tok, true), h('p', { class: 'sub chico' }, t.donde_billetera_txt),
       imagen)) as HTMLDialogElement
   cerrar.addEventListener('click', () => hoja.close())
   hoja.addEventListener('click', e => { if (e.target === hoja) hoja.close() })   // tocar afuera
@@ -907,9 +914,7 @@ function pintarAltaTablet(tok: string) {
 }
 
 async function paginaAlta() {
-  const llegada = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
-  if (llegada === 'back_forward' && !esTablet(location.search)) altaLista.volvioDeBilletera()   // deja el alta en memoria
-  const lista = altaLista.leer(llegada === 'reload')
+  const lista = altaLista.leer((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload')
   if (lista !== null) return pintarAltaLista(lista)
   // Formulario a la vista = puede ser otra persona (la tablet del local): el portal que se abrió antes en esta pestaña se
   // olvida. No se distingue de quien abre /alta por error en su teléfono: gana la privacidad; vuelve a entrar con su link.
@@ -994,13 +999,6 @@ async function paginaAlta() {
     caja, err, enviar, h('p', { class: 'sub chico centro' }, t.alta_activa))
   pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'beneficio destaca' }, h('strong', {}, textoBeneficio(BENEFICIO_ALTA, idioma)), ' ', t.alta_para),
     h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta alta' }, form))
-  // la tablet del local: nombre y WhatsApp a medio escribir no quedan para la persona siguiente. Vacío o enviando, el reloj sigue
-  if (esTablet(location.search)) {
-    const conDatos = () => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')]
-      .some(c => (c instanceof HTMLInputElement && c.type === 'checkbox' ? c.checked : c.value !== ''))
-    const vigilar = () => { pararTablet = vigilarInactividad(() => { if (conDatos() && !enviar.disabled) void ruta(); else vigilar() }) }
-    vigilar()
-  }
   // LC-ML: con más de un local encendido (y sin uno válido en el enlace), la persona elige
   void api<LocalPub[]>('locales').then(r => {
     if (!r.ok || !Array.isArray(r.data) || r.data.length < 2 || r.data.some(l => l.id === localElegido)) return
@@ -1113,8 +1111,6 @@ window.addEventListener('pageshow', e => {
   if (!e.persisted) return
   if (/^\/p\/?$/.test(location.pathname)) { if (tokenPortal.soltarSiCambio()) void ruta(); return }
   if (!/^\/alta\/?$/.test(location.pathname)) return
-  // en su teléfono, «atrás» desde Google Wallet vuelve al pase (se dibuja otra vez: el botón había quedado «Preparando…»)
-  if (!esTablet(location.search) && altaLista.volvioDeBilletera()) { void ruta(); return }
   olvidarAlta(); tokenPortal.olvidar()
   if (!document.querySelector('#app form')) void ruta()   // estaba en «¡Listo!»; el formulario a medio llenar se respeta
 })

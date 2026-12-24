@@ -140,31 +140,26 @@ test('con billetera: un botón abre dos opciones; en iPhone, solo la imagen', as
 })
 
 const volver = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
-test('«atrás» desde Google Wallet: otra vez el pase, congelado o cargado de nuevo; una sola vez, y nada fuera de la pestaña', async () => {
-  api[`POST portal/${TOK}/wallet`] = { url: 'https://pay.google.com/gp/v/save/x' }
-  const ir = async () => {   // la salida a Google no navega en la prueba
-    await alta('/alta', { wallet: true }); await hay('.pase canvas')
-    boton(t.wallet_boton).click()
-    await vi.waitFor(() => expect(sessionStorage.getItem('club.alta')).toContain('"b":1'))
-    history.replaceState(null, '', '/alta')
-  }
-  await ir(); volver()
-  await vi.waitFor(() => expect(boton(t.wallet_boton)).toBeTruthy())
-  expect(document.querySelector('form')).toBeNull()
-  expect(JSON.stringify({ ...localStorage })).not.toContain(TOK)
-  volver()   // de otra página cualquiera: el formulario, como siempre
-  expect(document.querySelector('form')).toBeTruthy()
-  await ir(); await montar('/alta', { wallet: true, tipo: 'back_forward' })
-  expect(leer(await hay('.pase canvas'))).toBe(`${CLUB_BASE_URL}/s/SQCK27MA4`)
-  await ir(); await montar('/alta', { tipo: 'navigate' }); await hay('form')
-  expect(sessionStorage.getItem('club.alta')).toBeNull()
-  // en la tablet, nunca: ni con la marca puesta
-  for (const tipo of ['back_forward', 'congelada']) {
-    await ir(); const marca = sessionStorage.getItem('club.alta')!
-    if (tipo === 'congelada') { history.replaceState(null, '', '/alta?tablet=1'); volver() } else await montar('/alta?tablet=1', { tipo })
-    expect(marca).toContain(TOK)
-    await hay('form'); expect(document.querySelector('.pase')).toBeNull()
-  }
+test('Google Wallet se abre en otra pestaña, sin opener ni referencia; el pase queda en la suya y, si la bloquean, queda el link', async () => {
+  const url = 'https://pay.google.com/gp/v/save/x'
+  api[`POST portal/${TOK}/wallet`] = { url }
+  const abrir = vi.spyOn(window, 'open').mockReturnValue(null)   // bloqueada
+  await alta('/alta', { wallet: true }); await hay('.pase canvas')
+  const antes = { ...sessionStorage }
+  boton(t.wallet_boton).click()
+  const link = await hay(`a[href="${url}"]`) as HTMLAnchorElement
+  expect(abrir.mock.calls).toEqual([[url, '_blank', 'noopener,noreferrer']])
+  expect([link.target, link.rel, link.textContent]).toEqual(['_blank', 'noopener noreferrer', t.wallet_boton])
+  expect(document.body.textContent).toContain(t.wallet_otra_pestana)
+  expect(leer(document.querySelector('.pase canvas'))).toBe(`${CLUB_BASE_URL}/s/SQCK27MA4`)
+  expect(location.pathname).toBe('/alta')
+  expect({ ...sessionStorage }).toEqual(antes)   // no se guarda nada para volver
+})
+test('volver con «atrás» a /alta, congelada o cargada de nuevo: siempre el formulario, y nada guardado', async () => {
+  await alta(); await hay('.pase canvas'); volver()
+  expect(document.querySelector('form')).toBeTruthy(); expect(sessionStorage.length).toBe(0)
+  await alta(); await hay('.pase canvas'); await montar('/alta', { tipo: 'back_forward' })
+  await hay('form'); expect(document.querySelector('.pase')).toBeNull(); expect(sessionStorage.length).toBe(0)
 })
 test('al volver al formulario, el texto oculto del lector de pantalla no nombra a la persona anterior', async () => {
   await alta(); await hay('.pase canvas')
@@ -202,25 +197,16 @@ test('tablet: al minuto sin tocarla vuelve el formulario; tocarla lo corre; dorm
   expect(TABLET_BORRAR_MS).toBe(60_000)       // lo que promete `tablet_borra`
   reloj.mockRestore()
 })
-test('tablet: el formulario a medio llenar se vacía al minuto; vacío, mientras se escribe o se envía, no se toca; en un teléfono, nunca', async () => {
+test('tablet: el reloj es solo de la pantalla final; quien lee el aviso con sus datos puestos no los pierde', async () => {
   const real = Date.now; let mas = 0
-  const reloj = vi.spyOn(Date, 'now').mockImplementation(() => real() + mas)
-  const pasa = (ms: number) => { mas += ms; document.dispatchEvent(new Event('visibilitychange')) }
-  const nombre = () => document.getElementById('a-nombre') as HTMLInputElement
-  const escribir = (v: string) => { nombre().value = v; nombre().dispatchEvent(new Event('input', { bubbles: true })) }
-  // el reloj de «¡Listo!» no sigue vivo: el formulario vacío que sigue no se dibuja de nuevo
+  vi.spyOn(Date, 'now').mockImplementation(() => real() + mas)
+  const pasa = () => { mas += 10 * TABLET_BORRAR_MS; document.dispatchEvent(new Event('visibilitychange')) }
   await alta('/alta?tablet=1'); await hay('.guardar-qr'); boton(t.alta_otra).click()
-  const form = await hay('form')
-  pasa(TABLET_BORRAR_MS); pasa(TABLET_BORRAR_MS)
+  const form = await hay('form'); const nombre = document.getElementById('a-nombre') as HTMLInputElement
+  nombre.value = 'Luis'
+  pasa(); pasa()
   expect(document.querySelector('form')).toBe(form)
-  escribir('Lu'); pasa(TABLET_BORRAR_MS - 5000); escribir('Luis'); pasa(TABLET_BORRAR_MS - 5000)
-  expect(nombre().value).toBe('Luis')
-  const enviar = document.querySelector<HTMLButtonElement>('form button[type=submit]')!
-  enviar.disabled = true; pasa(TABLET_BORRAR_MS); expect(nombre().value).toBe('Luis')
-  enviar.disabled = false; pasa(TABLET_BORRAR_MS); expect(nombre().value).toBe('')
-  await montar('/alta'); await hay('form'); escribir('Luis'); pasa(10 * TABLET_BORRAR_MS)
-  expect(nombre().value).toBe('Luis')
-  reloj.mockRestore()
+  expect((document.getElementById('a-nombre') as HTMLInputElement).value).toBe('Luis')
 })
 test('tablet: recargar no trae a la persona anterior y no queda nada guardado', async () => {
   await alta('/alta?tablet=1'); await hay('.guardar-qr')

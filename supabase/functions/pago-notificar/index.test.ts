@@ -3,6 +3,7 @@
 // cuerpo → 409). La base aplica por rol lo que decide la RLS real: el cajero no ve movement_edits y el contador no
 // escribe cash_movements (un update sin permiso cambia 0 filas, sin error). Quién VE un pago: `VE` (el de otro local y el rol
 // sin permiso no reciben la fila, sin error). Todo lo que hace service_role queda anotado en `B.service`.
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { editsEjemplo, facturaA, facturaB, ids, PAGO_ISO } from './plantilla.ejemplo.ts'
 import type { MovimientoPago } from './pago.ts'
@@ -90,7 +91,7 @@ async function pedir(rol: string, cuerpo: unknown) {
     .then(async (r) => ({ status: r.status, ...(await r.json() as Record<string, unknown>) }))
   let listo = false
   void p.finally(() => { listo = true })
-  // La huella (crypto.subtle) termina fuera del reloj falso: se avanza de a poco y se cede el turno hasta que conteste.
+  // Se avanza de a poco, cediendo el turno, hasta que conteste.
   for (let i = 0; !listo; i++) {
     if (i > 1200) throw new Error('la función no contestó en 2 minutos')
     await vi.advanceTimersByTimeAsync(100); await new Promise((r) => setImmediate(r))
@@ -103,7 +104,9 @@ const REENVIO = '11111111-1111-4111-8111-111111111111'
 beforeEach(async () => {
   vi.useFakeTimers({ now: Date.parse(PAGO_ISO) + 2000, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   log.mockClear()
-  // AbortSignal.timeout corre fuera del reloj falso: el mismo tope, con setTimeout.
+  // Lo que corre fuera del reloj falso haría depender la prueba de lo cargada que esté la máquina (cayó así en el CI):
+  // la misma huella, sin el hilo aparte de crypto.subtle; el mismo tope de AbortSignal.timeout, con setTimeout.
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_a, d) => Uint8Array.from(createHash('sha256').update(new Uint8Array(d as ArrayBuffer)).digest()).buffer)
   vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal })
   Object.assign(B, { selloCae: 0, lecturaCae: '', service: [], tablas: {
     cash_movements: [facturaA, facturaB].map((f) => ({ ...f, session_id: null, proveedor_notificado_at: null })),
@@ -249,7 +252,7 @@ describe('pago-notificar · nunca sellado sin haber salido', () => {
     R.colgar = 1
     const desde = Date.now()
     expect(await pedir('owner', lote)).toMatchObject({ ok: true })
-    expect(Date.now() - desde).toBeLessThan(15_000)
+    expect(Date.now() - desde).toBeLessThan(13_000)   // 10 s de tope + 1 s de espera
     expect(R.salieron).toHaveLength(1)
   })
   it('Resend contesta 200 sin id: tampoco', async () => {

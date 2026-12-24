@@ -1,20 +1,17 @@
 /**
- * Recetario → «Alérgenos» (mig 311): lo conocido de cada ingrediente y de cada ficha. El dueño suma los que falten, saca lo que sumó por
- * error y marca «revisado» (una fecha: no cambia lo que se muestra). Contador y manager miran. Pensada para el celular.
+ * Recetario → «Alérgenos» (mig 311): lo conocido de cada ingrediente y de cada ficha. El dueño suma los que falten y saca lo que sumó por
+ * error. Contador y manager miran. Pensada para el celular.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { leerAlergenos, marcarRevisado, quitarAlergeno, sumarAlergenos } from '../../../shared/api/recetarioAlergenos'
+import { leerAlergenos, quitarAlergeno, sumarAlergenos } from '../../../shared/api/recetarioAlergenos'
 import type { Res } from '../../../shared/api/recetarioPublicar'
 import { ALERGENOS, filtrarItems, listaTexto, nombreAlergeno, type DatosAlergenos, type ItemAlergenos } from './alergenosLogica'
 import LoQueLleva from './LoQueLleva'
 import './alergenos.css'
 
-const fecha = (iso: string) => new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', dateStyle: 'medium' }).format(new Date(iso))
-
 export default function AlergenosVista() {
   const [datos, setDatos] = useState<DatosAlergenos | null>(null)
   const [tipo, setTipo] = useState<ItemAlergenos['tipo']>('ingrediente')
-  const [sinRevisar, setSinRevisar] = useState(false)
   const [texto, setTexto] = useState('')
   const [abierto, setAbierto] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
@@ -46,14 +43,13 @@ export default function AlergenosVista() {
       ? <div role="alert" className="alg-vista"><p className="field-error">{aviso.texto}</p><button type="button" className="alg-btn" onClick={() => { setAviso(null); void cargar() }}>Reintentar</button></div>
       : <div className="module-loading"><span className="loading-mark">譜</span></div>
   }
-  const lista = filtrarItems(datos, tipo, sinRevisar, texto)
+  const lista = filtrarItems(datos, tipo, texto)
   const chip = (activo: boolean, txt: string, tocar: () => void) => <button type="button" className="alg-chip" aria-pressed={activo} onClick={() => { tocar(); setAbierto(null) }}>{txt}</button>
   return (
     <div className="vt-content alg-vista">
       <div className="alg-filtros">
         {chip(tipo === 'ingrediente', 'Ingredientes', () => setTipo('ingrediente'))}
         {chip(tipo === 'ficha', 'Fichas', () => setTipo('ficha'))}
-        {chip(sinRevisar, 'Sin revisar', () => setSinRevisar(v => !v))}
         <input type="search" placeholder="🔍 Buscar" aria-label="Buscar" value={texto} onChange={e => setTexto(e.target.value)} />
       </div>
       <p className="alg-nota">
@@ -67,10 +63,9 @@ export default function AlergenosVista() {
             <div className="alg-nombre">{x.nombre}</div>
             {x.tipo === 'ingrediente' && x.recetas > 0 && <div className="alg-nota">{x.recetas === 1 ? 'En 1 receta' : `En ${x.recetas} recetas`}</div>}
             <LoQueLleva x={x} />
-            {x.revisadoEn && <div className="alg-nota">Revisado el {fecha(x.revisadoEn)}</div>}
             {datos.puedeSumar && (abierto === x.id
               ? <Abierto key={x.huella} x={x} ocupado={ocupado} onCerrar={() => setAbierto(null)} hacer={hacer} />
-              : <button type="button" className="alg-btn" disabled={ocupado} onClick={() => setAbierto(x.id)}>Sumar o revisar</button>)}
+              : <button type="button" className="alg-btn" disabled={ocupado} onClick={() => setAbierto(x.id)}>Sumar o sacar</button>)}
           </li>
         ))}
       </ul>
@@ -103,7 +98,6 @@ function Abierto({ x, ocupado, onCerrar, hacer }: { x: ItemAlergenos; ocupado: b
             Sacar {nombreAlergeno(y.alergeno).toLowerCase()} (sumado a mano)
           </button>
         ))}
-        <button type="button" className="alg-btn" disabled={ocupado || nuevos.length > 0} onClick={() => void hacer(marcarRevisado(x), `«${x.nombre}»: revisado hoy.`)}>Marcar revisado hoy</button>
         <button type="button" className="alg-btn" disabled={ocupado} onClick={onCerrar}>Cerrar</button>
       </div>
     </div>

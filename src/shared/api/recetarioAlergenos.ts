@@ -27,4 +27,3 @@ export const sumarAlergenos = (x: Item, alergenos: string[]) => guardar('recetar
 /** Saca uno que se sumó a mano: dice cuál y manda lo que se estaba viendo. Si algo cambió, la base lo rechaza. */
 export const quitarAlergeno = (x: Item, sumado: { id: number; alergeno: string }) =>
   guardar('recetario_alergenos_quitar', { p_sumado: sumado.id, p_alergeno: sumado.alergeno, p_huella: x.huella })
-export const marcarRevisado = (x: Item) => guardar('recetario_alergenos_revisar', { p_tipo: x.tipo, p_id: x.id, p_huella: x.huella })

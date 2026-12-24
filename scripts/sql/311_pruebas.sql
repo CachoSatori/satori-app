@@ -37,8 +37,6 @@ create function pg_temp.sumar(p_u text, p_tipo text, p_k text, p_l text) returns
 create function pg_temp.quitar(p_u text, p_k text, p_a text, p_huella text default null) returns jsonb language plpgsql as $f$
 declare i jsonb := pg_temp.it(p_k); begin return pg_temp.c(p_u, format('public.recetario_alergenos_quitar(%L::bigint, %L, %L)::text',
   coalesce((select x->>'id' from jsonb_array_elements(nullif(i->'sumados', 'null')) x where x->>'alergeno' = p_a), '-1'), p_a, coalesce(p_huella, i->>'huella'))); end $f$;
-create function pg_temp.revisar(p_u text, p_tipo text, p_k text, p_huella text default null) returns jsonb language sql as $f$
-  select pg_temp.c(p_u, format('public.recetario_alergenos_revisar(%L, %L::uuid, %L)::text', p_tipo, pg_temp.k(p_k), coalesce(p_huella, pg_temp.it(p_k)->>'huella'))) $f$;
 
 do $a$ declare v jsonb; h text; begin
   -- nunca una afirmación de que no tiene
@@ -84,8 +82,21 @@ do $a$ declare v jsonb; h text; begin
   perform pg_temp.t('E2 el ingrediente también dice lo que nombra', pg_temp.nombran('N4') = 'gluten' and pg_temp.lleva('N4') is null);
   perform pg_temp.t('E3 palabras nuevas', public._recetario_alergenos_palabras('ostión') = '{moluscos}' and public._recetario_alergenos_palabras('Kanikama') = '{crustaceos,pescado}' and public._recetario_alergenos_palabras('dorado EMPANIZADO') = '{gluten,pescado}'
     and public._recetario_alergenos_palabras('wasabi') = '{mostaza}' and public._recetario_alergenos_palabras('noodles, prawns') = '{crustaceos,gluten}');
-  perform pg_temp.t('E4 falsos positivos afuera', public._recetario_alergenos_palabras('nuez moscada, 5 de mayo, mayo 2026, salsa de color clara, manteca de cacao, mantequilla de cacao y leche de coco') is null
-    and public._recetario_alergenos_palabras('mayo, 1 clara, nuez y mantequilla') = '{frutos_de_cascara,huevo,lacteos}');
+  perform pg_temp.t('E4 no se limpia nada: lo que podría ser de verdad se muestra', public._recetario_alergenos_palabras('soya clara') = '{huevo,soja}' and public._recetario_alergenos_palabras('cerveza clara') = '{gluten,huevo}'
+    and public._recetario_alergenos_palabras('mayo 30 g') = '{huevo}' and public._recetario_alergenos_palabras('leche de coco, nuez moscada') = '{frutos_de_cascara,lacteos}');
+  perform pg_temp.t('E5 wantán, salsa inglesa, hoisin, tilapia, bacalao y mascarpone', public._recetario_alergenos_palabras('Wantán') = '{gluten}' and public._recetario_alergenos_palabras('salsa inglesa') = '{gluten,pescado,soja}'
+    and public._recetario_alergenos_palabras('hoisin') = '{gluten,sesamo,soja}' and public._recetario_alergenos_palabras('tilapia') = '{pescado}' and public._recetario_alergenos_palabras('bacalao') = '{pescado}' and public._recetario_alergenos_palabras('mascarpone') = '{lacteos}');
+  -- lo que la importación dejó afuera: PA lleva I1 e I2 y tiene una línea afuera; el combo CI, dos piezas sin cargar
+  update public.inv_receta_importacion set fuente = '{"lineas":[{"orden":0,"texto":"Arroz","insumo":"Ficticio 292 arroz","valida":true},{"orden":2,"texto":"tofu firme","insumo":null,"valida":false}]}' where receta_id = pg_temp.k('PA');
+  update public.inv_recetas set id_origen = 'p311-x5' where id = pg_temp.k('X5');
+  update public.inv_receta_importacion set dudas = '[{"tipo":"insumo_fuera_glosario","linea":1,"detalle":"base: x"}]', fuente = '{"lineas":[{"orden":0,"texto":"Pieza uno","sub":"p311-x5","valida":false},{"orden":1,"texto":"Pieza dos","insumo":"ficticio 311 DOS","valida":true},{"orden":2,"texto":"entró con gluten","valida":true}]}' where receta_id = pg_temp.k('PC');
+  perform pg_temp.t('E6 una línea que no entró: su texto', pg_temp.nombran('PA') = 'soja', pg_temp.nombran('PA'));
+  perform pg_temp.t('E7 y lo que lleva la ficha o el ingrediente que nombra; la que sí entró no se cuenta dos veces', pg_temp.lleva('PC') = 'mani,soja' and pg_temp.nombran('PC') is null, pg_temp.lleva('PC') || coalesce(pg_temp.nombran('PC'), ''));
+  insert into _k292 (k, id) values ('X8', gen_random_uuid()); insert into public.inv_recetas (id, nombre, area, tipo) values (pg_temp.k('X8'), 'Ficticio 311 X8', 'cocina', 'plato');
+  perform pg_temp.pt('X8', '{}', '[' || pg_temp.sub('SP') || ']');
+  insert into public.inv_receta_importacion (receta_id, id_origen, referida, huella_fuente, estado, dudas, fuente, resultado, corrida_id)
+    values (pg_temp.k('SP'), 'p311-sp', false, 'x', 'por_completar', '[]', '{"lineas":[{"orden":0,"texto":"queso crema","valida":false}]}', 'creada', (select max(id) from public.inv_receta_import_corridas));
+  perform pg_temp.t('E8 también la de una preparación de adentro, aunque no esté escrita', pg_temp.nombran('X8') = 'lacteos', pg_temp.nombran('X8'));
   -- sacar: solo lo sumado a mano, diciendo cuál, con la pantalla al día
   perform pg_temp.t('F1 lo que viene de un ingrediente no se saca', pg_temp.err(pg_temp.quitar('OW', 'N2', 'soja')) = '22023' and pg_temp.lleva('N2') = 'soja');
   perform pg_temp.t('F2 si dice otro del que es, tampoco', pg_temp.err(pg_temp.c('OW', format('public.recetario_alergenos_quitar(%L::bigint, ''mani'', %L)::text', pg_temp.it('S2')->'sumados'->0->>'id', pg_temp.it('S2')->>'huella'))) = '22023');
@@ -93,22 +104,20 @@ do $a$ declare v jsonb; h text; begin
   perform pg_temp.t('F3 desde una pantalla vieja se rechaza', pg_temp.err(pg_temp.quitar('OW', 'S2', 'sesamo', h)) = '22023' and pg_temp.lleva('S2') = 'huevo,lacteos,sesamo');
   v := pg_temp.quitar('OW', 'S2', 'sesamo'); perform pg_temp.t('F4 con la pantalla al día saca ese y solo ese, y baja del combo', not coalesce(v ? 'error', false) and pg_temp.lleva('S2') = 'huevo,lacteos' and pg_temp.lleva('CB') = 'huevo,lacteos,soja', v::text);
   perform pg_temp.t('F5 no se borra ni se cambia por atrás', pg_temp.err(pg_temp.dir('delete from public.inv_receta_alergenos_sumados')) = '42501' and pg_temp.err(pg_temp.dir('update public.inv_receta_alergenos_sumados set alergeno = ''apio''')) = '42501' );
-  -- revisado: una fecha, nada más
-  v := pg_temp.it('CB'); perform pg_temp.revisar('OW', 'ficha', 'CB');
-  perform pg_temp.t('G1 «revisado» solo agrega la fecha', pg_temp.it('CB') - 'revisado_en' = v - 'revisado_en' and v->'revisado_en' = 'null' and pg_temp.it('CB')->'revisado_en' <> 'null', pg_temp.it('CB')::text);
-  perform pg_temp.pt('S1', '{}', '[' || pg_temp.sub('S2') || ',' || pg_temp.un('N2') || ']'); perform pg_temp.t('G2 publicar lo mismo no la vence', pg_temp.it('CB')->'revisado_en' <> 'null');
-  h := pg_temp.it('CB')->>'huella'; perform pg_temp.pt('S2', '{"pasos":[{"texto":"Un paso nuevo"}]}', '[' || pg_temp.un('N1') || ']');
-  perform pg_temp.t('G3 cambiar un paso de una salsa de adentro, sí', pg_temp.it('CB')->'revisado_en' = 'null');
-  perform pg_temp.t('G4 revisar desde una pantalla vieja se rechaza', pg_temp.err(pg_temp.revisar('OW', 'ficha', 'CB', h)) = '22023');
-  perform pg_temp.revisar('OW', 'ingrediente', 'N5'); perform pg_temp.t('G5 un ingrediente también, y la revisión no se borra', pg_temp.it('N5')->'revisado_en' <> 'null' and pg_temp.err(pg_temp.dir('delete from public.inv_receta_alergenos_revisados')) = '42501');
-  perform pg_temp.c('OW', format('public.recetario_insumo_guardar(%L::uuid, ''Ficticio 311 otro'', ''g'', ''{apio}'', true)', pg_temp.k('N5'))); perform pg_temp.t('G6 y vence si cambia el nombre', pg_temp.it('N5')->'revisado_en' = 'null');
+  -- la tablet del jefe: lo mismo que ve gerencia, de su área y solo con su credencial
+  v := pg_temp.c(null, format('public.recetario_alergenos_jefe(%L, ''cocina'', %L::uuid)', pg_temp.cred('DC'), pg_temp.k('JC')));
+  perform pg_temp.t('G1 el jefe ve lo mismo que gerencia', (select x->'lleva' = pg_temp.it('CB')->'lleva' and x->'nombran' = pg_temp.it('CB')->'nombran' from jsonb_array_elements(v) x where x->>'id' = pg_temp.k('CB')::text)
+    and v::text not like '%[]%', left(v::text, 300));
+  perform pg_temp.t('G2 solo su área', not exists (select 1 from jsonb_array_elements(v) x where x->>'id' = pg_temp.k('PB')::text) and exists (select 1 from jsonb_array_elements(v) x where x->>'id' = pg_temp.k('PS')::text));
+  perform pg_temp.t('G3 sin credencial, revocada, de otra área o sin ser jefe: no', pg_temp.err(pg_temp.c(null, 'public.recetario_alergenos_jefe(null, ''cocina'')')) = '42501' and pg_temp.err(pg_temp.c(null, format('public.recetario_alergenos_jefe(%L, ''cocina'', %L::uuid)', pg_temp.cred('DR'), pg_temp.k('JC')))) = '42501'
+    and pg_temp.err(pg_temp.c(null, format('public.recetario_alergenos_jefe(%L, ''barra'', %L::uuid)', pg_temp.cred('DC'), pg_temp.k('JB')))) = '42501' and pg_temp.err(pg_temp.c(null, format('public.recetario_alergenos_jefe(%L, ''cocina'', %L::uuid)', pg_temp.cred('DC'), pg_temp.k('EN')))) = '42501');
   -- quién
-  perform pg_temp.t('H1 suma, saca y revisa solo el owner', not exists (select 1 from unnest(array['CO', 'MA', 'CK', null]) u where pg_temp.err(pg_temp.sumar(u, 'ficha', 'X1', '{mani}')) is distinct from '42501'
-    or pg_temp.err(pg_temp.quitar(u, 'S2', 'lacteos')) is distinct from '42501' or pg_temp.err(pg_temp.revisar(u, 'ficha', 'X1')) is distinct from '42501'));
+  perform pg_temp.t('H1 suma y saca solo el owner', not exists (select 1 from unnest(array['CO', 'MA', 'CK', null]) u where pg_temp.err(pg_temp.sumar(u, 'ficha', 'X1', '{mani}')) is distinct from '42501'
+    or pg_temp.err(pg_temp.quitar(u, 'S2', 'lacteos')) is distinct from '42501'));
   perform pg_temp.t('H2 leen los tres de gerencia; cocina, manager sin local y sin sesión, no', pg_temp.it('X1', 'CO') is not null and pg_temp.it('X1', 'MA') is not null and pg_temp.c('MA', 'public.recetario_alergenos()')->'puede_sumar' = 'false'
     and pg_temp.err(pg_temp.c('CK', 'public.recetario_alergenos()')) = '42501' and pg_temp.err(pg_temp.c('MS', 'public.recetario_alergenos()')) = '42501' and pg_temp.err(pg_temp.c(null, 'public.recetario_alergenos()')) = '42501');
   perform pg_temp.t('H3 tablas y ayudantes cerrados', not exists (select 1 from pg_proc where proname like '\_recetario\_alergenos\_%' and proname not in ('_recetario_alergenos_ok') and (has_function_privilege('authenticated', oid, 'execute') or has_function_privilege('anon', oid, 'execute')))
-    and not has_table_privilege('authenticated', 'public.inv_receta_alergenos_sumados', 'select,insert,update,delete') and not has_table_privilege('anon', 'public.inv_receta_alergenos_revisados', 'select,insert,update,delete'));
+    and not has_table_privilege('authenticated', 'public.inv_receta_alergenos_sumados', 'select,insert,update,delete') and not has_table_privilege('anon', 'public.inv_receta_alergenos_sumados', 'select,insert,update,delete'));
   perform pg_temp.t('H4 publicar e importar son los de antes', (select count(*) = 4 from pg_proc where (proname, md5(prosrc)) in (('_recetario_insumo_cambio', '60347f4be1e60b6a2f9bb6f13cc68b49'), ('recetario_version_publicar', '33670582b89651cb1bdc000ea94bf9ae'),
     ('recetario_importar_lote', '79c26ee4bb43488512581416e3dd4287'), ('_recetario_alergenos_derivados', 'e72e7d9901cc8df2d47c4608fb2c1722'))));
 end $a$;
@@ -129,6 +138,7 @@ begin
   perform pg_temp.t('M ' || p_nombre || ' → muerde', v_sano and not coalesce(v_roto, false), format('sano=%s roto=%s', v_sano, v_roto));
 end $f$;
 create function pg_temp.sin_vacias() returns boolean language plpgsql as $f$ begin return not exists (select 1 from public.inv_receta_versiones where alergenos = '{}'); end $f$;
+create function pg_temp.jefe_no_ve(p_k text) returns boolean language plpgsql as $f$ begin return not exists (select 1 from jsonb_array_elements(pg_temp.c(null, format('public.recetario_alergenos_jefe(%L, ''cocina'', %L::uuid)', pg_temp.cred('DC'), pg_temp.k('JC')))) x where x->>'id' = pg_temp.k(p_k)::text); end $f$;
 do $m$ declare e text := 'public._recetario_alergenos_estado()'; q text := 'public.recetario_alergenos_quitar(bigint,text,text)'; begin
   perform pg_temp.mut('(1) lo sumado en una ficha no cuenta', e, 'where s.receta_id is not null and s.quitado_en is null', 'where false', $q$pg_temp.lleva('CB') = 'huevo,lacteos,soja'$q$);
   perform pg_temp.mut('(1) no sube al combo', e, 'join lin on lin.receta = a.receta where lin.subreceta_id is not null', 'join lin on lin.receta = a.receta where false', $q$pg_temp.lleva('CB') = 'huevo,lacteos,soja'$q$);
@@ -142,7 +152,10 @@ do $m$ declare e text := 'public._recetario_alergenos_estado()'; q text := 'publ
   perform pg_temp.mut('una lista vacía se guarda', 'public._recetario_alergenos_sin_vacia()', 'if new.alergenos = ''{}''', 'if false', $q$(pg_temp.pt('X1','{"alergenos":[]}','[{"insumo_id":"{N1}","cantidad":3,"unidad":"g"}]') is not null and pg_temp.sin_vacias())$q$);
   perform pg_temp.mut('se saca desde una pantalla vieja', q, 'and e.huella = p_huella', '', $q$pg_temp.err(pg_temp.quitar('OW','S2','lacteos','vieja')) = '22023'$q$);
   perform pg_temp.mut('se saca sin decir cuál', q, 'or s.alergeno is distinct from p_alergeno', '', $q$pg_temp.err(pg_temp.c('OW', format('public.recetario_alergenos_quitar(%L::bigint, ''mani'', %L)::text', pg_temp.it('S2')->'sumados'->0->>'id', pg_temp.it('S2')->>'huella'))) = '22023'$q$);
-  perform pg_temp.mut('«revisado» no vence', 'public.recetario_alergenos()', 'on v.huella = e.huella', 'on true', $q$pg_temp.it('CB')->'revisado_en' = 'null'$q$);
+  perform pg_temp.mut('(2) limpia «clara»', 'public._recetario_alergenos_palabras(text)', 'translate(lower(normalize(coalesce(p_texto, ''''))),', 'translate(regexp_replace(lower(normalize(coalesce(p_texto, ''''))), ''(soya|cerveza) clara'', '''', ''g''),', $q$public._recetario_alergenos_palabras('soya clara') @> '{soja}'$q$);
+  perform pg_temp.mut('(4) no mira lo que no entró', e, 'where x->>''valida'' is distinct from ''true''', 'where false', $q$pg_temp.nombran('PA') = 'soja'$q$);
+  perform pg_temp.mut('(4) ni las piezas de un combo', e, 'on s.id_origen = x->>''sub''', 'on false', $q$pg_temp.lleva('PC') = 'mani,soja'$q$);
+  perform pg_temp.mut('el jefe ve otra área', 'public.recetario_alergenos_jefe(text,text,uuid,text)', 'and public._recetario_area_jefe(r.area) = p_area', '', $q$pg_temp.jefe_no_ve('PB')$q$);
   perform pg_temp.mut('suma el contador', 'public._recetario_alergenos_solo_owner()', '<> ''owner''', 'not in (''owner'', ''contador'')', $q$pg_temp.err(pg_temp.sumar('CO','ficha','X1','{mani}')) = '42501'$q$);
 end $m$;
 
@@ -159,6 +172,10 @@ do $p2$ declare t0 timestamptz; v jsonb; ms numeric; begin
     select v.id, 10 + g, (select id from public.inv_recetas where nombre = 'Ficticio P2 r' || (case when n.n <= 77 then n.n - 20 * g else 1 + (n.n * g) % 77 end)), 1, 'g'
       from (select r.id, replace(r.nombre, 'Ficticio P2 r', '')::int n from public.inv_recetas r where r.nombre like 'Ficticio P2 r%') n
       join public.inv_receta_versiones v on v.receta_id = n.id, generate_series(1, 2) g where n.n > 77 or n.n - 20 * g > 0;
+  insert into public.inv_receta_importacion (receta_id, id_origen, referida, huella_fuente, estado, dudas, fuente, resultado, corrida_id)
+    select r.id, 'p2-' || r.nombre, false, 'x', 'por_completar', (select jsonb_agg(jsonb_build_object('tipo', 'x', 'linea', g, 'detalle', 'base: x')) from generate_series(1, 3) g),
+           jsonb_build_object('lineas', (select jsonb_agg(jsonb_build_object('orden', g, 'texto', 'Línea ficticia ' || g, 'insumo', 'Ficticio P2 i' || g, 'valida', g > 6)) from generate_series(1, 9) g)), 'creada',
+           (select max(id) from public.inv_receta_import_corridas) from public.inv_recetas r where r.nombre like 'Ficticio P2 r%';
   t0 := clock_timestamp(); v := pg_temp.c('OW', 'public.recetario_alergenos()'); ms := extract(epoch from clock_timestamp() - t0) * 1000;
   perform pg_temp.t('P2 leer todo (meta 1500 ms)', ms < 1500 and jsonb_array_length(v->'items') > 430, round(ms)::text);
   raise notice 'P2: % items en % ms, % KB', jsonb_array_length(v->'items'), round(ms), length(v::text) / 1024;
@@ -166,7 +183,7 @@ end $p2$;
 
 -- @@311R@@
 
-select pg_temp.t('R1 rollback: sin funciones; lo sumado y lo revisado quedan, cerrados', (select count(*) = 2 from pg_proc where proname like '%recetario%alergenos%' and proname <> '_recetario_alergenos_candado')
+select pg_temp.t('R1 rollback: sin funciones; lo sumado queda, cerrado', (select count(*) = 2 from pg_proc where proname like '%recetario%alergenos%' and proname <> '_recetario_alergenos_candado')
   and (select count(*) > 0 from public.inv_receta_alergenos_sumados) and pg_temp.err(pg_temp.dir('delete from public.inv_receta_alergenos_sumados')) = '42501'
   and not has_table_privilege('authenticated', 'public.inv_receta_alergenos_sumados', 'select'));
 do $fin$ declare t int; m text; begin

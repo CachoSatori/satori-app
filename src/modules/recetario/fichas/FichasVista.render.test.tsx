@@ -79,14 +79,14 @@ describe('Recetario → Fichas', () => {
 
   it('alérgenos: siempre lo conocido, lo que nombran los textos y el aviso; sin nada cargado o sin leer, también', async () => {
     const base = H.entrada
-    const x = { tipo: 'ficha' as const, nombre: 'x', publicada: true, recetas: 0, sumados: [], huella: 'h', revisadoEn: null }
+    const x = { tipo: 'ficha' as const, nombre: 'x', publicada: true, recetas: 0, sumados: [], huella: 'h' }
     H.entrada = { ...base, alergenos: [{ ...x, id: 'a', lleva: ['soja'], nombran: ['sesamo'] }, { ...x, id: 't', lleva: null, nombran: null }] }
     render(<FichasVista rol="owner" />)
     await screen.findByTestId('cnt-total')
     const ver = (id: string) => { fireEvent.click(screen.getByTestId(`ficha-${id}`)); return screen.getByTestId('alergenos').textContent }
     expect(ver('a')).toBe('Lleva: soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
     expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
-    expect(ver('p')).toBe('No se pudieron leer los alérgenos.Ante una alergia, consultar con cocina.')
+    expect(ver('p')).toBe('Ante una alergia, consultar con cocina.')
     H.entrada = base
   })
 

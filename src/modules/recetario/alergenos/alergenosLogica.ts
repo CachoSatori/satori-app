@@ -7,23 +7,27 @@ export const ALERGENOS = [
   ['frutos_de_cascara', 'Frutos de cáscara'], ['apio', 'Apio'], ['mostaza', 'Mostaza'], ['sesamo', 'Sésamo'], ['sulfitos', 'Sulfitos'], ['altramuces', 'Altramuces'], ['moluscos', 'Moluscos'],
 ] as const
 export const CONSULTAR = 'Ante una alergia, consultar con cocina.'
+/** En la tablet del jefe: cocina es él. */
+export const ANOTAR = 'Si falta algún alérgeno, anotalo.'
 
 const orden = (a: string) => { const i = ALERGENOS.findIndex(([id]) => id === a); return i < 0 ? 99 : i }
 export const nombreAlergeno = (a: string) => ALERGENOS.find(([id]) => id === a)?.[1] ?? a
 /** «gluten, soja», en el orden de la lista. */
 export const listaTexto = (as: readonly string[]) => [...as].sort((a, b) => orden(a) - orden(b)).map(a => nombreAlergeno(a).toLowerCase()).join(', ')
 
-export interface ItemAlergenos {
-  tipo: 'ficha' | 'ingrediente'; id: string; nombre: string; publicada: boolean
-  /** Recetas en uso que llevan el ingrediente. */
-  recetas: number
+export interface Conocidos {
   /** Lo conocido, en todos los niveles. null = todavía no hay nada cargado. */
   lleva: string[] | null
   /** Lo que nombran los textos y no está en `lleva` (búsqueda de palabras: una ayuda). */
   nombran: string[] | null
+}
+export interface ItemAlergenos extends Conocidos {
+  tipo: 'ficha' | 'ingrediente'; id: string; nombre: string; publicada: boolean
+  /** Recetas en uso que llevan el ingrediente. */
+  recetas: number
   /** Los que sumó el dueño acá, a mano: los únicos que se pueden sacar. */
   sumados: { id: number; alergeno: string }[]
-  huella: string; revisadoEn: string | null
+  huella: string
 }
 export interface DatosAlergenos { puedeSumar: boolean; items: ItemAlergenos[] }
 
@@ -43,17 +47,25 @@ export function parsearAlergenos(d: unknown): DatosAlergenos | null {
     const sumados = (Array.isArray(x.sumados) ? x.sumados : []).map(o).map(y => ({ id: Number(y.id), alergeno: String(y.alergeno) }))
     if (!id || !huella || lleva === undefined || nombran === undefined || (x.tipo !== 'ficha' && x.tipo !== 'ingrediente')) return null
     items.push({ tipo: x.tipo, id, nombre: s(x.nombre) ?? '(sin nombre)', publicada: x.publicada === true, recetas: typeof x.recetas === 'number' ? x.recetas : 0,
-      lleva, nombran, sumados, huella, revisadoEn: s(x.revisado_en) })
+      lleva, nombran, sumados, huella })
   }
   return { puedeSumar: r.puede_sumar === true, items }
 }
 
-/** Los renglones que se muestran siempre, en todas las pantallas. null = no se pudo leer. */
-export function renglones(x: Pick<ItemAlergenos, 'lleva' | 'nombran'> | null | undefined): string[] {
-  if (!x) return ['No se pudieron leer los alérgenos.', CONSULTAR]
-  return [x.lleva ? `Lleva: ${listaTexto(x.lleva)}.` : 'Todavía no hay alérgenos cargados.', ...(x.nombran ? [`Los textos nombran: ${listaTexto(x.nombran)}.`] : []), CONSULTAR]
+/** La respuesta de `recetario_alergenos_jefe`, por ficha. Lo que no se entiende queda sin leer. */
+export function parsearDelJefe(d: unknown): Map<string, Conocidos> {
+  return new Map((Array.isArray(d) ? d : []).map(o).flatMap(x => {
+    const id = s(x.id), lleva = lista(x.lleva), nombran = lista(x.nombran)
+    return id && lleva !== undefined && nombran !== undefined ? [[id, { lleva, nombran }] as const] : []
+  }))
+}
+
+/** Los renglones que se muestran siempre, en todas las pantallas. null = cargando o no se pudo leer: solo el pie. */
+export function renglones(x: Conocidos | null | undefined, pie = CONSULTAR): string[] {
+  if (!x) return [pie]
+  return [x.lleva ? `Lleva: ${listaTexto(x.lleva)}.` : 'Todavía no hay alérgenos cargados.', ...(x.nombran ? [`Los textos nombran: ${listaTexto(x.nombran)}.`] : []), pie]
 }
 
 const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-export const filtrarItems = (d: DatosAlergenos, tipo: ItemAlergenos['tipo'], soloSinRevisar: boolean, texto: string) =>
-  d.items.filter(x => x.tipo === tipo && (!soloSinRevisar || !x.revisadoEn) && plano(x.nombre).includes(plano(texto.trim())))
+export const filtrarItems = (d: DatosAlergenos, tipo: ItemAlergenos['tipo'], texto: string) =>
+  d.items.filter(x => x.tipo === tipo && plano(x.nombre).includes(plano(texto.trim())))

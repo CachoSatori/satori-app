@@ -33,6 +33,7 @@ describe('contrato 292 — pantalla del jefe', () => {
   it('cada rpc del cliente existe en la 292 con esos argumentos y en ese orden', () => {
     const f = firmas()
     const ll = [...cliente.matchAll(/rpc\('(\w+)',\s*\{([^}]*)\}/g)].map(x => ({ fn: x[1], args: [...x[2].matchAll(/(p_\w+)\s*:/g)].map(y => y[1]) }))
+      .filter(x => x.fn !== 'recetario_alergenos_jefe')     // de la 311: recetarioAlergenos.contrato311.test.ts
     expect(ll.map(x => x.fn).sort()).toEqual(['recetario_jefe_enviar', 'recetario_jefe_fichas', 'recetario_jefe_guardar', 'recetario_propuestas'])
     for (const { fn, args } of ll) expect(args, fn).toEqual(f.get(fn))
   })

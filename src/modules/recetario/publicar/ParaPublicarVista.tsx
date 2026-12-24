@@ -132,8 +132,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   // El lote que se mandó y todavía no tuvo respuesta: el reintento de LO MISMO va con el mismo id (la 292 no repite).
   const pendiente = useRef<{ lote: string; firma: string } | null>(null)
   const vivo = useRef(true)
-  const [alergenos, setAlergenos] = useState<ItemAlergenos[]>([])   // 311: incluye lo que el jefe mandó y todavía no se publicó
-  useEffect(() => { let v = true; void leerAlergenos().then(r => { if (v && r.ok) setAlergenos(r.dato.items) }); return () => { v = false } }, [])
+  // 311: van con cada lectura de la lista, y se piden después: nunca más viejos que ella. Mientras llegan o si fallan, ninguno.
+  const [alergenos, setAlergenos] = useState<ItemAlergenos[]>([])
+  const lectura = useRef(0)
   const setOcupado = (o: boolean) => { setOcupadoAca(o); onOcupado(o) }
 
   const cargar = useCallback(async (): Promise<ListaPropuestas | null> => {
@@ -142,6 +143,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     if (!r.ok) { setError(r.error); return null }
     setError(null)
     setDatos(r.dato)
+    setAlergenos([])
+    const esta = ++lectura.current
+    void leerAlergenos().then(a => { if (vivo.current && esta === lectura.current && a.ok) setAlergenos(a.dato.items) })
     onCantidad?.(r.dato.propuestas.filter(p => p.estado === 'enviada').length)
     return r.dato
   }, [localElegido, onCantidad])

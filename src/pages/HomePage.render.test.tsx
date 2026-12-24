@@ -172,7 +172,7 @@ describe('Inicio (B4)', () => {
     montar()
     await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
     expect(screen.getByText('Todo en orden')).toBeTruthy()
-    for (const t of ['Venta de hoy', 'Propinas del día', 'Caja de hoy']) expect(screen.getByText(t)).toBeTruthy()
+    for (const t of ['Venta de hoy', 'Propinas del día', 'Caja']) expect(screen.getByText(t, { selector: 'dt' })).toBeTruthy()
     expect(screen.queryByRole('list')).toBeNull()
   })
 

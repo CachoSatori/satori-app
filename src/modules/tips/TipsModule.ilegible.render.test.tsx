@@ -36,6 +36,7 @@ vi.mock('../../shared/api/tips', () => ({
   savePayouts: vi.fn(async () => {}),
   closeTipSession: api.closeTipSession,
 }))
+vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never, async () => tips))
 
 const EMPS = [
   { id: 'e1', full_name: 'Ana Sala', role: 'salonero', is_active: true },
@@ -52,6 +53,7 @@ const entrada = (employee_id: string, hours_worked: number): Entry => ({
   id: `t-${employee_id}`, employee_id, hours_worked, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: null, payout_crc: null,
 })
 
+import * as tips from '../../shared/api/tips'
 import TipsModule from './TipsModule'
 
 // Inputs de una fila: [horas, electrónico ₡, electrónico $] (saloneros).
@@ -64,7 +66,7 @@ const boton = () => screen.findByRole('button', { name: /Cerrar turno y guardar 
 let sacar: () => void
 beforeAll(() => { sacar = imitarInputNumeroDeChrome() })
 afterAll(() => sacar())
-beforeEach(() => { vi.clearAllMocks(); window.confirm = vi.fn(() => true); state.entries = [entrada('e1', 6), entrada('e2', 6), entrada('e3', 8)] })
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); window.confirm = vi.fn(() => true); state.entries = [entrada('e1', 6), entrada('e2', 6), entrada('e3', 8)] })
 afterEach(() => { cleanup() })
 
 describe('Turno actual · lo que se ve es lo que se valida (caso del dueño, 23-nov)', () => {
@@ -149,17 +151,21 @@ describe('Turno actual · lo que se ve es lo que se valida (caso del dueño, 23-
     expect(api.updateSessionPools).not.toHaveBeenCalled()
   })
 
-  it('recarga por tiempo real con lo guardado en 0: el cuadro del pozo vuelve a mostrar lo que se valida (vacío)', async () => {
+  it('recarga por tiempo real: el cuadro ilegible del pozo sigue a la vista y sigue frenando (E10: una recarga no borra lo escrito)', async () => {
     const u = userEvent.setup()
     render(<TipsModule />)
-    await boton()
+    const b = await boton()
     await u.type(efectivoUSD(), '5-')
     expect(textoVisible(efectivoUSD())).toBe('5-')
     await waitFor(() => expect(aviso()).toMatch(/«💵 Efectivo \$»/))
     await u.click(document.body)                              // sale del cuadro (el refetch espera a que no se escriba)
     await act(async () => { api.refetch() })
+    await new Promise(r => setTimeout(r, 50))
+    expect(textoVisible(efectivoUSD())).toBe('5-')            // lo que se ve es lo que se valida
+    expect(aviso()).toMatch(/«💵 Efectivo \$»/)
+    expect(b.disabled).toBe(true)
+    await u.clear(efectivoUSD())
     await waitFor(() => expect(aviso()).toBeNull())
-    expect(textoVisible(efectivoUSD())).toBe('')              // antes quedaba «5-» a la vista con el estado en ''
   })
 })
 
@@ -231,6 +237,8 @@ describe('Turno actual · cuadro que arranca vacío o se borra (onInput)', () =>
     await waitFor(() => expect(inputsDe('Caro Sala')).toHaveLength(3))
     expect(textoVisible(inputsDe('Caro Sala')[1])).toBe('')
     await waitFor(() => expect(aviso()).toBeNull())
+    expect(b.disabled).toBe(true)                             // PM, sala: faltan las horas (E10); el cuadro ilegible ya no pesa
+    await u.type(inputsDe('Caro Sala')[0], '6')
     expect(b.disabled).toBe(false)
   })
 

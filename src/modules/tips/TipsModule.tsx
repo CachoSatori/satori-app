@@ -1,24 +1,7 @@
-import { useState, useEffect, useCallback, useRef, useMemo, Suspense, lazy } from 'react'
+import { useEffect, useRef, useState, Suspense, lazy } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
-import { useRealtimeRefetch } from '../../shared/hooks/useRealtimeRefetch'
 import {
-  getOpenTipSession,
-  getTipSessions,
-  getTipEntriesBySession,
-  getActiveEmployees,
-  getAllEmployees,
-  getRoleTipPoints,
-  createTipSession,
-  closeTipSession,
-  deleteTipSession,
-  upsertTipEntry,
-  deleteTipEntry,
-  updateSessionPools,
-  savePayouts,
-} from '../../shared/api/tips'
-import {
-  calcTurno,
   formatCRC,
   formatNum,
   ROL_ORDER,
@@ -27,17 +10,17 @@ import {
   NO_PROPINA_ROLES,
   type DraftLine,
 } from '../../shared/utils/tipCalculations'
-import type { TipSession, Employee, RoleTipPoints } from '../../shared/types/database'
-import { avisosCierrePropinas } from './guardasCierre'
-import { alEscribir, esIlegible, montoGuardable, sinIlegibles, validarTipoCambio, validarTurno, valorInput } from './validarTurno'
-import { sinRepartirTurno } from './sinRepartir'
+import { Aviso, Boton, ErrorLectura } from '../../shared/ui/estandar'
+import { AvisoDeFila, AvisoDePozo } from './AvisosGuardado'
+import { tienePropia } from './guardadoTurno'
+import { useTurnoPropinas } from './useTurnoPropinas'
+import { alEscribir, esIlegible, valorInput } from './validarTurno'
 import { availableForCobertura, eligibleRoster } from './tipShiftHelpers'
 const TipHistory   = lazy(() => import('./TipHistory'))
 const TipQuincenal = lazy(() => import('./TipQuincenal'))
 const TipStats     = lazy(() => import('./TipStats'))
 const TipCocina    = lazy(() => import('./TipCocina'))
 import { todayCR, shiftLabel } from '../../shared/utils'
-import { getCurrentRate } from '../../shared/api/exchangeRate'
 import type { HistoryCalc } from '../../shared/utils/tipCalculations'
 
 type View = 'turno' | 'historial' | 'quincenal' | 'stats' | 'cocina'
@@ -55,491 +38,26 @@ export default function TipsModule() {
   // Cache calculos de historial para reutilizar en vista quincenal
   const [tipCalcCache, setTipCalcCache] = useState<Record<string, HistoryCalc>>({})
 
-  // ── Datos base ────────────────────────────────────────────
-  const [employees, setEmployees] = useState<Employee[]>([])         // activos — para crear turno
-  const [allEmployees, setAllEmployees] = useState<Employee[]>([])   // todos — para Historial/Estadísticas/Quincenal
-  const [rolePoints, setRolePoints] = useState<RoleTipPoints[]>([])
-  const [sessions, setSessions] = useState<TipSession[]>([])
-  const [openSession, setOpenSession] = useState<TipSession | null>(null)
+  // ── El turno: datos, guardado y cierre (useTurnoPropinas.ts) ──
+  const {
+    employees, allEmployees, rolePoints, sessions, openSession, fecha, setFecha, shiftType, setShiftType,
+    tcNuevo, setTcNuevo, falloTC, falloTurnos, otrosAbiertos, perdidas, olvidarPerdida,
+    pozo, filas, fallas, sinCopia, ocultas, remonte, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
+    loading, error, setError, showNewSession, setShowNewSession, closing,
+    datosListos, fallo, leyendo, loadData, pendientes,
+    guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
+    handleCreateSession, handleDiscardSession, handleDeleteSession, handleCloseSession,
+    toggleLine, handleHoursChange, handlePropinaChange, addCobertura, removeCobertura,
+  } = useTurnoPropinas({ profile, isManager, canOperate })
+  const { efectivoCRC = '', efectivoUSD = '', barraCRC = '', barraElecCRC = '' } = pozo?.local ?? {}
 
-  // ── Estado UI sesión abierta ──────────────────────────────
-  const [fecha, setFecha] = useState(todayCR())
-  const [shiftType, setShiftType] = useState<'AM' | 'PM'>('PM')
-  const [exchangeRate, setExchangeRate] = useState(640)
-  const [efectivoCRC, setEfectivoCRC] = useState<number | ''>('')
-  const [efectivoUSD, setEfectivoUSD] = useState<number | ''>('')
-  const [barraCRC, setBarraCRC] = useState<number | ''>('')                       // barra EFECTIVO
-  const [barraElecCRC, setBarraElecCRC] = useState<number | ''>('')               // barra ELECTRÓNICO
-
-  // Líneas del draft (por empleado). pts_val/take_home NO viven acá: se DERIVAN
-  // en el render (useMemo de abajo) → nunca hay un frame con 0 (el parpadeo).
-  const [lines, setLines] = useState<DraftLine[]>([])
-
-  // ── Estado UI ─────────────────────────────────────────────
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [showNewSession, setShowNewSession] = useState(false)
-  const [closing, setClosing] = useState(false)
-  // Coberturas: employeeId → role they're covering (overrides their natural role for this shift)
-  const [coberturas, setCoberturas] = useState<Record<string, string>>({})
   const [showCobPicker, setShowCobPicker] = useState(false)
   const [cobEmpId, setCobEmpId] = useState('')
   const [cobRole,  setCobRole]  = useState('')
 
-  // Refs para evitar re-saves infinitos
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Marca la última escritura local (autosave/toggle/blur/cobertura). El refetch de
-  // realtime se pausa unos segundos después → no pisa la edición con el auto-eco.
-  const lastLocalWriteRef = useRef(0)
-  // Cada recarga del turno abierto vuelve a montar los cuadros del pozo: si uno mostraba algo ilegible
-  // («20000-») y lo guardado es 0 (→ ''), React no lo borraría solo y se vería distinto de lo validado.
-  const [recarga, setRecarga] = useState(0)
-
-  // ── Cargar datos ──────────────────────────────────────────
-  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
-    if (!opts?.silent) setLoading(true)
-    setError(null)
-    try {
-      const [open, allSessions, emps, allEmps, pts, currentRate] = await Promise.all([
-        getOpenTipSession(),
-        getTipSessions(),
-        getActiveEmployees(),
-        getAllEmployees(),
-        getRoleTipPoints(),
-        getCurrentRate(),
-      ])
-      // Use DB rate as default if no session is open
-      if (!open) setExchangeRate(currentRate)
-      setEmployees(emps)
-      setAllEmployees(allEmps)
-      setRolePoints(pts)
-      setSessions(allSessions)
-      setOpenSession(open)
-
-      if (open) {
-        // Restaurar pools del session
-        setEfectivoCRC(open.pool_efectivo_crc || '')
-        setEfectivoUSD(open.pool_efectivo_usd || '')
-        setBarraCRC(open.pool_barra_crc || '')
-        setBarraElecCRC(open.pool_barra_electronico_crc || '')
-        setShiftType(open.shift_type)
-        setFecha(open.session_date)
-        setExchangeRate(open.exchange_rate)
-        setRecarga(n => n + 1)
-
-        // Cargar entradas
-        const entries = await getTipEntriesBySession(open.id)
-        const ptsMap = new Map(pts.map(r => [r.role, r.points]))
-
-        // Reconstruir coberturas guardadas (rol cubierto por entrada)
-        const cobMap: Record<string, string> = {}
-        entries.forEach(e => { if (e.covered_role) cobMap[e.employee_id] = e.covered_role })
-        setCoberturas(cobMap)
-
-        // Elegibilidad por rol (mig 048): excluir roles con recibe_propina=false, pero
-        // PRESERVAR a quien ya tiene entrada en este turno (no re-tocar turnos en curso).
-        const keepIds = new Set(entries.map(e => e.employee_id))
-        const draftLines: DraftLine[] = eligibleRoster(emps, pts, keepIds).map(emp => {
-          const entry = entries.find(e => e.employee_id === emp.id)
-          const effRole = (entry?.covered_role ?? emp.role)
-          const pts_rol = ptsMap.get(effRole) ?? 0
-          return {
-            employeeId:   emp.id,
-            employeeName: emp.full_name,
-            role:         emp.role,
-            active:       !!entry,
-            hours:        entry?.hours_worked ?? '',
-            propina_crc:  entry?.tip_amount_crc ?? '',
-            propina_usd:  entry?.tip_amount_usd ?? '',
-            pts_rol,
-            pts_val:      0,
-            take_home:    0,
-          }
-        })
-        setLines(draftLines)
-      } else {
-        // Sin sesión: armar líneas vacías para cuando se cree. Roster elegible (mig 048):
-        // los roles con recibe_propina=false no entran al turno nuevo.
-        const ptsMap = new Map(pts.map(r => [r.role, r.points]))
-        const draftLines: DraftLine[] = eligibleRoster(emps, pts).map(emp => ({
-          employeeId:   emp.id,
-          employeeName: emp.full_name,
-          role:         emp.role,
-          active:       false,
-          hours:        '',
-          propina_crc:  '',
-          propina_usd:  '',
-          pts_rol:      ptsMap.get(emp.role) ?? 0,
-          pts_val:      0,
-          take_home:    0,
-        }))
-        setLines(draftLines)
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error cargando datos')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { loadData() }, [loadData])
-
-  // Tiempo real: si otro dispositivo abre/cierra el turno o edita entradas,
-  // este recarga en silencio. pauseWhileTyping: si el cajero está escribiendo
-  // en un campo, el refetch se pospone hasta que lo suelte (no se pisa nada).
-  useRealtimeRefetch('rt-propinas', ['tip_sessions', 'tip_entries'],
-    () => { loadData({ silent: true }) },
-    { pauseWhileTyping: true, pauseWhile: () => Date.now() - lastLocalWriteRef.current < 3000 })
-
-  // ── take_home/pts_val DERIVADOS (no en estado) — mata el parpadeo ─────────
-  // Antes esto vivía en un useEffect que hacía setLines → cada refetch dejaba un
-  // frame con take_home: 0 ("₡ —"). Derivado en el render es síncrono: nunca hay un
-  // frame en 0. MISMA llamada a calcTurno y MISMO merge que hacía el effect; calcTurno
-  // es no-mutante (copia su input) → seguro en render.
-  const { displayLines, totals, sinRepartir } = useMemo(() => {
-    if (!openSession) return { displayLines: lines, totals: null, sinRepartir: null }
-    // Cobertura = trabajó ese puesto: el rol EFECTIVO (cubierto) define puntos y la
-    // membresía del pool de barra.
-    const linesForCalc = lines.map(l => {
-      const cov = coberturas[l.employeeId]
-      return cov ? { ...l, role: cov as import('../../shared/types/database').UserRole } : l
-    })
-    const { totals: t, updatedLines } = calcTurno(
-      linesForCalc,
-      Number(efectivoCRC) || 0,
-      Number(efectivoUSD) || 0,
-      // Pool barra = efectivo + electrónico (la firma de calcTurno NO cambia). El reparto es
-      // idéntico al del valor único de antes → el take_home por empleado no se mueve.
-      (Number(barraCRC) || 0) + (Number(barraElecCRC) || 0),
-      exchangeRate,
-    )
-    // Merge sobre las líneas ORIGINALES → el rol NATURAL queda intacto; solo agrega
-    // pts_val/take_home (los campos editables no se tocan).
-    const merged = lines.map((l, i) => ({
-      ...l,
-      pts_val:   updatedLines[i]?.pts_val   ?? 0,
-      take_home: updatedLines[i]?.take_home ?? 0,
-    }))
-    // Aviso de plata sin repartir (decisión del dueño 20-nov): sobre la salida de calcTurno con el rol
-    // EFECTIVO (updatedLines), no sobre `merged` (que lleva el rol natural). Solo avisa, no bloquea.
-    return { displayLines: merged, totals: t, sinRepartir: sinRepartirTurno({ totals: t, updatedLines }) }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, coberturas, efectivoCRC, efectivoUSD, barraCRC, barraElecCRC, exchangeRate, openSession?.id])
-
-  // ── Guardas H1/H2: pozo que nadie puede cobrar → no deja cerrar (guardasCierre.ts) ──
-  // Mismos datos que la llamada a calcTurno de arriba (rol efectivo con cobertura).
-  const avisosCierre = useMemo(() => {
-    if (!openSession) return []
-    const linesForCalc = lines.map(l => {
-      const cov = coberturas[l.employeeId]
-      return cov ? { ...l, role: cov as import('../../shared/types/database').UserRole } : l
-    })
-    return avisosCierrePropinas(
-      linesForCalc,
-      Number(efectivoCRC) || 0,
-      Number(efectivoUSD) || 0,
-      (Number(barraCRC) || 0) + (Number(barraElecCRC) || 0),
-      exchangeRate,
-    )
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, coberturas, efectivoCRC, efectivoUSD, barraCRC, barraElecCRC, exchangeRate, openSession?.id])
-
-  // ── Nada negativo (decisión del dueño 20-nov, validarTurno.ts): con un problema no se cierra ──
-  const problemaTurno = useMemo(() => {
-    if (!openSession) return null
-    return validarTurno({
-      lineas: lines.map(l => ({ nombre: l.employeeName, activa: l.active, hours: l.hours, propina_crc: l.propina_crc, propina_usd: l.propina_usd })),
-      efectivoCRC, efectivoUSD, barraCRC, barraElecCRC, exchangeRate,
-    })
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines, efectivoCRC, efectivoUSD, barraCRC, barraElecCRC, exchangeRate, openSession?.id])
-
-  // ── Auto-guardar pools en Supabase ────────────────────────
-  const scheduleSavePools = useCallback(() => {
-    if (!openSession) return
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    // Nada negativo (20-nov): con un pozo negativo o que no es número, este autoguardado se saltea (el
-    // cierre muestra el motivo); lo que está en pantalla se guarda apenas se corrige. Las filas siguen.
-    if (![efectivoCRC, efectivoUSD, barraCRC, barraElecCRC].every(montoGuardable)) return
-    saveTimerRef.current = setTimeout(() => {
-      lastLocalWriteRef.current = Date.now()
-      updateSessionPools(openSession.id, {
-        pool_efectivo_crc: Number(efectivoCRC) || 0,
-        pool_efectivo_usd: Number(efectivoUSD) || 0,
-        pool_barra_crc:    Number(barraCRC)    || 0,
-        pool_barra_electronico_crc: Number(barraElecCRC) || 0,
-      }).catch(() => {})
-    }, 800)
-  }, [openSession, efectivoCRC, efectivoUSD, barraCRC, barraElecCRC])
-
-  useEffect(() => { scheduleSavePools() }, [scheduleSavePools])
-
-  // ── Abrir sesión ──────────────────────────────────────────
-  const handleCreateSession = async () => {
-    if (!profile) return
-    // El tipo de cambio queda guardado en el turno: nunca 0 ni negativo (decisión del dueño 20-nov).
-    const tcMalo = validarTipoCambio(exchangeRate)
-    if (tcMalo) { setError(tcMalo); return }
-    // Guard: nunca crear si ya existe un registro (abierto o cerrado) para esa fecha + turno
-    const dup = sessions.find(s => s.session_date === fecha && s.shift_type === shiftType)
-    if (dup) {
-      setError(`Ya existe un registro para ${fecha} · ${shiftLabel(shiftType)}. Para modificarlo, andá a Historial.`)
-      setShowNewSession(false)
-      return
-    }
-    try {
-      const session = await createTipSession({
-        session_date:  fecha,
-        shift_type:    shiftType,
-        exchange_rate: exchangeRate,
-        opened_by:     profile.id,
-      })
-      // Guard: si por algún motivo el turno no volvió con id, NO seguimos.
-      // Cargar líneas sin un turno persistido haría que cada entrada se guarde
-      // con session_id nulo → viola la restricción NOT NULL de tip_entries.
-      if (!session?.id) {
-        setError('No se pudo crear el turno (sin id). Recargá la app y reintentá.')
-        return
-      }
-      setOpenSession(session)
-      setShowNewSession(false)
-      // Resetear líneas — roster elegible (mig 048): roles con recibe_propina=false fuera.
-      const ptsMap = new Map(rolePoints.map(r => [r.role, r.points]))
-      setLines(eligibleRoster(employees, rolePoints).map(emp => ({
-        employeeId:   emp.id,
-        employeeName: emp.full_name,
-        role:         emp.role,
-        active:       false,
-        hours:        '',
-        propina_crc:  '',
-        propina_usd:  '',
-        pts_rol:      ptsMap.get(emp.role) ?? 0,
-        pts_val:      0,
-        take_home:    0,
-      })))
-      setEfectivoCRC('')
-      setEfectivoUSD('')
-      setBarraCRC('')
-      setBarraElecCRC('')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error creando sesión')
-    }
-  }
-
-  // ── Volver al selector (descartar el turno recién abierto) ──────
-  const handleDiscardSession = async () => {
-    if (!openSession) return
-    const hasData = lines.some(l => l.active)
-    const msg = hasData
-      ? '¿Volver a elegir fecha/turno? Se DESCARTA este turno y lo que cargaste (no se guarda).'
-      : '¿Volver a elegir fecha/turno? Se descarta este turno vacío.'
-    if (!window.confirm(msg)) return
-    try { await deleteTipSession(openSession.id) } catch { /* ignore */ }
-    setOpenSession(null)
-    setEfectivoCRC(''); setEfectivoUSD(''); setBarraCRC(''); setBarraElecCRC('')
-    setCoberturas({})
-    setShowNewSession(true)
-    await loadData()
-  }
-
-  // ── Toggle empleado ───────────────────────────────────────
-  const toggleLine = async (employeeId: string, checked: boolean) => {
-    if (!openSession?.id) return  // nunca persistir entradas sin turno con id
-    lastLocalWriteRef.current = Date.now()  // ambas ramas escriben → corta el auto-eco
-    if (!checked) {
-      // Desmarcar: eliminar entrada
-      await deleteTipEntry(openSession.id, employeeId).catch(() => {})
-      setLines(prev => prev.map(l =>
-        l.employeeId === employeeId
-          ? { ...l, active: false, hours: '', propina_crc: '', propina_usd: '', pts_val: 0, take_home: 0 }
-          : l
-      ))
-    } else {
-      // Marcar: poner horas default
-      const defaultHours = shiftType === 'AM' ? 5 : 8
-      const line = lines.find(l => l.employeeId === employeeId)
-      if (!line) return
-      const h = NO_PROPINA_ROLES.includes(line.role) ? defaultHours : (shiftType === 'AM' ? 5 : 0)
-      setLines(prev => prev.map(l =>
-        l.employeeId === employeeId ? { ...l, active: true, hours: h } : l
-      ))
-      // Persistir
-      await upsertTipEntry({
-        session_id:     openSession.id,
-        employee_id:    employeeId,
-        hours_worked:   h,
-        tip_amount_crc: 0,
-        tip_amount_usd: 0,
-        covered_role:   coberturas[employeeId] ?? null,
-      }).catch(() => {})
-    }
-  }
-
-  // ── Cambiar horas ─────────────────────────────────────────
-  // `ilegible`: el cuadro muestra algo que el navegador no lee como número (validarTurno.ts) → NaN, no ''.
-  const handleHoursChange = (employeeId: string, val: string, ilegible = false) => {
-    setLines(prev => prev.map(l =>
-      l.employeeId === employeeId ? { ...l, hours: ilegible ? Number.NaN : val === '' ? '' : parseFloat(val) || '' } : l
-    ))
-  }
-
-  // ── Coberturas ────────────────────────────────────────────
-  // Assign a cobertura: employee works in a different role this shift
-  const addCobertura = (empId: string, coveredRole: string) => {
-    if (!empId || !coveredRole) return
-    const ptsMap = new Map(rolePoints.map(r => [r.role, r.points]))
-    setCoberturas(prev => ({ ...prev, [empId]: coveredRole }))
-    const defaultHours = shiftType === 'AM' ? 5 : 8
-    setLines(prev => prev.map(l => {
-      if (l.employeeId !== empId) return l
-      return { ...sinIlegibles(l), active: true, hours: defaultHours, pts_rol: ptsMap.get(coveredRole as import('../../shared/types/database').UserRole) ?? l.pts_rol }
-    }))
-    setShowCobPicker(false); setCobEmpId(''); setCobRole('')
-    // Persistir al toque: que la cobertura sobreviva un refetch (mismo shape que toggleLine).
-    if (!openSession?.id) return
-    lastLocalWriteRef.current = Date.now()
-    upsertTipEntry({
-      session_id:     openSession.id,
-      employee_id:    empId,
-      hours_worked:   defaultHours,
-      tip_amount_crc: 0,
-      tip_amount_usd: 0,
-      covered_role:   coveredRole,
-    }).catch(() => {})
-  }
-
-  const removeCobertura = (empId: string) => {
-    const ptsMap = new Map(rolePoints.map(r => [r.role, r.points]))
-    setCoberturas(prev => { const n = { ...prev }; delete n[empId]; return n })
-    setLines(prev => prev.map(l => {
-      if (l.employeeId !== empId) return l
-      // Lo ilegible de un cuadro que se oculta vuelve a vacío: al volver a marcarla no bloquearía sin verse.
-      return { ...sinIlegibles(l), active: false, hours: '', pts_rol: ptsMap.get(l.role) ?? l.pts_rol }
-    }))
-    // La línea queda inactiva: persistir la baja para que el refetch no la resucite.
-    if (!openSession?.id) return
-    lastLocalWriteRef.current = Date.now()
-    deleteTipEntry(openSession.id, empId).catch(() => {})
-  }
-
-  // ── Cambiar propina ───────────────────────────────────────
-  const handlePropinaChange = (employeeId: string, field: 'propina_crc' | 'propina_usd', val: string, ilegible = false) => {
-    setLines(prev => prev.map(l =>
-      l.employeeId === employeeId ? { ...l, [field]: ilegible ? Number.NaN : val === '' ? '' : parseFloat(val) || '' } : l
-    ))
-  }
-
-  // ── Auto-save entrada al dejar campo ─────────────────────
-  const handleLineBlur = async (employeeId: string) => {
-    if (!openSession?.id) return  // nunca persistir entradas sin turno con id
-    const line = lines.find(l => l.employeeId === employeeId)
-    if (!line || !line.active) return
-    const hours = Number(line.hours) || 0
-    if (hours <= 0) return
-    // Propina negativa o que no es número: no se guarda esta fila (el cierre muestra el motivo).
-    if (!montoGuardable(line.propina_crc) || !montoGuardable(line.propina_usd)) return
-    lastLocalWriteRef.current = Date.now()
-    await upsertTipEntry({
-      session_id:     openSession.id,
-      employee_id:    employeeId,
-      hours_worked:   hours,
-      tip_amount_crc: Number(line.propina_crc) || 0,
-      tip_amount_usd: Number(line.propina_usd) || 0,
-      covered_role:   coberturas[employeeId] ?? null,
-    }).catch(() => {})
-  }
-
-  // ── Eliminar sesión (desde el historial) ──────────────────
-  const handleDeleteSession = async (session: TipSession) => {
-    if (!isManager) return
-    if (!window.confirm(`¿Estás seguro de eliminar el turno ${session.session_date} ${shiftLabel(session.shift_type)}?\n\nSe borra la sesión y todas sus propinas. No se puede deshacer.`)) return
-    setError(null)
-    try {
-      await deleteTipSession(session.id)
-      await loadData()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error eliminando turno')
-    }
-  }
-
-  // ── Cerrar turno ──────────────────────────────────────────
-  const handleCloseSession = async () => {
-    if (!openSession || !profile || !totals) return
-    const workedLines = displayLines.filter(l => l.active)
-    if (!workedLines.length) { setError('Marcá quién trabajó primero'); return }
-    if (problemaTurno) { setError(problemaTurno); return }                 // defensa: el botón ya está deshabilitado
-    if (avisosCierre.length) { setError(avisosCierre[0].texto); return }   // defensa: el botón ya está deshabilitado
-    // 3 números que reconcilian: Total asignado = Efectivo ya en mano + Electrónico a entregar.
-    const totalAsignado = Math.round(workedLines.reduce((s, l) => s + l.take_home, 0))
-    const efectivoEquipo = Math.round(
-      (Number(efectivoCRC) || 0) + (Number(efectivoUSD) || 0) * exchangeRate + (Number(barraCRC) || 0)
-    )
-    const electronico = Math.round(
-      workedLines.reduce((s, l) => s + (Number(l.propina_crc) || 0) + (Number(l.propina_usd) || 0) * exchangeRate, 0)
-      + (Number(barraElecCRC) || 0)
-    )
-    const crc = (n: number) => `₡ ${n.toLocaleString('es-CR')}`
-
-    const ok = window.confirm(
-      `¿Cerrar turno y guardar payouts?\n\n` +
-      `Empleados: ${workedLines.length}\n` +
-      `Total asignado: ${crc(totalAsignado)}\n` +
-      `  · Efectivo ya en mano del equipo: ${crc(efectivoEquipo)}\n` +
-      `  · Electrónico a entregar por el encargado: ${crc(electronico)}\n\n` +
-      `El efectivo se lo queda el equipo. Solo el electrónico genera "Propinas por pagar" en Caja.\n\n` +
-      `Esta acción no se puede deshacer.`
-    )
-    if (!ok) return
-    setClosing(true)
-    try {
-      // Flush any unsaved line state to DB before reading back
-      // (handles the case where a field was edited but not blurred before clicking close)
-      await Promise.all(workedLines.map(l => handleLineBlur(l.employeeId)))
-
-      // Guardar pool final + el TOTAL REAL del pool (SAGRADO: totals.totalPool = calcTurno con
-      // cobertura aplicada = efectivo + propinaSala(covered_role) + barra ef+elec). Se persiste en
-      // el MISMO update que las columnas del pool → Historial muestra el total real sin recomputar
-      // (fuente de verdad, mig 051). Coincide al peso con calcHistory().totalPool al releer.
-      await updateSessionPools(openSession.id, {
-        pool_efectivo_crc: Number(efectivoCRC) || 0,
-        pool_efectivo_usd: Number(efectivoUSD) || 0,
-        pool_barra_crc:    Number(barraCRC)    || 0,
-        pool_barra_electronico_crc: Number(barraElecCRC) || 0,
-        pool_total_crc:    totals.totalPool,
-      })
-
-      // Guardar todas las entradas con payout
-      const entries = await getTipEntriesBySession(openSession.id)
-      const payouts = workedLines.map(l => {
-        const entry = entries.find(e => e.employee_id === l.employeeId)
-        if (!entry) return null
-        return { id: entry.id, points: l.pts_val, payout_crc: Math.round(l.take_home) }
-      }).filter((p): p is NonNullable<typeof p> => p !== null)
-
-      await savePayouts(payouts)
-
-      await closeTipSession(openSession.id, profile.id)
-
-      // BUG C: cerrar Propinas YA NO crea el egreso en Caja automáticamente.
-      // En Caja aparece como "Propinas por pagar"; el cajero lo paga (ahora) o lo
-      // deja pendiente (como un proveedor). Ver CashTurno → "Propinas por pagar".
-
-      setOpenSession(null)
-      setEfectivoCRC('')
-      setEfectivoUSD('')
-      setBarraCRC('')
-      setBarraElecCRC('')
-      // Resetear líneas
-      setLines(prev => prev.map(l => ({
-        ...l, active: false, hours: '', propina_crc: '', propina_usd: '', pts_val: 0, take_home: 0,
-      })))
-      await loadData()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error cerrando turno')
-    } finally {
-      setClosing(false)
-    }
-  }
+  // Los mensajes van arriba y el botón de cerrar abajo: en un teléfono no se verían.
+  const mensajes = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (error || perdidas.length) mensajes.current?.scrollIntoView?.({ block: 'center' }) }, [error, perdidas.length])
 
   // ── Loading ───────────────────────────────────────────────
   if (loading) {
@@ -577,6 +95,7 @@ export default function TipsModule() {
         {isManager && <div className={`vt-nav-tab ${view === 'cocina' ? 'active' : ''}`} onClick={() => setView('cocina')}>Cocina</div>}
       </div>
 
+      <div ref={mensajes} />
       {error && (
         <div className="tips-error">
           <span>{error}</span>
@@ -584,8 +103,30 @@ export default function TipsModule() {
         </div>
       )}
 
+      {/* No se pudo leer: nunca «no hay turno», ni otro turno, ni ceros. Con algo ya leído, se sigue viendo y se avisa. */}
+      {fallo && (
+        <div style={{ padding: '0 1.25rem' }}>
+          <ErrorLectura titulo="No se pudo leer." onReintentar={() => { void loadData({ silent: true }) }} reintentando={leyendo}>
+            {datosListos && (view !== 'turno' || openSession)
+              ? 'Lo que ves es lo último que se leyó: puede haber cambiado.'
+              : 'Falló la conexión: todavía no se sabe si hay un turno abierto.'}
+          </ErrorLectura>
+        </div>
+      )}
+
+      {/* Lo que este aparato no llegó a guardar de un turno que ya no está abierto: no se va hasta que alguien lo lea. */}
+      {perdidas.map(p => (
+        <div key={p.id} className="est" style={{ background: 'transparent', padding: '0 1.25rem' }} data-testid="aviso-perdidas">
+          <Aviso tipo="error" titulo={`Esto no quedó guardado del turno ${p.turno}, que ya se cerró o se descartó:`}>
+            {p.que.map(q => <div key={q}>· {q}</div>)}
+            Avisale al encargado: se corrige en «Historial».
+            <div style={{ marginTop: 8 }}><Boton onClick={() => olvidarPerdida(p.id)}>Ya lo anoté</Boton></div>
+          </Aviso>
+        </div>
+      ))}
+
       {/* ─── TURNO ACTUAL ─── */}
-      {view === 'turno' && (
+      {datosListos && view === 'turno' && !(fallo && !openSession) && (
         <div className="tips-body">
 
           {/* Sin sesión abierta */}
@@ -609,7 +150,7 @@ export default function TipsModule() {
 
           {/* Formulario abrir sesión */}
           {!openSession && showNewSession && (() => {
-            const dupSession = sessions.find(s => s.session_date === fecha && s.shift_type === shiftType)
+            const dupSession = sessions?.find(s => s.session_date === fecha && s.shift_type === shiftType)
             return (
             <div className="tips-new-session">
               <div className="tips-section-label">Nuevo turno</div>
@@ -633,8 +174,9 @@ export default function TipsModule() {
                 </div>
                 <div className="tips-field">
                   <div className="tips-field-label">Tipo de cambio (₡/USD)</div>
-                  <input type="number" className="tips-input-dark" value={valorInput(exchangeRate)} min={1} step="any"
-                    {...alEscribir(el => setExchangeRate(esIlegible(el) ? Number.NaN : Number(el.value) || 640))} />
+                  <input type="number" className="tips-input-dark" value={valorInput(tcNuevo)} min={1} step="any"
+                    {...alEscribir(el => setTcNuevo(esIlegible(el) ? Number.NaN : Number(el.value) || 640))} />
+                  {falloTC && <div style={{ fontSize: '0.72rem', color: 'var(--t-red)', marginTop: 4 }}>No se pudo leer el tipo de cambio de hoy: escribilo.</div>}
                 </div>
               </div>
 
@@ -693,6 +235,14 @@ export default function TipsModule() {
                 </div>
               </div>
 
+              {otrosAbiertos.length > 0 && (
+                <div className="est" style={{ background: 'transparent', padding: '8px 1.25rem 0' }} data-testid="aviso-otro-turno">
+                  <Aviso tipo="atencion" titulo={`También está abierto el turno ${otrosAbiertos.map(o => `${o.session_date} · ${shiftLabel(o.shift_type)}`).join(' y ')}.`}>
+                    Estás en {openSession.session_date} · {shiftLabel(openSession.shift_type)}: cerralo o descartalo y aparece el otro.
+                  </Aviso>
+                </div>
+              )}
+
               {/* Config bar */}
               <div className="tips-config-bar">
                 <div className="tips-config-meta">
@@ -713,17 +263,21 @@ export default function TipsModule() {
                   <div className="tips-money-field">
                     <span className="tips-money-prefix">₡</span>
                     <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
-                      key={`ef-crc-${recarga}`} value={valorInput(efectivoCRC)}
-                      {...alEscribir(el => setEfectivoCRC(esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0))} />
+                      key={`ef-crc-${remonte}`} value={valorInput(efectivoCRC)}
+                      {...alEscribir(el => cambiarPozo('efectivoCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                   </div>
                   <div className="tips-money-field">
                     <span className="tips-money-prefix">$</span>
                     <input type="number" className="tips-money-input" placeholder="0.00" step={0.01} min={0}
-                      key={`ef-usd-${recarga}`} value={valorInput(efectivoUSD)}
-                      {...alEscribir(el => setEfectivoUSD(esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0))} />
+                      key={`ef-usd-${remonte}`} value={valorInput(efectivoUSD)}
+                      {...alEscribir(el => cambiarPozo('efectivoUSD', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                   </div>
                 </div>
                 <span className="tips-field-hint">Propina en efectivo al pool general</span>
+              </div>
+
+              <div style={{ padding: '0 1.25rem' }}>
+                {pozo && <AvisoDePozo estado={pozo} falla={fallas.pozo} sinCopia={sinCopia.pozo} onReintentar={() => { void guardarPozo() }} onElegir={resolverPozo} />}
               </div>
 
               {/* Empleados por sección */}
@@ -754,8 +308,8 @@ export default function TipsModule() {
                               <span className="tips-money-prefix">₡</span>
                               <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
                                 title="Barra efectivo — ya en mano de la barra, no genera cuenta por pagar"
-                                key={`barra-crc-${recarga}`} value={valorInput(barraCRC)}
-                                {...alEscribir(el => setBarraCRC(esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0))} />
+                                key={`barra-crc-${remonte}`} value={valorInput(barraCRC)}
+                                {...alEscribir(el => cambiarPozo('barraCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                             </div>
                           </div>
                           <div style={{ display:'flex', flexDirection:'column', gap:2 }}>
@@ -764,8 +318,8 @@ export default function TipsModule() {
                               <span className="tips-money-prefix">₡</span>
                               <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
                                 title="Barra electrónico (datáfono/SINPE) — el encargado lo entrega, genera cuenta por pagar"
-                                key={`barra-elec-${recarga}`} value={valorInput(barraElecCRC)}
-                                {...alEscribir(el => setBarraElecCRC(esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0))} />
+                                key={`barra-elec-${remonte}`} value={valorInput(barraElecCRC)}
+                                {...alEscribir(el => cambiarPozo('barraElecCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                             </div>
                           </div>
                         </div>
@@ -788,6 +342,7 @@ export default function TipsModule() {
                     <div className="tips-emp-rows">
                       {rolLines.map(line => {
                         const isCob = !!coberturas[line.employeeId]
+                        const estado = filas[line.employeeId], rolEfectivo = (coberturas[line.employeeId] as import('../../shared/types/database').UserRole) ?? line.role
                         return (
                           <div key={line.employeeId} style={{ position:'relative' }}>
                             {isCob && (
@@ -799,16 +354,25 @@ export default function TipsModule() {
                             )}
                             <TipLineRow
                               line={line}
-                              isBar={NO_PROPINA_ROLES.includes(coberturas[line.employeeId] as import('../../shared/types/database').UserRole ?? line.role)}
-                              isBarra={BAR_ROLES.includes((coberturas[line.employeeId] as import('../../shared/types/database').UserRole) ?? line.role)}
+                              // Un rol sin propina propia no muestra esos cuadros, salvo que haya plata cargada: nunca escondida.
+                              isBar={NO_PROPINA_ROLES.includes(rolEfectivo) && !tienePropia(estado?.local) && !tienePropia(estado?.base)}
+                              isBarra={BAR_ROLES.includes(rolEfectivo)}
                               generalRate={totals?.generalRate ?? 0}
                               isManager={canOperate}
-                              shiftType={shiftType}
+                              shiftType={openSession.shift_type as 'AM' | 'PM'}
                               onToggle={checked => !isCob && toggleLine(line.employeeId, checked)}
                               onHoursChange={(val, ilegible) => handleHoursChange(line.employeeId, val, ilegible)}
                               onPropinaChange={(field, val, ilegible) => handlePropinaChange(line.employeeId, field, val, ilegible)}
-                              onBlur={() => handleLineBlur(line.employeeId)}
+                              onBlur={() => { void guardarFila(line.employeeId) }}
                             />
+                            <AvisoDeFila nombre={line.employeeName} rolNatural={line.role} estado={estado} falla={fallas[line.employeeId]} sinCopia={sinCopia[line.employeeId]}
+                              sinHoras={canOperate && line.active && !Number.isNaN(line.hours) && Number(line.hours) === 0}
+                              onReintentar={() => { void guardarFila(line.employeeId) }}
+                              onElegir={(k, mio) => resolverFila(line.employeeId, k, mio)}
+                              onQuitarPropina={() => {
+                                handlePropinaChange(line.employeeId, 'propina_crc', ''); handlePropinaChange(line.employeeId, 'propina_usd', '')
+                                void guardarFila(line.employeeId)
+                              }} />
                           </div>
                         )
                       })}
@@ -850,7 +414,7 @@ export default function TipsModule() {
                         </select>
                       </div>
                       <button
-                        onClick={() => addCobertura(cobEmpId, cobRole)}
+                        onClick={() => { addCobertura(cobEmpId, cobRole); setShowCobPicker(false); setCobEmpId(''); setCobRole('') }}
                         disabled={!cobEmpId || !cobRole}
                         style={{ padding:'5px 14px', borderRadius:2, background: cobEmpId && cobRole ? 'var(--c-tinta)' : 'var(--c-panel)', color: cobEmpId && cobRole ? 'var(--c-fondo)' : 'var(--c-gris-claro)', fontWeight:700, fontSize:'0.78rem', border:'none', cursor: cobEmpId && cobRole ? 'pointer' : 'not-allowed' }}>
                         Agregar
@@ -859,7 +423,7 @@ export default function TipsModule() {
                   )}
                   {Object.keys(coberturas).length === 0 && !showCobPicker && (
                     <div style={{ fontSize:'0.72rem', color:'var(--c-gris)', marginTop:'0.25rem' }}>
-                      Sin coberturas este turno · "Juan cubre a María en barra" → usá este picker
+                      Sin coberturas este turno. Si alguien trabajó en otro puesto, tocá «+ Agregar cobertura».
                     </div>
                   )}
                 </div>
@@ -900,7 +464,7 @@ export default function TipsModule() {
               )}
 
               {/* Cerrar turno */}
-              {canOperate && lines.some(l => l.active) && (
+              {canOperate && (lines.some(l => l.active) || ocultas > 0) && (
                 <>
                 {problemaTurno ? (
                   <div role="alert" data-testid="avisos-cierre" style={{ marginBottom: '0.6rem', padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--c-laca)', background: 'var(--c-panel)', fontSize: '0.82rem', lineHeight: 1.4 }}>
@@ -912,8 +476,14 @@ export default function TipsModule() {
                     {avisosCierre.map(a => <div key={a.tipo}>⚠ {sinRepartir ? a.detalle : a.texto}</div>)}
                   </div>
                 )}
+                {pendientes.length > 0 && (
+                  <div role="status" data-testid="pendientes-cierre" style={{ marginBottom: '0.6rem', padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--c-laca)', background: 'var(--c-panel)', fontSize: '0.82rem', lineHeight: 1.4 }}>
+                    <div style={{ fontWeight: 700 }}>Todavía no se puede cerrar:</div>
+                    {pendientes.map(p => <div key={p}>· {p}</div>)}
+                  </div>
+                )}
                 <div className="tips-close-bar">
-                  <button className="tips-btn-danger" onClick={handleCloseSession} disabled={closing || !!problemaTurno || avisosCierre.length > 0}>
+                  <button className="tips-btn-danger" onClick={() => { void handleCloseSession() }} disabled={closing || !!problemaTurno || avisosCierre.length > 0 || pendientes.length > 0}>
                     {closing ? 'Cerrando…' : '▶ Cerrar turno y guardar payouts'}
                   </button>
                 </div>
@@ -925,8 +495,11 @@ export default function TipsModule() {
       )}
 
       {/* ─── HISTORIAL / QUINCENAL / STATS — lazy-loaded ─── */}
+      {datosListos && ['historial', 'quincenal', 'stats'].includes(view) && !sessions && (falloTurnos
+        ? <div style={{ padding: '0 1.25rem' }}><ErrorLectura titulo="No se pudo leer la lista de turnos." onReintentar={() => { void loadData({ silent: true }) }} reintentando={leyendo} /></div>
+        : <div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>)}
       <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
-        {view === 'historial' && (
+        {datosListos && sessions && view === 'historial' && (
           <div className="tips-body">
             <TipHistory
               sessions={sessions}
@@ -934,13 +507,13 @@ export default function TipsModule() {
               rolePoints={rolePoints}
               onCalcReady={(id, calc) => setTipCalcCache(prev => ({ ...prev, [id]: calc }))}
               onDeleteSession={handleDeleteSession}
-              onSaved={loadData}
+              onSaved={() => loadData()}
               isManager={isManager}
             />
           </div>
         )}
 
-        {view === 'quincenal' && (
+        {datosListos && sessions && view === 'quincenal' && (
           <div className="tips-body">
             <TipQuincenal
               sessions={sessions}
@@ -951,7 +524,7 @@ export default function TipsModule() {
           </div>
         )}
 
-        {view === 'stats' && (
+        {datosListos && sessions && view === 'stats' && (
           <div className="tips-body">
             <TipStats
               sessions={sessions}
@@ -962,7 +535,7 @@ export default function TipsModule() {
           </div>
         )}
 
-        {view === 'cocina' && isManager && (
+        {datosListos && view === 'cocina' && isManager && (
           <div className="tips-body">
             <TipCocina employees={employees} />
           </div>
@@ -1018,7 +591,7 @@ function TipLineRow({ line, isBar, isBarra, generalRate, isManager, shiftType, o
             <input
               type="number" className="tips-emp-input" min={0} max={24} step={0.25}
               value={valorInput(line.hours)}
-              placeholder={String(defaultHrs)}
+              placeholder={defaultHrs ? String(defaultHrs) : 'horas'}
               {...alEscribir(el => onHoursChange(el.value, esIlegible(el)))}
               onBlur={onBlur}
               disabled={!isManager}

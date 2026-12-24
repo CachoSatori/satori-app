@@ -8,16 +8,17 @@ import { parsearCierre, parsearResumen, parsearVer, type Cierre, type ResumenCie
 import type { Area } from '../../modules/inventario/conteo/conteoLogica'
 
 const sb = supabase as unknown as SupabaseClient
-/** `falta`: la base todavía no tiene la 307 (la app salió antes): no se ofrece nada. `cambio`: lo que se miraba ya no es lo que hay. */
-export type ResultadoCierre<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; falta?: boolean; cambio?: boolean }
+/** `falta`: la base todavía no tiene la 307 (la app salió antes): no se ofrece nada. `cambio`: lo que se miraba ya no es lo que hay.
+ *  `tarde`: hubo señal, pero la base cortó por tiempo (va junto con `red`: se puede reintentar). */
+export type ResultadoCierre<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; tarde?: boolean; falta?: boolean; cambio?: boolean }
 
 const SIN_SENAL = 'Sin señal: probá de nuevo en un rato.'
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<ResultadoCierre<T>> {
+export async function rpcCierre<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<ResultadoCierre<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
     if (!error) return { ok: true, data: leer(data) }
     if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, falta: true, error: 'Esta función todavía no está en la base: avisá al dueño.' }
-    if (clasificarError(error).tipo === 'red') return { ok: false, red: true, error: SIN_SENAL }
+    if (clasificarError(error).tipo === 'red') return { ok: false, red: true, ...(error.code === '57014' ? { tarde: true } : {}), error: SIN_SENAL }
     const m = error.message ?? ''
     const propio = ['42501', '22023', 'P0001'].includes(error.code ?? '') && m
     return { ok: false, cambio: error.details === 'cambio', error: propio ? m.charAt(0).toUpperCase() + m.slice(1) + (/[.:!?]$/.test(m) ? '' : '.') : porDefecto }
@@ -29,29 +30,29 @@ const cierreDe = (d: unknown): Cierre => { const c = parsearCierre(o(d).cierre);
 // ── Aparato ──
 /** Sin `fecha`: el conteo actual. */
 export const aparatoCierreVer = (credencial: string, area: Area, fecha: string | null = null): Promise<ResultadoCierre<VerCierre>> =>
-  rpc('inv_aparato_cierre_ver', { p_credencial: credencial, p_area: area, p_fecha: fecha }, 'No se pudo leer qué falta para cerrar.', parsearVer)
+  rpcCierre('inv_aparato_cierre_ver', { p_credencial: credencial, p_area: area, p_fecha: fecha }, 'No se pudo leer qué falta para cerrar.', parsearVer)
 /** `fecha`: la que el jefe tenía en pantalla (a medianoche puede cambiar la actual). */
 export interface PedidoCierre { id: string; fecha: string; empleado: string; huella: string; aMedias: boolean; confirmar: { lugar_id: string; producto_id: string }[] }
 export const aparatoCierreCerrar = (credencial: string, area: Area, p: PedidoCierre): Promise<ResultadoCierre<Cierre>> =>
-  rpc('inv_aparato_cierre_cerrar', { p_credencial: credencial, p_area: area, p_empleado: p.empleado, p_id: p.id, p_huella: p.huella, p_a_medias: p.aMedias, p_confirmar: p.confirmar, p_fecha: p.fecha },
+  rpcCierre('inv_aparato_cierre_cerrar', { p_credencial: credencial, p_area: area, p_empleado: p.empleado, p_id: p.id, p_huella: p.huella, p_a_medias: p.aMedias, p_confirmar: p.confirmar, p_fecha: p.fecha },
     'No se pudo cerrar. Probá de nuevo; si sigue, avisá al encargado.', cierreDe)
 
 // ── Gerencia ──
 export interface CierreConFoto extends Cierre { resumen: ResumenCierre }
 export interface EstadoCierre { aplica: boolean; sePuedeContar: boolean; cierres: CierreConFoto[]; envios: Record<string, string> }
 export const cierreEstado = (local: string, area: Area, fecha: string): Promise<ResultadoCierre<EstadoCierre>> =>
-  rpc('inv_conteo_cierre_estado', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudo leer el cierre del conteo.', d => {
+  rpcCierre('inv_conteo_cierre_estado', { p_local: local, p_area: area, p_fecha: fecha }, 'No se pudo leer el cierre del conteo.', d => {
     const r = o(d)
     return { aplica: r.aplica === true, sePuedeContar: r.se_puede_contar === true, envios: o(r.envios) as Record<string, string>,
       cierres: (Array.isArray(r.cierres) ? r.cierres : []).flatMap(x => { const c = parsearCierre(x); return c ? [{ ...c, resumen: parsearResumen(o(x).resumen) }] : [] }) }
   })
 export const cierreReabrir = (cierre: string, motivo: string): Promise<ResultadoCierre<Cierre>> =>
-  rpc('inv_conteo_cierre_reabrir', { p_cierre: cierre, p_motivo: motivo }, 'No se pudo reabrir. Probá de nuevo.', cierreDe)
+  rpcCierre('inv_conteo_cierre_reabrir', { p_cierre: cierre, p_motivo: motivo }, 'No se pudo reabrir. Probá de nuevo.', cierreDe)
 
 export interface CierrePendiente { local: string; localNombre: string; area: Area; fecha: string; que: 'sin_cerrar' | 'correo'; reabierto: boolean }
 /** Inicio: áreas sin cerrar desde la noche del día del conteo, y cierres cuyo correo no salió. Sin la 307 en la base: ninguna. */
 export async function cierresPendientes(): Promise<CierrePendiente[]> {
-  const r = await rpc('inv_conteo_cierres_pendientes', {}, 'x', d => (Array.isArray(d) ? d : []).map(x => { const p = o(x)
+  const r = await rpcCierre('inv_conteo_cierres_pendientes', {}, 'x', d => (Array.isArray(d) ? d : []).map(x => { const p = o(x)
     return { local: String(p.local ?? ''), localNombre: String(p.local_nombre ?? ''), area: p.area as Area, fecha: String(p.fecha ?? ''), que: p.que as CierrePendiente['que'], reabierto: p.reabierto === true } }))
   if (r.ok) return r.data
   if (r.falta) return []

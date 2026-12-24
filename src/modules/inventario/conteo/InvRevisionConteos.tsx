@@ -7,7 +7,7 @@
 // antes de aprobar; al aprobar, los marcados salen del lugar y los que se dejan quedan sin número. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. 307: también lo pide el contador; y arriba de los
 // lugares se ve el cierre del jefe del área, con «Reabrir el conteo» y el correo al contador (CierreGerencia). «Esperado» es «—» hasta que haya
-// recetas: nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
+// recetas: nunca un cero inventado. 314: debajo del cierre, las dudas del conteo y lo que contestó el jefe (DudasGerencia, solo lectura). Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
 // conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
@@ -21,7 +21,9 @@ import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
 import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
+import { DudasGerencia } from './DudasGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
+import { cerrado } from './cierreLogica'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
@@ -83,6 +85,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
   // 307: el cierre del jefe. Si no se puede leer, se dice; el resto de la pantalla sigue.
   const [cierre, setCierre] = useState<{ clave: string; dato: EstadoCierre | null; error: string | null } | null>(null)
   const elCierre = cierre?.clave === clave ? cierre : null
+  const [version, setVersion] = useState(0)      // 314: las dudas se leen aparte, para no demorar los lugares
 
   useEffect(() => {
     let vivo = true
@@ -97,6 +100,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     const k = `${local}:${area}:${fecha}`
     const [cfg, rev, ci] = await Promise.all([lugaresLeer(local, area), conteoRevision(local, area, fecha), cierreEstado(local, area, fecha)])
     setCierre({ clave: k, dato: ci.ok ? ci.data : null, error: ci.ok || ci.falta ? null : ci.error })
+    setVersion(v => v + 1)
     if (!rev.ok) { setLeido({ clave: k, lugares: [], error: rev.error }); return }
     if (!cfg.ok) { setLeido({ clave: k, lugares: [], error: cfg.error }); return }
     setLeido({ clave: k, lugares: armarLugares(cfg.data, rev.data), error: null })
@@ -161,6 +165,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
       {elCierre?.error && <Aviso tipo="error" titulo={`No se pudo leer si el jefe cerró: ${elCierre.error}`} />}
       {elCierre?.dato && <CierreGerencia key={clave} area={area} estado={elCierre.dato} onCambio={cargar} />}
+      {elCierre?.dato?.aplica && <DudasGerencia local={local} area={area} fecha={fecha} version={version} cerrado={cerrado(elCierre.dato.cierres[0])} />}
       {lugares === null ? <p className="cnt-nota">Cargando…</p> : lugares.length === 0 ? (
         <Aviso tipo="info" titulo={`${NOMBRE_AREA[area]} no tiene lugares.`}>Se arman en «Lugares».</Aviso>
       ) : (

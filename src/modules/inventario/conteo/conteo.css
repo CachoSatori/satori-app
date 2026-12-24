@@ -332,6 +332,26 @@
 .cnt-cierre-mal { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--c-laca); }
 .cnt-cierre-mal .cnt-link { min-height: 44px; margin-right: 0.75rem; }
 
+/* 314 · dudas del conteo: una tarjeta por producto; en el celular, los botones a lo ancho */
+.dud { display: flex; flex-direction: column; gap: 0.6rem; border-top: 2px solid var(--c-oro); padding-top: 0.75rem; }
+.dud-titulo { margin: 0; font-size: 0.95rem; letter-spacing: 0.03em; color: var(--c-oro-texto); }
+.dud-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.dud-tarjeta { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; padding: 0.75rem; border: 1px solid var(--c-linea); border-radius: 6px; }
+.dud-tarjeta p { margin: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.dud-tarjeta.contestada .cnt-link { min-height: 44px; margin: -0.6rem 0; padding: 0 0.5rem 0 0; }   /* 44 px para el dedo, sin abrir el renglón */
+.dud-tarjeta.resuelta { opacity: 0.75; }
+.dud-nombre { font-size: 1rem; }
+.dud-serie { color: var(--c-gris); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.dud-botones { display: flex; flex-direction: column; gap: 0.5rem; }
+.dud-botones .cnt-accion { flex: 1 1 auto; }
+.dud-cantidad, .dud-otro { display: flex; flex-direction: column; gap: 0.5rem; }
+.dud-otro ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+@media (min-width: 600px) {
+  .dud-botones { flex-direction: row; flex-wrap: wrap; }
+  .dud-botones.causas .cnt-accion { flex: 1 1 30%; }
+  .dud-cantidad { max-width: 22rem; }
+}
+
 /* «Se compra y no se cuenta» (arriba de «Consumo») */
 .sinc { margin-bottom: 1rem; }
 .sinc p, .sinc h3 { margin: 0; }

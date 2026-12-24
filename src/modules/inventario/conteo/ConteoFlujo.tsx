@@ -33,6 +33,9 @@ import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
 import { CerrarConteo, EstadoCierreArea, NumerosQueNoEntraron, type FuenteCierre } from './CerrarConteo'
 import { cerrado, noEntraron, sinMandar, type SinMandar } from './cierreLogica'
 import { useCierre } from './useCierre'
+import { useRespuestasDudas } from './useRespuestasDudas'
+import { textoRespuesta, type Duda } from './dudasLogica'
+import type { LugarParaContar } from './DudasConteo'
 import './conteo.css'
 
 type R<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean }
@@ -93,6 +96,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   // 307: el cierre del jefe. `cerrando`: la pantalla «Cerrar conteo» está abierta.
   const { dato: verCierre, fresco: cierreFresco, leer: leerCierre, poner: ponerCierre } = useCierre(fuente.cierre, area, fuente.local)
   const [cerrando, setCerrando] = useState<string | null>(null)   // la fecha que se está cerrando
+  // 314: lo que el jefe contesta a las dudas. Sale solo aunque ya se haya cerrado o cambiado de pantalla.
+  const respuestas = useRespuestasDudas(fuente.cierre?.dudaResponder, fuente.local, fuente.cadaMs)
+  /** 314: los números muy distintos que el jefe ya marcó «está bien» al cerrar. Se borran al cerrar o al cambiar de persona. */
+  const [marcas, setMarcas] = useState<ReadonlySet<string>>(() => new Set())
 
   const leerCola = useCallback(() => setCola(fuente.almacen.leer()), [fuente.almacen])
   // 267: lo que la base no guardó porque tenía un dato más nuevo. Se ve hasta «Entendido» (queda guardado en el aparato).
@@ -323,9 +330,27 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
 
   // 307: manda la cola y dice qué quedó en este aparato sin llegar a la base (con algo de eso no se cierra)
   const mandarParaCerrar = async (): Promise<SinMandar> => {
-    await mandarCola()
+    const { enviados } = await mandarCola()
+    if (area && enviados === 0) void cargar(area, true)      // 314: la lista puede ser de antes de que gerencia pidiera un reconteo
     return sinMandar({ lugares: catalogo?.lugares ?? [], cola: fuente.almacen.leer(), local: fuente.local, area: area ?? 'barra', fecha: cerrando ?? '',
       borrador: l => leerBorradorVigente(fuente.modo, fuente.local, l, cerrando ?? '') })
+  }
+  /** 314 · dónde se puede recontar una duda: un lugar que se abre y que tiene el producto. Solo del conteo de ahora. */
+  const dondeContar = (d: Duda): LugarParaContar[] => (!catalogo || cerrando !== catalogo.fecha_conteo ? []
+    : (d.lugarId ? [d.lugarId] : d.lugares.map(l => l.id)).flatMap(id => {
+      const l = catalogo.lugares.find(x => x.id === id)
+      return l && sePuedeEntrar(l) && l.productos.some(p => p.id === d.productoId) ? [{ id, nombre: l.nombre, reconteo: !!l.envio?.reconteo }] : []
+    }))
+  /** 314 · «Hay cero» / «No está acá» de una duda: un envío normal de una línea, a nombre del jefe (la respuesta de la 302). */
+  function anotarDuda(lugarDuda: string, producto: string, que: 'cero' | 'no_esta', jefe: string): boolean {
+    const l = catalogo?.lugares.find(x => x.id === lugarDuda)
+    if (!l || !catalogo) return false
+    const r = armarEnvio({ id: (fuente.nuevoId ?? uuid)(), lugar: l, empleado_id: jefe, tipo: 'parcial', enviado_en: (fuente.ahora ?? (() => new Date()))().toISOString(),
+      valores: { [producto]: que === 'cero' ? { ...NO_HAY, fuera_confirmado: true } : NO_ESTA } })   // vio cuánto había: ya lo confirmó
+    const quedo = r.ok && encolarSeguro(fuente.almacen, { id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: catalogo.fecha_conteo,
+      envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
+    leerCola()
+    return quedo
   }
   const mandarCorreo = async (id: string) => { if (fuente.cierre) { await fuente.cierre.correo(id); await leerCierre() } }
 
@@ -353,6 +378,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           ))}
         </div>
       )}
+      {!cerrando && respuestas.rechazadas.map(r => (
+        <div key={r.duda} className="cnt-rechazado" role="alert" data-testid={`respuesta-rechazada-${r.duda}`}>
+          <Aviso tipo="error" titulo={`No se guardó lo que contestaste de ${r.nombre}: «${textoRespuesta({ causa: r.causa, cantidad: r.cantidad, otroProducto: r.otro?.nombre ?? null })}».`}>{r.rechazo} Avisale al encargado.</Aviso>
+          <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={() => respuestas.descartar(r.duda)}>Entendido</button></div>
+        </div>
+      ))}
       {mensaje && !lugar && (
         <div className="cnt-mensaje"><Aviso tipo={mensaje.tipo} titulo={mensaje.texto} /></div>
       )}
@@ -394,7 +425,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         <section className="cnt-paso">
           <Encabezado catalogo={catalogo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
           <p className="cnt-quien">Cuenta: <strong>{nombreEmpleado}</strong>{' '}
-            <button type="button" className="cnt-link" onClick={() => { setEmpleado(null); setMensaje(null) }}>Cambiar</button></p>
+            <button type="button" className="cnt-link" onClick={() => { setEmpleado(null); setMarcas(new Set()); setMensaje(null) }}>Cambiar</button></p>
           {!catalogo.abierta && (
             <Aviso tipo="atencion" titulo="Este conteo no está abierto.">
               {`Se cuenta a la apertura, los lunes y el día 1, y se puede enviar hasta el día siguiente. Si el área todavía no arrancó, avisá al gerente.`}
@@ -425,11 +456,14 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {catalogo.lugares.length === 0 ? (
             <Aviso tipo="atencion" titulo="Todavía no hay lugares cargados para esta área.">El jefe del área o el gerente los arma en «Lugares».</Aviso>
           ) : cerrando && fuente.cierre ? (
-            <CerrarConteo key={cerrando} fecha={cerrando === catalogo.fecha_conteo ? undefined : cerrando} area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar}
+            <CerrarConteo key={cerrando} fecha={cerrando === catalogo.fecha_conteo ? undefined : cerrando} area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar} marcas={marcas} onMarcas={setMarcas}
+              dudas={fuente.cierre.dudas && { respuestas, donde: dondeContar, anotar: anotarDuda,
+                contar: (l, p, jefe) => { setEmpleado(jefe); setAbrirEn(p); setLugarId(l); setMensaje(null) },   // reconta el jefe; al guardar vuelve a «Cerrar conteo»
+                productos: () => fuente.productosArea?.(catalogo.area) ?? Promise.resolve({ ok: false, error: 'No se pudo leer el catálogo del área.' }) }}
               onVolver={() => { setCerrando(null); void leerCierre() }}
               onCerrado={c => {
                 const elActual = cerrando === catalogo.fecha_conteo
-                setCerrando(null)
+                setCerrando(null); setMarcas(new Set())
                 if (elActual) ponerCierre(c); else void leerCierre()
                 setMensaje(elActual ? null : { tipo: 'hecho', texto: `Quedó cerrado el conteo del ${fechaLarga(cerrando)}.` })
                 // lo que quedó «a confirmar» ya está en la base y va en el cierre: no se sigue preguntando acá
@@ -486,7 +520,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           enCamino={enCamino(lugar.id, catalogo.fecha_conteo)} borrador={borradorDe(lugar)?.valores ?? null}
-          proximo={catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(sePuedeEntrar) ?? null}
+          aCerrar={!!cerrando} proximo={cerrando ? null : catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(sePuedeEntrar) ?? null}
           abrirEn={abrirEn} onVolver={() => { setAbrirEn(null); setLugarId(null); void leerCierre() }} onGuardar={alGuardar}
           onAgregado={p => setCatalogo(c => {
             if (!c) return c
@@ -715,7 +749,10 @@ export const NO_SE_GUARDO_EN_APARATO = 'No se pudo guardar en este aparato (memo
 
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo con «Terminar conteo». Hasta entonces sigue valiendo el conteo aprobado.'
 
-function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
+function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, aCerrar, abrirEn, onVolver, onGuardar, onAgregado }: {
+  /** 314: vino de «Cerrar conteo» a recontar un producto. Guarda lo tocado y vuelve ahí, sin pedir el resto del lugar (salvo que
+   *  gerencia haya pedido contar ese lugar de nuevo: ahí se pide, como siempre). */
+  aCerrar: boolean
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date
   enCamino: Respuesta[][]; borrador: Readonly<Record<string, ValorLinea>> | null; proximo: LugarConteo | null; abrirEn: string | null
@@ -957,7 +994,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
 
   const marcados = new Set(aviso?.productos ?? [])
   if (preguntando) {
-    const seguir = proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'
+    const seguir = proximo ? `Guardar y seguir → ${proximo.nombre}` : aCerrar ? 'Guardar y volver a Cerrar conteo' : 'Guardar y volver a Lugares'
     return (
       <section className="cnt-paso" data-testid="pantalla-responder" data-apurado={apurado || undefined} {...toques}>
         <header className="cnt-encabezado">
@@ -979,7 +1016,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     <section className="cnt-paso cnt-lugar-pantalla" data-testid="pantalla-lugar" data-apurado={apurado || undefined} {...toques}
       style={{ paddingBottom: buscando ? '1rem' : altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
       <header className="cnt-encabezado">
-        <button type="button" className="cnt-link" onClick={onVolver}>‹ Lugares</button>
+        <button type="button" className="cnt-link" onClick={onVolver}>‹ {aCerrar ? 'Cerrar conteo' : 'Lugares'}</button>
         <div>
           <div className="cnt-area">{lugar.nombre}</div>
           <div className="cnt-fecha">{NOMBRE_AREA[catalogo.area]} · {fechaLarga(fecha)}</div>
@@ -1149,8 +1186,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
           {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
           <div className="cnt-pie">
             <button type="button" className="cnt-accion primaria cnt-guardar-seguir" disabled={enviando} data-testid="guardar-seguir"
-              onClick={() => guardarYSeguir()}>
-              {proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'}
+              onClick={() => guardarYSeguir(aCerrar && !lugar.envio?.reconteo)}>
+              {proximo ? `Guardar y seguir → ${proximo.nombre}` : aCerrar ? 'Guardar y volver a Cerrar conteo' : 'Guardar y volver a Lugares'}
             </button>
           </div>
         </div>

@@ -16,6 +16,7 @@ const sql254 = leer('supabase/migrations/254_inv_conteo_permisos_reconteo.sql')
 const sql256 = leer('supabase/migrations/256_inv_conteo_menores_254.sql')
 const sql265 = leer('supabase/migrations/265_inv_conteo_agregar_aparato.sql')
 const sql307 = leer('supabase/migrations/307_conteo_cierre_jefe.sql')
+const sql314 = leer('supabase/migrations/314_conteo_dudas.sql')
 const cliente = leer('src/shared/api/invConteo.ts')
 const aparato = leer('src/modules/inventario/conteo/ConteoAparato.tsx')
 
@@ -62,8 +63,10 @@ describe('contrato 244 — cliente del conteo', () => {
     expect(anon265.sort()).toEqual(['inv_aparato_agregar', 'inv_aparato_productos'])
     const usadas = [...aparato.matchAll(/\b(aparato\w+)\(/g)].map(x => x[1])
     expect(new Set(usadas)).toEqual(new Set(['aparatoCatalogo', 'aparatoVezPasada', 'aparatoEnviar', 'aparatoActivar', 'aparatoProductos', 'aparatoAgregar',
-      'aparatoCierreVer', 'aparatoCierreCerrar']))   // 307: las dos con grant a anon (la credencial es la llave)
+      'aparatoCierreVer', 'aparatoCierreCerrar',     // 307: las dos con grant a anon (la credencial es la llave)
+      'aparatoDudas', 'aparatoDudaResponder']))      // 314: igual, y además solo el jefe vigente del área
     for (const f of ['inv_aparato_cierre_ver', 'inv_aparato_cierre_cerrar']) expect(sql307).toMatch(new RegExp(`grant execute on function public\\.${f}\\([^)]*\\) to anon, authenticated`))
+    expect([...sql314.matchAll(/grant execute on function public\.(\w+)\([^)]*\) to anon/g)].map(x => x[1])).toEqual(['inv_aparato_dudas', 'inv_aparato_duda_responder'])
   })
 
   it('ninguna lectura directa pide costo, stock ni proveedor', () => {

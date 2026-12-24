@@ -365,7 +365,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                         </li>
                       ))}
                     </ul>
-                    {correoFallo && sinComprobante.length > 0 && <p role="status">No pudimos confirmar que el correo saliera. Volvé a intentarlo.</p>}
+                    {correoFallo && !trabajando && sinComprobante.length > 0 && <p role="status">No pudimos confirmar que el correo saliera. Volvé a intentarlo.</p>}
                     {reintentables.length > 0 && (
                       <Boton onClick={reintentar} disabled={ocupado}>
                         Reintentar{reintentables.length > 1 ? ` (${reintentables.length})` : ''}
@@ -373,10 +373,10 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                     )}{' '}
                     {sinComprobante.length > 0 && (
                       <Boton onClick={() => { void enviarComprobante() }} disabled={!!trabajando}>
-                        {trabajando === 'enviar' ? 'Revisando que no haya salido y enviando…'
-                          : `📧 Enviar comprobante${sinComprobante.length > 1 ? ` (${sinComprobante.length} facturas)` : ''}`}
+                        {trabajando === 'enviar' ? 'Enviando…' : `📧 Enviar comprobante${sinComprobante.length > 1 ? ` (${sinComprobante.length})` : ''}`}
                       </Boton>
                     )}
+                    {trabajando === 'enviar' && <p role="status">Revisamos que no haya salido y lo mandamos una sola vez. Tarda unos segundos.</p>}
                   </Aviso>
                 )}
               {data && (<>

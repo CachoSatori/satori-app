@@ -137,12 +137,14 @@ describe('Confirmación antes de pagar', () => {
     expect(H.escrituras).toEqual(['f1'])
   })
 
-  it('«Sí» tarda un instante en habilitarse: el segundo toque de un doble toque en «✓ Pagado» no paga', async () => {
+  it('los botones tardan un instante en contestar: el segundo toque de un doble toque en «✓ Pagado» no paga ni cancela', async () => {
     ASENTAR.ms = 60
     montar([fac(1)])
     fireEvent.click(boton('✓ Pagado')); await confirmacion()
     const b = boton('Sí, marcar pagado') as HTMLButtonElement
     expect(b.disabled).toBe(true)
+    fireEvent.click(boton('Cancelar'))
+    expect(await confirmacion()).toBeTruthy()
     await waitFor(() => expect(b.disabled).toBe(false))
   })
 
@@ -169,6 +171,7 @@ describe('El total es el de la base en el momento de pagar, no el de la lista', 
     fireEvent.click(boton(/Marcar todos pagados/))
     expect((await confirmacion()).textContent).toContain(fi(3000))
     enOtroAparato()
+    boton('Sí, marcar pagado').focus()     // quien va con teclado: el Enter que sigue no puede contestar la pregunta nueva
     si()
     await waitFor(async () => expect((await confirmacion()).textContent).toContain('Cambió mientras confirmabas: no se pagó nada.'))
     const d = await confirmacion()
@@ -301,14 +304,19 @@ describe('El pago entró y se perdió la respuesta', () => {
   })
 
   it('en verdad lo pagó otro y su correo venía en camino: al tocar el botón espera, ve el sello y no manda un segundo', async () => {
-    ESPERA_SELLO.ms = 80
+    ESPERA_SELLO.ms = 15000
     montar([fac(1)])
     H.antesDeEscribir = id => cambiar(id, { status: 'aprobado' })
     await pagarTodos()
     await resultado()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
     fireEvent.click(enviar())
-    expect((boton(/Revisando que no haya salido/) as HTMLButtonElement).disabled).toBe(true)
+    expect((boton('Enviando…') as HTMLButtonElement).disabled).toBe(true)
+    expect((boton('Cerrar') as HTMLButtonElement).disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(9000)
     cambiar('f1', { proveedor_notificado_at: '2026-12-24T18:00:00Z' })          // el sello del otro llega durante la espera
+    await vi.advanceTimersByTimeAsync(6000)
+    vi.useRealTimers()
     await waitFor(async () => expect((await resultado()).textContent).toContain('El comprobante ya se envió.'))
     expect(H.correos).toEqual([])
   })
@@ -397,6 +405,14 @@ describe('Corte a mitad de un lote', () => {
     const r = resolverPendiente('f1', { status: 'aprobado' })
     await vi.advanceTimersByTimeAsync(15000)
     expect(await r).toEqual({ estado: 'fallo', motivo: 'Se cortó la señal y sigue pendiente.' })
+  })
+
+  it('un pago cargado sin señal que todavía no subió: no existe en la base, pero nadie lo borró; dice que espere', async () => {
+    montar([fac(1)])
+    H.db.delete('f1'); H.aparato.set('f1', 'pendiente')
+    await pagarTodos()
+    const d = await resultado()
+    expect(d.textContent).toContain('todavía no se subieron'); expect(d.textContent).not.toContain('borraron')
   })
 
   it.each([

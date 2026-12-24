@@ -3083,7 +3083,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
   background: none; border: none; cursor: pointer; font: inherit; font-size: 0.8rem; color: var(--c-laca);
   text-decoration: underline; text-underline-offset: 3px; min-height: 44px; padding: 0; white-space: nowrap;
 }
-.cd-btn-rechazar:disabled { opacity: 0.4; cursor: default; }
+.cd-btn-rechazar:disabled, .cd-btn-pagado:disabled, .cd-modal .tips-btn-teal:disabled { opacity: 0.4; cursor: default; }
 .cd-btn-rechazar:focus-visible { outline: 2px solid var(--c-laca); outline-offset: 2px; }
 .cd-rechazar-lote { flex-basis: 100%; margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--c-linea); text-align: right; }
 .cd-pago-problemas { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.6rem; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; }

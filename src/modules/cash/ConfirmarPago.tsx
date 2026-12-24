@@ -19,7 +19,8 @@ export default function ConfirmarPago({ titulo, esPropinas, filas, envios, traba
   const usd = filas.reduce((s, f) => s + f.usd, 0)
   const total = [crc || !usd ? fi(crc) : '', usd ? fd(usd) : ''].filter(Boolean).join(' + ')
   const cosas = esPropinas ? (filas.length === 1 ? 'turno' : 'turnos') : (filas.length === 1 ? 'factura' : 'facturas')
-  // El foco arranca en «Cancelar»: un Enter de más no paga. Y «Sí» tarda un instante: el segundo toque de un doble toque tampoco (R54).
+  // El foco arranca en «Cancelar»: un Enter de más no paga. Y los botones tardan un instante en contestar: el segundo toque de un
+  // doble toque era para lo que había antes ahí (R54). Mientras se marca, nada cambia de lugar.
   const cancelar = useRef<HTMLDivElement>(null)
   const [asentado, setAsentado] = useState(ASENTAR.ms === 0)
   useEffect(() => {
@@ -54,12 +55,12 @@ export default function ConfirmarPago({ titulo, esPropinas, filas, envios, traba
         {aviso === 'sin_leer' && !trabajando && (
           <Aviso tipo="error" titulo="No se pagó nada.">No hay señal o la base no contesta. Tampoco quedó guardado para después: volvé a intentarlo cuando vuelva.</Aviso>
         )}
-        <p role="status" style={{ fontSize: '0.82rem', margin: '0.6rem 0 0', minHeight: '1.2em' }}>
+        <p role="status" style={{ fontSize: '0.82rem', margin: '0.6rem 0 0', minHeight: '2.8em' }}>
           {trabajando ? 'Marcando el pago. Con mala señal puede tardar hasta un minuto.' : ''}
         </p>
         <div className="cd-modal-actions" style={{ marginTop: '0.75rem', justifyContent: 'space-between' }} ref={cancelar}>
-          <Boton onClick={onCancelar} disabled={trabajando}>Cancelar</Boton>
-          <Boton variante="primario" onClick={onConfirmar} disabled={ocupado || !asentado}>
+          <Boton onClick={() => { if (asentado) onCancelar() }} disabled={trabajando}>Cancelar</Boton>
+          <Boton variante="primario" onClick={onConfirmar} disabled={ocupado || !asentado} style={{ minWidth: '11rem' }}>
             {trabajando ? 'Marcando…' : ocupado ? 'Actualizando…' : 'Sí, marcar pagado'}
           </Boton>
         </div>

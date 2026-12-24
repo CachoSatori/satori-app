@@ -2,14 +2,19 @@
 
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA, **desde el 6-ene** (congelado). Entra por **merge → Branching**
 > (regla 1). Rama `claude/fe-confirmar-rapido`. Va **después** de la 308 a la 312 (#634, #648, #651, #653, #652): si entra antes, esas toman número
-> nuevo (R16). No depende de ellas: probada en una base con las cinco y en una sin ninguna.
+> nuevo (R16). No depende de ellas: probada en una base con las cinco y en una sin ninguna. Detrás siguen la 314 (#659) y la 315 (tarjetas en el
+> Tablero del Club); próxima libre, 316.
 
 ## 1. Qué pasa y qué no
 
 - **Pasa:** «Confirmar» (Caja → Pendientes) lee el cruce de las facturas de **ese proveedor**, no el de todo el local.
 - **Igual que antes:** qué se une, qué se rechaza, los mensajes, los permisos, los candados y la fila que se escribe.
 - **No toca:** `fe_conciliacion`, `_fe_pago_exactas`, `fe_pago_exactas_unir`, lo que cambia la 308, tablas, datos, `cash_movements` (I5), sagrados, Edge.
-- **Red:** si después alguien cambia `fe_conciliacion` sin rehacer la parcial, «Confirmar» usa la lectura completa: lento, nunca distinto. El gate lo avisa.
+- **Red:** si después alguien cambia `fe_conciliacion` sin rehacer la parcial, «Confirmar» usa la lectura completa: lento, nunca distinto.
+  El gate lo avisa solo si esa migración escribe la función entera (`create … function public.fe_conciliacion(`); si la edita por reemplazo de texto,
+  como la 312 y la 313, **no lo ve**: hay que mirarlo en la revisión.
+- **#614 (frenado) reescribe `fe_conciliacion`:** si entra después de la 313, su migración tiene que rehacer `_fe_conciliacion_de` y la huella de la red
+  en `_fe_conciliacion_proveedores`; si no, «Confirmar» vuelve a ser lento.
 
 ## 2. Huellas (md5 de `prosrc` sin espacios; la guarda para si no calzan)
 
@@ -41,7 +46,7 @@ En prod (24-dic, solo lectura, en calma): armar el plan ~70 ms + cruce ~180 ms =
 
 - `313_equivalencia.py`: función vieja contra nueva sobre datos al azar. Resultado y mutaciones, en el PR.
 - **Datos reales de prod (solo lectura, solo conteos):** los 45 proveedores con pagos y sus 354 facturas, todos los campos: 0 diferencias.
-- `313_pruebas.py` (casos a mano, guarda, permisos, red, vuelta atrás) y `313_concurrencia.py` (dos personas a la vez).
+- `313_pruebas.py` (casos a mano, con los bordes 06, 27 y 28 del verificador; guarda, permisos, red, vuelta atrás) y `313_concurrencia.py` (dos personas a la vez).
 - Staging (PostgreSQL 17, transacción descartada): aplica; los pagos contestan lo mismo antes y después. Casi no tiene facturas: no prueba más que eso.
 
 ## 5. Orden y humo

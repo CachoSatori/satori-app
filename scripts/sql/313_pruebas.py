@@ -26,6 +26,9 @@ MUT = {
     'sin_red': (PROV, "is distinct from '9cbab6a75216ac3f92c81609b34e90fe'", 'is null', {'R1'}),
     'empates': (CONF, "and x.tipo = 'exacta'", '', {'E1'}),
     'lee_todo_al_confirmar': (CONF, 'public._fe_conciliacion_proveedores(v_m.location_id, array[v_m.supplier_id])', 'public.fe_conciliacion(v_m.location_id, 120)', {'V1'}),
+    'sin_proveedor_por_emisor': (PROV, "    union\n    select ep.supplier_id from public.fe_emisor_proveedor ep where ep.activo and ep.cedula = any (v_ceds));", '    );', {'K06'}),
+    'cedula_proveedor_sin_normalizar': (PROV, "regexp_replace(coalesce(s.cedula, ''), '\\D', '', 'g') = any (v_ceds)", 's.cedula = any (v_ceds)', {'K27'}),
+    'dias_119': (PROV, '_fe_conciliacion_de(p_local, 120,', '_fe_conciliacion_de(p_local, 119,', {'K28'}),
 }
 CASOS = r"""
 create table t313.ids (k text primary key, id uuid);
@@ -52,6 +55,8 @@ create function t313.conf(p text, u text default 'owner') returns text language 
   perform t313.como(u); execute case when u = 'anon' then 'set local role anon' else 'set local role authenticated' end;
   begin r := public.fe_pago_exacta_confirmar(t313.id(p))::text; exception when others then r := sqlstate || ' ' || sqlerrm; end;
   reset role; return r; end $$;
+create function t313.cual(p text) returns text language plpgsql as $$ declare r text := t313.conf(p); begin   -- qué factura le tocó al pago; si ninguna, el error
+  return case when r like '{%' then (select k from t313.ids where id = (r::jsonb ->> 'comprobante')::uuid) else r end; end $$;
 grant usage on schema t313 to public; grant select on all tables in schema t313 to public; grant execute on all functions in schema t313 to public;
 update public.fe_ajustes set corte_historico = t313.cuando(60), cruce_exacta_auto = false;
 select t313.prov('s1', 1), t313.prov('s2', 2), t313.prov('s3', 3);
@@ -63,6 +68,23 @@ select t313.pago('otro_local', 's1', 5, 8000, 'e15-b'), t313.fe('f8', 8, 1, 5, 8
 -- una foto suelta (sin local) calza con una factura en CADA local: mirando un local solo, esa factura queda libre para su pago
 select t313.pago('dos_locales', 's3', 4, 9000), t313.fe('f9a', 9, 3, 4, 9000), t313.fe('f9b', 10, 3, 4, 9000, 'e15-b'), t313.foto('suelta', null, 3, 4, 9000);
 """
+NO = '22023 Ese pago ya no tiene una factura electrónica exacta (ya se unió, cambió, hay otro pago igual o hay que revisarlo a mano)'
+# Casos 06, 27 y 28 del verificador independiente: bordes que los datos al azar no tocan. nombre → (datos, pagos, a cada pago qué le toca)
+# Los datos se arman sin triggers (estados que la app no deja crear), en una transacción que se descarta.
+BORDES = {
+    'K06 dos emisores con los mismos dígitos, de dos proveedores: la foto del pago del otro ya tomó esta factura': (r"""
+        select t313.prov('k1', 61), t313.prov('k2', 62); update public.suppliers set cedula = null where id in (t313.id('k1'), t313.id('k2'));
+        update public.fe_emisor_proveedor set cedula = t313.ced(60) || 'A' where supplier_id = t313.id('k1'); update public.fe_emisor_proveedor set cedula = t313.ced(60) where supplier_id = t313.id('k2');
+        select t313.fe('kf', 60, 60, 5, 1000); update public.fe_comprobantes set emisor_cedula = t313.ced(60) || 'A' where id = t313.id('kf');
+        select t313.pago('kp1', 'k1', 5, 1000), t313.pago('kp2', 'k2', 5, 1000), t313.foto('kfoto', 'kp2', 99, 5, 1000);""", ('kp1', 'kp2'), [NO, NO]),
+    'K27 otro proveedor con la misma cédula más una letra, y su foto sin cédula: ya tomó esta factura': (r"""
+        select t313.prov('k1', 61), t313.prov('k2', 62); delete from public.fe_emisor_proveedor where supplier_id = t313.id('k2'); update public.suppliers set cedula = t313.ced(61) || 'A' where id = t313.id('k2');
+        select t313.fe('kf', 60, 61, 5, 1000), t313.pago('kp1', 'k1', 5, 1000), t313.pago('kp2', 'k2', 5, 1000), t313.foto('kfoto', 'kp2', 99, 5, 1000);
+        update public.documents set raw_json = raw_json - 'proveedor_cedula' where image_path = 'kfoto';""", ('kp1', 'kp2'), [NO, NO]),
+    'K28 borde de los 120 días: 120 sí, 121 no': (r"""
+        update public.fe_ajustes set corte_historico = t313.cuando(200); select t313.prov('k1', 61);
+        select t313.fe('kf120', 60, 61, 120, 1000), t313.fe('kf121', 61, 61, 121, 2000), t313.pago('kp1', 'k1', 120, 1000), t313.pago('kp2', 'k1', 121, 2000);""", ('kp1', 'kp2'), ['kf120', NO]),
+}
 CONFIRMA = "begin; {antes} select t313.conf('{p}', '{u}'); rollback;"
 
 
@@ -73,6 +95,12 @@ def psql(sql: str, db: str = DB, falla: bool = False) -> str:
     return (r.stderr if r.returncode else r.stdout).strip()
 
 
+def borde(caso: str) -> list[str]:
+    datos, pagos, _ = BORDES[caso]
+    return psql(f"begin; set local session_replication_role = replica; {datos} set local session_replication_role = origin; "
+                + ' '.join(f"select '» ' || t313.cual('{p}');" for p in pagos) + ' rollback;').split('» ')[1:]
+
+
 def casos() -> list[tuple[str, bool, str]]:
     o: list[tuple[str, bool, str]] = []
 
@@ -81,7 +109,7 @@ def casos() -> list[tuple[str, bool, str]]:
 
     def conf(p: str, u: str = 'owner', antes: str = '') -> str:
         return psql(CONFIRMA.format(p=p, u=u, antes=antes)).split('\n')[-1]
-    no = '22023 Ese pago ya no tiene una factura electrónica exacta (ya se unió, cambió, hay otro pago igual o hay que revisarlo a mano)'
+    no = NO
     h = "select md5(string_agg(m::text, '|' order by m.id)) from public.cash_movements m"
     antes = psql(h)
     r = conf('exacto')
@@ -93,7 +121,10 @@ def casos() -> list[tuple[str, bool, str]]:
         ok(f'N {p}: no tiene pareja', conf(p) == no, conf(p))
     ok('N pago que no existe', conf('no-esta') == '22023 fe_pago_exacta_confirmar: falta el pago', conf('no-esta'))
     r = conf('dos_locales')
-    ok('L1 foto suelta que calza en dos locales: igual que mirando el suyo solo', r == VIEJA['dos_locales'], r + ' · antes ' + VIEJA['dos_locales'])
+    ok('L1 foto suelta que calza en dos locales: igual que mirando el suyo solo', r == VIEJA['dos_locales'], f"{r} · antes {VIEJA['dos_locales']}")
+    for k, (_, _, espera) in BORDES.items():
+        r = [x.strip() for x in borde(k)]
+        ok(k, r == espera == VIEJA[k], f'{r} · antes {VIEJA[k]}')
     ok('P manager del local confirma', '"confirmado"' in conf('exacto', 'manager') and '"confirmado"' in conf('exacto', 'contador'))
     r = conf('exacto', 'manager_sin_local'); ok('P manager_sin_local', r == '42501 Ese pago no es de tu local', r)
     for u in ('cajero', 'owner_inactivo'):
@@ -113,7 +144,7 @@ def casos() -> list[tuple[str, bool, str]]:
     return o
 
 
-VIEJA: dict[str, str] = {}
+VIEJA: dict[str, str | list[str]] = {}
 
 
 def main() -> int:
@@ -122,6 +153,7 @@ def main() -> int:
     try:
         psql((R / 'scripts/sql/313_siembra.sql').read_text() + CASOS)
         VIEJA['dos_locales'] = psql(CONFIRMA.format(p='dos_locales', u='owner', antes='')).split('\n')[-1]
+        VIEJA.update({k: [x.strip() for x in borde(k)] for k in BORDES})
         foto = """select string_agg(x, '|' order by x) from (select p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, '') || coalesce(obj_description(p.oid), '') as x from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f') z"""
         antes = psql(foto)
         for w in ('fe_conciliacion(text,integer)', '_fe_pago_exactas(text,jsonb)', 'fe_pago_exacta_confirmar(uuid)'):

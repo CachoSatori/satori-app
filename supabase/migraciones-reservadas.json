@@ -1278,7 +1278,7 @@
       "nombre": "fe_confirmar_rapido",
       "bloque": "operacion4",
       "rama": "claude/fe-confirmar-rapido",
-      "destino": "E15: fe_pago_exacta_confirmar (264) y las vueltas de fe_pago_exactas_unir (300) dejan de leer el cruce entero del local. Internas nuevas: _fe_conciliacion_de (fe_conciliacion con dos filtros más, armada por la migración desde la función viva), _fe_conciliacion_proveedores y _fe_exactas_proveedores_posibles. Mismas reglas, mensajes, candados y permisos. NO reemplaza fe_conciliacion, _fe_sueltas_calc, fe_sueltas ni fe_sueltas_resumen (308). Sin tablas, datos, cash_movements (I5), sagrados, Edge ni pg_net. No depende de la 308 a la 312 (otros PR), pero su número es mayor: entra después. PR en borrador con firma."
+      "destino": "E15: fe_pago_exacta_confirmar (264) deja de leer el cruce entero del local. Internas nuevas: _fe_conciliacion_de (fe_conciliacion con dos filtros más, armada por la migración desde la función viva) y _fe_conciliacion_proveedores. Mismas reglas, mensajes, candados y permisos. NO reemplaza fe_conciliacion, fe_pago_exactas_unir (300), _fe_sueltas_calc, fe_sueltas ni fe_sueltas_resumen (308). Sin tablas, datos, cash_movements (I5), sagrados, Edge ni pg_net. No depende de la 308 a la 312 (otros PR), pero su número es mayor: entra después. PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -12,19 +12,28 @@
  * 243 (Club por local): cada usuario ve en el selector solo SUS locales (club_mis_locales); owner y contador, todos. El
  * selector aparece con más de un local visible; el «Miembros» del cajero usa el local elegido (antes, uno fijo). Sin
  * local asignado (y no siendo owner ni contador): aviso y nada más.
+ * Rediseño (24-dic, mejora 2): owner y manager abren en «Resultados» y tienen 5 pestañas (clubPestanas.ts); «Escanear» les queda
+ * en el botón de arriba. El cajero y el contador ven lo mismo que antes. Los enlaces viejos (`?vista=`) llegan a su lugar.
  */
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
-import { C, inputStyle } from './estilos'
+import { C, inputStyle, mesActualCR } from './estilos'
 import { olvidarCuentaClub } from '../../pages/clubInicio'
 import { getLocalesClubParaRol, localActual, elegirLocal, setClubActivo, crearLocal, aClubError, getClubUrl, getUmbrales, guardarUmbrales,
-  veTodosLosLocales, type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
+  veTodosLosLocales, contarActivos, getReporteMes, getTablero, getInvitacionesMes, type ClubError, type LocalClub, type UmbralesAlerta } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { configurarClubUrl } from './qrFormato'
 import { usaMiembrosModoCaja } from './miembrosCaja'
+import { llegoAlUmbral, pestanaDe, pestanasDe, subVistas, vistaInicial, vistasDeMas, type Vista } from './clubPestanas'
+import { crearMemoria } from './resultadosMemoria'
+import { SinLectura } from './ui'
+import '../ventas/ventasNav.css'
+import './resultados.css'
 
 const Escanear = lazy(() => import('./Escanear'))
+const Resultados = lazy(() => import('./Resultados'))
+const Retos = lazy(() => import('./Retos'))
 const Miembros = lazy(() => import('./Miembros'))
 const Negocios = lazy(() => import('./Negocios'))
 const Excepciones = lazy(() => import('./Excepciones'))
@@ -40,12 +49,6 @@ const Ranking = lazy(() => import('./Ranking'))
 const Embudo = lazy(() => import('./Embudo'))
 const Campanas = lazy(() => import('./Campanas'))
 
-type Vista = 'escanear' | 'miembros' | 'negocios' | 'excepciones' | 'reportes' | 'tablero' | 'cohortes' | 'ranking' | 'embudo' | 'promociones' | 'descuentos' | 'campanas' | 'locales'
-
-const VISTAS_GESTION: Vista[] = ['miembros', 'negocios', 'excepciones', 'reportes', 'promociones', 'descuentos']
-/** 237: lo que ve el cajero en el Club. Su «Miembros» es el modo caja (solo lectura). */
-const VISTAS_CAJERO: Vista[] = ['escanear', 'miembros']
-
 export default function ClubModule() {
   const { profile } = useAuth()
   const navigate = useNavigate()
@@ -57,10 +60,20 @@ export default function ClubModule() {
   const esContador = profile?.role === 'contador'
   // 237: el cajero ve «Escanear» y «Miembros» en modo caja (solo lectura, local de la caja). Nadie más usa ese modo.
   const modoCaja = usaMiembrosModoCaja(rol)
-  // 164: los avisos del Inicio llegan con ?vista=…(&miembro=… | &tipo=…). Solo owner y manager entran a otra pestaña.
-  const pedida = params.get('vista') as Vista | null
-  const [vista, setVista] = useState<Vista>(() => (esContador ? 'tablero'
-    : pedida && ((gestiona && VISTAS_GESTION.includes(pedida)) || (modoCaja && VISTAS_CAJERO.includes(pedida))) ? pedida : 'escanear'))
+  // 164: los avisos del Inicio llegan con ?vista=…(&miembro=… | &tipo=…), si el rol ve esa vista (clubPestanas.ts).
+  const [inicial] = useState<Vista>(() => vistaInicial(rol, params.get('vista')))
+  // Para owner y manager el Tablero es «Detalle para el contador», dentro de Resultados.
+  const [detalleAbierto, setDetalleAbierto] = useState(gestiona && inicial === 'tablero')
+  const [vista, setVista] = useState<Vista>(detalleAbierto ? 'resultados' : inicial)
+  const ir = (v: Vista) => { setVista(v); setDetalleAbierto(false); window.scrollTo?.(0, 0) }
+  // El mes y las lecturas de Resultados viven acá: cambiar de pestaña y volver no lee de nuevo (cada lectura deja rastro).
+  const [mes, setMes] = useState(() => mesActualCR())
+  const [memoria] = useState(() => crearMemoria({
+    reporte: (m, l) => getReporteMes(`${m}-01`, l), tablero: (m, l) => getTablero(`${m}-01`, l),
+    invitaciones: (m, l) => getInvitacionesMes(`${m}-01`, l),
+  }))
+  const [abiertas, setAbiertas] = useState<number | null>(null)
+  const [activos, setActivos] = useState<{ local: string; socios: number; anfitriones: number } | null>(null)
   const abrirMiembro = params.get('miembro')
   const tipoExcepcion = params.get('tipo')
   const [locales, setLocales] = useState<LocalClub[] | null>(null)
@@ -75,21 +88,33 @@ export default function ClubModule() {
   const visibles = (locales ?? []).filter(l => l.activo || esOwner)
   // 243: sin local asignado (ni owner ni contador), la lista para su rol viene vacía aunque el Club esté encendido
   // (si la lista no se pudo leer, no se dice «sin local»: es otro problema y las pantallas muestran su error)
-  const [errorLocales, setErrorLocales] = useState(false)
+  const [errorLocales, setErrorLocales] = useState<ClubError | null>(null)
   const sinLocal = locales !== null && locales.length === 0 && !errorLocales && !veTodosLosLocales(rol)
   const cargarLocales = useCallback(async () => {
     try {
       // 170/243: cada rol solo ve sus locales (club_mis_locales); owner y contador, todos (el owner, también los apagados)
       const l = await getLocalesClubParaRol(rol)
-      setLocales(l); setErrorLocales(false)
+      setLocales(l); setErrorLocales(null)
       const vis = l.filter(x => x.activo || esOwner)
       // D16: el recordado si lo ve; si no, Santa Teresa (encendida); si no, el primero (encendidos primero).
       const elegido = localPorDefecto(vis, localActual())
       elegirLocal(elegido); setLocal(elegido)
-    } catch { setLocales([]); setErrorLocales(true) }
+    } catch (e) { setLocales([]); setErrorLocales(aClubError(e)) }
   }, [esOwner, rol])
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void cargarLocales() }, [cargarLocales])
+  // Los socios activos del local deciden si Cohortes, Ranking, Embudo, Campañas y Retos siguen en «Más». Sin dato, en «Más».
+  const localListo = locales !== null && !errorLocales && visibles.some(l => l.id === local) ? local : null
+  useEffect(() => {
+    if (!gestiona || !localListo) return
+    let vivo = true
+    contarActivos(localListo).then(a => { if (vivo) setActivos({ local: localListo, ...a }) }).catch(() => { /* sin dato */ })
+    return () => { vivo = false }
+  }, [gestiona, localListo])
+  const deEsteLocal = activos?.local === local ? activos : null
+  const socios = deEsteLocal?.socios ?? null
+  const pestana = gestiona ? pestanaDe(vista) : null
+  const subs = subVistas(rol, pestana, socios)
   useEffect(() => olvidarCuentaClub, [])   // E5: al salir del Club (acá se resuelven las excepciones) el Inicio vuelve a contar
   // (08-nov noche) el dominio de los QR y links sale de la configuración, no del código
   useEffect(() => { getClubUrl().then(configurarClubUrl).catch(() => configurarClubUrl(null)) }, [])
@@ -105,40 +130,49 @@ export default function ClubModule() {
           </div>
           {profile?.role && <span className="role-badge">{profile.role}</span>}
         </div>
-        <button className="cash-back-btn" style={{ borderColor: '#333', color: '#888', whiteSpace: 'nowrap' }}
-          onClick={() => navigate('/')}>← Inicio</button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {gestiona && !sinLocal && (
+            <button className="cash-back-btn" aria-current={vista === 'escanear' ? 'page' : undefined} onClick={() => ir('escanear')}>Escanear</button>
+          )}
+          <button className="cash-back-btn" style={{ borderColor: '#333', color: '#888', whiteSpace: 'nowrap' }}
+            onClick={() => navigate('/')}>← Inicio</button>
+        </div>
       </div>
 
       {visibles.length > 1 && (
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 12px 10px', color: C.ink, fontSize: 14, fontWeight: 600 }}>
           Local
-          <select value={local ?? ''} onChange={e => { elegirLocal(e.target.value); setLocal(e.target.value) }}
+          <select value={local ?? ''} onChange={e => { elegirLocal(e.target.value); setLocal(e.target.value); setAbiertas(null) }}
             style={{ ...inputStyle, width: 'auto', padding: '0.4rem 0.6rem' }}>
             {visibles.map(l => <option key={l.id} value={l.id}>{l.nombre}{l.activo ? '' : ' (Club apagado)'}</option>)}
           </select>
         </label>
       )}
-      {locales !== null && visibles.length === 0 && (sinLocal
+      {locales !== null && visibles.length === 0 && !(gestiona && errorLocales) && (sinLocal
         ? <p style={{ color: C.red, margin: '12px' }}>Tu usuario no tiene un local asignado: el Club no te muestra fichas. Pedile al owner que te asigne tu local.</p>
         : <p style={{ color: C.red, margin: '12px' }}>El Club no está activo en ningún local. Lo enciende el owner.</p>
       )}
 
       {gestiona && !sinLocal && (
-        <div className="vt-nav-tabs">
-          <div className={`vt-nav-tab ${vista === 'escanear' ? 'active' : ''}`} onClick={() => setVista('escanear')}>Escanear</div>
-          <div className={`vt-nav-tab ${vista === 'miembros' ? 'active' : ''}`} onClick={() => setVista('miembros')}>Miembros</div>
-          <div className={`vt-nav-tab ${vista === 'negocios' ? 'active' : ''}`} onClick={() => setVista('negocios')}>Negocios</div>
-          <div className={`vt-nav-tab ${vista === 'excepciones' ? 'active' : ''}`} onClick={() => setVista('excepciones')}>Excepciones</div>
-          <div className={`vt-nav-tab ${vista === 'reportes' ? 'active' : ''}`} onClick={() => setVista('reportes')}>Reportes</div>
-          <div className={`vt-nav-tab ${vista === 'tablero' ? 'active' : ''}`} onClick={() => setVista('tablero')}>Tablero</div>
-          <div className={`vt-nav-tab ${vista === 'cohortes' ? 'active' : ''}`} onClick={() => setVista('cohortes')}>Cohortes</div>
-          <div className={`vt-nav-tab ${vista === 'ranking' ? 'active' : ''}`} onClick={() => setVista('ranking')}>Ranking</div>
-          <div className={`vt-nav-tab ${vista === 'embudo' ? 'active' : ''}`} onClick={() => setVista('embudo')}>Embudo</div>
-          <div className={`vt-nav-tab ${vista === 'promociones' ? 'active' : ''}`} onClick={() => setVista('promociones')}>Promociones</div>
-          <div className={`vt-nav-tab ${vista === 'descuentos' ? 'active' : ''}`} onClick={() => setVista('descuentos')}>Descuentos</div>
-          {esOwner && <div className={`vt-nav-tab ${vista === 'campanas' ? 'active' : ''}`} onClick={() => setVista('campanas')}>Campañas</div>}
-          {esOwner && <div className={`vt-nav-tab ${vista === 'locales' ? 'active' : ''}`} onClick={() => setVista('locales')}>Locales</div>}
+        <nav className="vt-nav-tabs club-nav" aria-label="Secciones del Club">
+          {pestanasDe(rol).map(p => (
+            <button key={p.id} type="button" className={`vt-nav-tab ${pestana === p.id ? 'active' : ''}`}
+              aria-current={pestana === p.id ? 'page' : undefined} onClick={() => ir(p.vistas[0])}>
+              {p.etiqueta}{p.id === 'revisar' && !!abiertas && <span className="club-glo" aria-label={`${abiertas} para revisar`}>{abiertas > 99 ? '99+' : abiertas}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+      {!sinLocal && subs.length > 0 && (
+        <div className="vt-subnav" role="group" aria-label="Qué ver">
+          {subs.map(x => (
+            <button key={x.vista} type="button" className={`vt-subnav-tab ${vista === x.vista ? 'active' : ''}`}
+              aria-pressed={vista === x.vista} onClick={() => ir(x.vista)}>{x.etiqueta}</button>
+          ))}
         </div>
+      )}
+      {pestana === 'resultados' && vista !== 'resultados' && !subs.some(x => x.vista === vista) && (
+        <button type="button" className="club-volver" onClick={() => ir('resultados')}>‹ Volver a Resultados</button>
       )}
       {modoCaja && !sinLocal && (
         <div className="vt-nav-tabs">
@@ -150,16 +184,24 @@ export default function ClubModule() {
       {!sinLocal && <Suspense key={local ?? 'sin-local'} fallback={<div className="module-loading"><span className="loading-mark">縁</span></div>}>
         {vista === 'locales' && esOwner && <Locales locales={locales ?? []} onCambio={cargarLocales} />}
         {vista === 'escanear' && !esContador && <Escanear />}
-        {vista === 'tablero' && (gestiona || esContador) && <Tablero />}
+        {vista === 'resultados' && gestiona && errorLocales && (
+          <div className="tips-body"><SinLectura sinSenal={errorLocales.esRed && errorLocales.pg === null} detalle={errorLocales.message} onReintentar={() => { void cargarLocales() }} /></div>
+        )}
+        {vista === 'resultados' && gestiona && localListo && (
+          <Resultados local={localListo} mes={mes} onMes={setMes} memoria={memoria} esOwner={esOwner} detalleAbierto={detalleAbierto}
+            activos={{ socios, anfitriones: deEsteLocal?.anfitriones ?? null }} mas={vistasDeMas(rol)} onIr={ir} onAbiertas={setAbiertas} />
+        )}
+        {vista === 'tablero' && esContador && <Tablero />}
         {vista === 'miembros' && gestiona && <Miembros abrirId={abrirMiembro} />}
         {vista === 'miembros' && modoCaja && local && visibles.some(l => l.id === local) && <Miembros caja={{ local }} />}
         {vista === 'negocios' && gestiona && <Negocios />}
         {vista === 'excepciones' && gestiona && <Excepciones tipoInicial={tipoExcepcion} />}
-        {vista === 'reportes' && gestiona && <Reportes />}
+        {vista === 'reportes' && gestiona && <Reportes mesInicial={mes} memoria={memoria} />}
         {vista === 'cohortes' && gestiona && <Cohortes />}
         {vista === 'ranking' && gestiona && <Ranking />}
         {vista === 'embudo' && gestiona && <Embudo />}
-        {vista === 'promociones' && gestiona && <Promociones />}
+        {vista === 'promociones' && gestiona && <Promociones conRetos={llegoAlUmbral(socios)} />}
+        {vista === 'retos' && gestiona && <div className="tips-body"><Retos owner={esOwner} /></div>}
         {vista === 'descuentos' && gestiona && <Marcadores />}
         {vista === 'campanas' && esOwner && <Campanas />}
       </Suspense>}
@@ -280,7 +322,7 @@ function NuevoLocal({ locales, onCreado }: { locales: LocalClub[]; onCreado: (te
       const nuevo = await crearLocal({ id: id.trim().toLowerCase(), nombre: nombre.trim(), direccion: direccion.trim() || null,
                                        mapa: mapa.trim() || null, copiarDe: copiarDe || null })
       setId(''); setNombre(''); setDireccion(''); setMapa(''); setCopiarDe('')
-      await onCreado(`Local «${nuevo}» creado y APAGADO. Cargá su configuración (Promociones y Descuentos con ese local elegido) y seguí el checklist «Encender un local» antes de encenderlo.`)
+      await onCreado(`Local «${nuevo}» creado y APAGADO. Cargá su configuración («Promociones», con ese local elegido) y seguí el checklist «Encender un local» antes de encenderlo.`)
     } catch (e) { setError(aClubError(e).message) } finally { setEnviando(false) }
   }
   return (

@@ -105,7 +105,7 @@ export function ConfigCumple({ edita }: { edita: boolean }) {
                 <div style={{ fontSize: '0.85rem', wordBreak: 'break-all' }} aria-label="Link de reservas del local">
                   {cfg.reserva_url ?? <span style={{ color: C.muted }}>sin link</span>}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: C.muted }}>Se edita en Club → Locales (solo el owner).</div>
+                <div style={{ fontSize: '0.78rem', color: C.muted }}>Se edita en Club → Ajustes (solo el owner).</div>
               </div>
               <label><span style={labelStyle}>Artículo de «CORTESÍA CLUB» que marca la caja (solo los activos)</span>
                 <select value={d.cortesia_id ?? ''} onChange={e => setD({ ...d, cortesia_id: e.target.value || null })} style={inputStyle} aria-label="Artículo de cortesía del cumpleaños">

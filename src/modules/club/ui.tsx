@@ -55,3 +55,16 @@ export function Chip({ children, color }: { children: ReactNode; color?: string 
   )
 }
 
+/** Sin nada para mostrar: qué pasó y qué hacer (Resultados, o el Club cuando no pudo leer ni los locales). */
+export function SinLectura({ sinSenal, detalle, onReintentar }: { sinSenal: boolean; detalle: string | null; onReintentar: () => void }) {
+  return (
+    <div style={{ display: 'grid', gap: 10, justifyItems: 'start', margin: '0.6rem 0' }}>
+      <Aviso tono="error">
+        {sinSenal ? 'Sin señal: no se pudo leer el resumen. Cuando vuelva el internet, tocá «Reintentar».'
+          : 'No se pudo armar el resumen. Los datos están bien guardados; es solo esta pantalla.'}
+      </Aviso>
+      {!sinSenal && detalle && <p style={{ margin: 0, fontSize: '0.88rem', color: C.muted }}>Detalle: {detalle}</p>}
+      <Btn variant="secondary" onClick={onReintentar}>Reintentar</Btn>
+    </div>
+  )
+}

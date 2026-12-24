@@ -5,18 +5,18 @@
 // La barra `.vt-nav-tabs` la usan Admin, Club, Clientes, Inventario, Propinas y Ventas.
 //
 // Dos pruebas:
-//  1. Render real de ClubModule (owner, 13 pestañas) a 390 px con el CSS de la app cargado: happy-dom
-//     evalúa el @media y el :nth-child, así que si vuelve una regla que esconde pestañas, esto cae.
+//  1. A 390 px, con el CSS de la app cargado (happy-dom evalúa el @media y el :nth-child): una barra de 13 pestañas, como
+//     la que tenía el Club, se ve entera; y el render real de ClubModule (desde el 24-dic, 5 para el owner) también.
 //  2. Escaneo de todos los .css de src/: ninguna regla sobre `.vt-nav-tab` puede esconderla.
 import { describe, it, expect, vi, beforeAll } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 vi.mock('./shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'owner', full_name: 'Prueba' } }) }))
 vi.mock('./shared/api/supabase', () => ({ supabase: {} }))
-vi.mock('./modules/club/Escanear', () => ({ default: () => <div>PANTALLA-ESCANEAR</div> }))
+vi.mock('./modules/club/Resultados', () => ({ default: () => <div>PANTALLA-RESULTADOS</div> }))
 vi.mock('./shared/api/club', async orig => ({
   ...(await orig<typeof import('./shared/api/club')>()),
   getLocalesClubParaRol: async () => [{ id: 'nav-a', nombre: 'Local Nav A', activo: true }],
@@ -48,30 +48,37 @@ function reglas(css: string): { selector: string; cuerpo: string }[] {
   return out
 }
 
-const PESTANAS_OWNER = ['Escanear', 'Miembros', 'Negocios', 'Excepciones', 'Reportes', 'Tablero', 'Cohortes',
-  'Ranking', 'Embudo', 'Promociones', 'Descuentos', 'Campañas', 'Locales']
+const PESTANAS_OWNER = ['Resultados', 'Personas', 'Revisar', 'Promociones', 'Ajustes']
+const escondida = (t: HTMLElement) => getComputedStyle(t).display === 'none' || getComputedStyle(t).visibility === 'hidden'
 
 describe('barra de pestañas en el celular (.vt-nav-tabs)', () => {
   beforeAll(() => {
     const hd = (window as unknown as { happyDOM?: { setViewport?: (v: { width: number; height: number }) => void } }).happyDOM
     hd?.setViewport?.({ width: 390, height: 800 })
     const style = document.createElement('style')
-    style.textContent = ['src/index.css', 'src/modules/ventas/ventasNav.css']
+    style.textContent = ['src/index.css', 'src/modules/ventas/ventasNav.css', 'src/modules/club/resultados.css']
       .map(f => readFileSync(join(process.cwd(), f), 'utf8')).join('\n')
     document.head.appendChild(style)
   })
 
-  it('Club (owner) a 390 px: se ven las 13 pestañas, también de la 9.ª en adelante', async () => {
+  it('una barra de 13 pestañas a 390 px: se ven todas, también de la 9.ª en adelante', () => {
     expect(window.innerWidth).toBe(390)
+    render(<div className="vt-nav-tabs" data-testid="trece">{Array.from({ length: 13 }, (_, i) => <div key={i} className="vt-nav-tab">P{i + 1}</div>)}</div>)
+    const barra = screen.getByTestId('trece')
+    expect(Array.from(barra.querySelectorAll<HTMLElement>('.vt-nav-tab')).filter(escondida)).toEqual([])
+    // Con 4 filas la barra no queda pegada arriba en el celular (no tapa el contenido).
+    expect(getComputedStyle(barra).display).toBe('grid')
+    expect(getComputedStyle(barra).position).toBe('static')
+    cleanup()
+  })
+
+  it('Club (owner) a 390 px: se ven sus 5 pestañas', async () => {
     render(<MemoryRouter><ClubModule /></MemoryRouter>)
-    expect(await screen.findByText('PANTALLA-ESCANEAR')).toBeTruthy()
+    expect(await screen.findByText('PANTALLA-RESULTADOS')).toBeTruthy()
     const barra = document.querySelector('.vt-nav-tabs') as HTMLElement
     const tabs = Array.from(barra.querySelectorAll<HTMLElement>('.vt-nav-tab'))
     expect(tabs.map(t => t.textContent)).toEqual(PESTANAS_OWNER)
-    const escondidas = tabs.filter(t => getComputedStyle(t).display === 'none' || getComputedStyle(t).visibility === 'hidden')
-    expect(escondidas.map(t => t.textContent)).toEqual([])
-    // Con 4 filas la barra no queda pegada arriba en el celular (no tapa el contenido).
-    expect(getComputedStyle(barra).display).toBe('grid')
+    expect(tabs.filter(escondida).map(t => t.textContent)).toEqual([])
     expect(getComputedStyle(barra).position).toBe('static')
   })
 

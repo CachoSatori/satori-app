@@ -81,7 +81,7 @@ export interface SenalesInicio {
 /** Caja → pestaña «Pendientes» (movimientos con estado `pendiente`, los mismos que cuenta el Inicio). */
 export const RUTA_CAJA_PENDIENTES = '/caja?vista=pendientes'
 
-/** Club → pestaña «Excepciones» (abiertas de los últimos 30 días, como cuenta `club_excepciones_abiertas`). */
+/** Club → pestaña «Revisar» (las excepciones: abiertas de los últimos 30 días, como cuenta `club_excepciones_abiertas`). */
 export function rutaClubExcepciones(local?: string | null): string {
   const q = new URLSearchParams({ vista: 'excepciones' })
   if (local) q.set('local', local)

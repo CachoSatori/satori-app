@@ -36,7 +36,7 @@ describe('Club · Miembros del cajero (modo caja)', () => {
     expect(await screen.findByText('pantalla escanear')).toBeTruthy()
     expect(pestana('Escanear')).toBeTruthy()
     expect(pestana('Miembros')).toBeTruthy()
-    for (const t of ['Negocios', 'Excepciones', 'Reportes', 'Tablero', 'Promociones', 'Campañas', 'Locales']) expect(pestana(t)).toBeNull()
+    for (const t of ['Resultados', 'Personas', 'Revisar', 'Promociones', 'Ajustes', 'Negocios', 'Tablero']) expect(pestana(t)).toBeNull()
     fireEvent.click(pestana('Miembros')!)
     expect(await screen.findByText(`miembros modo caja ${LOCAL_CAJA}`)).toBeTruthy()
     expect(screen.queryByText('miembros completo')).toBeNull()
@@ -56,7 +56,8 @@ describe('Club · Miembros del cajero (modo caja)', () => {
       expect(await screen.findByText('miembros completo')).toBeTruthy()
       expect(screen.queryByText(/miembros modo caja/)).toBeNull()
       expect(s.props.every(p => !(p as { caja?: unknown }).caja)).toBe(true)
-      expect(pestana('Negocios')).toBeTruthy()
+      expect(pestana('Personas')?.className).toContain('active')   // 24-dic: Miembros y Negocios, dentro de «Personas»
+      expect(screen.getByRole('button', { name: 'Negocios' })).toBeTruthy()
     })
   }
   for (const r of ['contador', 'salonero']) {
@@ -112,7 +113,7 @@ describe('Club · al salir, el Inicio vuelve a contar las excepciones (E5)', () 
     const guardar = () => localStorage.setItem('satori-club-inicio:u1:owner:local-a', '{}')
     localStorage.setItem('otra-clave', 'x')
     s.role = 'owner'
-    const { unmount } = montar()
+    const { unmount } = montar('/club?vista=escanear')
     await screen.findByText('pantalla escanear')
     guardar()
     expect(localStorage.getItem('satori-club-inicio:u1:owner:local-a')).toBe('{}')

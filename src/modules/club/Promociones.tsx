@@ -25,7 +25,8 @@ const PARA: Array<[ParaPromo, string]> = [['socio', 'Socios'], ['referente', 'Re
 const DIAS: Array<[number, string]> = [[1, 'Lu'], [2, 'Ma'], [3, 'Mi'], [4, 'Ju'], [5, 'Vi'], [6, 'Sá'], [7, 'Do']]
 const ESTADO_COLOR: Record<EstadoPromo, string> = { vigente: C.teal, borrador: C.gold, terminada: C.muted }
 
-export default function Promociones() {
+/** `conRetos`: con menos de 200 socios activos los retos están en Resultados → «Más» (decisión del dueño, 24-dic). */
+export default function Promociones({ conRetos = true }: { conRetos?: boolean } = {}) {
   const { profile } = useAuth()
   const owner = profile?.role === 'owner'
   const gestiona = owner || profile?.role === 'manager'   // mig 173: el beneficio de cumpleaños lo edita también el manager
@@ -37,7 +38,7 @@ export default function Promociones() {
       <ConfigPrimeros90 owner={owner} />
       <ConfigCumple edita={gestiona} />{/* mig 173: beneficio de cumpleaños del local */}
       {gestiona && <UsosCumple owner={owner} />}{/* mig 175: usos (una vez por año) y deshacer (owner) */}
-      <Retos owner={owner} />{/* mig 169: retos de temporada baja */}
+      {conRetos && <Retos owner={owner} />}{/* mig 169: retos de temporada baja */}
     </div>
   )
 }

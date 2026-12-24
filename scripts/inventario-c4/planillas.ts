@@ -217,20 +217,38 @@ const CLASE_UNIDAD: Record<string, string> = {
 }
 export const claseUnidad = (u: string | null | undefined) => CLASE_UNIDAD[norm(u)] ?? null
 
-export type Motivo = 'sin_candidato' | 'ambiguo' | 'compartido' | 'unidad_distinta'
+export type Motivo = 'sin_candidato' | 'ambiguo' | 'compartido' | 'unidad_distinta' | 'rechazado_por_jefe' | 'manual_invalido'
 export interface SinMapear { area: Area; id: string; fila: number; nombre: string; motivo: Motivo; candidatos: number; parecidos: { id: string; nombre: string; similitud: number }[] }
-export interface Mapeo { mapa: Map<string, string>; sinMapear: SinMapear[]; inactivos: number }
+export interface Mapeo { mapa: Map<string, string>; sinMapear: SinMapear[]; inactivos: number; manuales: Set<string> }
+/**
+ * Lo que firmó el jefe en la planilla de revisión (fuera del repo: `mapeo-manual.json`). Clave área|ID de la planilla →
+ * id de `inv_productos`, o null = «No / no está en la app» (también rechaza un par automático). Manda sobre el mapeo
+ * automático, pero pasa por las MISMAS guardas: producto activo de la app, área que lo admite, misma clase de unidad y
+ * nadie más de las planillas en el mismo producto; si no, queda sin mapear con motivo `manual_invalido`.
+ */
+export type MapeoManual = Map<string, string | null>
 
 /** Mapea los productos de TODAS las planillas juntas (así un producto de la app no queda en dos áreas). Clave: área|ID. */
-export function mapearProductos(planilla: ProductoPlanilla[], app: ProductoApp[]): Mapeo {
+export function mapearProductos(planilla: ProductoPlanilla[], app: ProductoApp[], manual: MapeoManual = new Map()): Mapeo {
   const activos = app.filter(a => a.activo)
   const tent = new Map<string, string>()
   const sinMapear: SinMapear[] = []
+  const manuales = new Set<string>()
   const parecidos = (p: ProductoPlanilla) => activos.filter(a => areaAdmite(p.area, a.area))
     .map(a => ({ id: a.id, nombre: a.nombre, similitud: Math.round(similitud(p.nombre, a.nombre) * 100) / 100 }))
     .filter(x => x.similitud > 0).sort((x, y) => y.similitud - x.similitud || x.nombre.localeCompare(y.nombre)).slice(0, 3)
   const vivos = planilla.filter(p => p.activo)
   for (const p of vivos) {
+    const k = `${p.area}|${p.id}`
+    if (manual.has(k)) {
+      const elegido = manual.get(k)
+      const a = elegido == null ? undefined : activos.find(x => x.id === elegido)
+      if (elegido == null) sinMapear.push({ area: p.area, id: p.id, fila: p.fila, nombre: p.nombre, motivo: 'rechazado_por_jefe', candidatos: 0, parecidos: parecidos(p) })
+      else if (!a || !areaAdmite(p.area, a.area) || claseUnidad(p.unidad) === null || claseUnidad(p.unidad) !== claseUnidad(a.unidad))
+        sinMapear.push({ area: p.area, id: p.id, fila: p.fila, nombre: p.nombre, motivo: 'manual_invalido', candidatos: a ? 1 : 0, parecidos: parecidos(p) })
+      else { tent.set(k, a.id); manuales.add(k) }
+      continue
+    }
     const c = activos.filter(a => areaAdmite(p.area, a.area) && coincideExacto(p.nombre, a.nombre))
     const cu = claseUnidad(p.unidad)
     if (c.length === 1 && cu !== null && cu === claseUnidad(c[0].unidad)) tent.set(`${p.area}|${p.id}`, c[0].id)
@@ -247,7 +265,8 @@ export function mapearProductos(planilla: ProductoPlanilla[], app: ProductoApp[]
     if (usos.get(v) === 1) mapa.set(k, v)
     else sinMapear.push({ area: p.area, id: p.id, fila: p.fila, nombre: p.nombre, motivo: 'compartido', candidatos: 1, parecidos: parecidos(p) })
   }
-  return { mapa, sinMapear, inactivos: planilla.length - vivos.length }
+  for (const k of manuales) if (!mapa.has(k)) manuales.delete(k)
+  return { mapa, sinMapear, inactivos: planilla.length - vivos.length, manuales }
 }
 
 // ── Plan para la 249 ───────────────────────────────────────────────────────────────────────────────────────────────

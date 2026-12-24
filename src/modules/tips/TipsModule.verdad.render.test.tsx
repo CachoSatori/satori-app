@@ -392,13 +392,12 @@ describe('5 · Dos aparatos con el mismo turno', () => {
     let soltar = () => {}
     const espera = new Promise<void>(r => { soltar = r })
     let primera = true
-    const vieja = { ...srv.fila('e1')! }
-    srv.antes = async q => {
-      if (q.tabla === 'tip_entries' && q.op === 'select' && primera) { primera = false; await espera; const f = srv.fila('e1')!; const nueva = { ...f }; Object.assign(f, vieja); queueMicrotask(() => Object.assign(f, nueva)) }
-    }
+    srv.enCamino = async q => { if (q.tabla === 'tip_entries' && q.op === 'select' && primera) { primera = false; await espera } }
     await act(async () => { h.refetch[0]() })
     escribir(cuadros(p, 'Ana Sala')[0], '7')
     await quieto()
+    await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(7))
+    srv.enCamino = q => (q.tabla === 'tip_entries' ? new Promise(() => {}) : undefined)   // la relectura que sigue no llega: se mira qué hizo la vieja
     await act(async () => { soltar() })
     await quieto(150)
     expect(cuadros(p, 'Ana Sala')[0].value).toBe('7')

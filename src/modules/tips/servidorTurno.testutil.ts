@@ -28,12 +28,14 @@ export function crearServidor() {
     fallar: null as null | ((p: Pedido) => { message: string; code?: string; status?: number } | null),
     /** Corre justo antes de aplicar una escritura o lectura: para meter a «otro aparato» en el medio. */
     antes: null as null | ((p: Pedido) => void | Promise<void>),
+    /** Corre con la respuesta ya armada: una respuesta que tarda en llegar trae datos de cuando se pidió. */
+    enCamino: null as null | ((p: Pedido) => Promise<void> | void),
     reset() {
       srv.tablas = {
         tip_sessions: [{ ...SESION }], tip_entries: [entrada('e1', 6), entrada('e2', 6)],
         employees: EMPLEADOS.map(e => ({ ...e })), role_tip_points: PUNTOS.map(p => ({ ...p })), exchange_rates: [{ usd_to_crc: 500, rate_date: '2026-11-16' }],
       }
-      srv.pedidos = []; srv.puedeEscribir = true; srv.fallar = null; srv.antes = null
+      srv.pedidos = []; srv.puedeEscribir = true; srv.fallar = null; srv.antes = null; srv.enCamino = null
     },
     escrituras: () => srv.pedidos.filter(p => p.op !== 'select'),
     sesion: (id = 's1') => srv.tablas.tip_sessions.find(s => s.id === id)!,
@@ -69,6 +71,7 @@ export function crearServidor() {
       out = out.map(f => ({ ...f }))
       if (orden) { const [k, asc] = orden; out.sort((a, b) => String(a[k]).localeCompare(String(b[k])) * (asc ? 1 : -1)) }
       out = out.slice(0, tope)
+      await srv.enCamino?.(p)
       return { data: uno ? out[0] ?? null : out, error: null, status: 200 }
     }
     const q = {

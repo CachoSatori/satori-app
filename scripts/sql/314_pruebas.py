@@ -17,7 +17,7 @@ MARCAS = {'\n-- @@314@@\n': cuerpo('supabase/migrations/314_conteo_dudas.sql'),
 medir = sys.argv[1:] == ['medir']
 sql = (R / f"scripts/sql/314_{'medir' if medir else 'pruebas'}.sql").read_text()
 for marca, texto in MARCAS.items():
-    if sql.count(marca) != 1 and not (medir and '314R' in marca):
+    if sql.count(marca) != 1 and not (medir and '314@@' not in marca):
         raise SystemExit(f'falta el marcador {marca.strip()}')
     sql = sql.replace(marca, '\n' + texto + '\n')
 print(sql)

@@ -85,8 +85,9 @@ $$;
 
 -- Las dudas de un conteo contra el anterior, con las reglas C de las compras (spec §2.3). No escribe nada.
 -- {anterior, ceros, dudas: [{id, clase, producto_id, lugar_id, para, para_motivo, puesto, datos, huella}]}, en orden.
+-- Sin bucles anidados ni JIT: las CTE no tienen estadísticas y el planificador a veces elegía cientos de recorridas completas (P2).
 create function public._inv_dudas_calcular(p_local text, p_area text, p_fecha date)
-returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+returns jsonb language sql stable security definer set search_path = public, pg_temp set enable_nestloop = off set jit = off as $$
   with
   env as materialized (      -- el envío que habla por cada lugar y fecha: el vigente o, si no hay (importados), el último
     select distinct on (e.lugar_id, e.fecha_conteo) e.id, e.lugar_id, lg.area, e.fecha_conteo as f, e.origen = 'importado' as importado
@@ -111,17 +112,19 @@ returns jsonb language sql stable security definer set search_path = public, pg_
       order by l.producto_id, e.lugar_id, e.recibido_en desc, e.id)),
   tot as materialized (      -- total del producto por fecha, de todos sus lugares
     select producto_id, f, sum(q) as q, array_agg(lugar_id) as lugares, bool_or(importado) as importado from lin group by producto_id, f),
+  suyo as (                  -- lugares de cada producto: hoy, y el día del conteo pasado (reordenar deja filas viejas: por eso se agrupa)
+    select pl.producto_id, pl.lugar_id, bool_or(pl.activo and lg.baja_en is null) as hoy,
+           bool_or(pl.en < (ant.fa + 2)::timestamp at time zone 'America/Costa_Rica' and (pl.baja_en is null or pl.baja_en >= ant.fa::timestamp at time zone 'America/Costa_Rica')) as antes
+      from ant cross join public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id where pl.location_id = p_local group by pl.producto_id, pl.lugar_id),
   lug as materialized (      -- cada producto en cada lugar: la vez pasada (a) y hoy (b)
     select x.producto_id, x.lugar_id, x.area, max(x.q) filter (where x.f = ant.fa) as a, max(x.q) filter (where x.f = p_fecha) as b,
            bool_or(x.f = ant.fa and x.q is null) as no_a, bool_or(x.f = p_fecha and x.q is null) as no_b, max(ha.h) as ha, max(hb.h) as hb,
-           exists (select 1 from public.inv_producto_lugar pl join public.inv_lugares lg on lg.id = pl.lugar_id
-                    where pl.producto_id = x.producto_id and pl.lugar_id = x.lugar_id and pl.activo and lg.baja_en is null) as es_suyo,
-           exists (select 1 from public.inv_producto_lugar pl where pl.producto_id = x.producto_id and pl.lugar_id = x.lugar_id
-                      and pl.en < (ant.fa + 2)::timestamp at time zone 'America/Costa_Rica' and (pl.baja_en is null or pl.baja_en >= ant.fa::timestamp at time zone 'America/Costa_Rica')) as era_suyo
+           coalesce(bool_or(suyo.hoy), false) as es_suyo, coalesce(bool_or(suyo.antes), false) as era_suyo
       from ant join (select producto_id, lugar_id, area, f, q from lin
                      union all select n.producto_id, env.lugar_id, env.area, env.f, null from env join public.inv_conteo_no_esta n on n.envio_id = env.id) x on x.f in (ant.fa, p_fecha)   -- «no está acá»
+      left join suyo on suyo.producto_id = x.producto_id and suyo.lugar_id = x.lugar_id
       left join hora ha on ha.lugar_id = x.lugar_id and ha.f = ant.fa left join hora hb on hb.lugar_id = x.lugar_id and hb.f = p_fecha
-     group by x.producto_id, x.lugar_id, x.area, ant.fa),
+     group by x.producto_id, x.lugar_id, x.area),
   pro as materialized (      -- cada producto con número la vez pasada; hoy puede no tener
     select p.id, p.nombre, p.unidad, p.costo_manual, ant.fa, a.q as habia, b.q as quedo, a.lugares || coalesce(b.lugares, '{}') as leidos,
            coalesce(max(lug.ha) filter (where lug.a is not null), ant.fa::timestamp at time zone 'America/Costa_Rica') as ha,
@@ -141,25 +144,29 @@ returns jsonb language sql stable security definer set search_path = public, pg_
   mov as materialized (select m.producto_id, m.cantidad, m.fecha, m.recibido_en, m.fe_comprobante_id
       from ant join public.inv_movimientos m on m.location_id = p_local and m.tipo = 'compra' and m.estado = 'vigente' and m.fecha between ant.fa - 21 and p_fecha
      where m.producto_id in (select id from pro)),
-  fac as materialized (      -- C1: cuándo llegó cada factura, y cómo se supo
-    select c.id, coalesce(min(fot.created_at), c.fecha_emision) as llego, case when min(fot.created_at) is not null then 'foto' else 'sin_confirmar' end as como
+  fac as materialized (      -- C1: cuándo llegó cada factura, y cómo se supo. La foto se busca por el número o por el total (₡2 de diferencia, por grupos de 2)
+    select c.id, coalesce(min(k.created_at), c.fecha_emision) as llego, case when min(k.created_at) is not null then 'foto' else 'sin_confirmar' end as como
       from (select distinct fe_comprobante_id as id from mov) m join public.fe_comprobantes c on c.id = m.id
-      left join fot on (abs(fot.total - c.total_comprobante) <= 2 or fot.numero = right(c.consecutivo, 6))
-                   and fot.created_at between c.fecha_emision - interval '3 days' and c.fecha_emision + interval '9 days'
+      cross join lateral (values ('n' || right(c.consecutivo, 6)), ('t' || floor(c.total_comprobante / 2) - 1), ('t' || floor(c.total_comprobante / 2)), ('t' || floor(c.total_comprobante / 2) + 1)) b(llave)
+      left join (select created_at, null::numeric as total, 'n' || numero as llave from fot union all select created_at, total, 't' || floor(total / 2) from fot) k
+        on k.llave = b.llave and (k.total is null or abs(k.total - c.total_comprobante) <= 2)
+       and k.created_at between c.fecha_emision - interval '3 days' and c.fecha_emision + interval '9 days'
      group by c.id, c.fecha_emision),
   com as (select mov.producto_id, mov.cantidad, x.llego, x.como, (x.llego at time zone 'America/Costa_Rica')::date as dia
       from mov left join fac on fac.id = mov.fe_comprobante_id
       cross join lateral (select coalesce(mov.recibido_en, fac.llego, (mov.fecha + time '12:00') at time zone 'America/Costa_Rica') as llego,
                                  case when mov.recibido_en is not null then 'recibido' else coalesce(fac.como, 'sin_confirmar') end as como) x),
-  cta as materialized (
-    select pro.*, k.entro, k.mismo_dia, k.antes, public._inv_margen_medida(pro.unidad, pro.habia + k.entro, cardinality(pro.leidos)) as margen
-      from pro cross join lateral (select
+  ent as (                   -- lo comprado de cada producto, en una pasada
+    select pro.id,
            coalesce(sum(com.cantidad) filter (where com.llego > pro.ha and com.llego <= pro.hb and not (com.como = 'sin_confirmar' and com.dia = p_fecha)), 0) as entro,
            -- C3 y C4: del mismo día del conteo, sin hora cierta o con foto posterior. No suma; si alcanza para explicarlo, no se pregunta
            coalesce(sum(com.cantidad) filter (where com.dia = p_fecha and (com.como = 'sin_confirmar' or com.como = 'foto' and com.llego > pro.hb)), 0) as mismo_dia,
            -- C2: la última compra de antes del conteo pasado se cita, no se suma
            (array_agg(jsonb_build_object('cantidad', trim_scale(com.cantidad), 'fecha', com.dia, 'como', com.como) order by com.llego desc) filter (where com.llego <= pro.ha))[1] as antes
-      from com where com.producto_id = pro.id) k),
+      from pro left join com on com.producto_id = pro.id group by pro.id),
+  cta as materialized (
+    select pro.*, ent.entro, ent.mismo_dia, ent.antes, public._inv_margen_medida(pro.unidad, pro.habia + ent.entro, cardinality(pro.leidos)) as margen
+      from pro join ent on ent.id = pro.id),
   falta as materialized (    -- tenía cantidad y hoy no tiene respuesta. Si lo sacaron de ese lugar y la cantidad apareció en otro, solo cambió de lugar
     select lug.producto_id, lug.lugar_id, lug.area, lug.a, lug.es_suyo from lug join cta on cta.id = lug.producto_id
      where lug.a > 0 and lug.b is null and not lug.no_b and (lug.es_suyo or coalesce(cta.quedo, 0) <= cta.habia - lug.a + cta.margen)),
@@ -316,8 +323,8 @@ begin
   n.causa := p_causa; n.cantidad := trim_scale(p_cantidad); n.otro_producto_id := p_otro_producto;
   n.contesto_empleado := p_empleado; n.contesto_aparato := d.id; n.contestada_en := now();
   if q.estado not in ('abierta', 'contestada') or q.huella is distinct from p_huella then   -- contestó sobre un número que ya no es ese
-    if not exists (select 1 from jsonb_array_elements(q.historia) h where h->>'huella' = coalesce(p_huella, '') and h->>'causa' = p_causa) then
-      update public.inv_conteo_dudas set historia = historia || ((public._inv_duda_respuesta(n) - 'habia' - 'quedo') || jsonb_build_object('huella', coalesce(p_huella, ''), 'tarde', true)) where id = p_id;
+    if p_huella ~ '^[0-9a-f]{32}$' and jsonb_array_length(q.historia) < 50 and not exists (select 1 from jsonb_array_elements(q.historia) h where h->>'huella' = p_huella and h->>'causa' = p_causa) then
+      update public.inv_conteo_dudas set historia = historia || ((public._inv_duda_respuesta(n) - 'habia' - 'quedo') || jsonb_build_object('huella', p_huella, 'tarde', true)) where id = p_id;
     end if;
     return jsonb_build_object('ok', false, 'motivo', 'cambio');
   end if;

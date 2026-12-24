@@ -338,7 +338,7 @@
 .dud-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
 .dud-tarjeta { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; padding: 0.75rem; border: 1px solid var(--c-linea); border-radius: 6px; }
 .dud-tarjeta p { margin: 0; overflow-wrap: anywhere; line-height: 1.45; }
-.dud-tarjeta.contestada .cnt-link { min-height: 44px; padding: 0 0.25rem; }
+.dud-tarjeta.contestada .cnt-link { min-height: 44px; margin: -0.6rem 0; padding: 0 0.5rem 0 0; }   /* 44 px para el dedo, sin abrir el renglón */
 .dud-tarjeta.resuelta { opacity: 0.75; }
 .dud-nombre { font-size: 1rem; }
 .dud-serie { color: var(--c-gris); font-size: 0.9rem; font-variant-numeric: tabular-nums; }

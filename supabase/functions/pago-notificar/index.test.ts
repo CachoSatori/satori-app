@@ -1,7 +1,8 @@
 // El index.ts REAL de la Edge con la base y Resend simulados: ninguna salida a la red. Datos ficticios.
 // El Resend simulado sigue su documentación (clave 24 h; misma clave y cuerpo → respuesta original; en curso o con otro
 // cuerpo → 409). La base aplica por rol lo que decide la RLS real: el cajero no ve movement_edits y el contador no
-// escribe cash_movements (un update sin permiso cambia 0 filas, sin error).
+// escribe cash_movements (un update sin permiso cambia 0 filas, sin error). Quién VE un pago: `VE` (el de otro local y el rol
+// sin permiso no reciben la fila, sin error). Todo lo que hace service_role queda anotado en `B.service`.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { editsEjemplo, facturaA, facturaB, ids, PAGO_ISO } from './plantilla.ejemplo.ts'
 import type { MovimientoPago } from './pago.ts'
@@ -9,8 +10,10 @@ import type { MovimientoPago } from './pago.ts'
 const H = 60 * 60 * 1000
 type Fila = Record<string, unknown> & { id?: string }
 const B = vi.hoisted(() => ({
-  tablas: {} as Record<string, Record<string, unknown>[]>, selloCae: 0, lecturaCae: '' as string,
+  tablas: {} as Record<string, Record<string, unknown>[]>, selloCae: 0, lecturaCae: '' as string, service: [] as string[],
 }))
+const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+const etapas = () => log.mock.calls.map((c) => (JSON.parse(c[0] as string) as { etapa: string }).etapa)
 
 vi.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
   createClient: (_u: string, clave: string, o?: { global?: { headers?: { Authorization?: string } } }) => {
@@ -19,6 +22,9 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
       const filtros: ((f: Fila) => boolean)[] = []
       let cambio: Record<string, unknown> | null = null
       const correr = () => {
+        if (rol === 'service') B.service.push(cambio ? `escribe ${tabla}: ${Object.keys(cambio).join()}` : `lee ${tabla}`)
+        else if (tabla === 'cash_movements' && ['otro_local', 'salonero'].includes(rol)) return { data: [], error: null }
+        else if (tabla === 'suppliers' && rol === 'sin_proveedor') return { data: [], error: null }
         if (B.lecturaCae === tabla && !cambio) return { data: null, error: { message: 'corte' } }
         const filas = (B.tablas[tabla] as Fila[]).filter((f) => filtros.every((x) => x(f)))
         if (cambio) {
@@ -37,7 +43,7 @@ vi.mock('https://esm.sh/@supabase/supabase-js@2', () => ({
       }
       return q
     }
-    return { from, auth: { getUser: async () => ({ data: { user: rol ? { id: rol } : null } }) } }
+    return { from, auth: { getUser: async () => ({ data: { user: rol && rol !== 'vencido' ? { id: rol } : null } }) } }
   },
 }))
 
@@ -46,8 +52,10 @@ function resend() {
   const claves = new Map<string, { cuerpo: string; en: number; id: string | null }>()
   const r = {
     salieron: [] as { to: string[]; html: string; subject: string }[], pedidos: 0,
-    perderRespuesta: 0, rechazar: 0, tarda: 0,
-    fetch: async (_url: string, init: { headers: Record<string, string>; body: string }) => {
+    perderRespuesta: 0, rechazar: 0, codigo: 422, tarda: 0, colgar: 0,
+    /** true = guarda los rechazos con la clave 24 h (su documentación no lo dice; el diagrama de su blog lo sugiere). */
+    guardaErrores: false, rechazos: new Map<string, number>(),
+    fetch: async (_url: string, init: { headers: Record<string, string>; body: string; signal?: AbortSignal }) => {
       r.pedidos++
       const j = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s })
       const k = init.headers['Idempotency-Key']
@@ -56,7 +64,9 @@ function resend() {
         if (previa.cuerpo !== init.body) return j(409, { name: 'invalid_idempotent_request' })
         return previa.id ? j(200, { id: previa.id }) : j(409, { name: 'concurrent_idempotent_requests' })
       }
-      if (r.rechazar > 0) { r.rechazar--; return j(422, { name: 'validation_error' }) }
+      if (r.colgar > 0) { r.colgar--; await new Promise((_, no) => init.signal?.addEventListener('abort', () => no(new DOMException('tope', 'TimeoutError')))) }
+      if (r.guardaErrores && Date.now() - (r.rechazos.get(k) ?? -Infinity) < 24 * H) return j(r.codigo, { name: 'error_guardado' })
+      if (r.rechazar > 0) { r.rechazar--; r.rechazos.set(k, Date.now()); return j(r.codigo, { name: 'validation_error', message: 'proveedor@ejemplo.test no vale' }) }
       const nueva = { cuerpo: init.body, en: Date.now(), id: null as string | null }
       if (k) claves.set(k, nueva)
       if (r.tarda) await new Promise((x) => setTimeout(x, r.tarda))
@@ -70,6 +80,7 @@ function resend() {
 }
 
 let R: ReturnType<typeof resend>
+let env: Record<string, string>
 let atender: (r: Request) => Promise<Response>
 const movs = () => B.tablas.cash_movements as unknown as MovimientoPago[]
 const sello = (id: string) => movs().find((m) => m.id === id)!.proveedor_notificado_at ?? null
@@ -80,7 +91,10 @@ async function pedir(rol: string, cuerpo: unknown) {
   let listo = false
   void p.finally(() => { listo = true })
   // La huella (crypto.subtle) termina fuera del reloj falso: se avanza de a poco y se cede el turno hasta que conteste.
-  while (!listo) { await vi.advanceTimersByTimeAsync(100); await new Promise((r) => setImmediate(r)) }
+  for (let i = 0; !listo; i++) {
+    if (i > 1200) throw new Error('la función no contestó en 2 minutos')
+    await vi.advanceTimersByTimeAsync(100); await new Promise((r) => setImmediate(r))
+  }
   return p
 }
 const lote = { movimiento_ids: [ids.a, ids.b] }
@@ -88,7 +102,10 @@ const REENVIO = '11111111-1111-4111-8111-111111111111'
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: Date.parse(PAGO_ISO) + 2000, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-  Object.assign(B, { selloCae: 0, lecturaCae: '', tablas: {
+  log.mockClear()
+  // AbortSignal.timeout corre fuera del reloj falso: el mismo tope, con setTimeout.
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal })
+  Object.assign(B, { selloCae: 0, lecturaCae: '', service: [], tablas: {
     cash_movements: [facturaA, facturaB].map((f) => ({ ...f, session_id: null, proveedor_notificado_at: null })),
     movement_edits: editsEjemplo.map((e) => ({ ...e })),
     suppliers: [{ id: facturaA.supplier_id, name: 'Proveedor de Ejemplo', email: 'proveedor@ejemplo.test', notificar_pago: 'email' }],
@@ -96,7 +113,7 @@ beforeEach(async () => {
   } })
   R = resend()
   vi.resetModules()
-  const env: Record<string, string> = { SUPABASE_URL: 'https://x.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'svc', RESEND_API_KEY: 'k' }
+  env = { SUPABASE_URL: 'https://x.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'svc', RESEND_API_KEY: 'k' }
   vi.stubGlobal('Deno', { env: { get: (k: string) => env[k] }, serve: (f: typeof atender) => { atender = f } })
   vi.stubGlobal('fetch', R.fetch)
   await import('./index.ts')
@@ -132,9 +149,9 @@ describe('pago-notificar · un pago, un correo', () => {
   })
   it('salió pero no se pudo sellar: lo dice, y la llamada siguiente sella sin mandar otro', async () => {
     B.selloCae = 2
-    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     expect(await pedir('owner', lote)).toMatchObject({ ok: true, sellado: false })
     expect(sello(ids.a)).toBeNull()
+    expect(etapas()).toEqual(['sello'])
     expect(await pedir('owner', lote)).toMatchObject({ ok: true, sellado: true })
     expect(R.salieron).toHaveLength(1)
   })
@@ -165,10 +182,24 @@ describe('pago-notificar · lo que tiene que seguir saliendo', () => {
   })
   it('Resend rechaza: no se sella, no insiste, y el reintento sale', async () => {
     R.rechazar = 1
-    expect(await pedir('owner', lote)).toMatchObject({ ok: false })
+    expect(await pedir('owner', lote)).toMatchObject({ ok: false, rechazado: true })
     expect(R.pedidos).toBe(1)
     expect([sello(ids.a), sello(ids.b)]).toEqual([null, null])
     expect(await pedir('owner', lote)).toMatchObject({ ok: true })
+    expect(R.salieron).toHaveLength(1)
+  })
+  it.each([422, 429])('si Resend guardara el rechazo (%i) con la clave: el próximo intento de una persona sale igual', async (codigo) => {
+    Object.assign(R, { rechazar: 9, codigo, guardaErrores: true })
+    expect(await pedir('owner', lote)).toMatchObject({ ok: false, rechazado: true })
+    R.rechazar = 0
+    expect(await pedir('owner', lote)).toMatchObject({ ok: false, rechazado: true })   // la misma clave repite el rechazo
+    expect(await pedir('owner', { ...lote, intento: REENVIO })).toMatchObject({ ok: true, sellado: true })
+    expect(await pedir('owner', { ...lote, intento: REENVIO.replace(/^1/, '2') })).toMatchObject({ ok: true, ya_enviado: true })
+    expect(R.salieron).toHaveLength(1)
+  })
+  it.each([429, 500])('un %i pasajero se resuelve en la misma llamada', async (codigo) => {
+    Object.assign(R, { rechazar: 2, codigo })
+    expect(await pedir('owner', lote)).toMatchObject({ ok: true, sellado: true })
     expect(R.salieron).toHaveLength(1)
   })
   it('grupo con una factura ya avisada: sale entero, con las dos', async () => {
@@ -194,19 +225,102 @@ describe('pago-notificar · lo que tiene que seguir saliendo', () => {
 })
 
 describe('pago-notificar · nunca sellado sin haber salido', () => {
-  it('sin confirmación después de insistir: no sella y dice que no se sabe', async () => {
+  it('sin confirmación después de insistir: no sella y dice que no se sabe, nunca «rechazado»', async () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('sin red') })
-    expect(await pedir('owner', lote)).toMatchObject({ ok: false, sin_confirmar: true })
+    const r = await pedir('owner', lote)
+    expect(r).toMatchObject({ ok: false, sin_confirmar: true })
+    expect(r).not.toHaveProperty('rechazado')
     expect(sello(ids.a)).toBeNull()
+  })
+  it('Resend con error propio (500) todo el tiempo: dudoso, no rechazado', async () => {
+    Object.assign(R, { rechazar: 9, codigo: 500 })
+    const r = await pedir('owner', lote)
+    expect(r).toMatchObject({ ok: false, sin_confirmar: true })
+    expect(r).not.toHaveProperty('rechazado')
+  })
+  it.each([422, 429])('salió, se perdió la respuesta y después contesta %i: sigue siendo dudoso', async (codigo) => {
+    let n = 0
+    vi.stubGlobal('fetch', async () => { if (n++ === 0) throw new TypeError('connection reset'); return new Response('{"name":"x"}', { status: codigo }) })
+    const r = await pedir('owner', lote)
+    expect(r).toMatchObject({ ok: false, sin_confirmar: true })
+    expect(r).not.toHaveProperty('rechazado')
+  })
+  it('Resend no contesta nunca al primero: a los 10 s se corta y el reintento lo saca', async () => {
+    R.colgar = 1
+    const desde = Date.now()
+    expect(await pedir('owner', lote)).toMatchObject({ ok: true })
+    expect(Date.now() - desde).toBeLessThan(15_000)
+    expect(R.salieron).toHaveLength(1)
   })
   it('Resend contesta 200 sin id: tampoco', async () => {
     vi.stubGlobal('fetch', async () => new Response('{}', { status: 200 }))
     expect(await pedir('owner', lote)).toMatchObject({ ok: false, sin_confirmar: true })
     expect(sello(ids.a)).toBeNull()
   })
-  it('si no se puede leer cuándo se pagó, no manda con otra fecha', async () => {
-    B.lecturaCae = 'movement_edits'
+  it.each([
+    ['movement_edits', 'leer_fecha_pago'], ['cash_sessions', 'leer_fecha_facturas'], ['credit_applications', 'leer_creditos'],
+    ['cash_movements', 'leer_movimientos'], ['suppliers', 'leer_proveedor'],
+  ])('no se pudo leer %s: no manda con otro dato, no sella y queda registrado', async (tabla, etapa) => {
+    movs().forEach((m) => { m.session_id = 's1' })
+    B.lecturaCae = tabla
     expect(await pedir('owner', lote)).toMatchObject({ ok: false })
     expect(R.pedidos).toBe(0)
+    expect(sello(ids.a)).toBeNull()
+    expect(etapas()).toEqual([etapa])
+  })
+  it('sin service_role no podría sellar: no manda y queda registrado', async () => {
+    delete env.SUPABASE_SERVICE_ROLE_KEY
+    vi.resetModules(); await import('./index.ts')
+    expect(await pedir('owner', lote)).toMatchObject({ ok: false })
+    expect(R.pedidos).toBe(0)
+    expect(etapas()).toEqual(['sin_service_role'])
+  })
+  it('el registro de un rechazo dice el código y cuántas facturas; ni correo, ni nombre, ni ids', async () => {
+    R.rechazar = 1
+    await pedir('owner', lote)
+    expect(log.mock.calls).toHaveLength(1)
+    expect(JSON.parse(log.mock.calls[0][0] as string)).toEqual({ fn: 'pago-notificar', etapa: 'rechazado', status: 200, facturas: 2, http: 422, codigo: 'validation_error' })
+  })
+})
+
+describe('pago-notificar · el portón (service_role nunca decide quién puede)', () => {
+  const nada = () => { expect(R.pedidos).toBe(0); expect(B.service).toEqual([]); expect([sello(ids.a), sello(ids.b)]).toEqual([null, null]) }
+  it.each([['pago de otro local', 'otro_local'], ['rol sin permiso', 'salonero']])('%s: 404, sin correo ni sello', async (_n, rol) => {
+    expect(await pedir(rol, lote)).toMatchObject({ status: 404, ok: false })
+    expect(await pedir(rol, { ...lote, reenvio: REENVIO })).toMatchObject({ status: 404, ok: false })
+    nada()
+  })
+  it('sin sesión o con la sesión vencida: 401', async () => {
+    const r = await atender(new Request('https://x.test/', { method: 'POST', body: JSON.stringify(lote) }))
+    expect(r.status).toBe(401)
+    expect(await pedir('vencido', lote)).toMatchObject({ status: 401, ok: false })
+    nada()
+  })
+  it('no puede ver al proveedor, o el proveedor no quiere avisos: no sale', async () => {
+    expect(await pedir('sin_proveedor', lote)).toMatchObject({ ok: false, skipped: expect.any(String) })
+    B.tablas.suppliers[0].notificar_pago = 'no'
+    expect(await pedir('owner', lote)).toMatchObject({ ok: false, skipped: expect.any(String) })
+    nada()
+  })
+  it('facturas de dos proveedores, o una sin pagar: no sale nada', async () => {
+    movs()[1].supplier_id = 'otro-prov'
+    expect(await pedir('owner', lote)).toMatchObject({ status: 400, ok: false })
+    Object.assign(movs()[1], { supplier_id: facturaA.supplier_id, status: 'pendiente' })
+    expect(await pedir('owner', lote)).toMatchObject({ status: 409, pendientes: [ids.b] })
+    nada()
+  })
+  it('el destinatario y el texto salen de la base: lo que venga en la llamada se ignora', async () => {
+    const ajeno = 'ajeno@ejemplo.test'
+    await pedir('owner', { ...lote, to: ajeno, email: ajeno, cc: [ajeno], subject: 'ajeno', html: 'ajeno' })
+    expect(R.salieron).toHaveLength(1)
+    expect(Object.keys(R.salieron[0]).sort()).toEqual(['from', 'html', 'subject', 'to'])
+    expect(R.salieron[0].to).toEqual(['proveedor@ejemplo.test'])
+    expect(JSON.stringify(R.salieron[0])).not.toContain('ajeno')
+  })
+  it('service_role hace dos cosas y nada más: leer la fecha del pago y escribir el sello de ESE lote', async () => {
+    await pedir('cajero', { movimiento_ids: [ids.a] })
+    expect(B.service).toEqual(['lee movement_edits', 'escribe cash_movements: proveedor_notificado_at'])
+    expect(sello(ids.a)).not.toBeNull()
+    expect(sello(ids.b)).toBeNull()
   })
 })

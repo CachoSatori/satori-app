@@ -9,7 +9,8 @@
 //       https://resend.com/docs/dashboard/emails/idempotency-keys (leído el 24-dic-2026; clave de 1 a 256 caracteres).
 //  La clave = ids del lote (ordenados) + el cuerpo EXACTO. Los ids van porque dos facturas distintas pueden dar el mismo
 //  correo (mismo monto y día, sin referencia); el cuerpo, porque corregir un dato (p. ej. el correo) tiene que poder salir.
-//  Reenvío pedido por una persona: trae `reenvio` (un uuid por pedido), que cambia la clave: sale siempre, una vez.
+//  Lo que pide una persona trae una marca (uuid) que cambia la clave: `reenvio` sale siempre, una vez; `intento`, después
+//  de un rechazo claro, sale si nadie lo mandó mientras tanto.
 //  Sin red ni Deno (el fetch entra por parámetro): lo usan index.ts y las pruebas (vitest).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 import { momentoDelPago, type EdicionMovimiento, type MovimientoPago } from './pago.ts'
@@ -22,12 +23,20 @@ const TOPE_MS = 10_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** `reenvio` del cuerpo de la llamada: ausente = automático (o la app anterior). Con otra cosa que no sea uuid, error. */
-export function reenvioDelCuerpo(body: unknown): { reenvio: string | null } | { error: string } {
-  const r = (body && typeof body === 'object' ? body as { reenvio?: unknown } : {}).reenvio
-  if (r === undefined || r === null) return { reenvio: null }
-  if (typeof r !== 'string' || !UUID.test(r)) return { error: 'Pedido de reenvío inválido' }
-  return { reenvio: r.toLowerCase() }
+/** Marcas que pone la app cuando lo pide una persona. Sin ninguna = el envío automático (o la app anterior). */
+export interface Marcas {
+  /** «Reenviar» de algo ya avisado: sale aunque el sello diga que ya salió. */
+  reenvio: string | null
+  /** Nuevo intento después de un RECHAZO CLARO: cambia la clave, pero si otro ya lo mandó (sello) no sale. */
+  intento: string | null
+}
+
+/** Marcas del cuerpo de la llamada: cada una, ausente o un uuid. Con otra cosa, error. */
+export function marcasDelCuerpo(body: unknown): Marcas | { error: string } {
+  const b = (body && typeof body === 'object' ? body : {}) as { reenvio?: unknown; intento?: unknown }
+  const uuid = (v: unknown) => v === undefined || v === null ? null : typeof v === 'string' && UUID.test(v) ? v.toLowerCase() : undefined
+  const reenvio = uuid(b.reenvio), intento = uuid(b.intento)
+  return reenvio === undefined || intento === undefined ? { error: 'Pedido de reenvío inválido' } : { reenvio, intento }
 }
 
 /**
@@ -35,16 +44,17 @@ export function reenvioDelCuerpo(body: unknown): { reenvio: string | null } | { 
  * Un sello anterior al último pago (se deshizo y se volvió a pagar) no cuenta. Con todo avisado hace 24 h o más y sin
  * `reenvio`, es el «Reenviar» de la app anterior: sale, y el sello viejo en la clave evita que salga dos veces.
  */
-export function decidirEnvio(lote: MovimientoPago[], edits: EdicionMovimiento[], ahora: string, reenvio: string | null):
+export function decidirEnvio(lote: MovimientoPago[], edits: EdicionMovimiento[], ahora: string, marcas: Marcas):
   { enviar: true; sufijo: string } | { enviar: false } {
-  if (reenvio) return { enviar: true, sufijo: `-reenvio-${reenvio}` }
+  if (marcas.reenvio) return { enviar: true, sufijo: `-reenvio-${marcas.reenvio}` }
+  const intento = marcas.intento ? `-intento-${marcas.intento}` : ''
   const sellos = lote.map((m) => {
     const sello = Date.parse(m.proveedor_notificado_at ?? '')
     return sello >= Date.parse(momentoDelPago(m, edits, ahora).iso) ? sello : NaN
   })
-  if (sellos.some((s) => Number.isNaN(s))) return { enviar: true, sufijo: '' }
+  if (sellos.some((s) => Number.isNaN(s))) return { enviar: true, sufijo: intento }
   const ultimo = Math.max(...sellos)
-  return Date.parse(ahora) - ultimo < VENTANA_MS ? { enviar: false } : { enviar: true, sufijo: `-tras-${ultimo}` }
+  return Date.parse(ahora) - ultimo < VENTANA_MS ? { enviar: false } : { enviar: true, sufijo: `-tras-${ultimo}${intento}` }
 }
 
 export interface Correo { from: string; to: string[]; subject: string; html: string }
@@ -55,8 +65,15 @@ export async function claveDelPago(ids: string[], cuerpo: string, sufijo: string
   return `pago-${huella}${sufijo}`
 }
 
-/** `salio` solo si Resend confirmó con el id del correo. `sinConfirmar` = puede haber salido: no se sella ni se da por enviado. */
-export type Resultado = { salio: true; id: string } | { salio: false; sinConfirmar: boolean; error: string }
+/**
+ * `salio` solo si Resend confirmó con el id del correo. Si no:
+ *  · sinConfirmar = false → RECHAZO CLARO en todos los intentos: seguro que no salió. La documentación no dice si Resend
+ *    guarda el rechazo con la clave (el diagrama de su blog sugiere que sí), y entonces repetirla daría el mismo rechazo
+ *    por 24 h: el próximo intento de una persona va con clave nueva (`intento`), que no puede duplicar nada.
+ *  · sinConfirmar = true → pudo haber salido (corte, tiempo vencido, 5xx, 408, 409): se repite SIEMPRE la misma clave.
+ */
+export type Resultado = { salio: true; id: string }
+  | { salio: false; sinConfirmar: boolean; error: string; http: number | null; codigo: string | null }
 
 export async function enviarUnaVez(
   p: { apiKey: string; correo: Correo; ids: string[]; sufijo: string },
@@ -68,20 +85,25 @@ export async function enviarUnaVez(
     'Authorization': `Bearer ${p.apiKey}`, 'Content-Type': 'application/json',
     'Idempotency-Key': await claveDelPago(p.ids, body, p.sufijo),
   }
+  let duda = false   // una sola respuesta dudosa alcanza: un rechazo posterior no prueba que la primera no salió
   for (let i = 0; ; i++) {
-    let error: string
+    let error: string, http: number | null = null, codigo: string | null = null
     try {
       const res = await pedir('https://api.resend.com/emails', { method: 'POST', headers, body, signal: AbortSignal.timeout(TOPE_MS) })
       const d = await res.json().catch(() => ({})) as { id?: unknown; name?: unknown }
       if (res.ok && typeof d.id === 'string' && d.id) return { salio: true, id: d.id }
-      error = `Resend ${res.status}: ${JSON.stringify(d)}`
-      // Un rechazo claro (dirección mala, clave de API, otro cuerpo con la misma clave) no se arregla insistiendo.
-      const dudoso = res.ok || res.status >= 500 || res.status === 429 || d.name === 'concurrent_idempotent_requests'
-      if (!dudoso) return { salio: false, sinConfirmar: false, error }
+      http = res.status
+      codigo = typeof d.name === 'string' && /^[a-z_]{1,60}$/.test(d.name) ? d.name : null
+      error = `Resend ${http}: ${JSON.stringify(d)}`
+      const rechazo = http >= 400 && http < 500 && http !== 408 && http !== 409
+      if (!rechazo) duda = true
+      // Dirección mala, clave de API…: insistir no lo arregla. El 429 (muchos pedidos juntos) sí se espera.
+      else if (http !== 429) return { salio: false, sinConfirmar: duda, error, http, codigo }
     } catch (e) {
-      error = `Resend sin respuesta: ${String(e)}`   // pudo haber salido: el reintento con la misma clave lo aclara
+      duda = true
+      error = `Resend sin respuesta: ${String(e)}`
     }
-    if (i >= ESPERAS_MS.length) return { salio: false, sinConfirmar: true, error }
+    if (i >= ESPERAS_MS.length) return { salio: false, sinConfirmar: duda, error, http, codigo }
     await esperar(ESPERAS_MS[i])
   }
 }

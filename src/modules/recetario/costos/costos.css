@@ -1,0 +1,42 @@
+/* Recetario → «Costos». Columnas con ancho fijo o minmax(0, …) y nada de alinear por línea de base: en Safari, una columna
+   «auto» alineada así no se vuelve a medir y corta los montos (#644). */
+.cos-vista { padding: 1rem 1.5rem; max-width: 1080px; }
+.cos-nota { font-size: 0.8rem; color: var(--c-gris); margin: 0 0 0.6rem; line-height: 1.45; }
+.cos-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
+.cos-chip, .cos-btn { min-height: 44px; font: inherit; font-size: 0.78rem; cursor: pointer; color: var(--c-gris); background: transparent; border: 1px solid var(--c-linea); }
+.cos-chip { padding: 0.3rem 0.8rem; border-radius: 999px; }
+.cos-chip[aria-pressed='true'] { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
+.cos-btn { padding: 0.4rem 0.9rem; border-radius: 8px; color: inherit; }
+.cos-btn:disabled { opacity: 0.5; cursor: default; }
+.cos-duda { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.3rem 0 0.5rem; }
+.cos-lista { list-style: none; margin: 0; padding: 0; }
+.cos-lista > li { border-bottom: 1px solid var(--c-linea); }
+.cos-fila, .cos-cabeza { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem 5.5rem 8rem 3.5rem 5.5rem 7rem; column-gap: 0.75rem; align-items: start; width: 100%; }
+.cos-cabeza { font-size: 0.72rem; color: var(--c-gris); padding: 0.25rem 0; border-bottom: 1px solid var(--c-linea); }
+.cos-fila { min-height: 44px; padding: 0.6rem 0; text-align: left; background: none; border: 0; font: inherit; font-size: 0.88rem; color: inherit; cursor: pointer; }
+.cos-n { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cos-nombre { font-weight: 600; overflow-wrap: anywhere; }
+.cos-rot { display: none; }
+.cos-aviso { font-size: 0.75rem; }
+.cos-aviso > span { display: block; }
+.cos-subio { color: var(--c-oro-texto); font-weight: 600; }
+.cos-gris { color: var(--c-gris); }
+.cos-detalle { padding: 0 0 1rem; font-size: 0.84rem; line-height: 1.45; }
+.cos-detalle ul { margin: 0.2rem 0 0.6rem 1.1rem; padding: 0; }
+.cos-lleva { list-style: none; margin: 0 !important; padding: 0; }
+.cos-linea { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem 6.5rem; column-gap: 0.75rem; align-items: start; padding: 0.4rem 0; border-top: 1px solid var(--c-linea); }
+.cos-ing { overflow-wrap: anywhere; }
+.cos-donde { grid-column: 1 / -1; font-size: 0.76rem; color: var(--c-gris); overflow-wrap: anywhere; }
+.cos-donde > span { display: block; }
+.cos-sub { margin-left: 0.6rem; padding-left: 0.7rem; border-left: 2px solid var(--c-linea); }
+.cos-abre { background: none; border: 0; padding: 0; min-height: 32px; font: inherit; color: inherit; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .cos-vista { padding: 0.9rem 1rem; }
+  .cos-cabeza { display: none; }
+  .cos-fila { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 0.3rem; column-gap: 0.5rem; }
+  .cos-nombre, .cos-aviso { grid-column: 1 / -1; }
+  .cos-n { text-align: left; }
+  .cos-rot { display: block; font-size: 0.68rem; color: var(--c-gris); }
+  .cos-linea { grid-template-columns: minmax(0, 1fr) 4.5rem 5.5rem; column-gap: 0.5rem; }
+  .cos-linea .cos-n { text-align: right; }
+}

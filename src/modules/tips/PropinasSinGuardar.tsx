@@ -30,7 +30,7 @@ export default function PropinasSinGuardar() {
   }, [hay, enPropinas])
   if (!hay || enPropinas) return null
   return (
-    <div role="status" style={{ position: 'relative', zIndex: 50, background: 'var(--c-laca)', color: '#fff', fontSize: 13, fontWeight: 700, padding: '8px 12px', textAlign: 'center' }}>
+    <div role="status" style={{ position: 'sticky', top: 0, zIndex: 99996, background: 'var(--c-laca)', color: '#fff', fontSize: 13, fontWeight: 700, padding: '8px 12px', textAlign: 'center' }}>
       Hay propinas del turno sin guardar en este aparato: las resuelve el cajero o el encargado en{' '}
       <Link to="/propinas" style={{ color: '#fff', textDecoration: 'underline' }}>Propinas</Link>.
     </div>

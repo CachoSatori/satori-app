@@ -1,4 +1,4 @@
-import { useState, Suspense, lazy } from 'react'
+import { useEffect, useRef, useState, Suspense, lazy } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import {
@@ -55,6 +55,10 @@ export default function TipsModule() {
   const [cobEmpId, setCobEmpId] = useState('')
   const [cobRole,  setCobRole]  = useState('')
 
+  // Los mensajes van arriba y el botón de cerrar abajo: en un teléfono no se verían.
+  const mensajes = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (error || perdidas.length) mensajes.current?.scrollIntoView?.({ block: 'center' }) }, [error, perdidas.length])
+
   // ── Loading ───────────────────────────────────────────────
   if (loading) {
     return (
@@ -91,6 +95,7 @@ export default function TipsModule() {
         {isManager && <div className={`vt-nav-tab ${view === 'cocina' ? 'active' : ''}`} onClick={() => setView('cocina')}>Cocina</div>}
       </div>
 
+      <div ref={mensajes} />
       {error && (
         <div className="tips-error">
           <span>{error}</span>

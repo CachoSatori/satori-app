@@ -97,6 +97,11 @@ describe('Qué queda guardado al cerrar', () => {
     expect(srv.fila('e1')).toMatchObject({ tip_amount_crc: 10000, payout_crc: 20000, points: 60 })
     expect(srv.sesion()).toMatchObject({ pool_efectivo_crc: 30000, pool_total_crc: 40000 })
   })
+  it('el pozo se guarda solo al dejar de escribir, sin salir del cuadro', async () => {
+    const p = abrir(); await cerrar(p)
+    escribir(cuadrosPozo(p)[0], '15000', false)
+    await waitFor(() => expect(srv.sesion().pool_efectivo_crc).toBe(15000), { timeout: 2000 })
+  })
   it('horas con tres decimales: se reparte con lo que quedó guardado', async () => {
     const p = abrir(); await cerrar(p)
     escribir(cuadros(p, 'Ana Sala')[0], '5.333')

@@ -20,11 +20,11 @@ const CONCEPTOS = [
   { id: 'reaj_ing', label: 'Reajuste · apareció plata (CF)',  type: 'ingreso',           caja: 'Caja Fuerte',       sub: 'Reajuste',            method: 'Efectivo' },
   { id: 'reaj_egr', label: 'Reajuste · faltó plata (CF)',     type: 'egreso_operativo',  caja: 'Caja Fuerte',       sub: 'Reajuste',            method: 'Efectivo' },
 ] as const
-import { dateCR } from '../../shared/utils'
 import { MOVEMENT_LABELS, MOVEMENT_TYPES, CAJAS_ORIGEN, METODOS_PAGO, isEgreso, tipoColor, fi, fd, todayStr } from './cashUtils'
 import { saldoTarjetaEfectivo } from './tarjetaPozo'
 import { POZO_CORTE } from './cierrePozo'
-import { isAperturaAjuste, totalEgresos } from './egresoPeriodo'
+import { cuentaPeriodo, pendientesDe } from './periodoCaja'
+import { diaDelMovimiento } from './supplierCredits'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { useDeletionNote } from './deletionNote'
 import { movementAttachments } from '../../shared/api/facturas'
@@ -106,9 +106,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   const sesionMap = useMemo(() => new Map(sessions.map(s => [s.id, s])), [sessions])
   // Fecha del movimiento: la del turno si lo tiene; si es un movimiento a nivel
   // día (sin turno, ej. ventas del cierre) cae a su created_at, en fecha LOCAL CR
-  // (dateCR) — no slice UTC — para que un registro de noche caiga en el día correcto.
-  const movFecha = (m: CashMovement) =>
-    sesionMap.get(m.session_id ?? '')?.session_date ?? dateCR(m.created_at)
+  // (dateCR) — no slice UTC — para que un registro de noche caiga en el día correcto. La misma regla que Resumen.
+  const movFecha = (m: CashMovement) => diaDelMovimiento(m, sesionMap)
 
   // "DESDE" por defecto = LA FECHA DE CORTE (firmado por el dueño). Con el modelo del pozo
   // arrancando en el corte, las tarjetas de PERÍODO (Ingresos/Egresos/Ajustes) tienen que
@@ -213,8 +212,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   const tarjeta = saldoTarjetaEfectivo(movements, sessions)
   const { crc: cfSaldo, usd: cfSaldoUSD } = tarjeta
 
-  const pendTotal = movements.filter(m => m.status === 'pendiente').reduce((s, m) => s + m.amount_crc, 0)
-  const pendCount = movements.filter(m => m.status === 'pendiente').length
+  const { crc: pendTotal, cantidad: pendCount } = pendientesDe(movements)
 
   // Ajustes = diferencias de los CIERRES del día (lo que el encargado ajusta
   // cuando el conteo físico no cuadra). A veces + y a veces −; sirve para ver
@@ -240,9 +238,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   // el primer día post-corte "Ingresos (período)" mostraría el arranque entero (en prod,
   // ₡744.570) como si fuera venta — justo el número que el corte viene a poner en cero.
   // Sí sigue contando para el SALDO de la tarjeta: ahí es donde tiene que estar.
-  // La regla vive en egresoPeriodo.ts (E11): la misma que usa Resumen, y deja afuera los rechazados.
-  const totIngresos = filtered.filter(m => m.movement_type === 'ingreso' && !isAperturaAjuste(m)).reduce((s, m) => s + m.amount_crc, 0)
-  const totEgresos  = totalEgresos(filtered)
+  // La cuenta vive en periodoCaja.ts: es LA MISMA que usa Resumen, y deja afuera los rechazados.
+  const { ingresos: { crc: totIngresos }, egresos: { crc: totEgresos }, resultado: { crc: resultado } } = cuentaPeriodo(filtered)
 
   // ── Actions ──────────────────────────────────────────────
   // `mov` solo hace falta para el select de ESTADO: aprobar una propina pendiente tiene que ir
@@ -708,8 +705,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
             <tfoot>
               <tr className="cd-tbl-footer">
                 <td colSpan={6}>{filtered.length} movimientos · Resultado del período</td>
-                <td className="r" style={{ color: totIngresos - totEgresos >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)', fontWeight: 800 }}>
-                  {totIngresos - totEgresos >= 0 ? '+' : ''}{fi(totIngresos - totEgresos)}
+                <td className="r" style={{ color: resultado >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)', fontWeight: 800 }}>
+                  {resultado >= 0 ? '+' : ''}{fi(resultado)}
                 </td>
                 <td colSpan={6}></td>
               </tr>

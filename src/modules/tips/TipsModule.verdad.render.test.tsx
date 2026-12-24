@@ -2,7 +2,7 @@
 // E10 · El módulo Propinas dice la verdad y no escribe solo. Con un servidor de mentira (servidorTurno.testutil.ts) y el
 // código real de lectura, guardado, caché y cola. Datos ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 
 type Util = typeof import('./servidorTurno.testutil')
 type Mundo = ReturnType<Util['crearServidor']> & { idb: ReturnType<Util['idbEnMemoria']> }
@@ -150,7 +150,7 @@ describe('2 · Abrir no escribe; se guarda solo lo que cambió', () => {
     h.rol = 'contador'
     const p = abrir()
     await p.findByText('Ana Sala')
-    expect(p.getAllByRole('spinbutton').every(i => (i as HTMLInputElement).disabled)).toBe(true)
+    expect(p.getAllByRole('spinbutton').every((i: HTMLElement) => (i as HTMLInputElement).disabled)).toBe(true)
   })
 })
 

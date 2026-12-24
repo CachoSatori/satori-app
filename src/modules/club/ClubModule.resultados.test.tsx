@@ -167,7 +167,7 @@ describe('Club · owner y manager abren en Resultados', () => {
   it('para revisar: el número va también en la pestaña; lleva a Revisar y a los descuentos de Caja', async () => {
     montar()
     const caja = await screen.findByRole('region', { name: 'Para revisar' })
-    fireEvent.click(await within(caja).findByRole('button', { name: /29.*Descuentos del PoS sin registrar en diciembre/ }))
+    fireEvent.click(await within(caja).findByRole('button', { name: /29.*Descuentos del PoS de 10, 15 y 30 % sin registrar en diciembre/ }))
     expect(await screen.findByText('fui a /caja?vista=descuentos')).toBeTruthy()
     cleanup(); montar()
     expect(await screen.findByLabelText('7 para revisar')).toBeTruthy()
@@ -177,13 +177,24 @@ describe('Club · owner y manager abren en Resultados', () => {
 })
 
 describe('Club · facturas con descuento sin registrar, al lado de la frase', () => {
-  it('dice cuántas hay y «Revisar» lleva a la pestaña Revisar', async () => {
+  it('dice cuántas hay y lleva a Caja → Descuentos, que cuenta las mismas', async () => {
     montar()
     const li = await screen.findByTestId('falta-descuentos')
     await waitFor(() => expect(li.textContent).not.toContain('Contando'))
-    expect(li.textContent).toBe('29 facturas con 10 o 15 % de descuento que nadie registró: pueden ser del Club. Revisar')
-    fireEvent.click(within(li).getByRole('button', { name: 'Revisar' }))
-    expect(await screen.findByText('pantalla excepciones')).toBeTruthy()
+    expect(li.textContent).toBe('29 facturas con 10 o 15 % de descuento que nadie registró: pueden ser del Club. Ver en Caja')
+    fireEvent.click(within(li).getByRole('button', { name: 'Ver en Caja' }))
+    expect(await screen.findByText('fui a /caja?vista=descuentos')).toBeTruthy()
+  })
+  it('en un mes pasado avisa que hay que elegirlo: Caja abre en el mes en curso', async () => {
+    montar()
+    await screen.findByTestId('frase')
+    fireEvent.change(screen.getByLabelText('Mes'), { target: { value: '2026-11' } })
+    expect(await screen.findByRole('button', { name: 'Ver en Caja (elegí noviembre)' })).toBeTruthy()
+  })
+  it('el costo dice que es de todo el Club, y que el de los anfitriones es más alto', async () => {
+    montar()
+    expect((await screen.findByTestId('plata-de')).textContent)
+      .toBe('De todo el Club: anfitriones, equipo y socios. El costo de los anfitriones solos es más alto, porque ganan créditos.')
   })
   it('si no se pudieron contar, lo dice; no calla ni pone cero', async () => {
     s.bandas = null

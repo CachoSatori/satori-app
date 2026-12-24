@@ -141,7 +141,8 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
                 {frase(rep, tab, mesHoy).map((x, i) => (x.fuerte ? <strong key={i}>{x.t}</strong> : <span key={i}>{x.t}</span>))}
               </h3>
               {lineaSocios(tab) && <p className="club-res-socios" data-testid="linea-socios">{lineaSocios(tab)}</p>}
-              <LoQueFalta filas={faltaContar(tab, otro ? otro.bandas : undefined)} onIr={onIr} />
+              <LoQueFalta filas={faltaContar(tab, otro ? otro.bandas : undefined)} onRevisar={() => navigate('/caja?vista=descuentos')}
+                boton={parcial ? 'Ver en Caja' : `Ver en Caja (elegí ${mesPalabra(mes, mesHoy)})`} />
               {parcial && <p className="club-res-nota">Mes en curso: cambia cada día.</p>}
             </>
           )}
@@ -168,7 +169,7 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
               {!otro ? <p className="de">Contando…</p> : (
                 <>
                   <Fila n={otro.abiertas} que="Excepciones sin resolver (últimos 30 días)" onIr={() => onIr('excepciones')} />
-                  <Fila n={otro.bandas ? descuentosSinRegistrar(otro.bandas) : null} que={`Descuentos del PoS sin registrar en ${mesPalabra(mes, mesHoy)}`}
+                  <Fila n={otro.bandas ? descuentosSinRegistrar(otro.bandas) : null} que={`Descuentos del PoS de 10, 15 y 30 % sin registrar en ${mesPalabra(mes, mesHoy)}`}
                     onIr={() => navigate('/caja?vista=descuentos')} />
                 </>
               )}
@@ -182,14 +183,15 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
   )
 }
 
-/** Lo que la frase no cuenta. Sin nada que decir no aparece: nunca afirma que «está todo». */
-function LoQueFalta({ filas, onIr }: { filas: Falta[]; onIr: (v: Vista) => void }) {
+/** Va a Caja → Descuentos, que cuenta igual y abre en el mes en curso. «Revisar» (Excepciones) deja afuera las de marcador y las de antes del
+ *  inicio de los controles. Lo que la frase no cuenta. Sin nada que decir no aparece: nunca afirma que «está todo». */
+function LoQueFalta({ filas, boton, onRevisar }: { filas: Falta[]; boton: string; onRevisar: () => void }) {
   if (filas.length === 0) return null
   return (
     <ul className="club-res-falta" aria-label="Lo que la frase no cuenta">
       {filas.map(f => (
         <li key={f.clave} data-testid={`falta-${f.clave}`}>
-          {f.texto}{f.revisar && <> <button type="button" onClick={() => onIr('excepciones')}>Revisar</button></>}
+          {f.texto}{f.revisar && <> <button type="button" onClick={onRevisar}>{boton}</button></>}
         </li>
       ))}
     </ul>
@@ -223,7 +225,9 @@ function TarjetaPlata({ rep, tab }: { rep: ReporteMes; tab: TableroMes }) {
   return (
     <section className="club-res-card c7" aria-label="Plata">
       <h4>Plata</h4>
-      <p className="de">De todo el Club: anfitriones, equipo y socios</p>
+      <p className="de" data-testid="plata-de">
+        De todo el Club: anfitriones, equipo y socios.{costo.alUsarse ? ' El costo de los anfitriones solos es más alto, porque ganan créditos.' : ''}
+      </p>
       <div className="tiles">
         <Dato l="Lo cobrado" v={sinMesas ? '—' : crcTxt(tab.plata.venta_respaldada_crc)}
           a={sinMesas ? 'todavía no se mide' : `en ${numeroTxt(tab.plata.facturas_club)} ${tab.plata.facturas_club === 1 ? 'factura' : 'facturas'}${tab.mesas?.por_origen.socios.facturas ? ', con los socios' : ''}`} id="dejo" />

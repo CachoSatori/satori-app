@@ -150,7 +150,7 @@ test('el botón de la reseña es un link (<a href>) y el clic solo llama a marca
   const main = readFileSync(join(__dirname, 'main.ts'), 'utf8')
   expect(main).toMatch(/h\('a', \{ class: 'btn', href: resena, target: '_blank'/)
   expect(main).toContain("boton.addEventListener('click', () => marcarClicResena(codigo))")
-  const gracias = main.slice(main.indexOf('function vistaGracias'), main.indexOf('function formOptin'))
+  const gracias = main.slice(main.indexOf('function vistaGracias'), main.indexOf('function paginaPrivacidad'))
   expect(gracias.length).toBeGreaterThan(100)
   expect(gracias).not.toMatch(/preventDefault|await /)
 })

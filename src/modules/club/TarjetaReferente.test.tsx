@@ -55,6 +55,8 @@ describe('texto y link (puros)', () => {
     const texto = decodeURIComponent(href.split('?text=')[1])
     expect(texto).toBe(textoTarjetaWhatsApp('Ana María Prueba', URL_PORTAL))
     expect(texto).toContain(URL_PORTAL)
+    expect(texto).toContain('antes de pedir la cuenta')
+    expect(texto).not.toMatch(/al pagar/)
     expect(texto.startsWith('Hola, Ana.')).toBe(true)
     expect(TUTEO_VOSEO.test(texto), texto).toBe(false)
   })

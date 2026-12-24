@@ -25,6 +25,7 @@ export function accionGuardar(nav: NavegadorGuardar): AccionGuardar {
 }
 
 export const archivoQrSocio = (codigo: string) => `satori-local-club-${codigo.toUpperCase()}.png`
+export const archivoCupon = (codigo: string) => `satori-cupon-${codigo.toUpperCase()}.png`
 
 /** `margen`: módulos blancos alrededor del QR (4, lo que pide la norma para que cualquier lector lo encuentre). */
 export const IMAGEN = { ancho: 1080, alto: 1440, qr: 780, margen: 4 } as const

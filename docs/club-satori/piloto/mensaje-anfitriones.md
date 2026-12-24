@@ -30,7 +30,7 @@ Le escribimos de **Satori Sushi Bar** con una novedad del **Club Satori**, el pr
 **Cómo comparte su link**
 - En su portal, toque «Compartir» y mándelo por WhatsApp, o muestre su QR en recepción. También le podemos dar un
   **cartel para la recepción** con su QR.
-- Quien lo escanea obtiene su cupón del 10 % y lo muestra en caja al pagar.
+- Quien lo escanea obtiene su cupón del 10 % y lo muestra a su salonero antes de pedir la cuenta.
 
 **Cómo canjea sus créditos**
 Para canjear sus créditos: toque «Canjear» en su portal y presente el código en caja. Listo.
@@ -65,7 +65,7 @@ This is **Satori Sushi Bar** with news about **Club Satori**, our program for th
 **How to share your link**
 - In your portal, tap “Share” and send it on WhatsApp, or show your QR at the front desk. We can also give you a
   **front-desk poster** with your QR.
-- Whoever scans it gets a 10% coupon and shows it at the register when paying.
+- Whoever scans it gets a 10% coupon and shows it to their server before asking for the check.
 
 **How to redeem your credits**
 To redeem your credits: tap “Redeem” in your portal and show the code at the register. Done.

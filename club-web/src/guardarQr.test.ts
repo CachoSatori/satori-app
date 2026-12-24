@@ -149,33 +149,33 @@ test('con Google Wallet prendida: primero Wallet, segundo «Guardar mi QR», y �
   expect(boton()!.className).toBe('btn sec')
 })
 
-async function alta() {
-  await montar('/alta')
+async function alta(ruta = '/alta') {
+  await montar(ruta)
   await vi.waitFor(() => expect(document.getElementById('a-ok')).toBeTruthy())
   await new Promise(r => setTimeout(r, 0))
   ;(document.getElementById('a-nombre') as HTMLInputElement).value = 'Ana Prueba'
   ;(document.getElementById('a-wa') as HTMLInputElement).value = '80000020'
   for (const i of ['a-ok', 'a-mayor']) (document.getElementById(i) as HTMLInputElement).checked = true
   document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }))
-  await vi.waitFor(() => expect(document.body.textContent).toContain(t.alta_listo))
+  await vi.waitFor(() => expect(document.querySelector(ruta.includes('tablet') ? '.otra' : '.pase, .aviso.err')).toBeTruthy())
 }
 
-test('apenas termina el alta: «Guardar mi QR» con el código de socio, y el portal queda segundo', async () => {
+test('apenas termina el alta: guarda la imagen con el código de socio; ningún link a su portal', async () => {
   portal = socio({ estado: 'pendiente' })
   await alta()
   expect(document.body.textContent).toContain(t.alta_guarde)
   await tocar()
   expect(bajados).toEqual([archivoQrSocio('ABCD2345K')])
-  expect(document.querySelector('a.btn')!.className).toBe('btn sec')
+  expect(document.body.innerHTML).not.toMatch(/\/p\/|a{64}/)
 })
 
-test('si el portal no contesta al terminar el alta: queda «Abrir mi portal», sin error', async () => {
+test('si el pase no carga al terminar el alta: dice que el alta quedó hecha, y «Probar de nuevo» lo trae', async () => {
   portal = null
   await alta()
-  await new Promise(r => setTimeout(r, 5))
-  expect(boton()).toBeNull()
-  expect(document.querySelector('a.btn')!.textContent).toBe(t.alta_portal)
-  expect(document.querySelector('.aviso.err')).toBeNull()
+  expect(document.querySelector('.aviso.err')!.textContent).toBe(t.pase_error)
+  portal = socio({ estado: 'pendiente' })
+  document.querySelector<HTMLButtonElement>('#app button')!.click()
+  await vi.waitFor(() => expect(document.querySelector('.pase canvas')).toBeTruthy())
 })
 
 test('portal: el activo ve la promo vigente de la base; el pendiente, lo del alta; sin promo, lo dice', async () => {
@@ -220,11 +220,14 @@ test('tras darse de baja, «Guardar mi QR» desaparece', async () => {
   expect(boton()).toBeNull()
 })
 
-test('si la imagen no se arma, en «¡Listo!» sale el QR para la captura; si tampoco, el código y reintentar', async () => {
+test('si la imagen no se arma: en el pase, captura de lo que ya se ve; en el portal, el QR; si tampoco, el código y reintentar', async () => {
   await alta()
   await vi.waitFor(() => expect(boton()).toBeTruthy())
   sinDibujo = true
   await montar('/alta', false, 'reload')
+  await tocar()
+  expect(document.querySelector('.guardar-qr')!.textContent).toContain(t.guardar_captura)
+  await montar(`/p/${TOK}`)
   await tocar()
   expect(document.querySelector('.qr-imagen canvas')).toBeTruthy()
   expect(document.querySelector('.guardar-qr')!.textContent).toContain(t.qr_guardar_captura)
@@ -235,20 +238,20 @@ test('si la imagen no se arma, en «¡Listo!» sale el QR para la captura; si ta
 })
 
 const guardado = () => sessionStorage.getItem('club.alta')
-test('«¡Listo!» sobrevive a la recarga; el token no va a la barra', async () => {
+test('el pase sobrevive a la recarga; el token no va a la barra', async () => {
   await alta()
   await montar('/alta', false, 'reload')
-  await vi.waitFor(() => expect(document.body.textContent).toContain(t.alta_listo))
   await vi.waitFor(() => expect(boton()).toBeTruthy())
   expect(location.pathname).toBe('/alta')
   expect(guardado()).not.toMatch(/Ana|80000020|ABCD2345K/)
 })
-test('cambiar de idioma en «¡Listo!»: el mismo QR, en inglés', async () => {
+test('cambiar de idioma en el pase: el mismo, en inglés, aunque ya no haya señal', async () => {
   extra = '<button data-lang="en"></button>'
   await alta()
+  portal = null
   document.querySelector<HTMLButtonElement>('[data-lang=en]')!.click()
-  expect(document.body.textContent).toContain(TEXTOS.en.alta_listo)
-  await vi.waitFor(() => expect(boton()?.textContent).toBe(TEXTOS.en.qr_guardar))
+  await vi.waitFor(() => expect(boton()?.textContent).toBe(TEXTOS.en.guardar_telefono))
+  expect(document.querySelector('h1')!.textContent).toBe(TEXTOS.en.pase_listo('Ana'))
   expect(document.querySelector('form')).toBeNull()
 })
 test.each(['navigate', 'back_forward'])('abrir /alta de nuevo (%s): formulario y nada guardado', async tipo => {
@@ -259,7 +262,7 @@ test.each(['navigate', 'back_forward'])('abrir /alta de nuevo (%s): formulario y
   expect(guardado()).toBeNull()
 })
 test('«Anotar a otra persona» y salir a otra página del Club borran lo guardado', async () => {
-  await alta()
+  await alta('/alta?tablet=1')
   document.querySelector<HTMLButtonElement>('.otra')!.click()
   expect(document.querySelector('form')).toBeTruthy()
   expect(boton()).toBeNull()
@@ -272,7 +275,7 @@ test('«Anotar a otra persona» y salir a otra página del Club borran lo guarda
 const portalGuardado = () => sessionStorage.getItem('club.portal')
 const volver = () => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
 test('«Anotar a otra persona» y cualquier formulario de alta olvidan el portal que se abrió antes en la pestaña', async () => {
-  await alta()
+  await alta('/alta?tablet=1')
   sessionStorage.setItem('club.portal', TOK)
   document.querySelector<HTMLButtonElement>('.otra')!.click()
   expect(portalGuardado()).toBeNull()
@@ -282,7 +285,7 @@ test('«Anotar a otra persona» y cualquier formulario de alta olvidan el portal
   await montar('/p/')   // entrar a /p/: el inicio, no el portal de la persona anterior
   expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
 })
-test('volver a una página congelada: «¡Listo!» pasa al formulario; el formulario a medio llenar queda, sin portal guardado', async () => {
+test('volver a una página congelada: el pase pasa al formulario; el formulario a medio llenar queda, sin portal guardado', async () => {
   await alta()
   sessionStorage.setItem('club.portal', TOK)
   volver()

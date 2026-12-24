@@ -68,7 +68,9 @@ test('la tarjeta abre el link del local (con la campaña «local»)', () => {
 test('el portal del socio pinta «Reservar» en «Mi Club» con el link de SU local (socio.reserva_url)', () => {
   const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'main.ts'), 'utf8')   // happy-dom cambia URL
   const socio = main.slice(main.indexOf('function seccionSocio('), main.indexOf('function seccionCumple('))
-  expect(socio).toMatch(/tarjetaReservar\(\{ titulo: t\.reservar_titulo, txt: t\.reservar_txt, boton: t\.reservar_boton, abrir: t\.reservar_abrir, falla: t\.reservar_falla, marco: t\.reservar_marco \},\s*urlReservaSocio\(socio\.reserva_url, 'local'\), urlWidgetOpenTable\(socio\.reserva_url, idioma, 'local'\)\)/)
+  expect(socio).toMatch(/tarjetaReservar\(\{ titulo: t\.reservar_titulo, txt: t\.reservar_txt, boton: t\.reservar_boton, abrir: t\.reservar_abrir, falla: t\.reservar_falla, marco: t\.reservar_marco \},\s*reservaDelSocio\(socio\), urlWidgetOpenTable\(socio\.reserva_url, idioma, 'local'\)\)/)
+  // (24-dic) el mismo link en el pase, al terminar el alta
+  expect(main).toMatch(/const reservaDelSocio = \(socio: [^)]*\) => urlReservaSocio\(socio\.reserva_url, 'local'\)/)
 })
 
 // ── D 16-nov (el dueño) + revisión de seguridad #214: el widget de OpenTable en un IFRAME (ningún script de terceros) ──

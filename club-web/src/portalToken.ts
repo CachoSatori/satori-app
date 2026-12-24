@@ -65,6 +65,7 @@ export const crearTokenPase = (almacen: () => Almacen | null) => crearTokenRuta(
  *  · Al cargar /alta solo se recupera si la persona RECARGÓ; si se abre /alta de nuevo o se vuelve con «atrás» (la tablet
  *    del local con otra persona), se borra y sale el formulario.
  *  · Lo borran también las demás páginas del Club y «Anotar a otra persona» (main.ts).
+ *  · En la tablet del local (`?tablet=1`) no se guarda en la pestaña: ni recargando vuelve (tabletLocal.ts).
  */
 export const CLAVE_ALTA_LISTA = 'club.alta'
 export const ALTA_LISTA_MS = 10 * 60_000
@@ -77,8 +78,11 @@ export function crearAltaLista(almacen: () => Almacen | null, ahora: () => numbe
     try { almacen()?.removeItem?.(CLAVE_ALTA_LISTA) } catch { /* sin storage */ }
   }
   return {
-    guardar(token: string) {
+    /** `soloMemoria` (24-dic, la tablet del local): no sobrevive a una recarga; la puede hacer la persona siguiente. */
+    guardar(token: string, soloMemoria = false) {
+      if (soloMemoria) borrar()
       enMemoria = token
+      if (soloMemoria) return
       try { almacen()?.setItem(CLAVE_ALTA_LISTA, JSON.stringify({ t: token, h: ahora() + ALTA_LISTA_MS })) } catch { /* queda en memoria */ }
     },
     /** El token ('' = alta sin link) o null si no hay un alta recién terminada. */

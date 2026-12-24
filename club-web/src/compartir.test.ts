@@ -31,9 +31,9 @@ test('nunca es el link del portal privado, ni acepta algo que no sea un código 
 test('los textos aprobados por el dueño (11-nov), con el único local encendido', () => {
   const link = `${BASE}/r/${CODIGO}`
   expect(mensajeWhatsapp('es', 'Satori Sushi Bar', 'Santa Teresa', link)).toBe(
-    `¡Bienvenidos! Con este link tienen 10 % de descuento en Satori Sushi Bar (Santa Teresa). Ábranlo y muestren el cupón al pedir la cuenta: ${link}`)
+    `¡Bienvenidos! Con este link tienen 10 % de descuento en Satori Sushi Bar (Santa Teresa). Ábranlo y muestren el cupón antes de pedir la cuenta: ${link}`)
   expect(mensajeWhatsapp('en', 'Satori Sushi Bar', 'Santa Teresa', link)).toBe(
-    `Welcome! This link gets you 10% off at Satori Sushi Bar (Santa Teresa). Open it and show the coupon when you ask for the bill: ${link}`)
+    `Welcome! This link gets you 10% off at Satori Sushi Bar (Santa Teresa). Open it and show the coupon before you ask for the check: ${link}`)
 })
 
 test('LC-ML: el lugar sale de los locales encendidos; con ninguno o con dos, el mensaje no nombra ninguno', () => {

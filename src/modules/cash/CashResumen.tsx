@@ -49,7 +49,7 @@ export default function CashResumen({ movements, sessions }: Props) {
   const totalIngresos  = filteredMovements.filter(m => m.movement_type === 'ingreso').reduce((s, m) => s + m.amount_crc, 0)
   const totalEgresos   = filteredMovements.filter(m => isEgreso(m.movement_type as MovementType)).reduce((s, m) => s + m.amount_crc, 0)
   // (E11) El egreso del mismo período que da Movimientos (misma regla, egresoPeriodo.ts): suma también los que no tienen
-  // turno (transferencias de la Bandeja…), que «Total Egresos» nunca contó. Se muestra al lado; el Resultado no cambia.
+  // turno (cargados a nivel día, casi todos en efectivo), que «Total Egresos» nunca contó. Se muestra al lado; el Resultado no cambia.
   const fechaSesion = useMemo(() => new Map(sessions.map(s => [s.id, s.session_date])), [sessions])
   const egresoComoMovimientos = useMemo(() => egresosDe(movements.filter(m => {
     const f = fechaSesion.get(m.session_id ?? '') ?? dateCR(m.created_at)

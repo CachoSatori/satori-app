@@ -7,15 +7,17 @@ import { getInvitacionesMes, type InvitacionesMes } from '../../shared/api/club'
 import { Card } from './ui'
 import { C } from './estilos'
 import { lineasInvitacion } from './invitacionesFormato'
+import type { LectoresClub } from './resultadosMemoria'
 
-export function InvitacionesMesTarjeta({ mes, local }: { mes: string; local: string | null }) {
+/** `leer`: la lectura compartida de Resultados (deja una sola fila de rastro); sin ella, la lee sola. */
+export function InvitacionesMesTarjeta({ mes, local, leer }: { mes: string; local: string | null; leer?: LectoresClub['invitaciones'] }) {
   const [r, setR] = useState<InvitacionesMes | null>(null)
   useEffect(() => {
     if (!local) return
     let vivo = true
-    getInvitacionesMes(`${mes}-01`, local).then(x => { if (vivo) setR(x) }).catch(() => { if (vivo) setR(null) })
+    ;(leer ? leer(mes, local) : getInvitacionesMes(`${mes}-01`, local)).then(x => { if (vivo) setR(x) }).catch(() => { if (vivo) setR(null) })
     return () => { vivo = false }
-  }, [mes, local])
+  }, [mes, local, leer])
   if (!r) return null
   const l = lineasInvitacion(r)
   return (

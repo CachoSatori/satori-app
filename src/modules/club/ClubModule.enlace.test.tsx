@@ -26,6 +26,7 @@ vi.mock('./Miembros', () => ({ default: ({ abrirId }: { abrirId?: string | null 
 vi.mock('./Excepciones', () => ({ default: ({ tipoInicial }: { tipoInicial?: string | null }) => <p>pantalla excepciones {tipoInicial ?? 'todas'}</p> }))
 vi.mock('./Reportes', () => ({ default: () => <p>pantalla reportes</p> }))
 vi.mock('./Tablero', () => ({ default: () => <p>pantalla tablero</p> }))
+vi.mock('./Resultados', () => ({ default: () => <p>pantalla resultados</p> }))
 
 import ClubModule from './ClubModule'
 
@@ -70,17 +71,20 @@ describe('Club · enlaces desde el Inicio (164)', () => {
     expect(await screen.findByText('pantalla tablero')).toBeTruthy()
     expect(screen.queryByText(/pantalla excepciones/)).toBeNull()
   })
-  it('una vista inventada no rompe: Escanear', async () => {
+  it('una vista que el rol no ve (o inventada) no rompe: lo primero de su rol', async () => {
+    montar('/club?vista=locales')
+    expect(await screen.findByText('pantalla resultados')).toBeTruthy()
+    cleanup(); s.role = 'cajero'
     montar('/club?vista=locales')
     expect(await screen.findByText('pantalla escanear')).toBeTruthy()
   })
 })
 
-describe('Club · Locales · umbrales de las alertas (164, owner)', () => {
+describe('Club · Ajustes · umbrales de las alertas (164, owner)', () => {
   it('el owner cambia un umbral y lo guarda; fuera de rango no deja guardar', async () => {
     s.role = 'owner'
     montar('/club')
-    fireEvent.click(await screen.findByText('Locales'))
+    fireEvent.click(await screen.findByText('Ajustes'))
     const campo = await screen.findByLabelText('Avisar si un anfitrión suma más de … visitas en 24 h') as HTMLInputElement
     expect(campo.value).toBe('5')
     const boton = screen.getByText('Guardar umbrales') as HTMLButtonElement
@@ -104,19 +108,19 @@ describe('Club · verificador #183', () => {
   it('umbrales: si la lectura falla, error visible y «Reintentar» los trae', async () => {
     s.role = 'owner'; s.umbralesFalla = 1
     montar('/club')
-    fireEvent.click(await screen.findByText('Locales'))
+    fireEvent.click(await screen.findByText('Ajustes'))
     expect(await screen.findByText(/No se pudieron leer los umbrales/)).toBeTruthy()
     expect(screen.queryByText('Guardar umbrales')).toBeNull()
     fireEvent.click(screen.getByText('Reintentar'))
     expect(await screen.findByLabelText('Avisar si un anfitrión suma más de … visitas en 24 h')).toBeTruthy()
     expect(s.lecturas).toBe(2)
   })
-  it('umbrales: si los locales llegan después de abrir «Locales», igual cargan (no queda «Cargando…»)', async () => {
+  it('umbrales: si los locales llegan después de abrir «Ajustes», igual cargan (no queda «Cargando…»)', async () => {
     s.role = 'owner'
     let soltar = () => {}
     s.localesEnEspera = new Promise<void>(r => { soltar = r })
     montar('/club')
-    fireEvent.click(await screen.findByText('Locales'))
+    fireEvent.click(await screen.findByText('Ajustes'))
     expect(s.lecturas).toBe(0)
     soltar()
     expect(await screen.findByLabelText('Avisar si un anfitrión suma más de … visitas en 24 h')).toBeTruthy()
@@ -124,7 +128,7 @@ describe('Club · verificador #183', () => {
   it('umbrales: local sin configuración lo dice', async () => {
     s.role = 'owner'; s.umbrales = null
     montar('/club')
-    fireEvent.click(await screen.findByText('Locales'))
+    fireEvent.click(await screen.findByText('Ajustes'))
     expect(await screen.findByText('Este local no tiene configuración del Club.')).toBeTruthy()
   })
 })

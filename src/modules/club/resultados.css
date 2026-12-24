@@ -1,0 +1,110 @@
+/* Club → Resultados y la barra de 5 pestañas (rediseño del 24-dic). Colores: los del kit (src/index.css). */
+
+/* Las 5 pestañas de owner y manager entran en una sola fila en el teléfono; el cajero sigue con la barra de siempre. */
+.vt-nav-tabs.club-nav .vt-nav-tab { font-size: 0.9rem; }
+.vt-nav-tab .club-glo {
+  display: inline-block; min-width: 1.3rem; margin-left: 0.25rem; padding: 0 0.25rem; box-sizing: border-box; border-radius: 999px;
+  background: var(--c-laca); color: #fff; font-size: 0.7rem; line-height: 1.3rem; text-align: center;
+}
+@media (max-width: 760px) {
+  .vt-nav-tabs.club-nav { display: flex; }
+  .vt-nav-tabs.club-nav .vt-nav-tab {
+    flex: 1 1 auto; padding: 0.6rem 0.15rem; font-size: 0.78rem; letter-spacing: 0; white-space: nowrap; overflow-wrap: normal; border-right: 0;
+  }
+}
+.club-volver {
+  display: block; min-height: 44px; margin: 0.4rem 1.25rem 0; padding: 0; border: 0; background: none; color: var(--c-oro-texto);
+  font: 600 0.9rem var(--font-sans); cursor: pointer; text-align: left;
+}
+
+.club-res { max-width: 1080px; padding-top: 1rem; }
+.club-res button { font-family: var(--font-sans); }
+.club-res h4 { margin: 0 0 0.15rem; font: 600 1rem/1.25 var(--font-sans); color: var(--c-tinta); }
+.club-res .de { margin: 0 0 0.6rem; font-size: 0.85rem; line-height: 1.4; color: var(--c-gris); }
+.club-res .de.pie { margin: 0.7rem 0 0; }
+.club-res .neg { font-weight: 400; color: var(--c-gris); }
+.club-res-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.club-res-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; margin-bottom: 0.8rem; }
+.club-res-filtros select {
+  min-height: 44px; padding: 0 0.6rem; border: 1px solid var(--c-linea); border-radius: 6px; background: #fff; color: var(--c-tinta);
+  font: 500 1rem var(--font-sans);
+}
+.club-res-leido { font-size: 0.82rem; color: var(--c-gris); }
+.club-res-leido button {
+  min-height: 44px; padding: 0 0.3rem; border: 0; background: none; color: var(--c-oro-texto); font: inherit; font-weight: 600;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.club-res-leido button:disabled { opacity: 0.4; cursor: default; }
+
+.club-res-frase { margin: 0 0 0.4rem; max-width: 46rem; font: 500 1.35rem/1.35 var(--font-sans); letter-spacing: 0; color: var(--c-tinta); }
+.club-res-frase strong { font-weight: 700; }
+.club-res-nota { margin: 0 0 0.3rem; max-width: 46rem; font-size: 0.88rem; line-height: 1.4; color: var(--c-gris); }
+.club-res-vacio { padding: 2rem 1rem; text-align: center; line-height: 1.5; color: var(--c-gris); }
+.club-res-vacio strong { display: block; margin-bottom: 0.3rem; color: var(--c-tinta); }
+.club-res-avisos { display: grid; gap: 0.5rem; margin-bottom: 0.8rem; }
+.club-res-avisos:empty { display: none; }
+.club-res-sin-plata { display: grid; justify-items: start; gap: 0.6rem; margin: 0.6rem 0; }
+.club-res-sin-plata > :first-child { width: 100%; box-sizing: border-box; }
+
+.club-res-grid { display: grid; gap: 0.8rem; margin-top: 0.9rem; }
+.club-res-card { min-width: 0; padding: 0.9rem 0.95rem; border: 1px solid var(--c-linea); border-radius: 10px; background: #fff; }
+.club-res .heroe { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.7rem; }
+.club-res .heroe .v { font: 700 3.4rem/0.95 var(--font-sans); letter-spacing: -0.02em; }
+.club-res .heroe .e { padding-bottom: 0.2rem; font: 500 1rem/1.25 var(--font-sans); }
+.club-res .delta { display: inline-block; margin-top: 0.6rem; padding: 0.15rem 0.6rem; border-radius: 999px; font: 600 0.88rem/1.5 var(--font-sans); background: var(--c-panel); color: var(--c-gris-oscuro); }
+.club-res .delta.bien { background: var(--c-musgo-fondo); color: var(--c-musgo); }
+.club-res .delta.mal { background: var(--c-laca-fondo); color: var(--c-laca); }
+.club-res .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+.club-res .tile { min-width: 0; }
+.club-res .tile .l, .club-res .tile .a { font-size: 0.85rem; line-height: 1.35; color: var(--c-gris); }
+.club-res .tile .v { font: 700 1.55rem/1.25 var(--font-sans); overflow-wrap: anywhere; }
+
+.club-res .barras, .club-res .lista, .club-res .salud { margin: 0; padding: 0; list-style: none; }
+.club-res .barras li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.15rem 0.6rem; padding: 0.3rem 0; }
+.club-res .barras .nb { grid-column: 1 / -1; font-size: 0.92rem; }
+.club-res .barras .pista { height: 14px; }
+.club-res .barras .pista span { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--c-tinta); }
+.club-res .barras .total { margin-top: 0.2rem; border-top: 1px solid var(--c-linea); font-weight: 700; }
+.club-res .barras .total .nb { grid-column: auto; }
+.club-res .vb { min-width: 2.2rem; font: 600 0.95rem var(--font-sans); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.club-res .lista li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.6rem; padding: 0.45rem 0; border-top: 1px solid var(--c-linea); }
+.club-res .lista li:first-child { border-top: 0; }
+
+.club-res .salud { display: grid; gap: 0.85rem; }
+.club-res .salud li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.15rem 0.6rem; }
+.club-res .salud .ns { font-size: 0.92rem; }
+.club-res .salud .vs { font: 600 0.92rem var(--font-sans); white-space: nowrap; }
+.club-res .salud .est { display: inline-block; margin-left: 0.4rem; padding: 0.05rem 0.5rem; border-radius: 999px; font: 600 0.78rem/1.5 var(--font-sans); white-space: nowrap; }
+.club-res .salud .bien .est { background: var(--c-musgo-fondo); color: var(--c-musgo); }
+.club-res .salud .falta .est { background: var(--c-oro-fondo-texto); color: var(--c-oro-texto); }
+.club-res .salud .med { position: relative; grid-column: 1 / -1; height: 10px; border-radius: 5px; background: var(--c-panel); }
+.club-res .salud .med i { display: block; height: 100%; border-radius: 5px; background: var(--c-oro-texto); }
+.club-res .salud .bien .med i { background: var(--c-musgo); }
+.club-res .salud .med u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--c-tinta); }
+.club-res .salud .ms { grid-column: 1 / -1; font-size: 0.82rem; color: var(--c-gris); }
+
+.club-res .rev, .club-res .abrir {
+  display: flex; align-items: center; gap: 0.6rem; width: 100%; min-height: 52px; padding: 0.5rem 0; border: 0;
+  border-top: 1px solid var(--c-linea); background: none; color: var(--c-tinta); font: 500 0.95rem/1.35 var(--font-sans); text-align: left; cursor: pointer;
+}
+.club-res .rev .q, .club-res .abrir > :first-child { flex: 1; }
+.club-res .rev .c { min-width: 2rem; padding: 0 0.4rem; border-radius: 999px; background: var(--c-laca-fondo); color: var(--c-laca); font-weight: 700; line-height: 2rem; text-align: center; box-sizing: border-box; }
+.club-res .rev.al-dia { margin: 0; box-sizing: border-box; color: var(--c-musgo); cursor: default; }
+.club-res .abrir { font-weight: 600; }
+.club-res .abrir:first-child { border-top: 0; }
+.club-res .rev:focus-visible, .club-res .abrir:focus-visible, .club-res-leido button:focus-visible, .club-volver:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.club-res-detalle { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; padding: 0.4rem 0 1rem; }
+.club-res-detalle[hidden] { display: none; }
+.club-res-mas { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-bottom: 0.4rem; }
+.club-res-mas .de { flex-basis: 100%; margin: 0; }
+
+@media (min-width: 700px) {
+  .club-res-frase { font-size: 1.6rem; }
+  .club-res .tiles { grid-template-columns: repeat(3, 1fr); }
+  .club-res-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .club-res-grid > * { grid-column: span 12; }
+  .club-res-grid > .c5 { grid-column: span 5; }
+  .club-res-grid > .c6 { grid-column: span 6; }
+  .club-res-grid > .c7 { grid-column: span 7; }
+}

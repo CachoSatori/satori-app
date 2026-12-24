@@ -664,6 +664,23 @@ export const cargarComparacion = (filas: Array<{ referente: string; semana: stri
 export type RolMiembro = 'referente' | 'concierge_pm' | 'equipo' | 'socio'
 export interface ClubRol { miembro_id: string; rol: RolMiembro; estado: 'pendiente' | 'activo' | 'baja'; desde: string; alta_por: string }
 export const getRoles = () => leer(from<ClubRol>('club_miembro_roles').select('miembro_id,rol,estado,desde,alta_por'))
+/** Cuántos socios y cuántos anfitriones (referentes y concierges, sin el equipo) ACTIVOS tiene hoy un local. Solo cuenta: no
+ *  baja ninguna fila ni nombres. La tabla se liga dos veces con club_miembros (`referido_por`): va la relación por su nombre. */
+export async function contarActivos(local: string): Promise<{ socios: number; anfitriones: number }> {
+  const contar = async (roles: string[]): Promise<number> => {
+    const q = (supabase.from.bind(supabase) as unknown as (t: string) => {
+      select(c: string, o: { count: 'exact'; head: true }): { in(c: string, v: string[]): { eq(c: string, v: string): {
+        eq(c: string, v: string): PromiseLike<{ count: number | null; error: PgError }> } } }
+    })('club_miembro_roles').select('miembro_id,club_miembros!club_miembro_roles_miembro_id_fkey!inner(location_id)', { count: 'exact', head: true })
+    let res: { count: number | null; error: PgError }
+    try { res = await q.in('rol', roles).eq('estado', 'activo').eq('club_miembros.location_id', local) } catch (e) { throw aClubError(e) }
+    if (res.error) throw aClubError(res.error)
+    if (res.count === null) throw new ClubError('No se pudo contar', false)   // sin conteo no es cero
+    return res.count
+  }
+  const [socios, anfitriones] = await Promise.all([contar(['socio']), contar(['referente', 'concierge_pm'])])
+  return { socios, anfitriones }
+}
 /** Activar a un socio como anfitrión (solo owner o manager, con nota; queda en la auditoría). */
 export const activarAnfitrion = (miembro: string, rol: 'referente' | 'concierge_pm' | 'equipo', nota: string) =>
   llamar<boolean>('club_rol_activar_anfitrion', { p_miembro: miembro, p_rol: rol, p_nota: nota })

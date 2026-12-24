@@ -18,14 +18,17 @@ import { Aviso, Btn, Card } from './ui'
 import { C, inputStyle, labelStyle, fmtFecha, mesActualCR } from './estilos'
 import { esParcial } from './reporteSaldo'
 import { todayCR } from '../../shared/utils'
+import { horaCR } from './resultadosFormato'
+import type { MemoriaClub } from './resultadosMemoria'
 
 const n0 = (n: number) => Number(n ?? 0).toLocaleString('de-DE', { maximumFractionDigits: 0 })
 const crc = (n: number) => `₡${n0(n)}`
 
-export default function Reportes() {
+/** `memoria` y `mesInicial` (24-dic): desde Resultados abre en el mismo mes con la lectura ya hecha (una sola fila de rastro). */
+export default function Reportes({ mesInicial, memoria }: { mesInicial?: string; memoria?: MemoriaClub } = {}) {
   // 10-nov: abre en el mes EN CURSO (antes, en el anterior: el 09-nov abría «octubre»). El mes en curso se ve parcial y
   // no se puede cerrar (el servidor solo cierra meses terminados); para cerrar, se elige el mes anterior.
-  const [mes, setMes] = useState(mesActualCR())
+  const [mes, setMes] = useState(mesInicial ?? mesActualCR())
   const [local, setLocal] = useState<string | null>(localActual())
   const [locales, setLocales] = useState<LocalClub[]>([])
   const [rep, setRep] = useState<ReporteMes | null>(null)
@@ -33,6 +36,7 @@ export default function Reportes() {
   const [error, setError] = useState<string | null>(null)
   const [motivo, setMotivo] = useState('')
   const [cerrando, setCerrando] = useState(false)
+  const [pedido, setPedido] = useState(0)   // +1 = «Actualizar»
   // D7 (#2, mig 157): pestaña «Equipo» con el ranking del equipo (owner y manager, como todo Reportes)
   // Mig 279 (D3, 18-dic): pestaña «Negocios» con las personas traídas por el equipo de cada negocio en el mes
   const [pestana, setPestana] = useState<'mes' | 'equipo' | 'negocios'>('mes')
@@ -48,22 +52,27 @@ export default function Reportes() {
     }).catch(() => {})
   }, [rol])
   useEffect(() => {
+    if (memoria && !local) return   // sin local elegido no se lee: serían dos lecturas (y dos filas de rastro)
     let vivo = true
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCargando(true); setError(null)
-    getReporteMes(`${mes}-01`, local)
+    ;(memoria && local ? memoria.reporte(mes, local) : getReporteMes(`${mes}-01`, local))
       .then(r => { if (vivo) setRep(r) })
       .catch(e => { if (vivo) { setRep(null); setError(aClubError(e).message) } })
       .finally(() => { if (vivo) setCargando(false) })
     return () => { vivo = false }
-  }, [mes, local])
+  }, [mes, local, memoria, pedido])
 
   // CLUB-AUD-04: cerrar el mes congela el reporte (sha256). Recerrar crea una versión nueva con motivo.
   async function cerrar() {
     if (!rep) return
     if (!window.confirm(rep.cerrado ? `¿Recerrar ${rep.mes}? Queda como versión ${(rep.version ?? 1) + 1}.` : `¿Cerrar ${rep.mes}? El reporte queda congelado.`)) return
     setCerrando(true); setError(null)
-    try { setRep(await cerrarMes(`${mes}-01`, motivo, local)); setMotivo('') }
+    try {
+      const r = await cerrarMes(`${mes}-01`, motivo, local)
+      setRep(r); setMotivo('')
+      if (local) memoria?.ponerReporte(mes, local, r)
+    }
     catch (e) { setError(aClubError(e).message) }
     finally { setCerrando(false) }
   }
@@ -141,6 +150,13 @@ export default function Reportes() {
           </Btn>
         </Card>
       )}
+      {memoria && local && rep && !cargando && !rep.cerrado && (
+        <div style={{ fontSize: '0.85rem', color: C.muted }}>
+          Leído a las {horaCR(rep.generado_en)}.{' '}
+          <button type="button" onClick={() => { memoria.olvidar(mes, local); setPedido(n => n + 1) }}
+            style={{ minHeight: 44, border: 0, background: 'none', color: C.ink, fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}>Actualizar</button>
+        </div>
+      )}
       {cargando && <div style={{ textAlign: 'center', color: C.muted, padding: '2rem' }}>Armando el reporte…</div>}
       {rep && k && !cargando && (
         <>
@@ -175,7 +191,7 @@ export default function Reportes() {
             {rep.pm.nota && <div style={{ color: C.muted, fontSize: '0.85rem', marginTop: 4 }}>{rep.pm.nota}</div>}
           </Card>
           {/* mig 290: invitación grupal del mes (mig 283), línea propia; en el PDF y el CSV también */}
-          <InvitacionesMesTarjeta mes={mes} local={local} />
+          <InvitacionesMesTarjeta mes={mes} local={local} leer={memoria?.invitaciones} />
           {rep.socios && (
             <Card>
               <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Socios del Local Club en este local</h3>

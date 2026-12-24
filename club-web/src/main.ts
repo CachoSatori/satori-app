@@ -7,7 +7,8 @@
  *   /k/{codigo6}  código de canje: lo lee la caja; abierto en un navegador, solo un aviso
  *   /s/{codigo9}  QR fijo del socio del Local Club: lo lee la caja; abierto en un navegador, solo un aviso
  *   /alta         autoalta del socio (LC-DES-07): nombre + WhatsApp + mayor de 18 + aviso de privacidad + Turnstile →
- *                 pendiente (con cumpleaños opcional; al terminar, «Guardar mi QR»)
+ *                 pendiente (con cumpleaños opcional); al terminar se ve su pase. `?tablet=1` (la tablet del local): sigue
+ *                 «¡Listo!» con «Anotar a otra persona», y no queda el QR de nadie (tabletLocal.ts)
  *   /w/{token}    botón «Canjear» del pase de Wallet (token de pase, CLUB-AUD-69): solo genera el código de canje; el
  *                 token sale de la barra apenas carga (como /p/ y /b/)
  *   /b/{llave32}  baja del turista (LC-PRIV + 136): borra su contacto con la llave de baja que trae cada mensaje
@@ -33,9 +34,11 @@ import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
-import { BENEFICIO_ALTA, beneficioVigente } from './beneficio'
-import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
+import { BENEFICIO_ALTA, beneficioVigente, textoBeneficio } from './beneficio'
+import { IMAGEN, accionGuardar, archivoCupon, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
 import { leerEncargado, textosEncargado } from './encargado'
+import { esTablet, vigilarInactividad } from './tabletLocal'
+import { diasParaVencer } from './cuponVence'
 
 let idioma: Idioma = idiomaInicial()
 let t = TEXTOS[idioma]
@@ -58,7 +61,7 @@ function pintar(...nodos: Hijo[]) {
   app.replaceChildren(...(nodos.filter(Boolean) as Node[]))
   app.focus({ preventScroll: true })
 }
-const avisoEl = (tono: 'ok' | 'err', txt: string) => h('p', { class: `aviso ${tono}`, role: tono === 'err' ? 'alert' : 'status' }, txt)
+const avisoEl = (tono: 'ok' | 'err' | 'inf', txt: string) => h('p', { class: `aviso ${tono}`, role: tono === 'err' ? 'alert' : 'status' }, txt)
 function anunciar(txt: string) { aviso.textContent = txt }
 
 // ── API ──────────────────────────────────────────────────────────────────────
@@ -86,6 +89,12 @@ const fecha = (iso: string, conHora = true) =>
     timeZone: 'America/Costa_Rica',
   }).format(new Date(iso))
 const num = (n: number) => new Intl.NumberFormat(idioma === 'es' ? 'es-CR' : 'en-US', { maximumFractionDigits: 1 }).format(n)
+/** «martes 29 de diciembre, 3:00 p. m.»: con la hora, porque el cupón vence a esa hora y no al final del día. */
+const fechaVence = (iso: string) => {
+  const f = new Intl.DateTimeFormat(idioma === 'es' ? 'es-CR' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long',
+    hour: 'numeric', minute: '2-digit', timeZone: 'America/Costa_Rica' }).format(new Date(iso))
+  return idioma === 'es' ? f.replace(',', '') : f
+}
 /** ₡ con separador de miles fijo, igual que el pase: «₡36.000» (ES) / «₡36,000» (EN). */
 const colones = (n: number) => '₡' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, idioma === 'es' ? '.' : ',')
 
@@ -110,8 +119,6 @@ function leerCupon(ref: string): CuponGuardado | null {
 }
 function guardarCupon(ref: string, c: CuponGuardado) { try { localStorage.setItem(claveRef(ref), JSON.stringify(c)) } catch { /* nada */ } }
 function borrarCupon(ref: string) { try { localStorage.removeItem(claveRef(ref)) } catch { /* nada */ } }
-const optinHecho = (c: string) => { try { return localStorage.getItem(`club.optin.${c}`) === '1' } catch { return false } }
-const marcarOptin = (c: string) => { try { localStorage.setItem(`club.optin.${c}`, '1') } catch { /* nada */ } }
 
 // ── Vistas ───────────────────────────────────────────────────────────────────
 interface LocalPub { id: string; nombre: string; direccion: string | null; mapa: string | null
@@ -121,24 +128,34 @@ interface CuponVer { estado: 'vigente' | 'usado' | 'vencido'; vence_en: string; 
   /** 158: link de reseña de Google del local, solo con el cupón usado hace menos de 7 días */
   resena?: string | null }
 
-async function vistaCupon(codigo: string, venceEn: string, referente: string | null, titulo = true, local: LocalPub | null = null) {
+/** El código en grupos, para leerlo en voz alta: «ABCDE 23456», «SQC K27 MA4». */
+const enGrupos = (codigo: string, n: number) => codigo.replace(new RegExp(`(.{${n}})(?=.)`, 'g'), '$1 ')
+
+async function vistaCupon(codigo: string, venceEn: string, referente: string | null, local: LocalPub | null = null, sinSenal = false) {
   const canvas = await qr(urlCupon(codigo), `QR ${codigo}`)
+  const vence = fechaVence(venceEn)
+  const mapa = local?.mapa?.startsWith('https://') ? local.mapa : null
+  // 180: «Reservar una mesa» con el OpenTable del local del cupón (Club → Locales); sin link, no aparece. El mapa, igual
+  const botones = [botonReservaCupon(local, t.reservar_titulo),
+    mapa && h('a', { class: 'btn sec', href: mapa, target: '_blank', rel: 'noopener' }, t.ver_mapa)].filter(Boolean) as HTMLElement[]
   pintar(
-    titulo && h('h1', {}, t.titulo_r),
-    titulo && h('p', { class: 'sub' }, t.sub_r(referente)),
-    h('section', { class: 'tarjeta cupon', 'aria-label': t.cupon_titulo },
-      h('p', { class: 'etq' }, t.cupon_titulo),
-      canvas,
-      h('p', { class: 'codigo' }, codigo.replace(/(.{5})/, '$1 ')),
-      h('p', {}, h('strong', {}, t.vale_hasta(fecha(venceEn)))),
-      h('p', {}, t.un_uso),
+    h('h1', {}, t.cupon_suyo),
+    sinSenal && avisoEl('inf', t.cupon_sin_senal),
+    h('section', { class: 'pase cupon', 'aria-label': t.cupon_titulo },
       // LC-ML: el local del cupón viene de la base; sin señal, solo la marca
-      h('p', { class: 'local' }, [local?.nombre ? `${LOCAL.nombre} · ${local.nombre}` : LOCAL.nombre, local?.direccion].filter(Boolean).join(' · '),
-        local?.mapa?.startsWith('https://') ? ' · ' : '',
-        local?.mapa?.startsWith('https://') ? h('a', { href: local.mapa, target: '_blank', rel: 'noopener' }, t.ver_mapa) : ''),
-      // 180: «Reservar una mesa» con el OpenTable del local del cupón (Club → Locales); sin link, no aparece
-      botonReservaCupon(local, t.reservar_titulo) ?? ''),
-    optinHecho(codigo) ? avisoEl('ok', t.optin_gracias) : formOptin(codigo),
+      h('p', { class: 'ceja' }, local?.nombre ? `${LOCAL.nombre} · ${local.nombre}` : LOCAL.nombre),
+      h('p', { class: 'benef' }, t.cupon_off),
+      canvas,
+      h('p', { class: 'codigo' }, enGrupos(codigo, 5)),
+      h('p', {}, h('strong', {}, t.vale_hasta(vence))),
+      h('p', { class: 'sub chico' }, t.quedan(diasParaVencer(venceEn)))),
+    // (24-dic) la frase que evita rehacer la factura: antes de pedir la cuenta, no al pagar
+    h('p', { class: 'aviso inf muestre' }, t.cupon_muestre, ' ', h('strong', {}, `${t.antes_cuenta}.`)),
+    guardarImagen({ codigo, url: urlCupon(codigo), archivo: archivoCupon(codigo), titulo: t.cupon_titulo, uso: t.cupon_img_uso(vence),
+      boton: t.guardar_telefono, principal: true, aLaVista: true }),
+    botones.length > 0 && h('div', { class: 'fila' }, ...botones),
+    h('p', { class: 'sub chico centro' }, t.cupon_de(referente)),
+    !mapa && local?.direccion && h('p', { class: 'sub chico centro' }, local.direccion),
   )
   // 158: mientras el cupón está vigente y la página abierta, se fija cada ~20 s (máx. 10 min) si la caja ya lo usó
   pararSondeo?.()
@@ -155,13 +172,16 @@ let pararSondeo: (() => void) | null = null
 function trasUso(codigo: string, c: CuponVer) {
   const v = vistaDelCupon(c)
   if (v === 'gracias') { vistaGracias(codigo, c.resena as string, c.local ?? null); anunciar(t.resena_txt); return }
-  pintar(h('h1', {}, t.cupon_titulo), avisoEl('err', v === 'usado' ? t.cupon_usado : t.cupon_vencido))
+  // «vencido» también es anulado o de un anfitrión de baja: la fecha se dice solo si de verdad pasó
+  const vencio = new Date(c.vence_en) <= new Date()
+  pintar(h('h1', {}, t.cupon_suyo), v === 'usado' ? avisoEl('ok', t.cupon_usado)
+    : avisoEl('err', vencio ? t.cupon_vencio(fecha(c.vence_en, false), c.referente) : t.cupon_vencido))
 }
 
 /** 158 · «Gracias por su visita» + «Escribir una reseña en Google». Sin pedir datos; el clic se marca en el cupón (sin datos
  * personales) y la reseña se abre en Google. Se le muestra a todos: sin premio y sin filtrar por satisfacción. */
 function vistaGracias(codigo: string, resena: string, local: LocalPub | null) {
-  if (!esUrlResena(resena)) return pintar(h('h1', {}, t.cupon_titulo), avisoEl('ok', t.cupon_usado))
+  if (!esUrlResena(resena)) return pintar(h('h1', {}, t.cupon_suyo), avisoEl('ok', t.cupon_usado))
   const boton = h('a', { class: 'btn', href: resena, target: '_blank', rel: 'noopener noreferrer' }, t.resena_boton)
   // sin esperar la respuesta: el link se abre igual aunque la marca no llegue (sin señal, tope o error)
   boton.addEventListener('click', () => marcarClicResena(codigo))
@@ -171,52 +191,6 @@ function vistaGracias(codigo: string, resena: string, local: LocalPub | null) {
       h('p', {}, t.resena_txt),
       boton),
   )
-}
-
-function formOptin(codigo: string): HTMLElement {
-  const err = h('div')
-  const nombre = h('input', { type: 'text', id: 'o-nombre', autocomplete: 'given-name', maxlength: '80' }) as HTMLInputElement
-  const wa = h('input', { type: 'tel', id: 'o-wa', autocomplete: 'tel', inputmode: 'tel', maxlength: '32' }) as HTMLInputElement
-  const em = h('input', { type: 'email', id: 'o-em', autocomplete: 'email', maxlength: '254' }) as HTMLInputElement
-  const ok = h('input', { type: 'checkbox', id: 'o-ok' }) as HTMLInputElement
-  const enviar = h('button', { type: 'submit', class: 'btn sec' }, t.optin_enviar) as HTMLButtonElement
-  const form = h('form', {
-    onsubmit: async (e: Event) => {
-      e.preventDefault()
-      err.replaceChildren()
-      if (!ok.checked || (!wa.value.trim() && !em.value.trim())) { err.append(avisoEl('err', t.optin_falta)); return }
-      enviar.disabled = true
-      const r = await api<{ ok: boolean; baja?: string }>(`cupon/${codigo}/contacto`, { method: 'POST',
-        body: JSON.stringify({ contacto: { nombre: nombre.value, whatsapp: wa.value, email: em.value, optin: true, acepto: AVISO_PRIVACIDAD_VERSION } }) })
-      enviar.disabled = false
-      if (r.ok) {
-        marcarOptin(codigo)
-        // Grok 182: la base devuelve la llave de baja UNA sola vez; se muestra acá para que la guarde
-        const baja = typeof r.data?.baja === 'string' && /^[0-9a-f]{32}$/.test(r.data.baja) ? `${CLUB_BASE_URL}/b/${r.data.baja}` : null
-        form.replaceWith(h('div', {}, avisoEl('ok', t.optin_gracias),
-          baja ? h('p', { class: 'sub' }, t.optin_baja_link, ' ', h('a', { href: baja, rel: 'noreferrer' }, baja)) : ''))
-        anunciar(t.optin_gracias)
-      }
-      else err.append(avisoEl('err', r.error === 'datos_invalidos' ? t.optin_falta : msgError(r.error)))
-    },
-  },
-    h('label', { for: 'o-nombre' }, t.optin_nombre), nombre,
-    h('label', { for: 'o-wa' }, t.optin_whatsapp), wa,
-    h('label', { for: 'o-em' }, t.optin_email), em,
-    avisoCorto(),
-    h('label', { class: 'check', for: 'o-ok' }, ok, h('span', {}, t.optin_acepto)),
-    err, enviar)
-  return h('details', { class: 'tarjeta' }, h('summary', {}, t.optin_titulo), form)
-}
-
-/** LC-PRIV (Grok 63): el aviso corto del turista, con link al aviso v1 completo. 136: la baja ya no va con el código del
- * cupón; cada mensaje de ofertas trae su propio link de baja. */
-function avisoCorto(): HTMLElement {
-  return h('div', { class: 'aviso-priv corto' },
-    h('p', {}, t.optin_aviso),
-    h('p', { class: 'sub' },
-      h('a', { href: '/privacidad', target: '_blank', rel: 'noopener' }, `${t.optin_aviso_completo} (${AVISO_PRIVACIDAD_VERSION})`),
-      ' · ', t.optin_baja_en_mensajes))
 }
 
 function paginaPrivacidad() {
@@ -247,9 +221,10 @@ async function paginaReferente(ref: string) {
   // 158: el cupón guardado se consulta aunque ya haya pasado su fecha: si se usó hace < 7 días, toca el agradecimiento
   if (guardado) {
     const r = await api<CuponVer>(`cupon/${guardado.codigo}`)
-    if (r.ok && r.data.estado === 'vigente') return vistaCupon(guardado.codigo, r.data.vence_en, r.data.referente, true, r.data.local ?? null)
+    if (r.ok && r.data.estado === 'vigente') return vistaCupon(guardado.codigo, r.data.vence_en, r.data.referente, r.data.local ?? null)
     if (r.ok && vistaDelCupon(r.data) === 'gracias') return vistaGracias(guardado.codigo, r.data.resena as string, r.data.local ?? null)   // 158
-    if (!r.ok && r.error === 'red' && new Date(guardado.vence_en) > new Date()) return vistaCupon(guardado.codigo, guardado.vence_en, null)   // sin señal: el guardado sirve igual
+    // sin señal, tope de la red del hotel o un error nuestro: el guardado sirve igual. Solo se borra si la base dice que no vale
+    if (!r.ok && r.error !== 'cupon_invalido' && new Date(guardado.vence_en) > new Date()) return vistaCupon(guardado.codigo, guardado.vence_en, null, null, r.error === 'red')
     borrarCupon(ref)
   }
   const err = h('div')
@@ -268,16 +243,23 @@ async function paginaReferente(ref: string) {
       const c = r.data[0]
       guardarCupon(ref, c)
       const v = await api<CuponVer>(`cupon/${c.codigo}`)
-      await vistaCupon(c.codigo, c.vence_en, v.ok ? v.data.referente : null, true, v.ok ? v.data.local ?? null : null)
+      await vistaCupon(c.codigo, c.vence_en, v.ok ? v.data.referente : null, v.ok ? v.data.local ?? null : null)
       anunciar(t.cupon_titulo)
       return
     }
     boton.disabled = false; boton.textContent = r.ok ? t.obtener : t.reintentar
     const e = r.ok ? 'servicio' : r.error
-    err.append(avisoEl('err', msgError(e)))
-    if (e === 'referente_invalido') boton.remove()
+    // el tope es por red: en el wifi de un hotel lo alcanzan otros huéspedes. Se dice qué hacer, no «demasiados intentos»
+    err.append(avisoEl('err', e === 'demasiados_pedidos' ? t.tope_red : msgError(e)))
+    if (e === 'referente_invalido') { boton.remove(); caja.remove() }
   })
-  pintar(h('h1', {}, t.titulo_r), h('p', { class: 'sub' }, t.sub_r(null)), caja, err, boton)
+  const llegar = h('div')
+  pintar(h('p', { class: 'ceja' }, t.recomendado), h('h1', {}, t.titulo_r), h('p', { class: 'destaca' }, t.cupon_para), caja, err, boton, llegar)
+  // antes del cupón no se sabe de qué local es: «Cómo llegar» solo si hay un único local encendido (LC-ML)
+  void api<LocalPub[]>('locales').then(r => {
+    const mapa = r.ok && Array.isArray(r.data) && r.data.length === 1 ? r.data[0].mapa : null
+    if (mapa?.startsWith('https://')) llegar.append(h('a', { class: 'btn liso', href: mapa, target: '_blank', rel: 'noopener' }, t.ver_mapa))
+  })
   widget.ts = await cargarTurnstile()
   if (!widget.ts) { err.append(avisoEl('err', t.alta_verificacion)); return }
   widget.id = widget.ts.render(caja, { sitekey: TURNSTILE_SITEKEY, language: idioma,
@@ -286,8 +268,8 @@ async function paginaReferente(ref: string) {
 
 async function paginaCupon(codigo: string) {
   const r = await api<CuponVer>(`cupon/${codigo}`)
-  if (!r.ok) return pintar(h('h1', {}, t.cupon_titulo), avisoEl('err', msgError(r.error)))
-  if (r.data.estado === 'vigente') return vistaCupon(codigo, r.data.vence_en, r.data.referente, false, r.data.local ?? null)
+  if (!r.ok) return pintar(h('h1', {}, t.cupon_suyo), avisoEl('err', msgError(r.error)))
+  if (r.data.estado === 'vigente') return vistaCupon(codigo, r.data.vence_en, r.data.referente, r.data.local ?? null)
   trasUso(codigo, r.data)   // 158: usado hace < 7 días → «Gracias por su visita» con la reseña; si no, el aviso de siempre
 }
 
@@ -525,11 +507,22 @@ async function paginaPortal(token: string) {
   )
 }
 
+/** Qué guarda «Guardar en mi teléfono» / «Guardar mi QR» y cómo se dice. */
+interface ImagenQr {
+  codigo: string; url: string; archivo: string; titulo: string; uso: string
+  boton: string; principal: boolean; nota?: string
+  /** el QR ya está a la vista en la misma pantalla: si la imagen no sale, alcanza con una captura */
+  aLaVista?: boolean
+  /** la tablet del local: la imagen solo se muestra, con este texto; no se descarga ni se comparte (es un aparato ajeno) */
+  soloMostrar?: string
+}
+
 /**
- * E8 (22-dic) · «Guardar mi QR»: el socio se queda con su QR aunque cierre la página (guardarQr.ts). La imagen se prepara al
+ * E8 (22-dic) · «Guardar mi QR»: la persona se queda con su QR aunque cierre la página (guardarQr.ts). La imagen se prepara al
  * dibujar el botón (es solo un QR y texto) para poder compartirla DENTRO del toque, que es lo que exige iOS.
+ * (24-dic) También guarda el cupón del turista.
  */
-function seccionGuardarQr(codigo: string): HTMLElement {
+function guardarImagen(o: ImagenQr): HTMLElement {
   const x = t   // el idioma con el que se dibujó
   const estado = h('p', { class: 'sub', role: 'status' })
   const vista = h('div', { class: 'qr-imagen' })
@@ -537,21 +530,22 @@ function seccionGuardarQr(codigo: string): HTMLElement {
   let lista: { archivo: File; src: string } | null = null
   const preparar = async () => {
     if (lista) return lista
-    const c = await imagenQrSocio(await qr(urlSocio(codigo), `QR ${codigo}`, IMAGEN.qr, IMAGEN.margen), codigo, { titulo: x.qr_img_titulo, uso: x.qr_img_uso })
+    const c = await imagenQrSocio(await qr(o.url, `QR ${o.codigo}`, IMAGEN.qr, IMAGEN.margen), o.codigo, { titulo: o.titulo, uso: o.uso })
     const b = await new Promise<Blob>((ok, mal) => c.toBlob(v => (v ? ok(v) : mal(new Error('sin imagen'))), 'image/png'))
-    return (lista = { archivo: new File([b], archivoQrSocio(codigo), { type: 'image/png' }), src: c.toDataURL('image/png') })
+    return (lista = { archivo: new File([b], o.archivo, { type: 'image/png' }), src: c.toDataURL('image/png') })
   }
   const mostrar = (src: string, txt: string) => {
-    vista.replaceChildren(h('img', { src, alt: `${x.qr_img_titulo}: ${codigo}`, width: String(IMAGEN.ancho), height: String(IMAGEN.alto) }))
+    vista.replaceChildren(h('img', { src, alt: `${o.titulo}: ${o.codigo}`, width: String(IMAGEN.ancho), height: String(IMAGEN.alto) }))
     decir(txt)
   }
-  const boton = h('button', { type: 'button', class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn' }, x.qr_guardar) as HTMLButtonElement
+  const boton = h('button', { type: 'button', class: o.principal ? 'btn' : 'btn sec' }, o.boton) as HTMLButtonElement
   boton.addEventListener('click', async () => {
     boton.disabled = true
     try {
       const { archivo, src } = lista ?? await preparar()
       const accion = accionGuardar(navigator)
-      if (accion === 'descargar') {
+      if (o.soloMostrar) mostrar(src, o.soloMostrar)
+      else if (accion === 'descargar') {
         mostrar(src, x.qr_guardar_listo)
         // si la descarga no arranca, la imagen ya está a la vista con qué hacer
         try { (await import('./tarjetaReferente')).bajarArchivo(archivo, archivo.name) } catch { /* nada */ }
@@ -565,15 +559,19 @@ function seccionGuardarQr(codigo: string): HTMLElement {
   })
   // sin la imagen: el QR solo, a la vista, para una captura; si ni eso sale, el código (la caja lo escribe a mano) y reintentar
   const sinImagen = async () => {
-    const cod = h('p', { class: 'codigo' }, codigo)
-    try { vista.replaceChildren(await qr(urlSocio(codigo), `QR ${codigo}`), cod); decir(x.qr_guardar_captura) }
+    if (o.aLaVista) { decir(x.guardar_captura); return }
+    const cod = h('p', { class: 'codigo' }, o.codigo)
+    try { vista.replaceChildren(await qr(o.url, `QR ${o.codigo}`), cod); decir(o.soloMostrar ?? x.qr_guardar_captura) }
     catch { vista.replaceChildren(cod); decir(x.qr_guardar_error) }
   }
   void preparar().catch(() => { /* se reintenta al tocar */ })
-  return h('div', { class: 'guardar-qr' }, boton,
-    h('p', { class: 'sub' }, x.qr_guardar_txt, esIOS(navigator) && accionGuardar(navigator) === 'compartir' ? ` ${x.qr_guardar_ios}` : ''),
-    estado, vista)
+  const comoEnIphone = !o.soloMostrar && esIOS(navigator) && accionGuardar(navigator) === 'compartir' ? x.qr_guardar_ios : ''
+  return h('div', { class: 'guardar-qr' }, boton, h('p', { class: 'sub' }, [o.nota, comoEnIphone].filter(Boolean).join(' ')), estado, vista)
 }
+
+/** «Guardar mi QR» del socio (el portal y la tablet del local). */
+const seccionGuardarQr = (codigo: string, o: Partial<ImagenQr> = {}) => guardarImagen({ codigo, url: urlSocio(codigo), archivo: archivoQrSocio(codigo),
+  titulo: t.qr_img_titulo, uso: t.qr_img_uso, boton: t.qr_guardar, principal: !WALLET_GOOGLE_ACTIVO, nota: t.qr_guardar_txt, ...o })
 
 // ── Mig 283: el portal del ENCARGADO de un negocio ──
 // Se pide aparte (GET /api/portal/:token/encargado); si falla o no es encargado de nada, no se muestra nada. Una sección
@@ -646,6 +644,9 @@ function tarjetaResena(token: string, p: Portal): HTMLElement | null {
     cerrar: t.resena_socio_cerrar }, a => marcarResenaSocio(token, a))
 }
 
+/** El OpenTable del local del socio, con la campaña «local» (el portal y el pase al terminar el alta). */
+const reservaDelSocio = (socio: NonNullable<Portal['socio']>) => urlReservaSocio(socio.reserva_url, 'local')
+
 function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLElement {
   const err = h('div')
   const baja = h('button', { type: 'button', class: 'btn sec' }, t.socio_baja_boton) as HTMLButtonElement
@@ -708,7 +709,7 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
     // idioma del portal; debajo, el link tal cual. Sin link del local, el rid por defecto. Nada del socio va a OpenTable.
     // Opción B (16-nov): campaña «local» (esta tarjeta vive solo en «Mi Club», que existe solo si hay socio de Local Club).
     tarjetaReservar({ titulo: t.reservar_titulo, txt: t.reservar_txt, boton: t.reservar_boton, abrir: t.reservar_abrir, falla: t.reservar_falla, marco: t.reservar_marco },
-      urlReservaSocio(socio.reserva_url, 'local'), urlWidgetOpenTable(socio.reserva_url, idioma, 'local')),
+      reservaDelSocio(socio), urlWidgetOpenTable(socio.reserva_url, idioma, 'local')),
     activo && retosBox,
     cumpleBox,
     err, baja)
@@ -794,23 +795,110 @@ function cargarTurnstile(): Promise<TurnstileApi | null> {
   })
 }
 
-/** «¡Listo!» del alta. `tok` = token del portal de la persona nueva; '' si el alta no dio link (ya era socio). */
+// ── El alta termina en el pase (24-dic) ─────────────────────────────────────
+/** Los datos del pase recién creado, en memoria: cambiar de idioma no lo pide otra vez (y funciona sin señal). */
+let paseNuevo: { tok: string; p: Portal } | null = null
+let pararTablet: (() => void) | null = null
+function olvidarAlta() { altaLista.borrar(); paseNuevo = null }
+
+/** Lo del socio nuevo, por su portal: el alta devuelve solo el link. El token viaja en el pedido, nunca en la pantalla ni en la barra. */
+async function traerPase(tok: string): Promise<Res<Portal>> {
+  if (paseNuevo?.tok === tok) return { ok: true, data: paseNuevo.p }
+  const r = await api<Portal>(`portal/${tok}`)
+  if (r.ok && !r.data?.socio?.codigo_socio) return { ok: false, error: 'servicio' }
+  if (r.ok) paseNuevo = { tok, p: r.data }
+  return r
+}
+
+/** Terminó el alta. `tok` = token del portal de la persona nueva; '' si el alta no dio link (ya era socio). */
 function pintarAltaLista(tok: string) {
+  if (esTablet(location.search)) return pintarAltaTablet(tok)
+  if (!tok) {
+    pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', t.alta_listo_sin_link))
+    anunciar(t.alta_listo_sin_link)
+    return
+  }
+  const espera = h('p', { class: 'cargando' }, t.wallet_generando)
+  pintar(h('h1', {}, t.pase_listo('')), espera)
+  void traerPase(tok).then(async r => {
+    if (!espera.isConnected) return   // cambió de idioma o de página: la dibuja el otro pedido
+    if (r.ok) return pintarPase(tok, r.data, espera)
+    const otra = h('button', { type: 'button', class: 'btn' }, t.reintentar)
+    otra.addEventListener('click', () => pintarAltaLista(tok))
+    pintar(h('h1', {}, t.alta_titulo), avisoEl('err', r.error === 'red' ? t.pase_sin_senal : t.pase_error), otra)
+  })
+}
+
+/** El pase: lo primero que ve el socio nuevo es lo que va a mostrar en la mesa. */
+async function pintarPase(tok: string, p: Portal, espera: HTMLElement) {
+  const socio = p.socio as NonNullable<Portal['socio']>
+  const cod = socio.codigo_socio as string
+  const canvas = await qr(urlSocio(cod), `QR ${cod}`).catch(() => null)
+  if (!espera.isConnected) return
+  // activo (si ya lo usó y recarga): la promo vigente de la base; pendiente: la del alta, que la base todavía no manda
+  const activo = socio.estado === 'activo'
+  const vigente = activo ? beneficioVigente(socio.promociones) : BENEFICIO_ALTA
+  const titulo = t.pase_listo(p.nombre.trim().split(/\s+/)[0] ?? '')
+  const reserva = reservaDelSocio(socio)
+  // iPhone: solo la imagen hasta que Apple apruebe la billetera
+  const conBilletera = WALLET_GOOGLE_ACTIVO && !esIOS(navigator)
+  const imagen = (o: Partial<ImagenQr>) => seccionGuardarQr(cod, { principal: true, aLaVista: true, boton: t.guardar_telefono, nota: t.alta_guarde, ...o })
+  pintar(
+    h('h1', {}, titulo),
+    h('section', { class: 'pase', 'aria-label': t.qr_img_titulo },
+      h('div', { class: 'cab' },
+        h('div', {}, h('p', { class: 'ceja' }, t.socio_titulo), h('p', { class: 'nom' }, p.nombre)),
+        h('img', { src: '/marca/daruma.png', alt: '', width: '29', height: '32' })),
+      vigente && h('p', { class: 'benef' }, t.pase_beneficio(vigente)),
+      canvas ?? h('p', { class: 'sub' }, t.pase_sin_qr),
+      h('p', { class: 'codigo' }, enGrupos(cod, 3)),
+      h('p', { class: 'sub chico' }, activo ? t.pase_muestre : t.pase_activa)),
+    ...(conBilletera ? guardarConBilletera(tok, imagen({ principal: false, boton: t.donde_imagen, nota: t.donde_imagen_txt })) : [imagen({})]),
+    reserva && h('a', { class: 'btn sec', href: reserva, target: '_blank', rel: 'noopener noreferrer' }, t.reservar_titulo),
+    h('section', { class: 'tarjeta' },
+      h('h2', {}, t.pase_como),
+      h('ol', { class: 'pasos' }, ...t.pase_pasos.map(x => h('li', {}, x)))),
+  )
+  anunciar(titulo)
+}
+
+/** «Guardar en mi teléfono» con billetera: un botón y dos opciones (la billetera o la imagen). */
+function guardarConBilletera(tok: string, imagen: HTMLElement): HTMLElement[] {
+  const cerrar = h('button', { type: 'button', class: 'cerrar', 'aria-label': t.resena_socio_cerrar }, '×')
+  const hoja = h('dialog', { class: 'hoja', 'aria-labelledby': 'hoja-titulo' },
+    h('div', { class: 'hoja-dentro' },
+      h('div', { class: 'hoja-cab' }, h('h2', { id: 'hoja-titulo' }, t.donde_titulo), cerrar),
+      botonWallet(tok, true), h('p', { class: 'sub chico' }, t.donde_billetera_txt),
+      imagen)) as HTMLDialogElement
+  cerrar.addEventListener('click', () => hoja.close())
+  hoja.addEventListener('click', e => { if (e.target === hoja) hoja.close() })   // tocar afuera
+  const abrir = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'dialog' }, t.guardar_telefono)
+  abrir.addEventListener('click', () => { if (hoja.showModal) hoja.showModal(); else hoja.setAttribute('open', '') })
+  return [h('div', { class: 'guardar-qr' }, abrir, h('p', { class: 'sub' }, t.alta_guarde)), hoja]
+}
+
+/**
+ * «¡Listo!» en la tablet del local (`?tablet=1`): la persona siguiente no ve nada de la anterior. El QR sale solo si lo piden,
+ * para sacarle una foto; no se descarga, no va a la billetera ni al portal de la tablet, no sobrevive a una recarga y, si nadie
+ * toca la pantalla durante un minuto, vuelve el formulario.
+ */
+function pintarAltaTablet(tok: string) {
   const txt = tok ? t.alta_listo : t.alta_listo_sin_link
   const guardar = h('div')
-  const abrir = tok ? h('a', { class: WALLET_GOOGLE_ACTIVO ? 'btn sec' : 'btn', href: `/p/${tok}` }, t.alta_portal) : null
-  // la tablet del local: la persona siguiente no ve el QR de la anterior
+  const siguiente = () => { olvidarAlta(); void ruta() }
   const otra = h('button', { type: 'button', class: 'btn sec otra' }, t.alta_otra)
-  otra.addEventListener('click', () => { altaLista.borrar(); void ruta() })
-  pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', txt), tok ? h('p', {}, t.alta_guarde) : null,
-    // B2: el pase en estado pendiente, al final de la autoalta (solo con el link del portal de una persona nueva)
-    tok ? botonWallet(tok, true) : null, guardar, abrir, otra)
-  // E8: «Guardar mi QR» apenas termina. El código de socio lo da su portal; si no llega, queda «Abrir mi portal»
-  if (tok) void api<Portal>(`portal/${tok}`).then(x => {
-    const cod = x.ok ? x.data?.socio?.codigo_socio : null
-    if (cod && guardar.isConnected) { guardar.replaceWith(seccionGuardarQr(cod)); abrir?.classList.add('sec') }
-  })
+  otra.addEventListener('click', siguiente)
+  pintar(h('h1', {}, t.alta_titulo), avisoEl('ok', txt), guardar, otra, h('p', { class: 'sub chico centro' }, t.tablet_borra))
   anunciar(txt)
+  pararTablet?.(); pararTablet = vigilarInactividad(siguiente)
+  if (!tok) return
+  void traerPase(tok).then(r => {
+    if (!guardar.isConnected) return
+    if (r.ok) { guardar.replaceWith(seccionGuardarQr(r.data.socio?.codigo_socio as string, { principal: true, boton: t.tablet_ver, nota: '', soloMostrar: t.tablet_foto })); return }
+    const otraVez = h('button', { type: 'button', class: 'btn' }, t.reintentar)
+    otraVez.addEventListener('click', () => pintarAltaTablet(tok))
+    guardar.replaceWith(avisoEl('err', r.error === 'red' ? t.pase_sin_senal : t.pase_error), otraVez)
+  })
 }
 
 async function paginaAlta() {
@@ -818,7 +906,7 @@ async function paginaAlta() {
   if (lista !== null) return pintarAltaLista(lista)
   // Formulario a la vista = puede ser otra persona (la tablet del local): el portal que se abrió antes en esta pestaña se
   // olvida. No se distingue de quien abre /alta por error en su teléfono: gana la privacidad; vuelve a entrar con su link.
-  tokenPortal.olvidar()
+  tokenPortal.olvidar(); paseNuevo = null
   const ref = (new URLSearchParams(location.search).get('ref') || '').toUpperCase()
   // LC-ML: el local viene en el enlace o el QR del local (`?local=<id>`); si hay más de uno encendido y no vino, se elige
   const localUrl = (new URLSearchParams(location.search).get('local') || '').toLowerCase()
@@ -839,13 +927,29 @@ async function paginaAlta() {
   const cPermiso = h('input', { type: 'checkbox', id: 'a-cpermiso' }) as HTMLInputElement
   const caja = h('div', { class: 'turnstile' })
   const enviar = h('button', { type: 'submit', class: 'btn' }, t.alta_enviar) as HTMLButtonElement
+  // (24-dic) cada falta se dice al lado de su campo y se va cuando la persona lo toca
+  const conFalta = (campo: HTMLInputElement, falta: () => string | null) => {
+    const aviso = h('p', { class: 'falta', id: `${campo.id}-falta`, hidden: true })
+    const decir = (txt: string | null) => {
+      aviso.textContent = txt ?? ''; aviso.hidden = !txt
+      if (txt) { campo.setAttribute('aria-invalid', 'true'); campo.setAttribute('aria-describedby', aviso.id) }
+      else { campo.removeAttribute('aria-invalid'); campo.removeAttribute('aria-describedby') }
+    }
+    campo.addEventListener('input', () => decir(null)); campo.addEventListener('change', () => decir(null))
+    return { campo, aviso, revisar: () => { const txt = falta(); decir(txt); return !!txt } }
+  }
+  const fNombre = conFalta(nombre, () => (nombre.value.trim().length < 2 ? t.alta_falta_nombre : null))
+  const fWa = conFalta(wa, () => (!wa.value.trim() ? t.alta_falta_whatsapp : null))
+  const fMayor = conFalta(mayor, () => (!mayor.checked ? t.alta_mayor_falta : null))
+  const fAviso = conFalta(ok, () => (!ok.checked ? t.alta_falta_aviso : null))
   let token = ''
   const widget: { id?: string } = {}
   const form = h('form', {
     onsubmit: async (e: Event) => {
       e.preventDefault(); err.replaceChildren()
-      if (nombre.value.trim().length < 2 || !wa.value.trim() || !ok.checked || !token) { err.append(avisoEl('err', t.alta_falta)); return }
-      if (!mayor.checked) { err.append(avisoEl('err', t.alta_mayor_falta)); return }
+      const faltan = [fNombre, fWa, fMayor, fAviso].filter(f => f.revisar())
+      if (faltan.length > 0) { faltan[0].campo.focus(); return }
+      if (!token) { err.append(avisoEl('err', t.cupon_verifica)); return }
       const cumple = validarCumple(cDia.value, cMes.value, cPermiso.checked)
       if (!cumple.ok) { err.append(avisoEl('err', cumple.error === 'falta' ? t.alta_cumple_falta : t.alta_cumple_invalido)); return }
       if (filaLocal.childElementCount > 0) localElegido = selLocal.value
@@ -859,29 +963,30 @@ async function paginaAlta() {
       if (r.ok) {
         const portal = r.data?.portal
         const tok = portal?.startsWith(`${CLUB_BASE_URL}/p/`) ? new URL(portal).pathname.split('/').pop() ?? '' : ''
-        altaLista.guardar(/^[0-9a-f]{64}$/.test(tok) ? tok : '')
+        altaLista.guardar(/^[0-9a-f]{64}$/.test(tok) ? tok : '', esTablet(location.search))
         pintarAltaLista(/^[0-9a-f]{64}$/.test(tok) ? tok : '')
         return
       }
-      enviar.disabled = false; enviar.textContent = t.alta_enviar
+      enviar.disabled = false; enviar.textContent = r.error === 'red' ? t.reintentar : t.alta_enviar
       token = ''; ts?.reset(widget.id)
-      err.append(avisoEl('err', msgError(r.error)))
+      err.append(avisoEl('err', r.error === 'red' ? t.alta_sin_senal : msgError(r.error)))
     },
   },
-    h('label', { for: 'a-nombre' }, t.alta_nombre), nombre,
-    h('label', { for: 'a-wa' }, t.alta_whatsapp), wa,
+    h('label', { for: 'a-nombre' }, t.alta_nombre), nombre, fNombre.aviso,
+    h('label', { for: 'a-wa' }, t.alta_whatsapp, h('span', { class: 'ayuda' }, t.alta_whatsapp_ayuda)), wa, fWa.aviso,
     h('fieldset', { class: 'cumple' }, h('legend', {}, t.alta_cumple),
       h('p', { class: 'sub' }, t.alta_cumple_ayuda),
       h('label', { for: 'a-cdia' }, t.alta_cumple_dia), cDia,
       h('label', { for: 'a-cmes' }, t.alta_cumple_mes), cMes,
       h('label', { class: 'check', for: 'a-cpermiso' }, cPermiso, h('span', {}, t.alta_cumple_permiso))),
     filaLocal,
-    h('label', { class: 'check', for: 'a-mayor' }, mayor, h('span', {}, t.alta_mayor)),
+    h('label', { class: 'check', for: 'a-mayor' }, mayor, h('span', {}, t.alta_mayor)), fMayor.aviso,
     h('details', { class: 'aviso-priv' }, h('summary', {}, t.alta_aviso_titulo), ...t.alta_aviso.split('\n').map((p) => h('p', {}, p)),
       h('p', { class: 'sub' }, `(${AVISO_PRIVACIDAD_VERSION})`)),
-    h('label', { class: 'check', for: 'a-ok' }, ok, h('span', {}, t.alta_acepto)),
-    caja, err, enviar)
-  pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'beneficio' }, h('strong', {}, t.alta_beneficio(BENEFICIO_ALTA))), h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta' }, form))
+    h('label', { class: 'check', for: 'a-ok' }, ok, h('span', {}, t.alta_acepto)), fAviso.aviso,
+    caja, err, enviar, h('p', { class: 'sub chico centro' }, t.alta_activa))
+  pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'beneficio destaca' }, h('strong', {}, textoBeneficio(BENEFICIO_ALTA, idioma)), ' ', t.alta_para),
+    h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta alta' }, form))
   // LC-ML: con más de un local encendido (y sin uno válido en el enlace), la persona elige
   void api<LocalPub[]>('locales').then(r => {
     if (!r.ok || !Array.isArray(r.data) || r.data.length < 2 || r.data.some(l => l.id === localElegido)) return
@@ -994,16 +1099,16 @@ window.addEventListener('pageshow', e => {
   if (!e.persisted) return
   if (/^\/p\/?$/.test(location.pathname)) { if (tokenPortal.soltarSiCambio()) void ruta(); return }
   if (!/^\/alta\/?$/.test(location.pathname)) return
-  altaLista.borrar(); tokenPortal.olvidar()
+  olvidarAlta(); tokenPortal.olvidar()
   if (!document.querySelector('#app form')) void ruta()   // estaba en «¡Listo!»; el formulario a medio llenar se respeta
 })
 
 function ruta() {
-  pararReloj()
+  pararReloj(); pararTablet?.(); pararTablet = null
   document.documentElement.lang = idioma
   document.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === idioma)))
   if (/^\/alta\/?$/.test(location.pathname)) return paginaAlta()
-  altaLista.borrar()   // E8: al salir del alta a otra página del Club no queda nada de «¡Listo!»
+  olvidarAlta()   // E8: al salir del alta a otra página del Club no queda nada de «¡Listo!»
   if (/^\/privacidad\/?$/.test(location.pathname)) return paginaPrivacidad()
   // #214 hallazgo 2: /p/{token} → /p/ en la barra; el token sigue en memoria y en sessionStorage de esta pestaña
   const tokP = tokenPortal(location.pathname, history)

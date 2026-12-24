@@ -59,6 +59,8 @@ a { color: var(--tinta); text-underline-offset: 3px; }
        background: var(--tinta); color: var(--fondo); font: 600 1.05rem/1.25 var(--sans); cursor: pointer;
        padding: 0.8rem 1rem; text-align: center; text-decoration: none; margin-top: 1rem; }
 .btn.sec { background: transparent; color: var(--tinta); border-color: var(--linea); }
+.btn.liso { background: transparent; color: var(--tinta); border-color: transparent; min-height: 44px; margin-top: 0.35rem; font-weight: 500;
+       text-decoration: underline; text-underline-offset: 3px; }
 .btn[disabled] { opacity: 0.55; cursor: default; }
 .btn:focus-visible, .idioma button:focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible,
 a:focus-visible, summary:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
@@ -68,15 +70,43 @@ a:focus-visible, summary:focus-visible { outline: 3px solid var(--foco); outline
 .tarjeta { border-top: 1px solid var(--oro); padding: 1.25rem 0 0.25rem; margin-top: 1.5rem; }
 main > .tarjeta:first-child, main > h1 + .tarjeta, main > .sub + .tarjeta { margin-top: 1rem; }
 
-/* El cupón y los códigos: un recuadro con filete de oro, fondo blanco (el QR necesita blanco y margen) */
-.cupon, .canje { border: 1px solid var(--oro); border-radius: 4px; padding: 1.25rem; background: var(--fondo); }
-.cupon { text-align: center; }
-.cupon .etq { font: 600 1.6rem/1.2 var(--serif); color: var(--oro-texto); margin: 0; }
-.cupon canvas, .portal-qr canvas, .canje canvas { width: min(300px, 80vw); height: auto; image-rendering: pixelated;
+/* El código de canje: un recuadro con filete de oro, fondo blanco (el QR necesita blanco y margen) */
+.canje { border: 1px solid var(--oro); border-radius: 4px; padding: 1.25rem; background: var(--fondo); }
+.portal-qr canvas, .canje canvas { width: min(300px, 80vw); height: auto; image-rendering: pixelated;
        display: block; margin: 1rem auto; background: #fff; }
 .codigo { font: 600 1.5rem/1.2 var(--sans); letter-spacing: 0.14em; font-variant-numeric: lining-nums tabular-nums; word-break: break-all; }
-.local { color: var(--gris); font-size: 0.95rem; margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--linea); }
-.local a { font-weight: 600; }
+
+/* (24-dic) El pase del socio y el cupón del turista: el QR es lo primero que se ve. Medidas de la maqueta aprobada */
+.ceja { font: 600 0.74rem/1.2 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: var(--oro-texto); margin: 0 0 0.2rem; }
+.destaca { font-size: 1.15rem; line-height: 1.35; }
+.chico { font-size: 0.9rem; }
+.centro { text-align: center; }
+.pase { position: relative; border: 1px solid var(--oro); border-radius: 14px; padding: 1rem 1rem 1.05rem; margin-top: 0.8rem; background: var(--fondo); text-align: center; }
+.pase::before { content: ''; position: absolute; inset: 5px; border: 1px solid var(--linea); border-radius: 10px; pointer-events: none; }
+.pase p { margin: 0.3rem 0 0; }
+.pase .cab { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; text-align: left; }
+.pase .cab > div { min-width: 0; }
+.pase .nom { font: 600 1.45rem/1.1 var(--serif); font-variant-numeric: lining-nums tabular-nums; overflow-wrap: anywhere; margin: 0; }
+.pase .benef { font-weight: 600; font-size: 1.1rem; line-height: 1.3; margin-top: 0.55rem; }
+.pase canvas { display: block; width: min(230px, 62vw); height: auto; margin: 0.25rem auto 0; background: #fff; image-rendering: pixelated; }
+.pase .codigo { font-size: 1.1rem; letter-spacing: 0.16em; margin: 0.1rem 0 0; }
+.pase.cupon canvas { width: min(262px, 68vw); }
+.pase.cupon .benef { font-size: 1.25rem; }
+.pasos { list-style: none; counter-reset: paso; margin: 0.6rem 0 0; padding: 0; }
+.pasos li { counter-increment: paso; display: flex; gap: 0.7rem; align-items: flex-start; padding: 0.4rem 0; }
+.pasos li::before { content: counter(paso); flex: none; width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border: 1px solid var(--oro);
+       border-radius: 50%; color: var(--oro-texto); font: 600 0.9rem var(--sans); }
+
+/* «¿Dónde lo guarda?»: hoja desde abajo */
+.hoja { width: 100%; max-width: 520px; max-height: 90vh; margin: auto auto 0; padding: 0; border: 1px solid var(--linea); border-bottom: 0;
+       border-radius: 18px 18px 0 0; background: var(--fondo); color: var(--tinta); }
+.hoja::backdrop { background: rgb(31 33 32 / 55%); }
+.hoja-dentro { padding: 1rem 1.25rem max(1.5rem, env(safe-area-inset-bottom)); }
+.hoja-cab { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+.hoja-cab h2 { margin: 0; }
+.hoja .cerrar { flex: none; min-width: 44px; min-height: 44px; border: 1px solid var(--linea); border-radius: 4px; background: transparent;
+       color: var(--tinta); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.hoja .cerrar:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
 
 /* Avisos de estado: color con su fondo y un filete a la izquierda */
 .aviso { border-radius: 4px; padding: 0.85rem 1rem; margin-top: 1rem; font-weight: 500; border-left: 3px solid; }
@@ -85,13 +115,21 @@ main > .tarjeta:first-child, main > h1 + .tarjeta, main > .sub + .tarjeta { marg
 .aviso::before { margin-right: 0.4rem; }
 .aviso.err::before { content: '⚠'; }
 .aviso.ok::before { content: '✓'; }
+.aviso.inf { color: var(--tinta); border-color: var(--oro); background: var(--panel); }
+.aviso.inf::before { content: '›'; color: var(--oro-texto); font-weight: 700; }
+.muestre { font-size: 1.08rem; font-weight: 400; }
 
 /* Formularios */
 label { display: block; font-weight: 500; margin-top: 0.9rem; }
 input[type=text], input[type=tel], input[type=email], select { width: 100%; min-height: 48px; font: 1rem var(--sans);
        padding: 0.6rem 0.75rem; border: 1px solid var(--gris); border-radius: 4px; background: var(--fondo);
        color: var(--tinta); margin-top: 0.3rem; }
-.check { display: flex; gap: 0.65rem; align-items: flex-start; font-weight: 400; }
+.check { display: flex; gap: 0.65rem; align-items: flex-start; font-weight: 400; min-height: 44px; }
+.ayuda { display: block; font-weight: 400; color: var(--gris); font-size: 0.9rem; }
+[aria-invalid='true'] { border: 2px solid var(--laca); }
+input[type=checkbox][aria-invalid='true'] { outline: 2px solid var(--laca); outline-offset: 1px; }
+.falta { color: var(--laca); font-weight: 500; font-size: 0.92rem; margin: 0.25rem 0 0; }
+.falta::before { content: '⚠'; margin-right: 0.35rem; }
 .check input { width: 26px; height: 26px; flex: none; margin-top: 2px; accent-color: var(--tinta); }
 .cumple { border: 1px solid currentColor; border-radius: 10px; padding: 0.4rem 0.9rem 0.9rem; margin: 1rem 0 0; }
 .cumple legend { font-weight: 500; padding: 0 0.3rem; }
@@ -101,7 +139,6 @@ details summary::-webkit-details-marker { display: none; }
 details summary::before { content: '›'; color: var(--oro-texto); font: 600 1.4rem/1 var(--sans); transition: transform 0.15s; }
 details[open] > summary::before { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { details summary::before { transition: none; } }
-details.tarjeta > summary { font: 600 1.25rem/1.25 var(--serif); }
 .aviso-priv { background: var(--panel); border-radius: 4px; padding: 0.25rem 1rem 0.5rem; margin-top: 1rem; font-size: 0.95rem; }
 .aviso-priv .sub { color: var(--gris); }
 .turnstile { margin-top: 1rem; }
@@ -131,7 +168,7 @@ details.tarjeta > summary { font: 600 1.25rem/1.25 var(--serif); }
 }
 
 /* El atajo `font` reinicia las variantes: los números de Cormorant (de estilo antiguo por defecto) van alineados en todos lados */
-h1, h2, .nombre, .cupon .etq, .saldo .num, .cuenta, .codigo, .btn, .tab, details.tarjeta > summary, label, input, select {
+h1, h2, .nombre, .saldo .num, .cuenta, .codigo, .btn, .tab, label, input, select {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
@@ -165,3 +202,5 @@ h1, h2, .nombre, .cupon .etq, .saldo .num, .cuenta, .codigo, .btn, .tab, details
 .wallet-actualizar { margin-top: 1.5rem; }
 .qr-imagen canvas { display: block; width: min(300px, 80vw); height: auto; margin: 0.75rem auto; background: #fff; }
 .qr-imagen .codigo { text-align: center; }
+/* (24-dic) El formulario del alta va pegado a la promesa, sin filete en el medio */
+.tarjeta.alta { border-top: 0; margin-top: 0.25rem; padding-top: 0; }

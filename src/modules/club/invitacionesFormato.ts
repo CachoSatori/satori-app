@@ -1,7 +1,7 @@
 /**
  * Mig 290 · La invitación grupal (meta del equipo de un negocio, mig 283) en el Tablero y en el reporte mensual del Club.
  * Es una línea PROPIA: no está en «Créditos canjeados» (no crea movimiento) ni se suma al costo total ni a la tasa del
- * Tablero. Su venta puede estar ya en la «venta respaldada» por otro motivo (socio, cupón o canje en la misma factura):
+ * Tablero. Su venta puede estar ya en la «venta respaldada» por otro motivo (socio, tarjeta, cupón o canje en la misma factura):
  * esa parte se dice aparte para no sumarla dos veces. Pantalla del personal: voseo. Solo totales, sin nombres.
  */
 import type { InvitacionesMes } from '../../shared/api/club'

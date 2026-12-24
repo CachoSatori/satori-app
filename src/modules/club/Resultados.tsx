@@ -1,6 +1,6 @@
 /**
  * Club → Resultados (rediseño del 24-dic, mejora 2): lo primero que ven owner y manager. Contesta «¿el Club trae gente y deja
- * plata?» en una frase, con lo que ya calculan `club_reporte_mes` y `club_tablero_mes`. Qué es cada número: resultadosFormato.ts.
+ * plata?» en una frase, con lo que ya calculan `club_tablero_mes` (mig 315) y `club_reporte_mes`. Qué es cada número: resultadosFormato.ts.
  *  · Cada una de esas dos lecturas deja rastro: se hacen UNA vez y las comparten «Detalle para el contador» y «Reporte del mes»
  *    (resultadosMemoria.ts).
  *  · El contador no entra acá: `club_reporte_mes` trae nombres. Él sigue con el Tablero (totales).
@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { aClubError, getExcepcionesAbiertas, type ClubError, type ReporteMes, type TableroMes } from '../../shared/api/club'
+import { aClubError, getExcepcionesAbiertas, type ClubError, type MesasClub, type ReporteMes, type TableroMes } from '../../shared/api/club'
 import { getDescuentosResumen, type ResumenBanda } from '../../shared/api/descuentos'
 import { getLatidoVentas } from '../../shared/api/posNdf'
 import { rangoMes } from '../cash/descuentosFormato'
@@ -19,8 +19,8 @@ import { SOCIOS_PARA_MAS, llegoAlUmbral, type SubVista, type Vista } from './clu
 import type { MemoriaClub } from './resultadosMemoria'
 import { crcTxt } from './tableroFormato'
 import {
-  avisoCanjes, contraAnterior, costoPor100, descuentosSinRegistrar, frase, gente, horaCR, loQueFalta, mesPalabra, mesVacio, mesesParaElegir,
-  numeroTxt, origenes, posAtrasado, salud, type Salud,
+  avisoCanjes, contraAnterior, costoPor100, descuentosSinRegistrar, faltaContar, frase, gente, horaCR, lineaSocios, mesPalabra, mesVacio, mesesParaElegir,
+  numeroTxt, origenes, posAtrasado, salud, type Falta, type Salud,
 } from './resultadosFormato'
 import './resultados.css'
 
@@ -95,7 +95,8 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
   const leyendo = hecho !== clavePedido
   const reintentar = () => setPedido(n => n + 1)
   const actualizar = () => { memoria.olvidar(mes, local); reintentar() }
-  const rep = l?.rep ?? null, tab = l?.tab ?? null
+  // Sin `mesas` la base todavía no tiene la 315: la plata de antes dejaba afuera las tarjetas, así que no se muestra.
+  const rep = l?.rep ?? null, tab = l?.tab?.mesas ? l.tab : null
   const error = leyendo ? null : l?.errRep ?? l?.errTab ?? null
   // Un «timeout» que contestó la base (trae código) no es falta de señal: es un error de lectura.
   const sinSenal = !enLinea || (!!error?.esRed && error.pg === null)
@@ -139,7 +140,9 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
               <h3 className="club-res-frase" data-testid="frase">
                 {frase(rep, tab, mesHoy).map((x, i) => (x.fuerte ? <strong key={i}>{x.t}</strong> : <span key={i}>{x.t}</span>))}
               </h3>
-              {loQueFalta(rep, tab) && <p className="club-res-nota">{loQueFalta(rep, tab)}</p>}
+              {lineaSocios(tab) && <p className="club-res-socios" data-testid="linea-socios">{lineaSocios(tab)}</p>}
+              <LoQueFalta filas={faltaContar(tab, otro ? otro.bandas : undefined)} onRevisar={() => navigate('/caja?vista=descuentos')}
+                boton={parcial ? 'Ver en Caja' : `Ver en Caja (elegí ${mesPalabra(mes, mesHoy)})`} />
               {parcial && <p className="club-res-nota">Mes en curso: cambia cada día.</p>}
             </>
           )}
@@ -155,7 +158,7 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
               <>
                 <TarjetaGente rep={rep} parcial={parcial} mesHoy={mesHoy} />
                 {tab && <TarjetaPlata rep={rep} tab={tab} />}
-                <TarjetaOrigenes rep={rep} />
+                {tab?.mesas && <TarjetaOrigenes m={tab.mesas} />}
                 <TarjetaQuien rep={rep} parcial={parcial} anfitriones={activos.anfitriones} onIr={onIr} />
                 <TarjetaSalud filas={salud(rep, otro ? otro.bandas : undefined, activos.anfitriones)} />
               </>
@@ -166,7 +169,7 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
               {!otro ? <p className="de">Contando…</p> : (
                 <>
                   <Fila n={otro.abiertas} que="Excepciones sin resolver (últimos 30 días)" onIr={() => onIr('excepciones')} />
-                  <Fila n={otro.bandas ? descuentosSinRegistrar(otro.bandas) : null} que={`Descuentos del PoS sin registrar en ${mesPalabra(mes, mesHoy)}`}
+                  <Fila n={otro.bandas ? descuentosSinRegistrar(otro.bandas) : null} que={`Descuentos del PoS de 10, 15 y 30 % sin registrar en ${mesPalabra(mes, mesHoy)}`}
                     onIr={() => navigate('/caja?vista=descuentos')} />
                 </>
               )}
@@ -180,18 +183,36 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
   )
 }
 
+/** Va a Caja → Descuentos, que cuenta igual y abre en el mes en curso. «Revisar» (Excepciones) deja afuera las de marcador y las de antes del
+ *  inicio de los controles. Lo que la frase no cuenta. Sin nada que decir no aparece: nunca afirma que «está todo». */
+function LoQueFalta({ filas, boton, onRevisar }: { filas: Falta[]; boton: string; onRevisar: () => void }) {
+  if (filas.length === 0) return null
+  return (
+    <ul className="club-res-falta" aria-label="Lo que la frase no cuenta">
+      {filas.map(f => (
+        <li key={f.clave} data-testid={`falta-${f.clave}`}>
+          {f.texto}{f.revisar && <> <button type="button" onClick={onRevisar}>{boton}</button></>}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function TarjetaGente({ rep, parcial, mesHoy }: { rep: ReporteMes; parcial: boolean; mesHoy: string }) {
   const antes = contraAnterior(rep, parcial, mesHoy)
   const n = gente(rep)
   return (
-    <section className="club-res-card c5" aria-label="Gente que trajo el Club">
-      <h4>Gente que trajo el Club</h4>
+    <section className="club-res-card c5" aria-label="Gente con tarjeta o cupón">
+      <h4>Gente con tarjeta o cupón</h4>
       <div className="heroe">
         <span className="v" data-testid="gente">{numeroTxt(n)}</span>
         <span className="e">{n === 1 ? 'persona' : 'personas'}<br />con {numeroTxt(rep.kpis.tarjetas)} {rep.kpis.tarjetas === 1 ? 'tarjeta o cupón' : 'tarjetas o cupones'}</span>
       </div>
       {antes && <span className={`delta ${antes.tono}`}>{antes.texto}</span>}
-      <p className="de pie">Personas que la caja anotó a quien las mandó. Dice de parte de quién vinieron; no dice que sin el Club no habrían venido.</p>
+      <p className="de pie">
+        Todas las que la caja anotó a quien las mandó. La frase de arriba cuenta solo las mesas con factura cerrada, con la gente que dice
+        el PoS: por eso puede dar otro número. Ninguno dice que sin el Club no habrían venido.
+      </p>
     </section>
   )
 }
@@ -204,17 +225,21 @@ function TarjetaPlata({ rep, tab }: { rep: ReporteMes; tab: TableroMes }) {
   return (
     <section className="club-res-card c7" aria-label="Plata">
       <h4>Plata</h4>
-      <p className="de">De las mesas con socio, cupón o canje, ya cobradas</p>
+      <p className="de" data-testid="plata-de">
+        De todo el Club: anfitriones, equipo y socios.{costo.alUsarse ? ' El costo de los anfitriones solos es más alto, porque ganan créditos.' : ''}
+      </p>
       <div className="tiles">
-        <Dato l="Lo que dejó" v={sinMesas ? '—' : crcTxt(tab.plata.venta_respaldada_crc)}
-          a={sinMesas ? 'todavía no se mide' : `en ${numeroTxt(tab.plata.facturas_club)} ${tab.plata.facturas_club === 1 ? 'factura' : 'facturas'}`} id="dejo" />
-        <Dato l="Lo que costó" v={costo.valor ?? '—'} a={costo.motivo ?? 'por cada ₡100 cobrados'} id="costo" />
+        <Dato l="Lo cobrado" v={sinMesas ? '—' : crcTxt(tab.plata.venta_respaldada_crc)}
+          a={sinMesas ? 'todavía no se mide' : `en ${numeroTxt(tab.plata.facturas_club)} ${tab.plata.facturas_club === 1 ? 'factura' : 'facturas'}${tab.mesas?.por_origen.socios.facturas ? ', con los socios' : ''}`} id="dejo" />
+        <Dato l="Lo que costó" v={costo.valor ?? '—'}
+          a={costo.motivo ?? `por cada ₡100 cobrados${costo.alUsarse ? ', con los créditos ganados' : ''}`} id="costo" />
+        <Dato l="Créditos ganados" v={crcTxt(tab.pasivo.emitidos.crc)} a="por los anfitriones en el mes; se pagan si los usan" id="creditos" />
         {s && <Dato l="Socios del Local Club" v={numeroTxt(s.visitas)}
           a={`${s.visitas === 1 ? 'visita' : 'visitas'} de ${numeroTxt(s.socios)} ${s.socios === 1 ? 'socio' : 'socios'}`} id="socios" />}
       </div>
       <p className="de pie">
-        «Lo que dejó» es lo cobrado (venta neta, sin IVA ni servicio), ya con los descuentos, las cortesías y los créditos afuera: no le
-        restes el costo otra vez.{canjes ? ` ${canjes}` : ''}
+        Lo cobrado es la venta neta, sin IVA ni servicio, ya con los descuentos, las cortesías y los créditos usados afuera: no le restes el
+        costo otra vez.{costo.alUsarse ? ` Si los créditos se cuentan recién cuando se usan, costó ${costo.alUsarse}.` : ''}{canjes ? ` ${canjes}` : ''}
       </p>
     </section>
   )
@@ -224,24 +249,26 @@ function Dato({ l, v, a, id }: { l: string; v: string; a: string; id: string }) 
   return <div className="tile" data-testid={`dato-${id}`}><div className="l">{l}</div><div className="v">{v}</div><div className="a">{a}</div></div>
 }
 
-function TarjetaOrigenes({ rep }: { rep: ReporteMes }) {
-  const filas = origenes(rep)
-  const total = gente(rep)
+function TarjetaOrigenes({ m }: { m: MesasClub }) {
   return (
-    <section className="club-res-card c6" aria-label="De dónde vino la gente">
-      <h4>De dónde vino la gente</h4>
-      <p className="de">Personas, en el mes</p>
+    <section className="club-res-card c6" aria-label="De dónde vino la gente y cuánto dejó">
+      <h4>De dónde vino la gente y cuánto dejó</h4>
+      <p className="de">Todas las mesas del Club: personas y lo cobrado. La frase cuenta anfitriones y equipo.</p>
       <ul className="barras">
-        {filas.map(o => (
+        {origenes(m).map(o => (
           <li key={o.clave}>
             <span className="nb">{o.etiqueta}</span>
-            <span className="pista" aria-hidden="true"><span style={{ width: `${total > 0 ? (100 * o.personas) / total : 0}%` }} /></span>
-            <span className="vb" data-testid={`origen-${o.clave}`}>{numeroTxt(o.personas)}</span>
+            <span className="pista" aria-hidden="true"><span style={{ width: `${m.personas > 0 ? (100 * o.personas) / m.personas : 0}%` }} /></span>
+            <span className="vb"><span data-testid={`origen-${o.clave}`}>{numeroTxt(o.personas)}</span> · <span data-testid={`venta-${o.clave}`}>{crcTxt(o.venta_crc)}</span></span>
           </li>
         ))}
-        <li className="total"><span className="nb">Total</span><span className="vb">{numeroTxt(total)}</span></li>
+        <li className="total"><span className="nb">Total</span><span className="vb">{numeroTxt(m.personas)} · {crcTxt(m.venta_crc)}</span></li>
       </ul>
-      <p className="de pie">Invitados de los socios: todavía no se mide.</p>
+      <p className="de pie">
+        Cada mesa cuenta una sola vez: si la trajo un anfitrión, es suya aunque también haya un socio. Los socios van aparte porque muchos ya
+        venían antes de anotarse.
+        {m.facturas_sin_pax > 0 && ` En ${numeroTxt(m.facturas_sin_pax)} ${m.facturas_sin_pax === 1 ? 'factura' : 'facturas'} el PoS no trae cuántos eran: valen los que anotó la caja (un socio, al menos él).`}
+      </p>
     </section>
   )
 }

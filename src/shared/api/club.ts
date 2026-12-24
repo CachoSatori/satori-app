@@ -556,11 +556,25 @@ export interface TableroGrupo {
   facturas: number; venta_crc: number; personas: number
   tiquete_crc: number | null; personas_por_factura: number | null; por_persona_crc: number | null
 }
+/** Gente y plata de las MISMAS facturas (mig 315). */
+export interface OrigenMesas { facturas: number; personas: number; venta_crc: number }
+/**
+ * Mig 315: las mesas del Club del mes (socio, tarjeta, cupón o canje), cada factura UNA vez. `personas` son las del PoS (o las
+ * que anotó la caja si el PoS no las trae: `facturas_sin_pax`); `venta_crc` es `plata.venta_respaldada_crc`. Los orígenes suman
+ * el total exacto. `sin_medir` va aparte: mesas registradas sin factura cerrada.
+ */
+export interface MesasClub extends OrigenMesas {
+  facturas_sin_pax: number
+  por_origen: Record<'anfitriones' | 'equipo' | 'socios' | 'canjes', OrigenMesas>
+  sin_medir: { mesas: number; personas: number }
+}
 export interface TableroMes {
   mes: string; local: string; local_nombre: string; parcial: boolean; generado_en: string
   /** El local no tiene facturas del PoS en el mes (p. ej. un local sin el puente): aviso, no error. */
   pos_sin_datos: boolean
   config: { cortesia_costo_pct: number; valor_credito_crc: number; personas_por_credito: number }
+  /** Falta si la base todavía no tiene la 315 (los minutos entre el deploy y la migración). */
+  mesas?: MesasClub
   plata: {
     /** Venta COBRADA (neta − regalía): base de la tasa. La neta (incluye lo regalado) va de referencia. */
     venta_respaldada_crc: number; venta_respaldada_neta_crc: number; facturas_club: number; facturas_mes: number
@@ -568,8 +582,10 @@ export interface TableroMes {
     descuento_estimado_crc: number; descuento_lineas: number; descuento_facturas: number; lineas_sin_referencia: number
     cortesias_lineas: number; cortesias_unidades: number; cortesias_lista_crc: number; cortesias_costo_crc: number; cortesias_sin_precio: number
     canjes: number; creditos_canjeados: number; canjes_crc: number
+    /** Mig 315: canjes de la carga inicial (página vieja) con fecha del mes: fuera del costo. */
+    canjes_viejos?: number; canjes_viejos_crc?: number
     costo_total_crc: number; tasa_efectiva_pct: number | null
-    por_motivo: Record<'socio' | 'cupon' | 'canje', { facturas: number; venta_crc: number }>
+    por_motivo: Record<'socio' | 'cupon' | 'canje', { facturas: number; venta_crc: number }> & { tarjeta?: { facturas: number; venta_crc: number } }
   }
   regalia: { facturas: number; crc: number; en_canjes_crc: number }
   comparacion: { con_socio: TableroGrupo; sin_socio: TableroGrupo; con_cupon: TableroGrupo }
@@ -585,7 +601,7 @@ export const getTablero = (mes: string, local: string | null = localClub) =>
   llamar<TableroMes>('club_tablero_mes', { p_mes: mes, p_location: local })
 /** Mig 290: la invitación grupal de la 283 (vive en club_invitacion_usos, no en club_movimientos) como línea propia del
  *  Tablero y del reporte mensual. Usos del mes CR (vigentes; los deshechos aparte). `facturas_ya_en_club` /
- *  `venta_ya_en_club_crc`: la parte de su venta que el Tablero YA cuenta en la venta respaldada (socio, cupón o canje),
+ *  `venta_ya_en_club_crc`: la parte de su venta que el Tablero YA cuenta en la venta respaldada (socio, tarjeta, cupón o canje),
  *  para no sumarla dos veces. owner, manager de sus locales y contador; deja rastro en club_auditoria. */
 export interface InvitacionesMes {
   mes: string; local: string

@@ -61,6 +61,9 @@ describe('tableroFormato', () => {
     expect(csv).toContain('plata;venta_respaldada_crc;23500;;;')
     expect(csv).toContain('plata;venta_respaldada_neta_crc;33500;;;')
     expect(csv).toContain('pasivo;saldo_final;;18;3;54000')
+    expect(csv).toContain('mesas_club;anfitriones;1;3;;4500')   // mig 315
+    expect(csv).toContain('mesas_club;total;3;6;;23500')
+    expect(csv).toContain('mesas_club;sin_medir;1;3;;')
     expect(csv).toContain('pasivo;congelado_fuera_del_pasivo;2;12;2;36000')
     expect(csv).not.toMatch(/Prueba|@/)
   })

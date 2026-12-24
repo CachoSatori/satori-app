@@ -36,7 +36,7 @@ vi.mock('../../shared/api/tips', () => ({
   savePayouts: vi.fn(async () => {}),
   closeTipSession: api.closeTipSession,
 }))
-vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never))
+vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never, async () => tips))
 
 const EMPS = [
   { id: 'e1', full_name: 'Ana Sala', role: 'salonero', is_active: true },
@@ -53,6 +53,7 @@ const entrada = (employee_id: string, hours_worked: number): Entry => ({
   id: `t-${employee_id}`, employee_id, hours_worked, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: null, payout_crc: null,
 })
 
+import * as tips from '../../shared/api/tips'
 import TipsModule from './TipsModule'
 
 // Inputs de una fila: [horas, electrónico ₡, electrónico $] (saloneros).
@@ -65,7 +66,7 @@ const boton = () => screen.findByRole('button', { name: /Cerrar turno y guardar 
 let sacar: () => void
 beforeAll(() => { sacar = imitarInputNumeroDeChrome() })
 afterAll(() => sacar())
-beforeEach(() => { vi.clearAllMocks(); window.confirm = vi.fn(() => true); state.entries = [entrada('e1', 6), entrada('e2', 6), entrada('e3', 8)] })
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); window.confirm = vi.fn(() => true); state.entries = [entrada('e1', 6), entrada('e2', 6), entrada('e3', 8)] })
 afterEach(() => { cleanup() })
 
 describe('Turno actual · lo que se ve es lo que se valida (caso del dueño, 23-nov)', () => {

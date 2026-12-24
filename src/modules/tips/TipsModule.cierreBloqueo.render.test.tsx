@@ -31,7 +31,7 @@ vi.mock('../../shared/api/tips', () => ({
   savePayouts: api.savePayouts,
   closeTipSession: api.closeTipSession,
 }))
-vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never))
+vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never, async () => tips))
 
 const EMPS = [
   { id: 'e1', full_name: 'Sala Uno', role: 'salonero', is_active: true },
@@ -41,6 +41,7 @@ const EMPS = [
 ]
 const PTS = [{ role: 'salonero', points: 10, recibe_propina: true }, { role: 'barman', points: 5, recibe_propina: true }]
 
+import * as tips from '../../shared/api/tips'
 import TipsModule from './TipsModule'
 
 const sesion = (pools: Partial<Record<string, number>>) => ({
@@ -52,7 +53,7 @@ const entrada = (employee_id: string, hours_worked: number, covered_role: string
 })
 const boton = () => screen.findByRole('button', { name: /Cerrar turno y guardar payouts/ })
 
-beforeEach(() => { vi.clearAllMocks(); window.confirm = vi.fn(() => true) })
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); window.confirm = vi.fn(() => true) })
 afterEach(() => { cleanup() })
 
 describe('TipsModule — bloqueo del cierre por pozo que nadie cobra', () => {

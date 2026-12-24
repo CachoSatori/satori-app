@@ -10,8 +10,7 @@ interface Espias {
   savePayouts?: (p: PagoPropina[]) => Promise<void>
   closeTipSession: (id: string, userId: string) => Promise<void>
 }
-export const tipsTurnoFalso = (api: Espias) => {
-  const tips = () => import('../../shared/api/tips')
+export const tipsTurnoFalso = (api: Espias, tips: () => Promise<typeof import('../../shared/api/tips')>) => {
   const leerAbiertos = async () => { const s = await (await tips()).getOpenTipSession(); return s ? [s] : [] }
   const leerEntradas = async (id: string) => (await tips()).getTipEntriesBySession(id)
   return {

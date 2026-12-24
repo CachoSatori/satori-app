@@ -23,24 +23,15 @@ vi.mock('../../shared/offline/idb', async () => (await mundo()).idb.modulo)
 vi.mock('../../shared/api/cash', () => ({ reconcilePropinaEgreso: vi.fn(async () => {}) }))
 
 import TipsModule from './TipsModule'
-import { flushNow } from '../../shared/offline/outbox'
 import { entrada, SESION, type Pedido } from './servidorTurno.testutil'
+import { CAIDA, casilla, cerrar, conSenal, cuadros, cuadrosPozo, escribir, quieto, vuelveLaSenal, type Pantalla } from './pantallaTurno.testutil'
 const { srv, idb } = await mundo()
 
-type Pantalla = ReturnType<typeof within>
 const abrir = (): Pantalla => within(render(<TipsModule />).container as HTMLElement)
-const cuadros = (p: Pantalla, nombre: string) =>
-  [...(p.getByText(nombre).closest('.tips-emp-row') as HTMLElement).querySelectorAll('input[type="number"]')] as HTMLInputElement[]
-const escribir = (el: HTMLElement, value: string, salir = true) => { fireEvent.change(el, { target: { value } }); if (salir) fireEvent.blur(el) }
-const cerrar = (p: Pantalla) => p.findByRole('button', { name: /Cerrar turno y guardar payouts/ }) as Promise<HTMLButtonElement>
-const efectivo = (p: Pantalla) => p.getAllByPlaceholderText('0')[0] as HTMLInputElement
-const casilla = (p: Pantalla, n: RegExp) => p.getByRole('checkbox', { name: n }) as HTMLInputElement
-const quieto = (ms = 60) => act(async () => { await new Promise(r => setTimeout(r, ms)) })
-const conSenal = (si: boolean) => Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => si })
-const caida = { message: 'TypeError: Failed to fetch', status: 0 }
+const efectivo = (p: Pantalla) => cuadrosPozo(p)[0]
 
 beforeEach(() => {
-  srv.reset(); idb.limpiar(); h.rol = 'cajero'; conSenal(true)
+  srv.reset(); idb.limpiar(); localStorage.clear(); h.rol = 'cajero'; conSenal(true)
   vi.stubGlobal('indexedDB', {})
   window.confirm = vi.fn(() => true)
   vi.spyOn(console, 'warn').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -49,17 +40,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const LECTURAS: [string, (p: Pedido) => boolean][] = [
   ['el turno abierto', p => p.tabla === 'tip_sessions' && p.filtros.some(([k]) => k === 'status')],
-  ['la lista de turnos', p => p.tabla === 'tip_sessions' && !p.filtros.length],
   ['las personas del turno', p => p.tabla === 'tip_entries'],
-  ['los empleados activos', p => p.tabla === 'employees' && p.filtros.length > 0],
-  ['todos los empleados', p => p.tabla === 'employees' && !p.filtros.length],
+  ['los empleados', p => p.tabla === 'employees'],
   ['los puntos por rol', p => p.tabla === 'role_tip_points'],
-  ['el tipo de cambio', p => p.tabla === 'exchange_rates'],
 ]
 
 describe('1 · Si no se pudo leer, lo dice', () => {
   it.each(LECTURAS)('falla %s → «No se pudo leer · Reintentar», sin «no hay turno», ni otro turno, ni ceros', async (_n, es) => {
-    srv.fallar = p => (p.op === 'select' && es(p) ? caida : null)
+    srv.fallar = p => (p.op === 'select' && es(p) ? CAIDA : null)
     const p = abrir()
     expect(await p.findByText('No se pudo leer.')).toBeTruthy()
     expect(p.queryByText('No hay turno abierto')).toBeNull()
@@ -71,13 +59,13 @@ describe('1 · Si no se pudo leer, lo dice', () => {
     expect(p.queryByText('No se pudo leer.')).toBeNull()
   })
 
-  it('la copia del aparato dice «sin turno» y la red falla: no se afirma que no hay turno', async () => {
+  it('antes no había turno y ahora la red falla: no se afirma que no hay turno', async () => {
     srv.tablas.tip_sessions = []
     const antes = abrir()
     expect(await antes.findByText('No hay turno abierto')).toBeTruthy()
     cleanup()
     srv.tablas.tip_sessions = [{ ...SESION }]
-    srv.fallar = p => (p.tabla === 'tip_sessions' ? caida : null)     // el resto contesta: antes esto mostraba la copia
+    srv.fallar = p => (p.tabla === 'tip_sessions' ? CAIDA : null)     // el resto contesta: antes esto mostraba la copia del aparato
     const p = abrir()
     expect(await p.findByText('No se pudo leer.')).toBeTruthy()
     expect(p.queryByText('No hay turno abierto')).toBeNull()
@@ -87,7 +75,7 @@ describe('1 · Si no se pudo leer, lo dice', () => {
   it('con el turno a la vista, una recarga que falla deja lo que se veía, avisa y no deja cerrar', async () => {
     const p = abrir()
     const b = await cerrar(p)
-    srv.fallar = q => (q.op === 'select' ? caida : null)
+    srv.fallar = q => (q.op === 'select' ? CAIDA : null)
     await act(async () => { h.refetch[0]() })
     expect(await p.findByText('No se pudo leer.')).toBeTruthy()
     expect(cuadros(p, 'Ana Sala')[0].value).toBe('6')
@@ -100,7 +88,7 @@ describe('1 · Si no se pudo leer, lo dice', () => {
     srv.tablas.tip_sessions = [{ ...SESION, status: 'closed', pool_total_crc: 20000 }]
     const p = abrir()
     await p.findByText('No hay turno abierto')
-    srv.fallar = q => (q.tabla === 'tip_entries' || (q.tabla === 'tip_sessions' && q.op === 'select') ? caida : null)
+    srv.fallar = q => (q.tabla === 'tip_entries' || (q.tabla === 'tip_sessions' && q.op === 'select') ? CAIDA : null)
     fireEvent.click(p.getByText('Historial'))
     fireEvent.click(await p.findByText('2026-11-16 · Mediodía').catch(() => p.findByText(/2026-11-16/)))
     expect(await p.findByText('No se pudo leer el detalle de este turno.')).toBeTruthy()
@@ -125,7 +113,7 @@ describe('2 · Abrir no escribe; se guarda solo lo que cambió', () => {
       await act(async () => { h.refetch[0]() })
       await quieto(1000)
       expect(srv.escrituras()).toEqual([])
-      expect(idb.outbox.size).toBe(0)
+      expect([idb.outbox.size, localStorage.length]).toEqual([0, 0])
     })
 
   it('salir de un cuadro sin cambiar nada no escribe', async () => {
@@ -219,7 +207,7 @@ describe('4 · No se cierra con guardados pendientes o fallidos', () => {
   it('pozo que no se guardó → botón deshabilitado con el motivo; «Reintentar» lo destraba', async () => {
     const p = abrir()
     const b = await cerrar(p)
-    srv.fallar = q => (q.op === 'update' ? caida : null)
+    srv.fallar = q => (q.op === 'update' ? CAIDA : null)
     escribir(efectivo(p), '15000')
     expect((await p.findByTestId('aviso-pozo')).textContent).toContain('no hay conexión con el servidor.')
     expect(b.disabled).toBe(true)
@@ -235,7 +223,7 @@ describe('4 · No se cierra con guardados pendientes o fallidos', () => {
     escribir(cuadros(p, 'Ana Sala')[1], '9000', false)                  // sin salir del cuadro
     srv.fallar = q => (q.tabla === 'tip_entries' && q.op === 'update' ? { message: 'boom', code: 'XX000', status: 400 } : null)
     fireEvent.click(b)
-    expect(await p.findByText(/No se cerró el turno\. Hay algo sin guardar/)).toBeTruthy()
+    expect(await p.findByText(/No se cerró el turno\. Ana Sala: no se guardó/)).toBeTruthy()
     expect(window.confirm).not.toHaveBeenCalled()
     expect(srv.sesion().status).toBe('open')
     expect(srv.fila('e1')!.payout_crc).toBeNull()
@@ -253,84 +241,22 @@ describe('4 · No se cierra con guardados pendientes o fallidos', () => {
     expect(await p.findByText('No hay turno abierto')).toBeTruthy()
   })
 
-  it('sin señal: queda en la cola, lo dice y no deja cerrar; al sincronizar se destraba', async () => {
+  it('sin señal: queda anotado, lo dice y no deja cerrar; al volver la señal se guarda solo', async () => {
     const p = abrir()
     const b = await cerrar(p)
     conSenal(false)
     escribir(cuadros(p, 'Ana Sala')[0], '7')
     expect(await p.findByText('Esperando señal.')).toBeTruthy()
     expect(b.disabled).toBe(true)
-    conSenal(true)
-    await act(async () => { await flushNow() })
+    await vuelveLaSenal()
     await waitFor(() => expect(b.disabled).toBe(false))
     expect(srv.fila('e1')!.hours_worked).toBe(7)
     expect(cuadros(p, 'Ana Sala')[0].value).toBe('7')
   })
 })
 
+// El choque de un mismo dato, la red que falla y lo anotado en el aparato: TipsModule.choques.render.test.tsx.
 describe('5 · Dos aparatos con el mismo turno', () => {
-  it('los dos cambian el mismo dato: el segundo no pisa, ve lo del otro y elige', async () => {
-    const a = abrir(), b = abrir()
-    await cerrar(a); await cerrar(b)
-    escribir(cuadros(a, 'Ana Sala')[0], '7')
-    await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(7))
-    escribir(cuadros(b, 'Ana Sala')[0], '5')
-    const aviso = await b.findByTestId('aviso-fila-Ana Sala')
-    expect(aviso.textContent).toContain('Otro aparato cambió a Ana Sala: guardó 7 h')
-    expect(srv.fila('e1')!.hours_worked).toBe(7)
-    expect((await cerrar(b)).disabled).toBe(true)
-    fireEvent.click(within(aviso).getByRole('button', { name: 'Dejar lo mío' }))
-    await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(5))
-    await waitFor(() => expect(b.queryByTestId('aviso-fila-Ana Sala')).toBeNull())
-  })
-
-  it('«Usar lo del otro» toma lo guardado y no escribe', async () => {
-    const a = abrir(), b = abrir()
-    await cerrar(a); await cerrar(b)
-    escribir(efectivo(a), '18000')
-    await waitFor(() => expect(srv.sesion().pool_efectivo_crc).toBe(18000))
-    escribir(efectivo(b), '5000')
-    const aviso = await b.findByTestId('aviso-pozo')
-    expect(aviso.textContent).toContain('Otro aparato cambió el pozo')
-    const antes = srv.escrituras().length
-    fireEvent.click(within(aviso).getByRole('button', { name: 'Usar lo del otro' }))
-    await waitFor(() => expect(efectivo(b).value).toBe('18000'))
-    await quieto()
-    expect(srv.escrituras().length).toBe(antes)
-    expect(srv.sesion().pool_efectivo_crc).toBe(18000)
-  })
-
-  it('datos distintos de la misma persona: quedan los dos, sin aviso', async () => {
-    const a = abrir(), b = abrir()
-    await cerrar(a); await cerrar(b)
-    escribir(cuadros(a, 'Ana Sala')[0], '7')
-    await waitFor(() => expect(srv.fila('e1')!.hours_worked).toBe(7))
-    escribir(cuadros(b, 'Ana Sala')[1], '4000')
-    await waitFor(() => expect(srv.fila('e1')).toMatchObject({ hours_worked: 7, tip_amount_crc: 4000 }))
-    await waitFor(() => expect(cuadros(b, 'Ana Sala')[0].value).toBe('7'))
-    expect(b.queryByTestId('aviso-fila-Ana Sala')).toBeNull()
-  })
-
-  it('uno desmarca mientras el otro ya le cargó otra cosa: no se borra', async () => {
-    const b = abrir()
-    await cerrar(b)
-    srv.fila('e1')!.tip_amount_crc = 4000      // el otro aparato (las casillas de dos pantallas comparten id en el mismo DOM)
-    fireEvent.click(casilla(b, /Ana Sala/))
-    expect((await b.findByTestId('aviso-fila-Ana Sala')).textContent).toContain('Otro aparato cambió a Ana Sala')
-    expect(srv.fila('e1')).toBeTruthy()
-  })
-
-  it('una recarga no borra lo que se está escribiendo, y muestra el choque', async () => {
-    const p = abrir()
-    await cerrar(p)
-    escribir(cuadros(p, 'Ana Sala')[0], '5', false)
-    srv.fila('e1')!.hours_worked = 7; srv.fila('e2')!.hours_worked = 4
-    await act(async () => { h.refetch[0]() })
-    await waitFor(() => expect(cuadros(p, 'Beto Sala')[0].value).toBe('4'))
-    expect(cuadros(p, 'Ana Sala')[0].value).toBe('5')
-    expect(p.getByTestId('aviso-fila-Ana Sala').textContent).toContain('guardó 7 h')
-  })
-
   it('cerrar con números viejos: no cierra, trae lo nuevo y lo dice', async () => {
     const p = abrir()
     const b = await cerrar(p)
@@ -351,15 +277,6 @@ describe('5 · Dos aparatos con el mismo turno', () => {
     expect(srv.tablas.tip_sessions).toHaveLength(1)
   })
 
-  it('el otro ya cerró el turno: lo que se escribe acá no entra, y se dice qué no quedó', async () => {
-    const p = abrir()
-    await cerrar(p)
-    srv.sesion().status = 'closed'
-    escribir(cuadros(p, 'Ana Sala')[0], '7')
-    expect(await p.findByText(/se cerró o se descartó en otro aparato\. Esto no quedó guardado: Ana Sala/)).toBeTruthy()
-    expect(srv.fila('e1')!.hours_worked).toBe(6)
-  })
-
   it('el otro abrió un turno recién: «Abrir turno» muestra ese, no crea otro', async () => {
     srv.tablas.tip_sessions = []; srv.tablas.tip_entries = []
     const p = abrir()
@@ -369,21 +286,6 @@ describe('5 · Dos aparatos con el mismo turno', () => {
     expect(await p.findByText(/Ya había un turno abierto en otro aparato/)).toBeTruthy()
     expect(srv.escrituras()).toEqual([])
     expect(p.getByText('Ana Sala')).toBeTruthy()
-  })
-
-  it('cambio hecho sin señal sobre algo que el otro cambió: al sincronizar no pisa, queda en rechazadas', async () => {
-    const p = abrir()
-    const b = await cerrar(p)
-    conSenal(false)
-    escribir(cuadros(p, 'Ana Sala')[0], '5')
-    await p.findByText('Esperando señal.')
-    srv.fila('e1')!.hours_worked = 7
-    conSenal(true)
-    await act(async () => { await flushNow() })
-    expect(srv.fila('e1')!.hours_worked).toBe(7)
-    expect([...idb.rech.values()].map(r => r.reason)).toEqual(['otro aparato cambió a esta persona mientras tanto: revisala en el turno'])
-    expect(await p.findByText('El servidor rechazó un cambio de Ana Sala.')).toBeTruthy()
-    expect(b.disabled).toBe(true)
   })
 
   it('una lectura que empezó antes de guardar no devuelve la pantalla a lo viejo', async () => {

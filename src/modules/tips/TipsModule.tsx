@@ -10,8 +10,9 @@ import {
   NO_PROPINA_ROLES,
   type DraftLine,
 } from '../../shared/utils/tipCalculations'
-import { ErrorLectura } from '../../shared/ui/estandar'
+import { Aviso, Boton, ErrorLectura } from '../../shared/ui/estandar'
 import { AvisoDeFila, AvisoDePozo } from './AvisosGuardado'
+import { tienePropia } from './guardadoTurno'
 import { useTurnoPropinas } from './useTurnoPropinas'
 import { alEscribir, esIlegible, valorInput } from './validarTurno'
 import { availableForCobertura, eligibleRoster } from './tipShiftHelpers'
@@ -39,15 +40,16 @@ export default function TipsModule() {
 
   // ── El turno: datos, guardado y cierre (useTurnoPropinas.ts) ──
   const {
-    employees, allEmployees, rolePoints, sessions, openSession, fecha, setFecha, shiftType, setShiftType, exchangeRate, setExchangeRate,
-    pozo, recarga, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
+    employees, allEmployees, rolePoints, sessions, openSession, fecha, setFecha, shiftType, setShiftType,
+    tcNuevo, setTcNuevo, falloTC, falloTurnos, otrosAbiertos, perdidas, olvidarPerdida,
+    pozo, filas, fallas, ocultas, remonte, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
     loading, error, setError, showNewSession, setShowNewSession, closing,
-    datosListos, fallo, leyendo, loadData, avisosFila, avisoPozo, sinNombre, pendientes, sinHoras,
+    datosListos, fallo, leyendo, loadData, pendientes,
     guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
     handleCreateSession, handleDiscardSession, handleDeleteSession, handleCloseSession,
     toggleLine, handleHoursChange, handlePropinaChange, addCobertura, removeCobertura,
   } = useTurnoPropinas({ profile, isManager, canOperate })
-  const { efectivoCRC, efectivoUSD, barraCRC, barraElecCRC } = pozo
+  const { efectivoCRC = '', efectivoUSD = '', barraCRC = '', barraElecCRC = '' } = pozo?.local ?? {}
 
   const [showCobPicker, setShowCobPicker] = useState(false)
   const [cobEmpId, setCobEmpId] = useState('')
@@ -107,6 +109,17 @@ export default function TipsModule() {
         </div>
       )}
 
+      {/* Lo que este aparato no llegó a guardar de un turno que ya no está abierto: no se va hasta que alguien lo lea. */}
+      {perdidas.map(p => (
+        <div key={p.id} className="est" style={{ background: 'transparent', padding: '0 1.25rem' }} data-testid="aviso-perdidas">
+          <Aviso tipo="error" titulo={`Esto no quedó guardado del turno ${p.turno}, que ya se cerró o se descartó:`}>
+            {p.que.map(q => <div key={q}>· {q}</div>)}
+            Avisale al encargado: se corrige en «Historial».
+            <div style={{ marginTop: 8 }}><Boton onClick={() => olvidarPerdida(p.id)}>Ya lo anoté</Boton></div>
+          </Aviso>
+        </div>
+      ))}
+
       {/* ─── TURNO ACTUAL ─── */}
       {datosListos && view === 'turno' && !(fallo && !openSession) && (
         <div className="tips-body">
@@ -132,7 +145,7 @@ export default function TipsModule() {
 
           {/* Formulario abrir sesión */}
           {!openSession && showNewSession && (() => {
-            const dupSession = sessions.find(s => s.session_date === fecha && s.shift_type === shiftType)
+            const dupSession = sessions?.find(s => s.session_date === fecha && s.shift_type === shiftType)
             return (
             <div className="tips-new-session">
               <div className="tips-section-label">Nuevo turno</div>
@@ -156,8 +169,9 @@ export default function TipsModule() {
                 </div>
                 <div className="tips-field">
                   <div className="tips-field-label">Tipo de cambio (₡/USD)</div>
-                  <input type="number" className="tips-input-dark" value={valorInput(exchangeRate)} min={1} step="any"
-                    {...alEscribir(el => setExchangeRate(esIlegible(el) ? Number.NaN : Number(el.value) || 640))} />
+                  <input type="number" className="tips-input-dark" value={valorInput(tcNuevo)} min={1} step="any"
+                    {...alEscribir(el => setTcNuevo(esIlegible(el) ? Number.NaN : Number(el.value) || 640))} />
+                  {falloTC && <div style={{ fontSize: '0.72rem', color: 'var(--t-red)', marginTop: 4 }}>No se pudo leer el tipo de cambio de hoy: escribilo.</div>}
                 </div>
               </div>
 
@@ -216,6 +230,14 @@ export default function TipsModule() {
                 </div>
               </div>
 
+              {otrosAbiertos.length > 0 && (
+                <div className="est" style={{ background: 'transparent', padding: '8px 1.25rem 0' }} data-testid="aviso-otro-turno">
+                  <Aviso tipo="atencion" titulo={`También está abierto el turno ${otrosAbiertos.map(o => `${o.session_date} · ${shiftLabel(o.shift_type)}`).join(' y ')}.`}>
+                    Estás en {openSession.session_date} · {shiftLabel(openSession.shift_type)}: cerralo o descartalo y aparece el otro.
+                  </Aviso>
+                </div>
+              )}
+
               {/* Config bar */}
               <div className="tips-config-bar">
                 <div className="tips-config-meta">
@@ -236,13 +258,13 @@ export default function TipsModule() {
                   <div className="tips-money-field">
                     <span className="tips-money-prefix">₡</span>
                     <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
-                      key={`ef-crc-${recarga}`} value={valorInput(efectivoCRC)}
+                      key={`ef-crc-${remonte}`} value={valorInput(efectivoCRC)}
                       {...alEscribir(el => cambiarPozo('efectivoCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                   </div>
                   <div className="tips-money-field">
                     <span className="tips-money-prefix">$</span>
                     <input type="number" className="tips-money-input" placeholder="0.00" step={0.01} min={0}
-                      key={`ef-usd-${recarga}`} value={valorInput(efectivoUSD)}
+                      key={`ef-usd-${remonte}`} value={valorInput(efectivoUSD)}
                       {...alEscribir(el => cambiarPozo('efectivoUSD', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                   </div>
                 </div>
@@ -250,8 +272,7 @@ export default function TipsModule() {
               </div>
 
               <div style={{ padding: '0 1.25rem' }}>
-                <AvisoDePozo aviso={avisoPozo} local={{ efectivoCRC: Number(efectivoCRC) || 0, efectivoUSD: Number(efectivoUSD) || 0, barraCRC: Number(barraCRC) || 0, barraElecCRC: Number(barraElecCRC) || 0 }}
-                  onReintentar={() => { void guardarPozo() }} onUsarOtro={() => resolverPozo(false)} onDejarMio={() => resolverPozo(true)} />
+                {pozo && <AvisoDePozo estado={pozo} falla={fallas.pozo} onReintentar={() => { void guardarPozo() }} onElegir={resolverPozo} />}
               </div>
 
               {/* Empleados por sección */}
@@ -282,7 +303,7 @@ export default function TipsModule() {
                               <span className="tips-money-prefix">₡</span>
                               <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
                                 title="Barra efectivo — ya en mano de la barra, no genera cuenta por pagar"
-                                key={`barra-crc-${recarga}`} value={valorInput(barraCRC)}
+                                key={`barra-crc-${remonte}`} value={valorInput(barraCRC)}
                                 {...alEscribir(el => cambiarPozo('barraCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                             </div>
                           </div>
@@ -292,7 +313,7 @@ export default function TipsModule() {
                               <span className="tips-money-prefix">₡</span>
                               <input type="number" className="tips-money-input" placeholder="0" step="any" min={0}
                                 title="Barra electrónico (datáfono/SINPE) — el encargado lo entrega, genera cuenta por pagar"
-                                key={`barra-elec-${recarga}`} value={valorInput(barraElecCRC)}
+                                key={`barra-elec-${remonte}`} value={valorInput(barraElecCRC)}
                                 {...alEscribir(el => cambiarPozo('barraElecCRC', el))} onBlur={() => { void guardarPozo() }} disabled={!canOperate} />
                             </div>
                           </div>
@@ -316,6 +337,7 @@ export default function TipsModule() {
                     <div className="tips-emp-rows">
                       {rolLines.map(line => {
                         const isCob = !!coberturas[line.employeeId]
+                        const estado = filas[line.employeeId], rolEfectivo = (coberturas[line.employeeId] as import('../../shared/types/database').UserRole) ?? line.role
                         return (
                           <div key={line.employeeId} style={{ position:'relative' }}>
                             {isCob && (
@@ -327,19 +349,25 @@ export default function TipsModule() {
                             )}
                             <TipLineRow
                               line={line}
-                              isBar={NO_PROPINA_ROLES.includes(coberturas[line.employeeId] as import('../../shared/types/database').UserRole ?? line.role)}
-                              isBarra={BAR_ROLES.includes((coberturas[line.employeeId] as import('../../shared/types/database').UserRole) ?? line.role)}
+                              // Un rol sin propina propia no muestra esos cuadros, salvo que haya plata cargada: nunca escondida.
+                              isBar={NO_PROPINA_ROLES.includes(rolEfectivo) && !tienePropia(estado?.local) && !tienePropia(estado?.base)}
+                              isBarra={BAR_ROLES.includes(rolEfectivo)}
                               generalRate={totals?.generalRate ?? 0}
                               isManager={canOperate}
-                              shiftType={shiftType}
+                              shiftType={openSession.shift_type as 'AM' | 'PM'}
                               onToggle={checked => !isCob && toggleLine(line.employeeId, checked)}
                               onHoursChange={(val, ilegible) => handleHoursChange(line.employeeId, val, ilegible)}
                               onPropinaChange={(field, val, ilegible) => handlePropinaChange(line.employeeId, field, val, ilegible)}
                               onBlur={() => { void guardarFila(line.employeeId) }}
                             />
-                            <AvisoDeFila nombre={line.employeeName} aviso={avisosFila[line.employeeId]} sinHoras={canOperate && sinHoras(line)}
+                            <AvisoDeFila nombre={line.employeeName} rolNatural={line.role} estado={estado} falla={fallas[line.employeeId]}
+                              sinHoras={canOperate && line.active && !Number.isNaN(line.hours) && Number(line.hours) === 0}
                               onReintentar={() => { void guardarFila(line.employeeId) }}
-                              onUsarOtro={() => resolverFila(line.employeeId, false)} onDejarMio={() => resolverFila(line.employeeId, true)} />
+                              onElegir={(k, mio) => resolverFila(line.employeeId, k, mio)}
+                              onQuitarPropina={() => {
+                                handlePropinaChange(line.employeeId, 'propina_crc', ''); handlePropinaChange(line.employeeId, 'propina_usd', '')
+                                void guardarFila(line.employeeId)
+                              }} />
                           </div>
                         )
                       })}
@@ -390,7 +418,7 @@ export default function TipsModule() {
                   )}
                   {Object.keys(coberturas).length === 0 && !showCobPicker && (
                     <div style={{ fontSize:'0.72rem', color:'var(--c-gris)', marginTop:'0.25rem' }}>
-                      Sin coberturas este turno · "Juan cubre a María en barra" → usá este picker
+                      Sin coberturas este turno. Si alguien trabajó en otro puesto, tocá «+ Agregar cobertura».
                     </div>
                   )}
                 </div>
@@ -431,7 +459,7 @@ export default function TipsModule() {
               )}
 
               {/* Cerrar turno */}
-              {canOperate && (lines.some(l => l.active) || sinNombre > 0) && (
+              {canOperate && (lines.some(l => l.active) || ocultas > 0) && (
                 <>
                 {problemaTurno ? (
                   <div role="alert" data-testid="avisos-cierre" style={{ marginBottom: '0.6rem', padding: '0.6rem 0.8rem', borderLeft: '3px solid var(--c-laca)', background: 'var(--c-panel)', fontSize: '0.82rem', lineHeight: 1.4 }}>
@@ -462,8 +490,11 @@ export default function TipsModule() {
       )}
 
       {/* ─── HISTORIAL / QUINCENAL / STATS — lazy-loaded ─── */}
+      {datosListos && ['historial', 'quincenal', 'stats'].includes(view) && !sessions && (falloTurnos
+        ? <div style={{ padding: '0 1.25rem' }}><ErrorLectura titulo="No se pudo leer la lista de turnos." onReintentar={() => { void loadData({ silent: true }) }} reintentando={leyendo} /></div>
+        : <div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>)}
       <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
-        {datosListos && view === 'historial' && (
+        {datosListos && sessions && view === 'historial' && (
           <div className="tips-body">
             <TipHistory
               sessions={sessions}
@@ -477,7 +508,7 @@ export default function TipsModule() {
           </div>
         )}
 
-        {datosListos && view === 'quincenal' && (
+        {datosListos && sessions && view === 'quincenal' && (
           <div className="tips-body">
             <TipQuincenal
               sessions={sessions}
@@ -488,7 +519,7 @@ export default function TipsModule() {
           </div>
         )}
 
-        {datosListos && view === 'stats' && (
+        {datosListos && sessions && view === 'stats' && (
           <div className="tips-body">
             <TipStats
               sessions={sessions}

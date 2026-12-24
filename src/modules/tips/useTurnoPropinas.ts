@@ -1,55 +1,62 @@
 // El turno de propinas abierto: leer, guardar y cerrar (E10). La pantalla es TipsModule.tsx.
-//   · Abrir solo lee. Se guarda únicamente lo que la persona cambió, campo por campo.
+//   · Abrir solo lee. Se guarda únicamente lo que la persona cambió, cuadro por cuadro.
 //   · Una lectura que falla se dice; nunca se toma como «no hay turno».
-//   · Lo que no se pudo guardar queda a la vista y no deja cerrar.
-//   · Cada guardado confirma que la base sigue como se vio (tipsGuardia.ts): dos aparatos no se pisan en silencio.
+//   · Lo que no se pudo guardar queda a la vista, anotado en el aparato, se reintenta solo y no deja cerrar.
+//   · Dos aparatos: la regla del choque vive en guardadoTurno.ts y es una sola para la recarga, el guardado y lo anotado.
 // El reparto sigue siendo el de calcTurno (tipCalculations.ts, sagrado).
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRealtimeRefetch } from '../../shared/hooks/useRealtimeRefetch'
-import {
-  getOpenTipSession,
-  getTipSessions,
-  getTipEntriesBySession,
-  getActiveEmployees,
-  getAllEmployees,
-  getRoleTipPoints,
-  createTipSession,
-  closeTipSession,
-  deleteTipSession,
-  updateSessionPools,
-  savePayouts,
-} from '../../shared/api/tips'
+import { createTipSession, deleteTipSession } from '../../shared/api/tips'
 import { calcTurno, NO_PROPINA_ROLES, type DraftLine } from '../../shared/utils/tipCalculations'
 import type { TipSession, TipEntry, Employee, RoleTipPoints, UserRole } from '../../shared/types/database'
-import { colaDelTurno, guardarFilaTurno, guardarPozoTurno, type EnCola } from '../../shared/api/tipsTurno'
-import { filaDeEntrada, pozoDeSesion, type FilaTurno, type PozoTurno } from '../../shared/api/tipsFilas'
-import { getCurrentRate } from '../../shared/api/exchangeRate'
-import { copiaDe } from '../../shared/offline/cache'
-import { todayCR, shiftLabel } from '../../shared/utils'
-import type { AvisoFila, AvisoPozo } from './AvisosGuardado'
 import {
-  AvisoTurno, cambiosPozo, filaGuardable, filaParaBase, fusionarFila, fusionarPozo, igualFila, igualPozo, motivoEnEspanol,
-  type FilaLocal, type PozoLocal,
+  aplicarFila, aplicarPozo, cerrarTurno, conTope, descartarTurno, esPasajero, leerAbiertos, leerEntradas, leerTurno, leerTurnos, TIEMPOS, type LecturaTurno,
+} from '../../shared/api/tipsTurno'
+import { filaDeEntrada, pozoDeSesion, type PozoTurno } from '../../shared/api/tipsFilas'
+import { getCurrentRate } from '../../shared/api/exchangeRate'
+import { todayCR, shiftLabel } from '../../shared/utils'
+import {
+  AvisoTurno, editarFila, FILA_SIN_MARCAR, filaSinGuardar, fusionarFila, fusionarPozo, igualFila, igualPozo, limpiarFila, limpiarPozo, motivoEnEspanol,
+  noSumaPropia, paraMandar, platasDe, pozoParaMandar, pozoSinGuardar, resolverFila as elegirFila, resolverPozo as elegirPozo, rolTxt,
+  type ChoqueFila, type EstadoFila, type EstadoPozo, type Falla, type FilaLocal, type PozoLocal,
 } from './guardadoTurno'
+import { anotarFila, anotarPozo, detallePendiente, leerPendientes, olvidarTurno } from './pendientesPropinas'
 import { avisosCierrePropinas } from './guardasCierre'
 import { esIlegible, validarTipoCambio, validarTurno } from './validarTurno'
 import { sinRepartirTurno } from './sinRepartir'
 import { eligibleRoster } from './tipShiftHelpers'
 
 const ahoraMs = () => Date.now()
-const POZO_CERO: PozoTurno = { efectivoCRC: 0, efectivoUSD: 0, barraCRC: 0, barraElecCRC: 0 }
-const POZO_VACIO: PozoLocal = { efectivoCRC: '', efectivoUSD: '', barraCRC: '', barraElecCRC: '' }
+const POZO = 'pozo'
 const pozoLocalDe = (p: PozoTurno): PozoLocal => ({
   efectivoCRC: p.efectivoCRC || '', efectivoUSD: p.efectivoUSD || '', barraCRC: p.barraCRC || '', barraElecCRC: p.barraElecCRC || '',
 })
-/** Lo que se ve de una persona, en la forma que se compara y se guarda. null = sin marcar. */
-const filaDeLinea = (l: DraftLine, covered: string | undefined): FilaLocal | null =>
-  l.active ? { hours: l.hours, crc: l.propina_crc, usd: l.propina_usd, covered: covered ?? null } : null
+const nombreTurno = (s: TipSession) => `${s.session_date} · ${shiftLabel(s.shift_type)}`
 
-/** Lecturas que valen solo si vinieron del servidor: con la copia del aparato no se afirma «no hay turno». */
-const CLAVES_LECTURA = ['tips:open-session', 'tips:sessions', 'tips:employees-active', 'tips:role-points']
-function exigirDelServidor(claves: string[]) {
-  if (claves.some(k => copiaDe(k) !== null)) throw new AvisoTurno('No se pudo leer el turno: no hay conexión con el servidor.')
+/** Todo el turno a la vista, en una sola pieza: así un guardado que termina tarde lee siempre lo último. */
+interface Turno {
+  sesion: TipSession
+  personas: Employee[]                  // las que se muestran
+  filas: Record<string, EstadoFila>     // por persona; también las que este usuario no puede ver
+  pozo: EstadoPozo
+  fallas: Record<string, Falla>         // por persona, y 'pozo'
+  ocultas: number                       // personas del turno que este usuario no puede ver (inactivas)
+  otros: TipSession[]                   // otros turnos que también están abiertos
+}
+
+/** Las líneas para el reparto y la pantalla: una por persona visible, con los puntos de su rol EFECTIVO. */
+function lineasDe(t: Turno, puntos: RoleTipPoints[]): { lines: DraftLine[]; coberturas: Record<string, string> } {
+  const pts = new Map<string, number>(puntos.map(r => [r.role, r.points]))
+  const coberturas: Record<string, string> = {}
+  const lines = t.personas.map((emp): DraftLine => {
+    const f = t.filas[emp.id]?.local ?? null
+    if (f?.covered) coberturas[emp.id] = f.covered
+    return {
+      employeeId: emp.id, employeeName: emp.full_name, role: emp.role, active: !!f, hours: f?.hours ?? '', propina_crc: f?.crc ?? '', propina_usd: f?.usd ?? '',
+      pts_rol: pts.get(f?.covered ?? emp.role) ?? 0, pts_val: 0, take_home: 0,
+    }
+  })
+  return { lines, coberturas }
 }
 
 /** El reparto del turno con el rol EFECTIVO de cada persona (cobertura). La misma llamada para la pantalla y para el cierre. */
@@ -77,166 +84,174 @@ function repartir(lines: DraftLine[], coberturas: Record<string, string>, p: Poz
   }
 }
 
+const sinHoras = (f: FilaLocal | null) => !!f && !Number.isNaN(f.hours) && Number(f.hours) === 0
+export const AVISO_OCULTAS = 'Hay alguien inactivo cargado en este turno que tu usuario no puede ver: pedile al encargado que lo cierre él'
+
+/** Todo lo que frena el cierre, dicho de quién y qué hacer. La MISMA lista para el botón y para el momento de cerrar. */
+function queFalta(t: Turno): string[] {
+  return [
+    ...t.personas.flatMap(emp => {
+      const e = t.filas[emp.id], n = emp.full_name, falla = t.fallas[emp.id]
+      if (e.choques.length) return [`${n}: otro aparato también la cargó, elegí cuál queda`]
+      if (noSumaPropia(e.local, emp.role)) return [`${n}: tiene ${platasDe(e.local)} de propina propia y ${rolTxt(e.local!.covered ?? emp.role)} no la suma al pozo`]
+      if (falla) return [`${n}: no se guardó (${falla.motivo.replace(/\.$/, '')})`]
+      return sinHoras(e.local) ? [`${n}: faltan las horas`] : []
+    }),
+    ...(t.pozo.choques.length ? ['El pozo: otro aparato también lo cargó, elegí cuál queda'] : []),
+    ...(!t.pozo.choques.length && t.fallas[POZO] ? [`El pozo: no se guardó (${t.fallas[POZO].motivo.replace(/\.$/, '')})`] : []),
+    ...(t.ocultas ? [AVISO_OCULTAS] : []),
+  ]
+}
+
 export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: { id: string } | null; isManager: boolean; canOperate: boolean }) {
   // ── Datos base ────────────────────────────────────────────
-  const [employees, setEmployees] = useState<Employee[]>([])         // activos — para crear turno
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])   // todos — para Historial/Estadísticas/Quincenal
   const [rolePoints, setRolePoints] = useState<RoleTipPoints[]>([])
-  const [sessions, setSessions] = useState<TipSession[]>([])
-  const [openSession, setOpenSession] = useState<TipSession | null>(null)
+  const [sessions, setSessions] = useState<TipSession[] | null>(null)   // null = todavía no se leyeron
+  const employees = useMemo(() => allEmployees.filter(e => e.is_active), [allEmployees])   // activos — para el turno
 
-  // ── Estado UI sesión abierta ──────────────────────────────
+  // ── El turno abierto ──────────────────────────────────────
+  // `t` es el espejo al instante de `turno`: los guardados corren después del evento y tienen que leer lo último escrito.
+  const [turno, setTurno] = useState<Turno | null>(null)
+  const t = useRef<Turno | null>(null)
+  const poner = (nuevo: Turno | null) => { t.current = nuevo; setTurno(nuevo) }
+  const ponerFila = (id: string, e: EstadoFila) => { if (t.current) poner({ ...t.current, filas: { ...t.current.filas, [id]: e } }) }
+  const ponerPozo = (e: EstadoPozo) => { if (t.current) poner({ ...t.current, pozo: e }) }
+  const ponerFalla = (clave: string, f: Falla | null) => {
+    if (!t.current || (!f && !t.current.fallas[clave])) return
+    const fallas = { ...t.current.fallas }
+    if (f) fallas[clave] = f; else delete fallas[clave]
+    poner({ ...t.current, fallas })
+  }
+  const persona = (id: string) => t.current?.personas.find(e => e.id === id)
+
+  // ── Turno nuevo ───────────────────────────────────────────
   const [fecha, setFecha] = useState(todayCR())
   const [shiftType, setShiftType] = useState<'AM' | 'PM'>('PM')
-  const [exchangeRate, setExchangeRate] = useState(640)
-  // El pozo: efectivo ₡/$ y barra EFECTIVO / ELECTRÓNICO.
-  const [pozo, setPozo] = useState<PozoLocal>(POZO_VACIO)
-
-  // Líneas del draft (por empleado). pts_val/take_home NO viven acá: se DERIVAN
-  // en el render (useMemo de abajo) → nunca hay un frame con 0 (el parpadeo).
-  const [lines, setLines] = useState<DraftLine[]>([])
+  const [tcNuevo, setTcNuevo] = useState(640)
+  const [showNewSession, setShowNewSession] = useState(false)
 
   // ── Estado UI ─────────────────────────────────────────────
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [showNewSession, setShowNewSession] = useState(false)
   const [closing, setClosing] = useState(false)
   // Lectura: `datosListos` = alguna vez se leyó todo del servidor; `fallo` = la última lectura no salió.
   const [datosListos, setDatosListos] = useState(false)
   const [fallo, setFallo] = useState(false)
+  const [falloTurnos, setFalloTurnos] = useState(false)   // la lista de turnos: no frena el turno abierto
+  const [falloTC, setFalloTC] = useState(false)           // el tipo de cambio del día: solo importa al abrir un turno
   const [leyendo, setLeyendo] = useState(false)
-  // Guardado: lo que no se pudo guardar, por persona y del pozo.
-  const [avisosFila, setAvisosFila] = useState<Record<string, AvisoFila>>({})
-  const [avisoPozo, setAvisoPozo] = useState<AvisoPozo | null>(null)
-  const [sinNombre, setSinNombre] = useState(0)   // personas con propina en el turno que esta vista no puede mostrar
-  // Coberturas: employeeId → role they're covering (overrides their natural role for this shift)
-  const [coberturas, setCoberturas] = useState<Record<string, string>>({})
+  // Turnos que ya no están abiertos y dejaron algo sin guardar en este aparato: no se va hasta «Entendido».
+  const [perdidas, setPerdidas] = useState<{ id: string; turno: string; que: string[] }[]>([])
+  // Solo para volver a montar el cuadro del pozo al elegir «lo del otro»: si mostraba algo ilegible y lo guardado es 0, React
+  // no borraría lo que se ve.
+  const [remonte, setRemonte] = useState(0)
 
-  // Espejo al instante de lo de arriba: los guardados corren después del evento y tienen que leer lo último escrito.
-  const v = useRef({
-    sesion: null as TipSession | null, lineas: [] as DraftLine[], cob: {} as Record<string, string>, pozo: POZO_VACIO,
-    base: {} as Record<string, FilaTurno | null>, basePozo: POZO_CERO, puntos: new Map<string, number>(),
-    avisosFila: {} as Record<string, AvisoFila>, avisoPozo: null as AvisoPozo | null,
-  })
   const ctl = useRef({
     cadenas: new Map<string, Promise<void>>(),   // un guardado a la vez por persona (y uno para el pozo)
-    enVuelo: 0, gen: 0, lectura: 0, releer: false, cerrando: false, creando: false, formAbierto: false,
-    timerPozo: null as ReturnType<typeof setTimeout> | null,
+    tecleando: new Set<string>(),                // con algo escrito y el cursor todavía adentro: no se manda a medias
+    enVuelo: 0, gen: 0, lectura: 0, releer: false, cerrando: false, creando: false, formAbierto: false, cerreYo: '',
+    espera: TIEMPOS.esperaMin, timerPozo: null as ReturnType<typeof setTimeout> | null,
   })
   // Marca la última escritura local. El refetch de realtime se pausa unos segundos después → no recarga por el auto-eco.
   const lastLocalWriteRef = useRef(0)
-  // Cada recarga del turno abierto vuelve a montar los cuadros del pozo: si uno mostraba algo ilegible
-  // («20000-») y lo guardado es 0 (→ ''), React no lo borraría solo y se vería distinto de lo validado.
-  const [recarga, setRecarga] = useState(0)
 
-  // ── Espejo: todo cambio de lo que se ve o se guardó pasa por acá ──
-  const cambiarLineas = (fn: (p: DraftLine[]) => DraftLine[]) => { v.current.lineas = fn(v.current.lineas); setLines(v.current.lineas) }
-  const cambiarCob = (c: Record<string, string>) => { v.current.cob = c; setCoberturas(c) }
-  const ponerPozo = (p: PozoLocal) => { v.current.pozo = p; setPozo(p) }
-  const ponerBase = (b: Record<string, FilaTurno | null>) => { v.current.base = b }
-  const ponerAvisosFila = (a: Record<string, AvisoFila>) => { v.current.avisosFila = a; setAvisosFila(a) }
-  const ponerAvisoFila = (id: string, a: AvisoFila | null) => {
-    const n = { ...v.current.avisosFila }
-    if (a) n[id] = a; else delete n[id]
-    ponerAvisosFila(n)
+  // ── Anotar en el aparato ──────────────────────────────────
+  const anotar = (clave: string) => {
+    const x = t.current
+    if (!x) return
+    if (clave === POZO) {
+      const mandar = pozoParaMandar(x.pozo)
+      anotarPozo(x.sesion.id, nombreTurno(x.sesion), pozoSinGuardar(x.pozo) ? { ...x.pozo, ...(Object.keys(mandar).length && { mandar }) } : null)
+      return
+    }
+    const e = x.filas[clave], emp = persona(clave)
+    if (!e) return
+    const mandar = paraMandar(e, emp?.role ?? '')
+    anotarFila(x.sesion.id, nombreTurno(x.sesion), clave,
+      filaSinGuardar(e) ? { ...e, nombre: emp?.full_name ?? 'Una persona inactiva', ...(mandar !== undefined && { mandar }) } : null)
   }
-  const ponerAvisoPozo = (a: AvisoPozo | null) => { v.current.avisoPozo = a; setAvisoPozo(a) }
-  const localDe = (id: string) => { const l = v.current.lineas.find(x => x.employeeId === id); return l ? filaDeLinea(l, v.current.cob[id]) : null }
-  const conFila = (l: DraftLine, f: FilaLocal | null): DraftLine => ({
-    ...l, active: !!f, hours: f?.hours ?? '', propina_crc: f?.crc ?? '', propina_usd: f?.usd ?? '',
-    pts_rol: v.current.puntos.get(f?.covered ?? l.role) ?? 0, pts_val: 0, take_home: 0,
-  })
-  const ponerLocal = (id: string, f: FilaLocal | null) => {
-    const c = { ...v.current.cob }
-    if (f?.covered) c[id] = f.covered; else delete c[id]
-    cambiarCob(c)
-    cambiarLineas(p => p.map(l => l.employeeId === id ? conFila(l, f) : l))
+  const mirarPerdidas = (abiertos: TipSession[]) => {
+    const l = Object.entries(leerPendientes()).filter(([id]) => !abiertos.some(s => s.id === id)).map(([id, p]) => ({ id, turno: p.turno, que: detallePendiente(p) }))
+    l.filter(x => !x.que.length).forEach(x => olvidarTurno(x.id))       // solo casillas marcadas, sin nada escrito
+    setPerdidas(l.filter(x => x.que.length))
   }
-  const lineaVacia = (emp: Employee): DraftLine => conFila(
-    { employeeId: emp.id, employeeName: emp.full_name, role: emp.role, active: false, hours: '', propina_crc: '', propina_usd: '', pts_rol: 0, pts_val: 0, take_home: 0 }, null)
-  const personasSinGuardar = () => v.current.lineas.filter(l => !igualFila(localDe(l.employeeId), v.current.base[l.employeeId] ?? null))
+  const olvidarPerdida = (id: string) => { olvidarTurno(id); setPerdidas(p => p.filter(x => x.id !== id)) }
 
   /** Deja la pantalla sin turno: nada de lo anterior puede guardarse después. */
   const soltarTurno = () => {
     if (ctl.current.timerPozo) clearTimeout(ctl.current.timerPozo)
     ctl.current.timerPozo = null
-    v.current.sesion = null; v.current.basePozo = POZO_CERO
-    setOpenSession(null); ponerPozo(POZO_VACIO); ponerBase({}); ponerAvisosFila({}); ponerAvisoPozo(null); cambiarCob({}); setSinNombre(0)
-    cambiarLineas(p => p.map(l => conFila(l, null)))
+    ctl.current.tecleando.clear()
+    poner(null)
   }
 
-  /** Lo leído del servidor → pantalla, sin pisar lo que la persona cambió y todavía no se guardó (guardadoTurno.ts). */
-  const mostrarTurno = (open: TipSession | null, entries: TipEntry[], cola: Map<string, EnCola>, activos: Employee[], todos: Employee[], pts: RoleTipPoints[]) => {
-    const previa = v.current.sesion
-    v.current.puntos = new Map(pts.map(r => [r.role, r.points]))
-    if (previa && previa.id !== open?.id) {
-      const perdidas = [
-        ...personasSinGuardar().map(l => l.employeeName),
-        ...(igualPozo(v.current.pozo, v.current.basePozo) ? [] : ['el pozo']),
-      ]
+  // ── Mostrar lo leído ──────────────────────────────────────
+  const mostrar = ({ abiertos, sesion, entradas, personas, puntos }: LecturaTurno) => {
+    const previa = t.current
+    if (previa && previa.sesion.id !== sesion?.id) {
+      // Lo que se estaba cargando y no llegó a la base queda anotado: se dice qué, de quién y cuánto.
+      Object.keys(previa.filas).forEach(anotar); anotar(POZO)
       soltarTurno()
-      setError(`El turno ${previa.session_date} · ${shiftLabel(previa.shift_type)} se cerró o se descartó en otro aparato.${
-        perdidas.length ? ` Esto no quedó guardado: ${perdidas.join(', ')}. Avisá al encargado.` : ''}`)
+      if (previa.sesion.id !== ctl.current.cerreYo) setError(`El turno ${nombreTurno(previa.sesion)} se cerró o se descartó en otro aparato.`)
     }
-    if (!open) { cambiarLineas(() => eligibleRoster(activos, pts).map(lineaVacia)); return }
+    if (sesion?.id === ctl.current.cerreYo) ctl.current.cerreYo = ''
+    mirarPerdidas(abiertos)
+    if (!sesion) return
 
-    const serv = new Map(entries.map(e => [e.employee_id, filaDeEntrada(e)]))
+    const mismo = t.current, anotado = mismo ? undefined : leerPendientes()[sesion.id]
+    const serv = new Map(entradas.map(e => [e.employee_id, filaDeEntrada(e)]))
+    const conocida = (id: string): EstadoFila => mismo?.filas[id] ?? anotado?.filas[id] ?? FILA_SIN_MARCAR
     // Elegibilidad por rol (mig 048): excluir roles con recibe_propina=false, pero PRESERVAR a quien ya tiene entrada
     // en este turno, también si la inactivaron en el medio (si no, su propina quedaba afuera del reparto sin aviso).
-    const idsActivos = new Set(activos.map(e => e.id))
-    const roster = eligibleRoster([...activos, ...todos.filter(e => !idsActivos.has(e.id) && serv.has(e.id))], pts, new Set(serv.keys()))
-    const ids = new Set(roster.map(e => e.id))
-    const cob: Record<string, string> = {}, nuevaBase: Record<string, FilaTurno | null> = {}, avisos: Record<string, AvisoFila> = {}
-    const lineas = roster.map(emp => {
-      const enCola = cola.get(emp.id), s = serv.get(emp.id) ?? null, aviso = v.current.avisosFila[emp.id]
-      const mio = localDe(emp.id), baseMia = v.current.base[emp.id] ?? null
-      let f = fusionarFila(mio, baseMia, s)
-      if (enCola?.estado === 'pendiente') {
-        // Todavía no salió de este aparato: se ve lo último que se cargó acá, no lo viejo del servidor.
-        f = aviso?.tipo === 'cola' ? { local: mio, base: baseMia, choca: false } : { local: enCola.fila ?? null, base: enCola.fila ?? null, choca: false }
-        avisos[emp.id] = { tipo: 'cola' }
-      } else if (enCola) avisos[emp.id] = { tipo: 'rechazada' }
-      if (f.choca) avisos[emp.id] = { tipo: 'choque', servidor: s }
-      else if (aviso?.tipo === 'fallo' && !enCola && !igualFila(f.local, f.base)) avisos[emp.id] = aviso
-      nuevaBase[emp.id] = f.base
-      if (f.local?.covered) cob[emp.id] = f.local.covered
-      return conFila(lineaVacia(emp), f.local)
+    const adentro = new Set([...serv.keys(), ...personas.filter(e => conocida(e.id).local).map(e => e.id)])
+    const visibles = eligibleRoster(personas.filter(e => e.is_active || adentro.has(e.id)), puntos, adentro)
+    const ids = new Set(visibles.map(e => e.id))
+    const filas: Record<string, EstadoFila> = {}, fallas: Record<string, Falla> = {}
+    // También quien ya no se puede ver pero dejó algo acá sin guardar: no se suelta callado.
+    const sueltas = Object.entries(mismo?.filas ?? anotado?.filas ?? {}).filter(([, e]) => filaSinGuardar(e)).map(([id]) => id)
+    for (const id of new Set([...ids, ...serv.keys(), ...sueltas])) {
+      filas[id] = fusionarFila(conocida(id), serv.get(id) ?? null)
+      if (mismo?.fallas[id] && filaSinGuardar(filas[id])) fallas[id] = mismo.fallas[id]
+    }
+    const servPozo = pozoDeSesion(sesion)
+    const pozo = fusionarPozo(mismo?.pozo ?? anotado?.pozo ?? { local: pozoLocalDe(servPozo), base: servPozo, choques: [] }, servPozo)
+    if (mismo?.fallas[POZO] && pozoSinGuardar(pozo)) fallas[POZO] = mismo.fallas[POZO]
+    poner({
+      sesion, personas: visibles, filas, pozo, fallas,
+      ocultas: Object.keys(filas).filter(id => !ids.has(id) && (serv.has(id) || filas[id].local)).length, otros: abiertos.filter(s => s.id !== sesion.id),
     })
-    cambiarCob(cob); cambiarLineas(() => lineas); ponerBase(nuevaBase); ponerAvisosFila(avisos)
-    setSinNombre([...serv.keys()].filter(id => !ids.has(id)).length)
-
-    const servPozo = pozoDeSesion(open)
-    if (v.current.sesion) {
-      const p = fusionarPozo(v.current.pozo, v.current.basePozo, servPozo)
-      ponerPozo({ ...p.local }); v.current.basePozo = p.base
-      ponerAvisoPozo(p.choca ? { tipo: 'choque', servidor: servPozo } : igualPozo(p.local, p.base) ? null : v.current.avisoPozo?.tipo === 'fallo' ? v.current.avisoPozo : null)
-    } else { ponerPozo(pozoLocalDe(servPozo)); v.current.basePozo = servPozo }
-    v.current.sesion = open
-    setOpenSession(open); setShiftType(open.shift_type); setFecha(open.session_date); setExchangeRate(open.exchange_rate)
-    setRecarga(n => n + 1)
+    setShiftType(sesion.shift_type); setFecha(sesion.session_date)
+    mandarAnotado()
+  }
+  /** Manda lo que quedó anotado y se puede mandar. Lo que la base rechazó de verdad espera a «Reintentar». */
+  const mandarAnotado = () => {
+    const x = t.current, anotado = x && leerPendientes()[x.sesion.id]
+    if (!x || !anotado || !canOperate) return
+    for (const id of Object.keys(anotado.filas)) {
+      if (x.filas[id] && !ctl.current.tecleando.has(id) && x.fallas[id]?.sola !== false) void guardarFila(id)
+    }
+    if (anotado.pozo && x.fallas[POZO]?.sola !== false) void guardarPozo()
   }
 
   // ── Cargar datos ──────────────────────────────────────────
-  // Solo lee: abrir la pantalla no guarda nada. Si CUALQUIER lectura falla (o sale de la copia del aparato), no se
-  // toca lo que se ve y la pantalla dice «No se pudo leer».
+  // Solo lee. Si falla algo de lo que hace falta para mostrar el turno, no se toca lo que se ve y la pantalla dice «No se
+  // pudo leer». La lista de turnos y el tipo de cambio van aparte: no frenan un turno abierto.
+  const leerListas = () => {
+    leerTurnos().then(l => { setSessions(l); setFalloTurnos(false) }, () => setFalloTurnos(true))
+    conTope(() => getCurrentRate()).then(
+      // Con el formulario abierto no se pisa lo que se escribió.
+      tc => { setFalloTC(false); if (!ctl.current.formAbierto) setTcNuevo(tc) },
+      () => { setFalloTC(true); if (!ctl.current.formAbierto) setTcNuevo(Number.NaN) })
+  }
   const loadData = async (opts?: { silent?: boolean }): Promise<void> => {
     const yo = ++ctl.current.lectura
     const gen = ctl.current.gen
     if (!opts?.silent) setLoading(true)
     setLeyendo(true)
+    leerListas()
     try {
-      const [open, allSessions, emps, allEmps, pts, currentRate] = await Promise.all([
-        getOpenTipSession(),
-        getTipSessions(),
-        getActiveEmployees(),
-        getAllEmployees(),
-        getRoleTipPoints(),
-        getCurrentRate(),
-      ])
-      const [entries, cola] = open
-        ? await Promise.all([getTipEntriesBySession(open.id), colaDelTurno(open.id)])
-        : [[] as TipEntry[], new Map<string, EnCola>()]
-      exigirDelServidor(open ? [...CLAVES_LECTURA, `tips:entries:${open.id}`] : CLAVES_LECTURA)
+      const l = await leerTurno(t.current?.sesion.id)
       if (yo !== ctl.current.lectura) return
       // Se guardó algo mientras se leía: lo leído puede ser de antes. Se descarta y se vuelve a leer.
       if (gen !== ctl.current.gen || ctl.current.enVuelo > 0) {
@@ -244,13 +259,9 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
         else window.setTimeout(() => { void releerRef.current() }, 0)
         return
       }
-      // Tipo de cambio del día para un turno nuevo; con el formulario abierto no se pisa lo que se escribió.
-      if (!open && !ctl.current.formAbierto) setExchangeRate(currentRate)
-      setEmployees(emps)
-      setAllEmployees(allEmps)
-      setRolePoints(pts)
-      setSessions(allSessions)
-      mostrarTurno(open, entries, cola, emps, allEmps, pts)
+      setAllEmployees(l.personas)
+      setRolePoints(l.puntos)
+      mostrar(l)
       setDatosListos(true)
       setFallo(false)
     } catch (e) {
@@ -266,21 +277,22 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
 
   useEffect(() => { void releerRef.current() }, [])
 
-  // Volvió la señal, o la cola de este aparato terminó (o rechazó algo): se vuelve a leer.
+  // Reintento solo: mientras algo no se pudo leer o guardar por red, se relee (y al leer bien se manda lo anotado), cada vez
+  // más espaciado. Al volver la señal, enseguida.
+  const [intento, setIntento] = useState(0)
+  const insistir = fallo || !!turno && Object.values(turno.fallas).some(f => f.sola)
   useEffect(() => {
-    const alVolver = () => { void releerRef.current() }
-    const alCambiarCola = (e: Event) => {
-      const conCola = Object.values(v.current.avisosFila).some(a => a.tipo === 'cola' || a.tipo === 'rechazada')
-      if (conCola && (e.type === 'satori:outbox-rejected' || (e as CustomEvent<{ count: number }>).detail?.count === 0)) alVolver()
-    }
+    if (!insistir) { ctl.current.espera = TIEMPOS.esperaMin; return }
+    const id = window.setTimeout(() => {
+      ctl.current.espera = Math.min(ctl.current.espera * 2, TIEMPOS.esperaMax)
+      void (ctl.current.cerrando ? Promise.resolve() : releerRef.current()).finally(() => setIntento(n => n + 1))
+    }, ctl.current.espera)
+    return () => window.clearTimeout(id)
+  }, [insistir, intento])
+  useEffect(() => {
+    const alVolver = () => { ctl.current.espera = TIEMPOS.esperaMin; void releerRef.current() }
     window.addEventListener('online', alVolver)
-    window.addEventListener('satori:outbox-pending', alCambiarCola)
-    window.addEventListener('satori:outbox-rejected', alCambiarCola)
-    return () => {
-      window.removeEventListener('online', alVolver)
-      window.removeEventListener('satori:outbox-pending', alCambiarCola)
-      window.removeEventListener('satori:outbox-rejected', alCambiarCola)
-    }
+    return () => window.removeEventListener('online', alVolver)
   }, [])
 
   // Tiempo real: si otro dispositivo abre/cierra el turno o edita entradas,
@@ -291,129 +303,114 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     { pauseWhileTyping: true, pauseWhile: () => ctl.current.cerrando || ahoraMs() - lastLocalWriteRef.current < 3000 })
 
   // ── take_home/pts_val DERIVADOS (no en estado) — mata el parpadeo ─────────
-  // Antes esto vivía en un useEffect que hacía setLines → cada refetch dejaba un
-  // frame con take_home: 0 ("₡ —"). Derivado en el render es síncrono: nunca hay un
-  // frame en 0. MISMA llamada a calcTurno y MISMO merge que hacía el effect; calcTurno
-  // es no-mutante (copia su input) → seguro en render. Detalle en `repartir`.
-  const { displayLines, totals, sinRepartir, avisosCierre, problema: problemaTurno } = useMemo(
-    () => openSession
-      ? repartir(lines, coberturas, pozo, exchangeRate)
-      : { displayLines: lines, totals: null, sinRepartir: null, avisosCierre: [], problema: null },
-    [lines, coberturas, pozo, exchangeRate, openSession])
-
-  // ── Qué falta guardar ─────────────────────────────────────
-  // Marcada sin horas (vacías o 0): no se manda nada a la base —la rechaza— y se dice en la fila.
-  const sinHoras = (l: DraftLine) => l.active && !Number.isNaN(l.hours) && Number(l.hours) === 0
-  const pendientes: string[] = openSession ? [
-    ...lines.flatMap(l => {
-      const a = avisosFila[l.employeeId]
-      if (a?.tipo === 'choque') return [`${l.employeeName}: otro aparato la cambió, elegí cuál queda`]
-      if (a?.tipo === 'fallo') return [`${l.employeeName}: no se guardó`]
-      if (a?.tipo === 'cola') return [`${l.employeeName}: esperando señal para guardarse`]
-      if (a?.tipo === 'rechazada') return [`${l.employeeName}: el servidor rechazó un cambio`]
-      return sinHoras(l) ? [`${l.employeeName}: faltan las horas`] : []
-    }),
-    ...(avisoPozo ? [avisoPozo.tipo === 'choque' ? 'El pozo: otro aparato lo cambió, elegí cuál queda' : 'El pozo: no se guardó'] : []),
-    ...(sinNombre ? [`${sinNombre === 1 ? 'Una persona' : `${sinNombre} personas`} con propina en este turno no se puede${sinNombre === 1 ? '' : 'n'} mostrar con tu usuario (inactiva): pedile al encargado que lo cierre`] : []),
-    ...(fallo ? ['No se pudo leer el turno: tocá «Reintentar»'] : []),
-  ] : []
+  // Derivado en el render es síncrono: nunca hay un frame con «₡ —». calcTurno es no-mutante (copia su input).
+  const { lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problema: problemaTurno } = useMemo(() => {
+    if (!turno) return { lines: [] as DraftLine[], coberturas: {} as Record<string, string>, displayLines: [] as DraftLine[], totals: null, sinRepartir: null, avisosCierre: [], problema: null }
+    const l = lineasDe(turno, rolePoints)
+    return { ...l, ...repartir(l.lines, l.coberturas, turno.pozo.local, turno.sesion.exchange_rate) }
+  }, [turno, rolePoints])
+  const pendientes = turno ? [...queFalta(turno), ...(fallo ? ['No se pudo leer el turno: se reintenta solo'] : [])] : []
 
   // ── Guardar ───────────────────────────────────────────────
-  /** Corre `fn` después de lo que ya haya en la cadena de `clave`, y vuelve a leer si una lectura quedó esperando. */
+  /** Corre `fn` después de lo que ya haya en la cadena de `clave`: un guardado a la vez por persona. */
   const encadenar = (clave: string, fn: () => Promise<void>): Promise<void> => {
     const p = (ctl.current.cadenas.get(clave) ?? Promise.resolve()).then(fn)
     ctl.current.cadenas.set(clave, p)
     return p
   }
-  const escribiendo = async (fn: () => Promise<void>) => {
+  /** Manda algo del turno: lo cuenta, dice si tarda y deja escrito por qué no se pudo. */
+  const escribiendo = async (clave: string, sesionId: string, fn: () => Promise<void>) => {
     ctl.current.enVuelo++; ctl.current.gen++; lastLocalWriteRef.current = ahoraMs()
-    try { await fn() } finally {
+    const lento = window.setTimeout(() => ponerFalla(clave, { motivo: 'el servidor está tardando.', sola: true }), TIEMPOS.lento)
+    try { await fn() } catch (e) {
+      if (t.current?.sesion.id === sesionId) ponerFalla(clave, { motivo: motivoEnEspanol(e), sola: esPasajero(e) })
+    } finally {
+      window.clearTimeout(lento)
       ctl.current.enVuelo--; ctl.current.gen++; lastLocalWriteRef.current = ahoraMs()
       if (ctl.current.enVuelo === 0 && ctl.current.releer) { ctl.current.releer = false; window.setTimeout(() => { void releerRef.current() }, 0) }
     }
   }
 
-  /** Guarda a una persona si cambió algo. Nunca manda horas vacías o 0. */
+  /** Guarda a una persona si cambió algo. Lo que choca se pregunta; lo demás se manda igual. */
   const guardarFila = (id: string) => encadenar(id, async () => {
-    const s = v.current.sesion
-    const local = localDe(id), antes = v.current.base[id] ?? null, aviso = v.current.avisosFila[id]
-    if (!s || aviso?.tipo === 'choque') return
-    if (igualFila(local, antes)) { if (aviso?.tipo === 'fallo') ponerAvisoFila(id, null); return }
-    if (local && !filaGuardable(local)) return
-    const ahora = local && filaParaBase(local)
-    await escribiendo(async () => {
-      try {
-        const r = await guardarFilaTurno({ session_id: s.id, employee_id: id, antes, ahora })
-        if (v.current.sesion?.id !== s.id) return
+    const s = t.current?.sesion
+    if (!s || !t.current?.filas[id]) return
+    ctl.current.tecleando.delete(id)
+    ponerFila(id, limpiarFila(t.current.filas[id]))
+    anotar(id)
+    const rol = persona(id)?.role ?? ''
+    if (paraMandar(t.current.filas[id], rol) === undefined) { ponerFalla(id, null); return }
+    await escribiendo(id, s.id, async () => {
+      // Más de una vuelta solo si chocó un cuadro y quedaron otros por mandar.
+      for (let vuelta = 0; vuelta < 3; vuelta++) {
+        const antes = t.current!.filas[id].base, ahora = paraMandar(t.current!.filas[id], rol)
+        if (ahora === undefined) break
+        const r = await aplicarFila({ session_id: s.id, employee_id: id, antes, ahora })
+        if (t.current?.sesion.id !== s.id) return
         if (r.estado === 'cerrado') { ctl.current.releer = true; return }
-        if (r.estado === 'choque') { ponerAvisoFila(id, { tipo: 'choque', servidor: r.servidor }); return }
-        if (r.estado === 'en_cola') { ponerBase({ ...v.current.base, [id]: ahora }); ponerAvisoFila(id, { tipo: 'cola' }); return }
-        // Lo que se escribió mientras se guardaba se conserva (queda pendiente para el próximo guardado).
-        const f = fusionarFila(localDe(id), ahora, r.fila)
-        ponerBase({ ...v.current.base, [id]: f.base }); ponerLocal(id, f.local)
-        ponerAvisoFila(id, f.choca ? { tipo: 'choque', servidor: r.fila } : null)
-      } catch (e) {
-        if (v.current.sesion?.id === s.id) ponerAvisoFila(id, { tipo: 'fallo', motivo: motivoEnEspanol(e) })
+        // Lo que se escribió mientras se guardaba se conserva: queda para el próximo guardado.
+        const e = t.current.filas[id]
+        ponerFila(id, fusionarFila(r.estado === 'guardado' ? { ...e, base: ahora } : e, r.fila))
+        anotar(id)
+        if (r.estado === 'guardado') break
       }
+      ponerFalla(id, null)
     })
   })
 
   /** Guarda del pozo solo los cuadros que cambiaron. Uno negativo o ilegible no se manda (el cierre muestra el motivo). */
   const guardarPozo = () => {
     if (ctl.current.timerPozo) { clearTimeout(ctl.current.timerPozo); ctl.current.timerPozo = null }
-    return encadenar('pozo', async () => {
-      const s = v.current.sesion, antes = v.current.basePozo
-      if (!s || v.current.avisoPozo?.tipo === 'choque') return
-      const cambios = cambiosPozo(v.current.pozo, antes)
-      if (!Object.keys(cambios).length) { ponerAvisoPozo(null); return }
-      await escribiendo(async () => {
-        try {
-          const r = await guardarPozoTurno(s.id, antes, cambios)
-          if (v.current.sesion?.id !== s.id) return
+    return encadenar(POZO, async () => {
+      const s = t.current?.sesion
+      if (!s || !t.current) return
+      ponerPozo(limpiarPozo(t.current.pozo))
+      anotar(POZO)
+      if (!Object.keys(pozoParaMandar(t.current.pozo)).length) { ponerFalla(POZO, null); return }
+      await escribiendo(POZO, s.id, async () => {
+        for (let vuelta = 0; vuelta < 3; vuelta++) {
+          const antes = t.current!.pozo.base, cambios = pozoParaMandar(t.current!.pozo)
+          if (!Object.keys(cambios).length) break
+          const r = await aplicarPozo(s.id, antes, cambios)
+          if (t.current?.sesion.id !== s.id) return
           if (r.estado === 'cerrado') { ctl.current.releer = true; return }
-          if (r.estado === 'choque') { ponerAvisoPozo({ tipo: 'choque', servidor: r.servidor }); return }
-          const f = fusionarPozo(v.current.pozo, { ...antes, ...cambios }, r.pozo)
-          v.current.basePozo = f.base
-          // Un cuadro ilegible sigue como está: acá no se vuelve a montar.
-          const p = { ...f.local }
-          for (const k of Object.keys(p) as (keyof PozoLocal)[]) if (Number.isNaN(v.current.pozo[k])) p[k] = Number.NaN
-          ponerPozo(p); ponerAvisoPozo(f.choca ? { tipo: 'choque', servidor: r.pozo } : null)
-        } catch (e) {
-          if (v.current.sesion?.id === s.id) ponerAvisoPozo({ tipo: 'fallo', motivo: motivoEnEspanol(e) })
+          const e = t.current.pozo
+          ponerPozo(fusionarPozo(r.estado === 'guardado' ? { ...e, base: { ...antes, ...cambios } } : e, r.pozo))
+          anotar(POZO)
+          if (r.estado === 'guardado') break
         }
+        ponerFalla(POZO, null)
       })
     })
   }
 
   const cambiarPozo = (campo: keyof PozoLocal, el: HTMLInputElement) => {
-    if (!canOperate || ctl.current.cerrando) return
-    ponerPozo({ ...v.current.pozo, [campo]: esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0 })
+    if (!canOperate || !t.current || ctl.current.cerrando) return
+    const valor = esIlegible(el) ? Number.NaN : el.value === '' ? '' : parseFloat(el.value) || 0
+    ponerPozo({ ...t.current.pozo, local: { ...t.current.pozo.local, [campo]: valor } })
     if (ctl.current.timerPozo) clearTimeout(ctl.current.timerPozo)
     ctl.current.timerPozo = setTimeout(() => { void guardarPozo() }, 800)
   }
 
-  // Dos aparatos con el mismo dato: la persona elige cuál queda.
-  const resolverFila = (id: string, mio: boolean) => {
-    const a = v.current.avisosFila[id]
-    if (a?.tipo !== 'choque') return
-    ponerBase({ ...v.current.base, [id]: a.servidor })
-    ponerAvisoFila(id, null)
-    if (mio) void guardarFila(id); else ponerLocal(id, a.servidor)
+  // Dos aparatos con el mismo cuadro: quien está cargando elige cuál queda. Ningún otro cuadro cambia.
+  const resolverFila = (id: string, k: ChoqueFila, mio: boolean) => {
+    if (!t.current?.filas[id] || !canOperate || ctl.current.cerrando) return
+    ponerFila(id, elegirFila(t.current.filas[id], k, mio))
+    void guardarFila(id)
   }
-  const resolverPozo = (mio: boolean) => {
-    const a = v.current.avisoPozo
-    if (a?.tipo !== 'choque') return
-    v.current.basePozo = a.servidor
-    ponerAvisoPozo(null)
-    if (mio) void guardarPozo(); else { ponerPozo(pozoLocalDe(a.servidor)); setRecarga(n => n + 1) }
+  const resolverPozo = (k: keyof PozoTurno, mio: boolean) => {
+    if (!t.current || !canOperate || ctl.current.cerrando) return
+    ponerPozo(elegirPozo(t.current.pozo, k, mio))
+    if (!mio) setRemonte(n => n + 1)
+    void guardarPozo()
   }
 
   /** Manda lo que falte y dice si TODO quedó en la base. */
   const guardarTodo = async (): Promise<boolean> => {
-    await Promise.all([guardarPozo(), ...personasSinGuardar().map(l => guardarFila(l.employeeId))])
+    const sinGuardar = () => Object.entries(t.current?.filas ?? {}).filter(([, e]) => filaSinGuardar(e)).map(([id]) => id)
+    await Promise.all([guardarPozo(), ...sinGuardar().map(guardarFila)])
     await Promise.all(ctl.current.cadenas.values())
-    return !personasSinGuardar().length && !Object.keys(v.current.avisosFila).length
-      && !v.current.avisoPozo && igualPozo(v.current.pozo, v.current.basePozo)
+    return !!t.current && !sinGuardar().length && !pozoSinGuardar(t.current.pozo)
   }
 
   /**
@@ -421,13 +418,11 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
    * que acá no se vio, trae lo nuevo y lanza el aviso: ni se cierra ni se descarta con números viejos.
    */
   const confirmarConLaBase = async (s: TipSession): Promise<TipEntry[]> => {
-    const [open, entries, cola] = await Promise.all([getOpenTipSession(), getTipEntriesBySession(s.id), colaDelTurno(s.id)])
-    exigirDelServidor(['tips:open-session', `tips:entries:${s.id}`])
-    if (cola.size) throw new AvisoTurno('Este aparato todavía tiene guardados de este turno sin mandar.')
+    const [abiertos, entries] = await Promise.all([leerAbiertos(), leerEntradas(s.id)])
+    const hoy = abiertos.find(x => x.id === s.id), x = t.current
     const serv = new Map(entries.map(e => [e.employee_id, filaDeEntrada(e)]))
-    const ids = new Set([...serv.keys(), ...Object.keys(v.current.base)])
-    if (open?.id !== s.id || !igualPozo(pozoDeSesion(open), v.current.basePozo)
-      || [...ids].some(id => !igualFila(serv.get(id) ?? null, v.current.base[id] ?? null))) {
+    if (!hoy || !x || !igualPozo(pozoDeSesion(hoy), x.pozo.base)
+      || [...new Set([...serv.keys(), ...Object.keys(x.filas)])].some(id => !igualFila(serv.get(id) ?? null, x.filas[id]?.base ?? null))) {
       ctl.current.releer = false
       await releerRef.current()
       throw new AvisoTurno('Otro aparato acaba de cambiar este turno. Revisá los números y volvé a intentar.')
@@ -440,14 +435,13 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     if (!profile || !canOperate || ctl.current.creando) return
     setError(null)
     // El tipo de cambio queda guardado en el turno: nunca 0 ni negativo (decisión del dueño 20-nov).
-    const tcMalo = validarTipoCambio(exchangeRate)
+    const tcMalo = validarTipoCambio(tcNuevo)
     if (tcMalo) { setError(tcMalo); return }
     ctl.current.creando = true
     try {
       // Con lo que hay AHORA en la base, no con la lista de cuando se abrió la pantalla: otro aparato pudo abrirlo recién.
-      const [abierto, todas] = await Promise.all([getOpenTipSession(), getTipSessions()])
-      exigirDelServidor(['tips:open-session', 'tips:sessions'])
-      if (abierto) {
+      const [abiertos, todas] = await Promise.all([leerAbiertos(), leerTurnos()])
+      if (abiertos.length) {
         await releerRef.current()
         setShowNewSession(false)
         setError('Ya había un turno abierto en otro aparato: es el que se ve ahora.')
@@ -461,12 +455,12 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
         setShowNewSession(false)
         return
       }
-      const session = await createTipSession({
+      const session = await conTope(() => createTipSession({
         session_date:  fecha,
         shift_type:    shiftType,
-        exchange_rate: exchangeRate,
+        exchange_rate: tcNuevo,
         opened_by:     profile.id,
-      })
+      }))
       // Guard: si por algún motivo el turno no volvió con id, NO seguimos.
       // Cargar líneas sin un turno persistido haría que cada entrada se guarde
       // con session_id nulo → viola la restricción NOT NULL de tip_entries.
@@ -474,12 +468,8 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
         setError('No se pudo crear el turno (sin id). Recargá la app y reintentá.')
         return
       }
-      // Turno nuevo: todo vacío, con el roster elegible (mig 048).
-      soltarTurno()
-      v.current.sesion = session
-      cambiarLineas(() => eligibleRoster(employees, rolePoints).map(lineaVacia))
-      setOpenSession(session)
       setShowNewSession(false)
+      mostrar({ abiertos: [session], sesion: session, entradas: [], personas: allEmployees, puntos: rolePoints })
     } catch (e) {
       setError(`No se abrió el turno: ${motivoEnEspanol(e)}`)
     } finally {
@@ -489,22 +479,23 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
 
   // ── Volver al selector (descartar el turno recién abierto) ──────
   const handleDiscardSession = async () => {
-    if (!openSession || !canOperate || ctl.current.cerrando) return
-    const hasData = lines.some(l => l.active)
+    const x = t.current
+    if (!x || !canOperate || ctl.current.cerrando) return
+    if (x.ocultas) { setError(`No se descartó el turno. ${AVISO_OCULTAS} o que lo descarte.`); return }
+    const hasData = Object.values(x.filas).some(e => e.local)
     const msg = hasData
       ? '¿Volver a elegir fecha/turno? Se DESCARTA este turno y lo que cargaste (no se guarda).'
       : '¿Volver a elegir fecha/turno? Se descarta este turno vacío.'
     if (!window.confirm(msg)) return
-    const s = openSession
     ctl.current.cerrando = true; setError(null)
     try {
       await Promise.all(ctl.current.cadenas.values())
-      await confirmarConLaBase(s)      // si otro aparato cargó algo que acá no se vio, no se borra
-      await deleteTipSession(s.id)
+      await confirmarConLaBase(x.sesion)      // si otro aparato cargó algo que acá no se vio, no se borra
+      await descartarTurno(x.sesion.id)
+      olvidarTurno(x.sesion.id)
       soltarTurno()
       setShowNewSession(true)
       await loadData()
-      if ((v.current.sesion as TipSession | null)?.id === s.id) setError('No se descartó el turno: tu usuario no tiene permiso para borrarlo.')
     } catch (e) {
       setError(e instanceof AvisoTurno ? `No se descartó el turno. ${e.message}` : `No se descartó el turno: ${motivoEnEspanol(e)}`)
     } finally {
@@ -512,49 +503,42 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     }
   }
 
-  // ── Toggle empleado ───────────────────────────────────────
-  const toggleLine = (employeeId: string, checked: boolean) => {
-    if (!openSession?.id || !canOperate || ctl.current.cerrando) return
-    if (!checked) ponerLocal(employeeId, null)
-    else {
-      const line = v.current.lineas.find(l => l.employeeId === employeeId)
-      if (!line) return
-      // Horas propuestas. En PM, sala no tiene: quedan VACÍAS (nunca 0) y la persona se guarda cuando se cargan.
-      const h = shiftType === 'AM' ? 5 : NO_PROPINA_ROLES.includes(line.role) ? 8 : ''
-      ponerLocal(employeeId, { hours: h, crc: '', usd: '', covered: null })
-    }
-    void guardarFila(employeeId)
+  // ── Editar a una persona ──────────────────────────────────
+  const editar = (id: string, local: FilaLocal | null) => { if (t.current?.filas[id]) ponerFila(id, editarFila(t.current.filas[id], local)) }
+  const puedoEditar = (id: string) => !!t.current?.filas[id] && canOperate && !ctl.current.cerrando
+
+  const toggleLine = (id: string, checked: boolean) => {
+    if (!puedoEditar(id)) return
+    const { sesion, filas } = t.current!
+    // Horas propuestas. En PM, sala no tiene: quedan VACÍAS (nunca 0) y la persona se guarda cuando se cargan.
+    const h = sesion.shift_type === 'AM' ? 5 : NO_PROPINA_ROLES.includes(persona(id)!.role) ? 8 : ''
+    // Volver a marcar a quien la base todavía tiene: vuelve como estaba.
+    editar(id, !checked ? null : filas[id].base ?? { hours: h, crc: '', usd: '', covered: null })
+    void guardarFila(id)
   }
 
-  // ── Cambiar horas ─────────────────────────────────────────
   // `ilegible`: el cuadro muestra algo que el navegador no lee como número (validarTurno.ts) → NaN, no ''.
-  const handleHoursChange = (employeeId: string, val: string, ilegible = false) => {
-    if (!canOperate || ctl.current.cerrando) return
-    cambiarLineas(prev => prev.map(l =>
-      l.employeeId === employeeId ? { ...l, hours: ilegible ? Number.NaN : val === '' ? '' : parseFloat(val) || '' } : l
-    ))
+  const escribir = (id: string, campo: 'hours' | 'crc' | 'usd', val: string, ilegible: boolean) => {
+    const f = t.current?.filas[id]?.local
+    if (!f || !puedoEditar(id)) return
+    ctl.current.tecleando.add(id)
+    editar(id, { ...f, [campo]: ilegible ? Number.NaN : val === '' ? '' : parseFloat(val) || '' })
   }
+  const handleHoursChange = (id: string, val: string, ilegible = false) => escribir(id, 'hours', val, ilegible)
+  const handlePropinaChange = (id: string, field: 'propina_crc' | 'propina_usd', val: string, ilegible = false) =>
+    escribir(id, field === 'propina_crc' ? 'crc' : 'usd', val, ilegible)
 
   // ── Coberturas ────────────────────────────────────────────
   // Assign a cobertura: employee works in a different role this shift
   const addCobertura = (empId: string, coveredRole: string) => {
-    if (!empId || !coveredRole || !openSession?.id || !canOperate || ctl.current.cerrando) return
-    ponerLocal(empId, { hours: shiftType === 'AM' ? 5 : 8, crc: '', usd: '', covered: coveredRole })
+    if (!empId || !coveredRole || !puedoEditar(empId)) return
+    editar(empId, { hours: t.current!.sesion.shift_type === 'AM' ? 5 : 8, crc: '', usd: '', covered: coveredRole })
     void guardarFila(empId)   // al toque: que la cobertura sobreviva una recarga
   }
-
   const removeCobertura = (empId: string) => {
-    if (!openSession?.id || !canOperate || ctl.current.cerrando) return
-    ponerLocal(empId, null)
+    if (!puedoEditar(empId)) return
+    editar(empId, null)
     void guardarFila(empId)
-  }
-
-  // ── Cambiar propina ───────────────────────────────────────
-  const handlePropinaChange = (employeeId: string, field: 'propina_crc' | 'propina_usd', val: string, ilegible = false) => {
-    if (!canOperate || ctl.current.cerrando) return
-    cambiarLineas(prev => prev.map(l =>
-      l.employeeId === employeeId ? { ...l, [field]: ilegible ? Number.NaN : val === '' ? '' : parseFloat(val) || '' } : l
-    ))
   }
 
   // ── Eliminar sesión (desde el historial) ──────────────────
@@ -563,7 +547,7 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     if (!window.confirm(`¿Estás seguro de eliminar el turno ${session.session_date} ${shiftLabel(session.shift_type)}?\n\nSe borra la sesión y todas sus propinas. No se puede deshacer.`)) return
     setError(null)
     try {
-      await deleteTipSession(session.id)
+      await conTope(() => deleteTipSession(session.id))
       await loadData()
     } catch (e) {
       setError(`No se eliminó el turno: ${motivoEnEspanol(e)}`)
@@ -572,27 +556,32 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
 
   // ── Cerrar turno ──────────────────────────────────────────
   const handleCloseSession = async () => {
-    if (!openSession || !profile || !canOperate || ctl.current.cerrando) return
-    const s = openSession
+    if (!t.current || !profile || !canOperate || ctl.current.cerrando) return
+    const s = t.current.sesion
     ctl.current.cerrando = true
     setClosing(true); setError(null)
+    let pidiendo = false   // ya se mandó el cierre: si falla la red, no se sabe si entró
     try {
-      // 1. Todo lo que se ve tiene que estar en la base. Con algo pendiente o fallido no se cierra.
-      if (!(await guardarTodo())) throw new AvisoTurno('Hay algo sin guardar: mirá los avisos en la lista.')
+      // 1. Todo lo que se ve tiene que estar en la base. Con algo pendiente, en choque o fallido no se cierra.
+      const todo = await guardarTodo()
+      if (!t.current) return                                   // lo cerraron en otro aparato mientras se guardaba: ya se dijo
+      const falta = queFalta(t.current)
+      if (falta.length) throw new AvisoTurno(`${falta[0]}.`)
+      if (!todo) throw new AvisoTurno('Hay algo sin guardar: mirá los avisos en la lista.')
       // 2. El reparto, sobre lo que quedó guardado (no sobre lo que se veía antes de guardar).
-      const p = v.current.pozo
-      const r = repartir(v.current.lineas, v.current.cob, p, exchangeRate)
-      const workedLines = r.displayLines.filter(l => l.active)
+      const { filas, pozo } = t.current, p = pozo.local, tc = s.exchange_rate
+      const l = lineasDe(t.current, rolePoints), r = repartir(l.lines, l.coberturas, p, tc)
+      const workedLines = r.displayLines.filter(x => x.active)
       if (!workedLines.length) throw new AvisoTurno('Marcá quién trabajó primero.')
       if (r.problema) throw new AvisoTurno(r.problema)
       if (r.avisosCierre.length) throw new AvisoTurno(r.avisosCierre[0].texto)
       // 3 números que reconcilian: Total asignado = Efectivo ya en mano + Electrónico a entregar.
-      const totalAsignado = Math.round(workedLines.reduce((t, l) => t + l.take_home, 0))
+      const totalAsignado = Math.round(workedLines.reduce((a, x) => a + x.take_home, 0))
       const efectivoEquipo = Math.round(
-        (Number(p.efectivoCRC) || 0) + (Number(p.efectivoUSD) || 0) * exchangeRate + (Number(p.barraCRC) || 0)
+        (Number(p.efectivoCRC) || 0) + (Number(p.efectivoUSD) || 0) * tc + (Number(p.barraCRC) || 0)
       )
       const electronico = Math.round(
-        workedLines.reduce((t, l) => t + (Number(l.propina_crc) || 0) + (Number(l.propina_usd) || 0) * exchangeRate, 0)
+        workedLines.reduce((a, x) => a + (Number(x.propina_crc) || 0) + (Number(x.propina_usd) || 0) * tc, 0)
         + (Number(p.barraElecCRC) || 0)
       )
       const crc = (n: number) => `₡ ${n.toLocaleString('es-CR')}`
@@ -610,26 +599,18 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
       // 3. Lo confirmado tiene que ser lo que hay en la base en este momento.
       const entries = await confirmarConLaBase(s)
 
-      // Guardar pool final + el TOTAL REAL del pool (SAGRADO: totals.totalPool = calcTurno con
-      // cobertura aplicada = efectivo + propinaSala(covered_role) + barra ef+elec). Se persiste en
-      // el MISMO update que las columnas del pool → Historial muestra el total real sin recomputar
-      // (fuente de verdad, mig 051). Coincide al peso con calcHistory().totalPool al releer.
-      await updateSessionPools(s.id, {
-        pool_efectivo_crc: Number(p.efectivoCRC) || 0,
-        pool_efectivo_usd: Number(p.efectivoUSD) || 0,
-        pool_barra_crc:    Number(p.barraCRC)    || 0,
-        pool_barra_electronico_crc: Number(p.barraElecCRC) || 0,
-        pool_total_crc:    r.totals.totalPool,
+      // El payout de cada persona, una por una de las que hay en la base (ya se confirmó que son las mismas que se ven).
+      const linea = new Map(workedLines.map(x => [x.employeeId, x]))
+      const pagos = entries.map(e => {
+        const x = linea.get(e.employee_id)!
+        return { id: e.id, vista: filas[e.employee_id].base!, points: x.pts_val, payout_crc: Math.round(x.take_home) }
       })
-
-      // El payout de cada persona. Nadie puede quedar afuera sin que se diga.
-      await savePayouts(workedLines.map(l => {
-        const entry = entries.find(e => e.employee_id === l.employeeId)
-        if (!entry) throw new AvisoTurno(`${l.employeeName} no quedó en el turno.`)
-        return { id: entry.id, points: l.pts_val, payout_crc: Math.round(l.take_home) }
-      }))
-
-      await closeTipSession(s.id, profile.id)
+      // El TOTAL REAL del pool (SAGRADO: totals.totalPool = calcTurno con cobertura aplicada = efectivo +
+      // propinaSala(covered_role) + barra ef+elec) queda guardado: Historial lo muestra sin recomputar (mig 051).
+      pidiendo = true
+      const cerro = await cerrarTurno(s.id, pozo.base, r.totals.totalPool, pagos, profile.id)
+      pidiendo = false
+      if (!cerro) { await releerRef.current(); throw new AvisoTurno('Otro aparato acaba de cambiar este turno. Revisá los números y volvé a intentar.') }
 
       // BUG C: cerrar Propinas YA NO crea el egreso en Caja automáticamente.
       // En Caja aparece como "Propinas por pagar"; el cajero lo paga (ahora) o lo
@@ -637,7 +618,11 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
       soltarTurno()
       await loadData()
     } catch (e) {
-      setError(e instanceof AvisoTurno ? `No se cerró el turno. ${e.message}` : `No se cerró el turno: ${motivoEnEspanol(e)}`)
+      if (pidiendo && esPasajero(e)) {
+        ctl.current.cerreYo = s.id                             // si resulta que entró, no fue «otro aparato»
+        setError(`No se pudo confirmar el cierre: ${motivoEnEspanol(e)} Si el turno sigue acá abajo, volvé a cerrarlo; si no está, quedó cerrado.`)
+        void releerRef.current()
+      } else setError(e instanceof AvisoTurno ? `No se cerró el turno. ${e.message}` : `No se cerró el turno: ${motivoEnEspanol(e)}`)
     } finally {
       ctl.current.cerrando = false
       setClosing(false)
@@ -645,10 +630,12 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
   }
 
   return {
-    employees, allEmployees, rolePoints, sessions, openSession, fecha, setFecha, shiftType, setShiftType, exchangeRate, setExchangeRate,
-    pozo, recarga, lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
+    employees, allEmployees, rolePoints, sessions, openSession: turno?.sesion ?? null, fecha, setFecha, shiftType, setShiftType,
+    tcNuevo, setTcNuevo, falloTC, falloTurnos, otrosAbiertos: turno?.otros ?? [], perdidas, olvidarPerdida,
+    pozo: turno?.pozo ?? null, filas: turno?.filas ?? {}, fallas: turno?.fallas ?? {}, ocultas: turno?.ocultas ?? 0, remonte,
+    lines, coberturas, displayLines, totals, sinRepartir, avisosCierre, problemaTurno,
     loading, error, setError, showNewSession, setShowNewSession, closing,
-    datosListos, fallo, leyendo, loadData, avisosFila, avisoPozo, sinNombre, pendientes, sinHoras,
+    datosListos, fallo, leyendo, loadData, pendientes,
     guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
     handleCreateSession, handleDiscardSession, handleDeleteSession, handleCloseSession,
     toggleLine, handleHoursChange, handlePropinaChange, addCobertura, removeCobertura,

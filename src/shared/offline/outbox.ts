@@ -272,8 +272,6 @@ export const isStuck = (s: StuckState) => s.attempts >= STUCK_AFTER
 // ── Implementación browser (IndexedDB + supabase) ─────────────────────────────
 import { idbGetAll, idbPut, idbDelete, idbCount, STORES, rejPut, rejDelete, rejGetAll, rejCount } from './idb'
 import { supabase } from '../api/supabase'
-import { aplicarFila, MOTIVO_CHOQUE, MOTIVO_TURNO_CERRADO } from '../api/tipsGuardia'
-import type { EscrituraFila } from '../api/tipsFilas'
 
 export const idbOutboxStore: OutboxStore = {
   add: op => idbPut(STORES.outbox, op).then(() => undefined),
@@ -354,15 +352,6 @@ async function runOnce(op: OutboxOp): Promise<ExecOutcome> {
   const judge = ({ error, status }: Resp): ExecOutcome =>
     error ? classifyServerError(toServerError(error, status), isOfflineNow()) : 'ok'
   try {
-    // Propinas del turno abierto (E10): la op trae la fila como se veía al editarla. Si otro aparato la cambió
-    // mientras tanto, o el turno ya se cerró, NO se pisa: va a rechazadas, a la vista.
-    const guardia = (op.payload as { guardia?: EscrituraFila }).guardia
-    if (op.table === 'tip_entries' && guardia) {
-      const r = await withWriteTimeout(signal => aplicarFila(guardia, op.client_op_id, signal))
-      if (r.estado === 'choque') return { result: 'fatal', reason: MOTIVO_CHOQUE }
-      if (r.estado === 'cerrado') return { result: 'fatal', reason: MOTIVO_TURNO_CERRADO }
-      return 'ok'
-    }
     if (op.op === 'insert') {
       const r = await withWriteTimeout(signal =>
         supabase.from(op.table).insert(op.payload as never).abortSignal(signal))

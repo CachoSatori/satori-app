@@ -150,17 +150,21 @@ describe('Turno actual · lo que se ve es lo que se valida (caso del dueño, 23-
     expect(api.updateSessionPools).not.toHaveBeenCalled()
   })
 
-  it('recarga por tiempo real con lo guardado en 0: el cuadro del pozo vuelve a mostrar lo que se valida (vacío)', async () => {
+  it('recarga por tiempo real: el cuadro ilegible del pozo sigue a la vista y sigue frenando (E10: una recarga no borra lo escrito)', async () => {
     const u = userEvent.setup()
     render(<TipsModule />)
-    await boton()
+    const b = await boton()
     await u.type(efectivoUSD(), '5-')
     expect(textoVisible(efectivoUSD())).toBe('5-')
     await waitFor(() => expect(aviso()).toMatch(/«💵 Efectivo \$»/))
     await u.click(document.body)                              // sale del cuadro (el refetch espera a que no se escriba)
     await act(async () => { api.refetch() })
+    await new Promise(r => setTimeout(r, 50))
+    expect(textoVisible(efectivoUSD())).toBe('5-')            // lo que se ve es lo que se valida
+    expect(aviso()).toMatch(/«💵 Efectivo \$»/)
+    expect(b.disabled).toBe(true)
+    await u.clear(efectivoUSD())
     await waitFor(() => expect(aviso()).toBeNull())
-    expect(textoVisible(efectivoUSD())).toBe('')              // antes quedaba «5-» a la vista con el estado en ''
   })
 })
 

@@ -34,6 +34,23 @@ describe('Club → Tablero', () => {
     expect(st.mes[0]).toMatch(/^\d{4}-\d{2}-01$/)
   })
 
+  it('mig 315: las mesas por quién las trajo (totales, sin nombres), lo sin medir, y los canjes viejos fuera del costo', async () => {
+    st.rol = 'contador'
+    st.datos = { ...tableroDePrueba(), plata: { ...tableroDePrueba().plata, canjes_viejos: 568, canjes_viejos_crc: 9000 } }
+    render(<Tablero />)
+    const filas = [...(await screen.findByTestId('mesas-club')).querySelectorAll('tbody tr')].map(f => [...f.children].map(c => c.textContent))
+    expect(filas).toEqual([['Anfitriones (referentes y concierges)', '1', '3', '₡4.500'], ['Equipo Satori', '0', '0', '₡0'],
+      ['Socios y quienes vinieron con ellos', '2', '3', '₡19.000'], ['Total', '3', '6', '₡23.500']])
+    expect(screen.getByText(/Sin medir, aparte: 1 mesa \(personas: 3\)/)).toBeTruthy()
+    expect(screen.getByTestId('canjes-viejos').textContent).toContain('568 canjes de la página vieja (₡9.000)')
+  })
+  it('la base sin la 315: el tablero de siempre, sin esa tarjeta', async () => {
+    st.datos = { ...tableroDePrueba(), mesas: undefined }
+    render(<Tablero />)
+    await screen.findByTestId('titular')
+    expect(screen.queryByTestId('mesas-club')).toBeNull()
+  })
+
   it('sin local recordado espera la lista de locales: una sola lectura (una sola fila de auditoría)', async () => {
     st.localGuardado = null
     render(<Tablero />)

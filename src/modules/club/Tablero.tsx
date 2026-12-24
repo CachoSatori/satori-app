@@ -7,7 +7,7 @@
  * «Detalle para el contador» (`DetalleTablero`), con la lectura que ya hizo Resultados.
  */
 import { useEffect, useState } from 'react'
-import { getTablero, getLocalesClub, localActual, setCortesiaCostoPct, aClubError, type LocalClub, type TableroGrupo, type TableroMes } from '../../shared/api/club'
+import { getTablero, getLocalesClub, localActual, setCortesiaCostoPct, aClubError, type LocalClub, type MesasClub, type TableroGrupo, type TableroMes } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { Aviso, Btn, Card } from './ui'
@@ -16,6 +16,7 @@ import { avisos, creditosTxt, crcTxt, filasPasivo, pctTxt, tableroCsv, titular }
 import { ResumenCumpleTarjeta } from './CumpleConfig'
 import { InvitacionesMesTarjeta } from './InvitacionesMes'
 import { rangoMes } from './cumple'
+import { origenes } from './resultadosFormato'
 import type { LectoresClub } from './resultadosMemoria'
 
 const n0 = (n: number | null | undefined) => Number(n ?? 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })
@@ -94,6 +95,8 @@ export function DetalleTablero({ t, esOwner, onPctGuardado, leerInvitaciones, co
         </div>
       </Card>
 
+      {t.mesas && <MesasTarjeta m={t.mesas} />}
+
       <Card>
         <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Costo del Club</h3>
         <Renglon e="Descuento (estimado)" v={crcTxt(k.descuento_estimado_crc)}
@@ -102,10 +105,16 @@ export function DetalleTablero({ t, esOwner, onPctGuardado, leerInvitaciones, co
           d={`${n0(k.cortesias_unidades)} unidades · precio de lista ${crcTxt(k.cortesias_lista_crc)}`} />
         <Renglon e="Créditos canjeados" v={crcTxt(k.canjes_crc)}
           d={`${n0(k.canjes)} canjes · ${creditosTxt(k.creditos_canjeados)} créditos × valor del crédito de cada canje`} />
+        {!!k.canjes_viejos && (
+          <div style={{ color: C.muted, fontSize: '0.8rem', padding: '4px 0' }} data-testid="canjes-viejos">
+            Aparte, fuera del costo: {n0(k.canjes_viejos)} canjes de la página vieja ({crcTxt(k.canjes_viejos_crc)}) que entraron con la carga
+            inicial y no tienen factura. Siguen en el pasivo.
+          </div>
+        )}
         <Renglon e="Total" v={crcTxt(k.costo_total_crc)} fuerte />
         <div style={{ color: C.muted, fontSize: '0.8rem', marginTop: 6 }}>
           El PoS manda el descuento en cero: se estima línea por línea con las reglas de «Descuento sin respaldo» (un cambio
-          de lista no es descuento). Una factura con socio, cupón y canje cuenta una vez.
+          de lista no es descuento). Una factura con tarjeta, socio, cupón y canje cuenta una vez.
         </div>
         {esOwner && <EditarPct local={t.local} pct={t.config.cortesia_costo_pct} onGuardado={onPctGuardado} />}
       </Card>
@@ -176,6 +185,31 @@ export function DetalleTablero({ t, esOwner, onPctGuardado, leerInvitaciones, co
       </Card>
       {conCsv && <Btn variant="secondary" onClick={() => exportarCsv(t)}>Exportar CSV</Btn>}
     </>
+  )
+}
+
+/** Mig 315: la gente y la plata de las mismas facturas, por de quién es la mesa. Solo totales. */
+function MesasTarjeta({ m }: { m: MesasClub }) {
+  const der = { textAlign: 'right' } as const
+  return (
+    <Card>
+      <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Mesas del Club, por quién las trajo</h3>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }} data-testid="mesas-club">
+          <thead><tr style={{ textAlign: 'left', color: C.muted }}><th></th><th style={der}>Facturas</th><th style={der}>Personas</th><th style={der}>Venta cobrada</th></tr></thead>
+          <tbody>
+            {[...origenes(m).map(o => ({ e: o.etiqueta, ...m.por_origen[o.clave], fuerte: false })), { e: 'Total', ...m, fuerte: true }].map(f => (
+              <tr key={f.e} style={{ borderTop: `1px solid ${C.panel}`, fontWeight: f.fuerte ? 700 : 400 }}>
+                <td>{f.e}</td><td style={der}>{n0(f.facturas)}</td><td style={der}>{n0(f.personas)}</td><td style={der}>{crcTxt(f.venta_crc)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ color: C.muted, fontSize: '0.8rem', marginTop: 6 }}>
+        Cada factura cuenta una sola vez. Sin medir, aparte: {n0(m.sin_medir.mesas)} {m.sin_medir.mesas === 1 ? 'mesa' : 'mesas'} (personas: {n0(m.sin_medir.personas)}), sin factura cerrada.
+      </div>
+    </Card>
   )
 }
 

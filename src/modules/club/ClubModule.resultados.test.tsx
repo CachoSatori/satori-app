@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { reporteDePrueba, reporteVacio } from './reporteFixture.test-util'
-import { tableroDePrueba, tableroVacio } from './tableroFixture.test-util'
+import { mesasDePrueba, tableroDePrueba, tableroVacio } from './tableroFixture.test-util'
 import type { ReporteMes, TableroMes } from '../../shared/api/club'
 import type { ResumenBanda } from '../../shared/api/descuentos'
 import { fijarRelojCR, soltarRelojCR } from '../../test/relojCR.testutil'
@@ -73,9 +73,10 @@ beforeAll(async () => { await Promise.all([import('./Resultados'), import('./Rep
 beforeEach(() => {
   cleanup(); localStorage.clear(); fijarRelojCR('2026-12-25T05:30:00Z', '2026-12-24')   // 24-dic 23:30 en Costa Rica
   const t = tableroDePrueba({ generado_en: '2026-12-25T05:28:00Z' })
+  t.mesas = mesasDePrueba({ anfitriones: { facturas: 12, personas: 40, venta_crc: 700_000 }, equipo: { facturas: 3, personas: 9, venta_crc: 180_000 },
+    socios: { facturas: 5, personas: 22, venta_crc: 300_000 } }, { mesas: 3, personas: 7 }, 2)
   t.plata = { ...t.plata, venta_respaldada_crc: 1_180_000, facturas_club: 20, tasa_efectiva_pct: 11.4, canjes_crc: 1000 }
   t.regalia = { ...t.regalia, en_canjes_crc: 1000 }
-  t.pasivo = { ...t.pasivo, carga_inicial: { personas: 0, creditos: 0, crc: 0 } }
   Object.assign(s, { rol: 'owner', pedidos: [], socios: 35, abiertas: 7, locales: [A], fallaLocales: null, rep: reporteDePrueba(), tab: t,
     fallaRep: null, fallaTab: null, latido: '2026-12-25T05:29:00Z',
     bandas: [{ banda: '10', tickets: 100, sin_registrar: 29, descuento_crc: 0, descuento_sin_registrar_crc: 0 }] satisfies ResumenBanda[] })
@@ -89,22 +90,26 @@ describe('Club · owner y manager abren en Resultados', () => {
       s.rol = rol
       montar()
       expect((await screen.findByTestId('frase')).textContent)
-        .toBe('En diciembre el Club trajo 64 personas. Las mesas con socio, cupón o canje dejaron ₡1.180.000 después de descuentos y premios.')
+        .toBe('En diciembre el Club trajo 71 personas y dejó ₡1.180.000 después de descuentos y premios.')
       expect(screen.queryByText('pantalla escanear')).toBeNull()
       expect(pestanas()).toEqual(esperadas)
       expect(pestanas().length).toBeLessThanOrEqual(5)
     })
-  it('la suma de los orígenes en pantalla es el número grande, y la pantalla define qué es cada cosa', async () => {
+  it('los orígenes en pantalla suman la frase, en gente y en plata; lo sin medir va aparte; y la pantalla define qué es cada cosa', async () => {
     montar()
-    await screen.findByTestId('frase')
-    const n = (id: string) => Number(screen.getByTestId(id).textContent!.replace(/\./g, ''))
-    expect(n('origen-anfitriones') + n('origen-equipo')).toBe(n('gente'))
-    expect(n('gente')).toBe(64)
+    const frase = (await screen.findByTestId('frase')).textContent!
+    const n = (id: string) => Number(screen.getByTestId(id).textContent!.replace(/[.₡]/g, ''))
+    const suma = (que: string) => ['anfitriones', 'equipo', 'socios'].reduce((s, o) => s + n(`${que}-${o}`), 0)
+    expect(frase).toContain(`trajo ${suma('origen')} personas`)
+    expect(frase).toContain(`dejó ₡${suma('venta').toLocaleString('de-DE')} `)
+    expect(n('venta-anfitriones')).toBe(700_000)                              // la pregunta del dueño: cuánto dejan los anfitriones
+    expect(screen.getByTestId('dato-dejo').textContent).toContain('₡1.180.000')
+    expect(screen.getByTestId('sin-medir').textContent).toMatch(/^Aparte, 3 mesas \(7 personas\) quedaron sin medir/)
+    expect(n('gente')).toBe(64)                                               // la anotada por la caja: otra cuenta, y lo dice
     const txt = document.body.textContent!
-    expect(txt).toContain('no dice que sin el Club no habrían venido')
+    expect(txt).toContain('por eso es otro número. Ninguno dice que sin el Club no habrían venido')
     expect(txt).toContain('no le restes el costo otra vez')
-    expect(txt).toContain('Lo que gastó la gente que llegó con tarjeta (19 tarjetas) todavía no se mide')
-    expect(txt).toContain('Invitados de los socios: todavía no se mide.')
+    expect(txt).toContain('En 2 facturas el PoS no trae cuántos eran')
     expect(within(screen.getByTestId('salud-vuelven')).getByText('Todavía no se mide.')).toBeTruthy()
   })
   it('cada lectura con rastro se hace UNA vez: el detalle y el reporte usan la misma, y volver a Resultados también', async () => {
@@ -190,9 +195,16 @@ describe('Club · estados de Resultados', () => {
   it('si falla solo la plata, la gente se ve igual y la frase no inventa', async () => {
     s.fallaTab = new Error('x')
     montar()
-    expect((await screen.findByTestId('frase')).textContent).toBe('En diciembre el Club trajo 64 personas.')
+    expect((await screen.findByTestId('frase')).textContent).toBe('En diciembre la caja anotó 64 personas con tarjeta o cupón.')
     expect(screen.getByText(/La plata no se pudo leer/)).toBeTruthy()
     expect(screen.queryByTestId('dato-dejo')).toBeNull()
+  })
+  it('la base todavía sin la 315: no muestra la plata de antes (dejaba afuera las tarjetas) como si fuera la de la frase', async () => {
+    s.tab = { ...(s.tab as TableroMes), mesas: undefined }
+    montar()
+    expect((await screen.findByTestId('frase')).textContent).toBe('En diciembre la caja anotó 64 personas con tarjeta o cupón.')
+    expect(await screen.findByText(/La plata no se pudo leer/)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('1.180.000')
   })
   it('sin señal al abrir: texto propio, tanto si caen los locales como el resumen; al volver, «Reintentar» anda', async () => {
     s.fallaLocales = RED
@@ -212,7 +224,7 @@ describe('Club · estados de Resultados', () => {
     await screen.findByTestId('frase')
     linea(false); fireEvent(window, new Event('offline'))
     expect(await screen.findByText(/Sin señal. Lo que ves es de las 23:28/)).toBeTruthy()
-    expect(screen.getByTestId('frase').textContent).toContain('64 personas')
+    expect(screen.getByTestId('frase').textContent).toContain('71 personas')
     expect((boton('Actualizar') as HTMLButtonElement).disabled).toBe(true)
   })
 })

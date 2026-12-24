@@ -1,18 +1,18 @@
 /**
  * Club → Resultados: «¿el Club trae gente y deja plata?», en una frase. Puro (sin base ni reloj): junta lo que ya calculan
- * `club_reporte_mes` (la gente) y `club_tablero_mes` (la plata). Nada se estima acá: lo que la base no da, se dice.
+ * `club_tablero_mes` (la gente y la plata de las mismas mesas) y `club_reporte_mes` (quién la mandó). Nada se estima acá: lo que la base no da, se dice.
  *
  * QUÉ ES CADA NÚMERO
- *  · «Gente que trajo el Club» = personas anotadas en el mes a quien las mandó, con tarjeta o cupón (`kpis.personas`): lo
- *    mismo que «personas referidas» del reporte. Es gente ATRIBUIDA; no dice que sin el Club no habrían venido.
- *  · Sus orígenes son los que la base separa: anfitriones (referentes y concierges) y equipo Satori. Suman el total.
- *    Todavía no da cuántas de esas personas usaron cupón y cuántas tarjeta, ni los invitados de los socios.
- *  · «Lo que dejó» = venta COBRADA de las mesas con socio, cupón o canje (`venta_respaldada_crc`: venta neta − regalía). El
- *    descuento ya está en el precio cobrado y el canje va como regalía: NO se le resta otra vez el costo del Club.
- *  · Ojo: las mesas que llegaron con TARJETA no están en esa venta (la 160 solo cruza socio, cupón y canje). Por eso la
- *    gente y la plata van en dos oraciones y la pantalla dice lo que falta. Atarlas pide una migración (fase 2).
+ *  · La frase (N personas, ₡X) sale de `mesas` del Tablero (mig 315): las DOS cifras son de las mismas facturas, las que cruzan con
+ *    un registro del Club (tarjeta, cupón, socio o canje), cada una una sola vez.
+ *  · N = la gente de esas mesas según el PoS. Es gente ATRIBUIDA; no dice que sin el Club no habrían venido.
+ *  · X = venta COBRADA (venta neta − regalía). El descuento ya está en el precio cobrado y el canje va como regalía: NO se le resta
+ *    otra vez el costo del Club.
+ *  · Los orígenes (anfitriones, equipo, socios, canjes) suman el total de la frase: una mesa es de uno solo.
+ *  · Lo registrado sin factura cerrada no está en N ni en X: se dice al lado (`loQueFalta`).
+ *  · «Gente con tarjeta o cupón» = lo que anotó la caja (`kpis.personas` del reporte), midan o no midan su factura: por eso no es N.
  */
-import type { ReporteMes, TableroMes } from '../../shared/api/club'
+import type { MesasClub, ReporteMes, TableroMes } from '../../shared/api/club'
 import type { ResumenBanda } from '../../shared/api/descuentos'
 import { crcTxt } from './tableroFormato'
 
@@ -42,17 +42,18 @@ export function mesesParaElegir(mesHoy: string, cuantos = 12): Array<{ mes: stri
 }
 
 // ── La gente ─────────────────────────────────────────────────────────────────
-export interface Origen { clave: 'anfitriones' | 'equipo'; etiqueta: string; personas: number }
-/** De dónde vino la gente. La suma es SIEMPRE el total de la frase (lo cuida la prueba). */
-export function origenes(rep: ReporteMes): Origen[] {
-  const equipo = rep.equipo.personas_mes
-  return [
-    { clave: 'anfitriones', etiqueta: 'Anfitriones (referentes y concierges)', personas: rep.kpis.personas - equipo },
-    { clave: 'equipo', etiqueta: 'Equipo Satori', personas: equipo },
-  ]
-}
-/** El total de la frase sale de sus orígenes: no pueden decir cosas distintas. */
-export const gente = (rep: ReporteMes): number => origenes(rep).reduce((s, o) => s + o.personas, 0)
+/** Personas que la caja anotó a quien las mandó, con tarjeta o cupón (anfitriones y equipo). */
+export const gente = (rep: ReporteMes): number => rep.kpis.personas
+
+export interface Origen { clave: keyof MesasClub['por_origen']; etiqueta: string; personas: number; venta_crc: number }
+const ORIGENES: Array<[Origen['clave'], string]> = [
+  ['anfitriones', 'Anfitriones (referentes y concierges)'], ['equipo', 'Equipo Satori'],
+  ['socios', 'Socios y quienes vinieron con ellos'], ['canjes', 'Canje de créditos'],
+]
+/** De quién es cada mesa de la frase. La suma es SIEMPRE el total (lo cuidan la batería 315 y la prueba). Los canjes, solo si hubo. */
+export const origenes = (m: MesasClub): Origen[] =>
+  ORIGENES.map(([clave, etiqueta]) => ({ clave, etiqueta, ...m.por_origen[clave] })).filter(o => o.clave !== 'canjes' || o.facturas > 0)
+    .map(({ clave, etiqueta, personas, venta_crc }) => ({ clave, etiqueta, personas, venta_crc }))
 
 /** Contra el mes anterior. Con el mes en curso no se compara: se dice cuántas fueron en todo el anterior. */
 export function contraAnterior(rep: ReporteMes, parcial: boolean, mesHoy: string): { tono: 'bien' | 'mal' | 'igual'; texto: string } | null {
@@ -66,55 +67,51 @@ export function contraAnterior(rep: ReporteMes, parcial: boolean, mesHoy: string
 }
 
 // ── La plata ─────────────────────────────────────────────────────────────────
-/** Mesas que llegaron con tarjeta (no con cupón): su venta no está en «lo que dejó». */
-export const mesasSinMedir = (rep: ReporteMes): number => Math.max(0, rep.kpis.tarjetas - rep.kpis.cupones_usados)
-/**
- * ¿El costo del mes mezcla canjes viejos? El Tablero suma TODOS los canjes con fecha del mes, también los de la página vieja
- * que entraron con la carga inicial (sin factura del PoS). Con esos adentro, «costó ₡X por cada ₡100» no sería cierto.
- */
-export const costoMezclado = (t: TableroMes): boolean =>
-  t.pasivo.carga_inicial.personas !== 0 || (t.plata.canjes > 0 && t.plata.por_motivo.canje.facturas === 0)
-
-/** «₡14,7», o por qué todavía no se puede decir. */
+/** «₡14,7», o por qué no se puede decir. */
 export function costoPor100(t: TableroMes): { valor: string | null; motivo: string | null } {
-  if (costoMezclado(t)) return { valor: null, motivo: 'todavía no se mide en este mes: hay canjes viejos, de antes de la app, sin factura' }
   if (t.plata.tasa_efectiva_pct == null) return { valor: null, motivo: 'sin mesas cobradas para comparar' }
   return { valor: `₡${num(t.plata.tasa_efectiva_pct, 1)}`, motivo: null }
 }
 
 // ── La frase ─────────────────────────────────────────────────────────────────
 export interface Trozo { t: string; fuerte?: boolean }
-/** ¿No hubo nada del Club en el mes? (ni gente, ni mesas con socio, cupón o canje, ni visitas de socios). */
+/** ¿No hubo nada del Club en el mes? (ni gente anotada, ni mesas, medidas o sin medir, ni visitas de socios). */
 export const mesVacio = (rep: ReporteMes, tab: TableroMes | null): boolean =>
-  gente(rep) === 0 && (tab?.plata.facturas_club ?? 0) === 0 && (rep.socios?.visitas ?? 0) === 0
+  gente(rep) === 0 && (tab?.mesas?.facturas ?? 0) === 0 && (tab?.mesas?.sin_medir.mesas ?? 0) === 0 && (rep.socios?.visitas ?? 0) === 0
 
-/** `tab` null = la plata no se pudo leer (la pantalla lo dice aparte): la frase dice solo la gente. */
+/**
+ * La gente y la plata, de las mismas mesas. Sin plata (no se pudo leer, el PoS no tiene facturas o ninguna mesa cruzó) dice solo la
+ * gente que anotó la caja, con otras palabras: no es el mismo número.
+ */
 export function frase(rep: ReporteMes, tab: TableroMes | null, mesHoy: string): Trozo[] {
   const mes = mesPalabra(rep.mes, mesHoy)
+  const m = tab?.mesas
+  if (tab && m && !tab.pos_sin_datos && m.facturas > 0) {
+    return [{ t: `En ${mes} el Club trajo ` }, { t: plural(m.personas, 'persona', 'personas'), fuerte: true }, { t: ' y dejó ' },
+      { t: crcTxt(m.venta_crc), fuerte: true }, { t: ' después de descuentos y premios.' }]
+  }
   const n = gente(rep)
   const out: Trozo[] = n > 0
-    ? [{ t: `En ${mes} el Club trajo ` }, { t: plural(n, 'persona', 'personas'), fuerte: true }, { t: '.' }]
-    : [{ t: `En ${mes} nadie llegó de parte de un anfitrión.` }]
-  if (!tab) return out
-  if (tab.pos_sin_datos) return [...out, { t: ' La plata no se puede medir: el PoS no tiene facturas de este local en el mes.' }]
-  if (tab.plata.facturas_club === 0) return [...out, { t: ' Cuánta plata dejó todavía no se mide.' }]
-  return [...out, { t: ' Las mesas con socio, cupón o canje dejaron ' }, { t: crcTxt(tab.plata.venta_respaldada_crc), fuerte: true },
-          { t: ' después de descuentos y premios.' }]
+    ? [{ t: `En ${mes} la caja anotó ` }, { t: plural(n, 'persona', 'personas'), fuerte: true }, { t: ' con tarjeta o cupón.' }]
+    : [{ t: `En ${mes} nadie llegó con tarjeta o cupón.` }]
+  if (!m) return out
+  return [...out, { t: tab?.pos_sin_datos ? ' La plata no se puede medir: el PoS no tiene facturas de este local en el mes.'
+    : ' La plata todavía no se puede medir: ninguna mesa del Club tiene su factura cerrada.' }]
 }
 export const fraseTxt = (tr: Trozo[]) => tr.map(x => x.t).join('')
 
-/** Lo que la frase NO incluye, dicho al lado. null = no falta nada. */
-export function loQueFalta(rep: ReporteMes, tab: TableroMes | null): string | null {
-  const sin = mesasSinMedir(rep)
-  if (!tab || tab.pos_sin_datos || sin === 0) return null
-  const cuantas = plural(sin, 'tarjeta', 'tarjetas')
-  return tab.plata.facturas_club === 0
-    ? `Llegaron con tarjeta (${cuantas}) y la venta de esas mesas todavía no se suma en ninguna pantalla.`
-    : `Lo que gastó la gente que llegó con tarjeta (${cuantas}) todavía no se mide: no está en la plata de arriba.`
+/** Lo que la frase NO incluye, dicho al lado. null = la frase no trae plata, o el mes no tuvo mesas. */
+export function loQueFalta(tab: TableroMes | null): string | null {
+  const m = tab?.mesas
+  if (!tab || !m || tab.pos_sin_datos || m.facturas + m.sin_medir.mesas === 0) return null
+  const { mesas, personas } = m.sin_medir
+  if (mesas === 0) return 'Están todas las mesas que registró la caja: ninguna quedó sin medir.'
+  return `Aparte, ${plural(mesas, 'mesa', 'mesas')} (${plural(personas, 'persona', 'personas')}) ${mesas === 1 ? 'quedó' : 'quedaron'} sin medir: `
+    + 'la factura se anuló, no apareció en el PoS o la caja todavía no cerró.'
 }
 /** El canje baja «lo que dejó» solo si la caja lo cargó como regalía en el PoS: si no, esa parte sigue adentro. */
 export function avisoCanjes(t: TableroMes): string | null {
-  if (costoMezclado(t) || t.plata.canjes_crc <= t.regalia.en_canjes_crc) return null
+  if (t.plata.canjes_crc <= t.regalia.en_canjes_crc) return null
   return 'Hay canjes que el PoS no tiene como regalía: esa parte sigue contada en lo que dejó.'
 }
 

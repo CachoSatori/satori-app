@@ -1273,6 +1273,12 @@
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
+    },
+    "315": {
+      "nombre": "club_tablero_tarjetas",
+      "bloque": "operacion4",
+      "rama": "claude/club-tarjetas-en-tablero",
+      "destino": "Club → Resultados, fase 2 (pedido del 24-dic; número dado por el coordinador: 308 a 314 son de otras ramas). «Lo que dejó» incluye las mesas que llegaron con tarjeta. Nueva e interna _club_registros_facturas(local, ini, fin): cada registro del Club (socio, tarjeta, cupón, canje) con sus facturas cerradas, con el cruce que ya existe (club_cruce_facturas, la elegida a mano y la regla de misma mesa de la 284/306). Reemplaza con guarda md5 club_tablero_mes (160/243): bloque «mesas» con gente y plata de las mismas facturas por origen y lo que quedó sin medir, por_motivo.tarjeta, y los canjes de la carga inicial fuera del costo; y club_invitaciones_grupales_mes (290): su «ya está en la venta respaldada» usa la misma función. Permisos, local estricto y rastro iguales. Solo lee: sin datos, sin cash_movements (I5), sin sagrados, sin pg_net. Va con la app del #661 o después. PR en borrador con firma."
     }
   },
   "omitidas": {

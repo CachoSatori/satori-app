@@ -88,6 +88,11 @@ export function tableroCsv(t: TableroMes): string {
     canjes: k.canjes, creditos_canjeados: k.creditos_canjeados, canjes_crc: k.canjes_crc,
     costo_total_crc: k.costo_total_crc, tasa_efectiva_pct: k.tasa_efectiva_pct ?? '',
   })) fila('plata', c, v)
+  if (k.canjes_viejos) { fila('plata', 'canjes_viejos_fuera_del_costo', k.canjes_viejos); fila('plata', 'canjes_viejos_crc', k.canjes_viejos_crc) }
+  if (t.mesas) {
+    for (const [o, d] of Object.entries({ ...t.mesas.por_origen, total: t.mesas })) fila('mesas_club', o, d.facturas, d.personas, '', d.venta_crc)
+    fila('mesas_club', 'sin_medir', t.mesas.sin_medir.mesas, t.mesas.sin_medir.personas)
+  }
   fila('regalia', 'facturas', t.regalia.facturas); fila('regalia', 'crc', t.regalia.crc); fila('regalia', 'en_canjes_crc', t.regalia.en_canjes_crc)
   for (const [g, d] of Object.entries(t.comparacion)) {
     fila(`comparacion_${g}`, 'facturas', d.facturas); fila(`comparacion_${g}`, 'venta_crc', d.venta_crc)

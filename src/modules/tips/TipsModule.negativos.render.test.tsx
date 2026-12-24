@@ -31,6 +31,7 @@ vi.mock('../../shared/api/tips', () => ({
   savePayouts: vi.fn(async () => {}),
   closeTipSession: api.closeTipSession,
 }))
+vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never))
 
 const EMPS = [
   { id: 'e1', full_name: 'Sala Uno', role: 'salonero', is_active: true },

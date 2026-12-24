@@ -36,6 +36,7 @@ vi.mock('../../shared/api/tips', () => ({
   savePayouts: vi.fn(async () => {}),
   closeTipSession: api.closeTipSession,
 }))
+vi.mock('../../shared/api/tipsTurno', async () => (await import('./tipsTurnoFalso.testutil')).tipsTurnoFalso(api as never))
 
 const EMPS = [
   { id: 'e1', full_name: 'Ana Sala', role: 'salonero', is_active: true },
@@ -231,6 +232,8 @@ describe('Turno actual · cuadro que arranca vacío o se borra (onInput)', () =>
     await waitFor(() => expect(inputsDe('Caro Sala')).toHaveLength(3))
     expect(textoVisible(inputsDe('Caro Sala')[1])).toBe('')
     await waitFor(() => expect(aviso()).toBeNull())
+    expect(b.disabled).toBe(true)                             // PM, sala: faltan las horas (E10); el cuadro ilegible ya no pesa
+    await u.type(inputsDe('Caro Sala')[0], '6')
     expect(b.disabled).toBe(false)
   })
 

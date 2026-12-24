@@ -3,6 +3,8 @@ import type { TipSession, Employee, RoleTipPoints, UserRole } from '../../shared
 import { getTipEntriesBySession, upsertTipEntry, deleteTipEntry, updateSessionPools, savePayouts, totalElectronicoCrc } from '../../shared/api/tips'
 import { reconcilePropinaEgreso } from '../../shared/api/cash'
 import { calcTurno, formatCRC, formatNum, ROL_LABELS, ROL_ORDER, NO_PROPINA_ROLES, type HistoryCalc, type HistoryRow, type DraftLine } from '../../shared/utils/tipCalculations'
+import { copiaDe } from '../../shared/offline/cache'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { avisosCierrePropinas } from './guardasCierre'
 import { sinRepartirTurno } from './sinRepartir'
 import { avisosPagado, esRepartoPagado, personasDelTurno, repartoPagado, sumarFaltantes, TEXTO_SIN_DATO } from './repartoPagado'
@@ -65,6 +67,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [calcCache,  setCalcCache]  = useState<Record<string, HistoryCalc>>({})
   const [loadingId,  setLoadingId]  = useState<string | null>(null)
+  const [falloId,    setFalloId]    = useState<string | null>(null)   // turno cuyo detalle no se pudo leer
   const [modalId,    setModalId]    = useState<string | null>(null)
   const [copied,     setCopied]     = useState(false)
 
@@ -101,14 +104,18 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   // ── Cargar el cálculo de una sesión (entradas → reparto) ──
   const loadCalc = useCallback(async (s: TipSession): Promise<HistoryCalc | null> => {
     if (calcCache[s.id]) return calcCache[s.id]
-    setLoadingId(s.id)
+    setLoadingId(s.id); setFalloId(null)
     try {
       const entries = await getTipEntriesBySession(s.id)
+      if (copiaDe(`tips:entries:${s.id}`) !== null) throw new Error('copia del aparato')
       // Lo PAGADO (decisión del dueño 20-nov): montos y pozo guardados, no recalculados (repartoPagado.ts).
       const calc = repartoPagado(s, entries, employees, rolePoints)
       setCalcCache(prev => ({ ...prev, [s.id]: calc }))
       onCalcReady?.(s.id, calc)
       return calc
+    } catch {
+      setFalloId(s.id)
+      return null
     } finally {
       setLoadingId(null)
     }
@@ -337,6 +344,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
               {isOpen && (
                 <div className="hist-body">
                   {isLoading && <div className="hist-loading">Cargando…</div>}
+                  {!calc && falloId === s.id && <ErrorLectura titulo="No se pudo leer el detalle de este turno." onReintentar={() => { void loadCalc(s) }} />}
                   {calc && (
                     <>
                       <div className="hist-pool-row">
@@ -432,7 +440,9 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
             <div style={{ padding: '0.75rem 1.25rem 1rem', maxHeight: '62vh', overflowY: 'auto' }}>
               {!editMode ? (
                 /* ── LECTURA ── */
-                !modalCalc ? (
+                !modalCalc && falloId === modalSession.id ? (
+                  <ErrorLectura titulo="No se pudo leer el detalle de este turno." onReintentar={() => { void loadCalc(modalSession) }} />
+                ) : !modalCalc ? (
                   <div style={{ padding: '2rem', textAlign: 'center', color: MUTED }}>Cargando detalle…</div>
                 ) : (
                   <>

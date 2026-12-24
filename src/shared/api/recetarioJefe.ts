@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { clasificarError } from '../../modules/inventario/conteo/colaConteo'
+import { parsearDelJefe } from '../../modules/recetario/alergenos/alergenosLogica'
 import { nombreCorto, parsearDatosJefe, type AccionJefe, type DatosJefe } from '../../modules/recetario/jefe/jefeLogica'
 
 const sb = supabase as unknown as SupabaseClient
@@ -38,13 +39,22 @@ const ob = (d: unknown): Record<string, unknown> => (d && typeof d === 'object' 
 /** Quién entra: el aparato (credencial) o la sesión del jefe con usuario (local elegido). */
 export type Llave = { credencial: string; local?: undefined } | { credencial: null; local: string }
 
-export const jefeFichas = (llave: Llave, area: string, empleado: string | null) =>
+const fichasSolas = (llave: Llave, area: string, empleado: string | null) =>
   rpc('recetario_jefe_fichas', { p_credencial: llave.credencial, p_area: area, p_empleado: empleado, p_local: llave.local ?? null },
     'No se pudieron leer las recetas.', d => {
       const x = parsearDatosJefe(d)
       if (!x) throw new Error('ilegible')
       return x
     }) as Promise<ResultadoJefe<DatosJefe>>
+
+/** Las fichas y, detrás, sus alérgenos (311): siempre juntos, y los alérgenos después, para que nunca sean más viejos que la ficha.
+ *  Si los alérgenos fallan, las fichas llegan igual y quedan sin leer. */
+export async function jefeFichas(llave: Llave, area: string, empleado: string | null): Promise<ResultadoJefe<DatosJefe>> {
+  const r = await fichasSolas(llave, area, empleado)
+  if (!r.ok || !r.data.fichas) return r
+  const a = await rpc('recetario_alergenos_jefe', { p_credencial: llave.credencial, p_area: area, p_empleado: empleado, p_local: llave.local ?? null }, '', parsearDelJefe)
+  return { ...r, data: { ...r.data, fichas: r.data.fichas.map(f => ({ ...f, alergenos: a.ok ? a.data.get(f.id) ?? null : null })) } }
+}
 
 export interface Guardado { ok: boolean; id: string; motivo: string | null; empezo: string | null }
 const leerGuardado = (d: unknown): Guardado => ({

@@ -40,6 +40,24 @@ async function abrirFicha(u: ReturnType<typeof userEvent.setup>, nombre: RegExp)
   await screen.findByTestId('rj-ficha')
 }
 
+describe('alérgenos (mig 311)', () => {
+  it('la ficha muestra los conocidos, sin abrir nada, y pide anotar el que falte; sin leer, solo eso', async () => {
+    const fu = fuenteFalsa(), leer = fu.leer.getMockImplementation()!
+    fu.leer.mockImplementation(async (...a: Parameters<typeof leer>) => {
+      const r = await leer(...a)
+      return r.ok && r.data.fichas ? { ...r, data: { ...r.data, fichas: r.data.fichas.map(f => ({ ...f, alergenos: /Plato B/.test(f.nombre) ? { lleva: ['soja'], nombran: ['sesamo'] } : null })) } } : r
+    })
+    const u = userEvent.setup()
+    render(<RecetasRevisar fuente={fu} area="cocina" onSalir={() => {}} />)
+    await abrirFicha(u, /Plato B/)
+    const x = screen.getByTestId('alergenos')
+    expect(x.textContent).toBe('Lleva: soja.Los textos nombran: sésamo.Si falta algún alérgeno, anotalo.')
+    expect(x.closest('details')).toBeNull()
+    await u.click(screen.getByText('‹ Recetas')); await abrirFicha(u, /Plato A/)
+    expect(screen.getByTestId('alergenos').textContent).toBe('Si falta algún alérgeno, anotalo.')
+  })
+})
+
 describe('toques contados (§2.9)', () => {
   it('una ficha sin huecos se envía en 1 toque, y abre sola la siguiente', async () => {
     const fu = fuenteFalsa()

@@ -4,6 +4,8 @@ import type { MovementType } from '../../shared/types/database'
 import { MOVEMENT_LABELS, EGRESO_TYPES, isEgreso, fi } from './cashUtils'
 import { getCierresDia } from '../../shared/api/cash'
 import { computeOverShort } from './cierreStats'
+import { totalEgresos as egresosDe } from './egresoPeriodo'
+import { dateCR } from '../../shared/utils'
 
 interface Props {
   movements: CashMovement[]
@@ -46,6 +48,13 @@ export default function CashResumen({ movements, sessions }: Props) {
   // ── Totals ──────────────────────────────────────────────────
   const totalIngresos  = filteredMovements.filter(m => m.movement_type === 'ingreso').reduce((s, m) => s + m.amount_crc, 0)
   const totalEgresos   = filteredMovements.filter(m => isEgreso(m.movement_type as MovementType)).reduce((s, m) => s + m.amount_crc, 0)
+  // (E11) El egreso del mismo período que da Movimientos (misma regla, egresoPeriodo.ts): suma también los que no tienen
+  // turno (cargados a nivel día, casi todos en efectivo), que «Total Egresos» nunca contó. Se muestra al lado; el Resultado no cambia.
+  const fechaSesion = useMemo(() => new Map(sessions.map(s => [s.id, s.session_date])), [sessions])
+  const egresoComoMovimientos = useMemo(() => egresosDe(movements.filter(m => {
+    const f = fechaSesion.get(m.session_id ?? '') ?? dateCR(m.created_at)
+    return selMonth === 'all' || f.startsWith(selMonth)
+  })), [movements, fechaSesion, selMonth])
   const resultado      = totalIngresos - totalEgresos
   const totalPendiente = movements.filter(m => filteredSessionIds.has(m.session_id ?? '') && m.status === 'pendiente').reduce((s, m) => s + m.amount_crc, 0)
 
@@ -125,6 +134,11 @@ export default function CashResumen({ movements, sessions }: Props) {
         <div className="cd-saldo-card" style={{ borderLeftColor: 'var(--c-laca)' }}>
           <div className="cd-saldo-label">Total Egresos</div>
           <div className="cd-saldo-val" style={{ color: 'var(--c-laca)' }}>{fi(totalEgresos)}</div>
+          {egresoComoMovimientos !== totalEgresos && (
+            <div data-testid="egreso-con-sin-turno" style={{ fontSize: '0.72rem', color: 'var(--c-gris)', marginTop: 3 }}>
+              Solo turnos. Con los pagos sin turno: <strong>{fi(egresoComoMovimientos)}</strong> (igual que Movimientos)
+            </div>
+          )}
         </div>
         <div className="cd-saldo-card" style={{ borderLeftColor: resultado >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)' }}>
           <div className="cd-saldo-label">Resultado</div>

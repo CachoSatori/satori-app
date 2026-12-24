@@ -485,6 +485,135 @@ export async function updateMovementStatus(id: string, status: 'aprobado' | 'pen
   return updateCashMovement(id, { status } as Partial<CashMovement>)
 }
 
+/**
+ * (E11) Qué pasó con UN pendiente al pagarlo o rechazarlo. Nunca se da por hecho lo que la base no confirmó:
+ *  · hecho         → la base cambió la fila en ESTE intento (solo esto se cuenta como pagado y manda correo)
+ *  · ya_resuelto   → ya no estaba pendiente. NO dice quién: si la respuesta se pierde, el navegador reenvía solo el mismo
+ *                    pedido y ese reenvío cambia 0 filas, igual que si lo hubiera pagado otro aparato (medido en Chrome, r2).
+ *                    En la fila no queda marca del intento, así que no se puede probar de quién fue.
+ *  · sin_confirmar → no se pudo leer cómo quedó
+ *  · fallo         → sigue pendiente (o no se tocó)
+ */
+export type ResultadoPendiente =
+  | { estado: 'hecho' }
+  | { estado: 'ya_resuelto'; quedo: 'aprobado' | 'rechazado' | 'borrado'; avisado: boolean }   // avisado = el comprobante ya salió (sello)
+  | { estado: 'sin_confirmar' }
+  | { estado: 'fallo'; motivo: string; sinReintento?: boolean }
+type NoPagable = Exclude<ResultadoPendiente, { estado: 'hecho' }>
+
+/** Cómo está el movimiento en la base. `updated_at` lo pone la base en cada cambio: sirve de versión de la fila. */
+export interface PendienteEnBase {
+  id: string; status: string; amount_crc: number; amount_usd: number | null; supplier_id: string | null
+  updated_at: string; proveedor_notificado_at: string | null
+}
+export interface CreditoEnBase { credit_id: string; applied_to_movement_id: string | null; amount_applied: number; reversed: boolean }
+
+export const PENDIENTE_SIN_SENAL = 'No hay señal. No se guardó nada para después: volvé a intentarlo cuando vuelva.'
+export const PENDIENTE_EN_COLA = 'Este movimiento tiene cambios de este aparato que todavía no se subieron. Esperá a que se sincronicen y volvé a intentarlo.'
+export const PENDIENTE_RECHAZADO_ACA = 'El servidor rechazó un cambio que este aparato le hizo a este movimiento. Resolvelo primero desde el aviso rojo, en «Ver detalle».'
+export const PENDIENTE_SIN_PERMISO = 'Sigue pendiente: tu usuario no tiene permiso para cambiarlo.'
+export const PENDIENTE_CORTE = 'Se cortó la señal y sigue pendiente.'
+export const PENDIENTE_CAMBIO = 'Lo cambiaron justo en ese momento: no se pagó. Con «Reintentar» ves cómo quedó.'
+
+/** Lo que frena por estar a medias en ESTE aparato. Solo lo que está en la cola se arregla esperando. */
+async function frenoDelAparato(id: string): Promise<NoPagable | null> {
+  const enAparato = await estadoFilaAhora(cashKey(id))
+  if (!enAparato) return null
+  return { estado: 'fallo', motivo: enAparato === 'pendiente' ? PENDIENTE_EN_COLA : enAparato === 'rechazada' ? PENDIENTE_RECHAZADO_ACA : BORRAR_SIN_ORDEN }
+}
+
+/** Lee de la base, sin caché ni cola. La fila que no viene ya no existe. Lanza si no se pudo leer. */
+async function leerEnBase(ids: string[]): Promise<Map<string, PendienteEnBase>> {
+  const { data, error } = await withWriteTimeout(signal => supabase
+    .from('cash_movements')
+    .select('id, status, amount_crc, amount_usd, supplier_id, updated_at, proveedor_notificado_at')
+    .in('id', ids).abortSignal(signal))
+  if (error) throw new Error(error.message)
+  return new Map(((data ?? []) as PendienteEnBase[]).map(m => [m.id, m]))
+}
+
+const yaResuelto = (m: PendienteEnBase | undefined): NoPagable => ({
+  estado: 'ya_resuelto', quedo: (m?.status ?? 'borrado') as 'aprobado' | 'rechazado' | 'borrado', avisado: !!m?.proveedor_notificado_at,
+})
+
+/**
+ * (E11 r2) Antes de pagar: cómo está cada uno AHORA en la base, con su crédito aplicado (un crédito parcial de otro aparato
+ * no toca `cash_movements`, así que la lista de la pantalla no se entera). Lanza si no se pudo leer: sin esto no se paga.
+ */
+export async function revisarPendientes(ids: string[]): Promise<{
+  filas: Map<string, { estado: 'pendiente'; mov: PendienteEnBase } | NoPagable>; creditos: CreditoEnBase[]
+}> {
+  if (isOffline()) throw new Error(PENDIENTE_SIN_SENAL)
+  const frenos = await Promise.all(ids.map(frenoDelAparato))
+  const [movs, creditos] = await Promise.all([
+    leerEnBase(ids),
+    withWriteTimeout(signal => supabase
+      .from('credit_applications').select('credit_id, applied_to_movement_id, amount_applied, reversed')
+      .in('applied_to_movement_id', ids).abortSignal(signal))
+      .then(({ data, error }) => { if (error) throw new Error(error.message); return (data ?? []) as CreditoEnBase[] }),
+  ])
+  return {
+    creditos,
+    filas: new Map(ids.map((id, i) => {
+      const mov = movs.get(id)
+      return [id, frenos[i] ?? (mov?.status === 'pendiente' ? { estado: 'pendiente' as const, mov } : yaResuelto(mov))] as const
+    })),
+  }
+}
+
+/**
+ * (E11) Paga o rechaza un pendiente SOLO SI SIGUE PENDIENTE: el `status = 'pendiente'` va en el mismo UPDATE, así que con
+ * dos aparatos a la vez Postgres deja pasar a uno y el otro cambia 0 filas. A diferencia de updateCashMovement, NUNCA va a
+ * la cola: un pago guardado para después saldría cuando ya nadie lo está mirando. No lanza: siempre dice qué pasó.
+ * `version`: el `updated_at` de lo que la persona confirmó; si la fila cambió después de esa lectura, no se paga.
+ */
+export async function resolverPendiente(
+  id: string,
+  cambios: { status: 'aprobado' | 'rechazado'; method?: string; caja_origen?: string },
+  version?: string,
+): Promise<ResultadoPendiente> {
+  if (isOffline()) return { estado: 'fallo', motivo: PENDIENTE_SIN_SENAL }
+  const freno = await frenoDelAparato(id)
+  if (freno) return freno
+
+  let cortado = false
+  try {
+    const { data, error, status } = await withWriteTimeout(signal => {
+      const q = supabase
+        .from('cash_movements')
+        .update(cambios as Tables['cash_movements']['Update'])
+        .eq('id', id)
+        .eq('status', 'pendiente')
+      return (version ? q.eq('updated_at', version) : q).select('id').abortSignal(signal)
+    })
+    // 4xx: la base contestó que no. Cualquier otro error (sin respuesta, 5xx del camino) no dice si entró.
+    if (error && status >= 400 && status < 500) return { estado: 'fallo', motivo: error.message }
+    if (error) cortado = true
+    else if (data && data.length > 0) return { estado: 'hecho' }
+  } catch { cortado = true }
+
+  // 0 filas o corte: se relee la fila para decir la verdad.
+  let mov: PendienteEnBase | undefined
+  try { mov = (await leerEnBase([id])).get(id) } catch { return { estado: 'sin_confirmar' } }
+  if (mov?.status !== 'pendiente') return yaResuelto(mov)
+  return { estado: 'fallo', motivo: cortado ? PENDIENTE_CORTE : version && mov.updated_at !== version ? PENDIENTE_CAMBIO : PENDIENTE_SIN_PERMISO }
+}
+
+/**
+ * (E11 r2) «Enviar comprobante» a mano, de UN proveedor, para pagos que figuran pagados sin que esta pantalla sepa si el
+ * correo salió. Nunca dos: mira el sello en la base justo antes y manda solo lo que está pagado y sin sello. Devuelve los
+ * ids cuyo comprobante ya salió (recién o de antes); los demás no salieron. No lanza.
+ */
+export async function enviarComprobanteFaltante(ids: string[]): Promise<string[]> {
+  let movs: Map<string, PendienteEnBase>
+  try { movs = await leerEnBase(ids) } catch { return [] }
+  const sellados = ids.filter(id => movs.get(id)?.proveedor_notificado_at)
+  const faltan = ids.filter(id => movs.get(id)?.status === 'aprobado' && !sellados.includes(id))
+  // Con tope: una red colgada no deja la pantalla esperando. Si vence no se sabe si salió: el próximo intento vuelve a mirar el sello.
+  const salio = faltan.length > 0 && await withWriteTimeout(() => sendPagoProveedorEmail(faltan)).catch(() => false)
+  return salio ? [...sellados, ...faltan] : sellados
+}
+
 // Edición de SOLO metadatos de un movimiento desde la Revisión de inventario (F4 unificación).
 // Acotada POR TIPOS: el llamador no puede tocar amount_crc/amount_usd/method/caja_origen/status/
 // classification (plata o disparadores del trigger). Reusa el plumbing offline-safe de updateCashMovement.
@@ -1113,18 +1242,21 @@ async function esEdgeVieja(error: unknown): Promise<boolean> {
   } catch { return false }
 }
 
-export async function sendPagoProveedorEmail(movementIds: string[]): Promise<void> {
+/** Devuelve si la función contestó que el correo salió (`false` = no salió o no se sabe). */
+export async function sendPagoProveedorEmail(movementIds: string[]): Promise<boolean> {
   const ids = [...new Set(movementIds.filter(Boolean))]
-  if (!ids.length) return
+  if (!ids.length) return false
   try {
-    const { error } = await supabase.functions.invoke('pago-notificar', { body: { movimiento_ids: ids } })
+    const { data, error } = await supabase.functions.invoke('pago-notificar', { body: { movimiento_ids: ids } })
     if (error && await esEdgeVieja(error)) {
       for (const id of ids) {
         try { await supabase.functions.invoke('pago-notificar', { body: { movimiento_id: id } }) } catch { /* idem */ }
       }
     }
+    return !error && (data as { ok?: unknown } | null)?.ok === true
   } catch {
     /* función no desplegada / sin RESEND_API_KEY / envío falló → se ignora; queda para reintento */
+    return false
   }
 }
 

@@ -10,18 +10,19 @@ import { fireEvent } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 
 const api = vi.hoisted(() => ({
-  updateMovementStatus: vi.fn(async (id: string, status: string) => ({ id, status })),
-  updateCashMovement:   vi.fn(async (id: string, updates: Record<string, unknown>) => ({ id, updates })),
+  resolverPendiente: vi.fn<(id: string, cambios: Record<string, unknown>, version?: string) => Promise<{ estado: 'hecho' }>>(async () => ({ estado: 'hecho' })),
 }))
-vi.mock('../../shared/api/cash', () => api)
+vi.mock('../../shared/api/cash', async () => ({ ...api, revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual }))
 vi.mock('../../shared/ManagerOverride', () => ({
   useManagerOverride: () => vi.fn(async () => ({ ok: true })),
 }))
 
 import CashPendientes from './CashPendientes'
-const { updateMovementStatus, updateCashMovement } = api
+import { enBase } from './basePendientes.testutil'
+const { resolverPendiente } = api
+const confirmarModal = async () => fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
 
-const mov = (over: Partial<CashMovement>): CashMovement => ({
+const mov = (over: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 10000, amount_usd: 0,
   created_at: '2026-07-15T18:00:00Z', description: '', subcategory: '', shift: null,
   method: 'Efectivo', caja_origen: 'Registradora', supplier_name: null, employee_name: null,
@@ -52,18 +53,17 @@ const botonMarcarTodos = (nombreGrupo: string) => {
 beforeEach(() => vi.clearAllMocks())
 
 describe('CashPendientes · una propina pendiente se paga por banco', () => {
-  it('propina → updateCashMovement con Transferencia/Banco (no descuenta efectivo)', async () => {
+  it('propina → pago con Transferencia/Banco (no descuenta efectivo)', async () => {
     render(<CashPendientes movements={[propina, proveedor]} sessions={[]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} />)
 
     pagarFila('Propinas turno 2026-07-14 Noche')
 
-    await waitFor(() => expect(updateCashMovement).toHaveBeenCalledTimes(1))
-    expect(updateCashMovement.mock.calls[0][0]).toBe('prop-1')
-    expect(updateCashMovement.mock.calls[0][1]).toEqual({
+    await confirmarModal()
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledTimes(1))
+    expect(resolverPendiente.mock.calls[0][0]).toBe('prop-1')
+    expect(resolverPendiente.mock.calls[0][1]).toEqual({
       status: 'aprobado', method: 'Transferencia', caja_origen: 'Banco',
     })
-    // La vía de propinas NO pasa por el atajo de solo-status.
-    expect(updateMovementStatus).not.toHaveBeenCalled()
   })
 
   it('proveedor → sigue siendo solo status, sin tocar método ni caja', async () => {
@@ -71,9 +71,9 @@ describe('CashPendientes · una propina pendiente se paga por banco', () => {
 
     pagarFila('Factura 12')
 
-    await waitFor(() => expect(updateMovementStatus).toHaveBeenCalledTimes(1))
-    expect(updateMovementStatus.mock.calls[0]).toEqual(['prov-1', 'aprobado'])
-    expect(updateCashMovement).not.toHaveBeenCalled()
+    await confirmarModal()
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledTimes(1))
+    expect(resolverPendiente.mock.calls[0].slice(0, 2)).toEqual(['prov-1', { status: 'aprobado' }])
   })
 
   it('"Marcar todos pagados" mixto: cada fila va por su vía', async () => {
@@ -89,19 +89,20 @@ describe('CashPendientes · una propina pendiente se paga por banco', () => {
 
     expect(screen.getAllByText('✓ Marcar todos pagados')).toHaveLength(2)   // Propinas + proveedor
 
-    // De a uno: `pagar()` levanta `saving` y deshabilita el resto de los botones mientras
+    // De a uno: `resolver()` levanta `saving` y deshabilita el resto de los botones mientras
     // corre, así que dos clicks seguidos en el mismo tick perderían el segundo.
     fireEvent.click(botonMarcarTodos('Propinas'))
-    await waitFor(() => expect(updateCashMovement).toHaveBeenCalledTimes(1))
-    expect(updateCashMovement.mock.calls[0][0]).toBe('prop-2')                   // propina → banco
-    expect(updateCashMovement.mock.calls[0][1]).toEqual({
+    await confirmarModal()
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledTimes(1))
+    expect(resolverPendiente.mock.calls[0][0]).toBe('prop-2')                   // propina → banco
+    expect(resolverPendiente.mock.calls[0][1]).toEqual({
       status: 'aprobado', method: 'Transferencia', caja_origen: 'Banco',
     })
 
     await waitFor(() => expect(botonMarcarTodos('Proveedor de prueba 1').disabled).toBe(false))
     fireEvent.click(botonMarcarTodos('Proveedor de prueba 1'))
-    await waitFor(() => expect(updateMovementStatus).toHaveBeenCalledTimes(1))
-    expect(updateMovementStatus.mock.calls[0]).toEqual(['prov-1', 'aprobado'])   // proveedor → solo status
-    expect(updateCashMovement).toHaveBeenCalledTimes(1)                          // y nada más por banco
+    await confirmarModal()
+    await waitFor(() => expect(resolverPendiente).toHaveBeenCalledTimes(2))
+    expect(resolverPendiente.mock.calls[1].slice(0, 2)).toEqual(['prov-1', { status: 'aprobado' }])   // proveedor → solo status
   })
 })

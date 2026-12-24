@@ -4,15 +4,15 @@
 // se puede emitir el comprobante. Fix: tras el pago exitoso, un result view "Comprobante de pago"
 // (Descargar PNG + WhatsApp) armado desde un SNAPSHOT de lo pagado. Este test fija que el result view
 // aparece tras pagar (con Descargar + WhatsApp) y que sólo se cierra con "Cerrar" — sin tocar la
-// lógica de pago (updateMovementStatus se llama igual).
+// lógica de pago (resolverPendiente se llama por cada factura).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import type { CashMovement, Supplier } from '../../shared/types/database'
 
 const { pagoSpy } = vi.hoisted(() => ({ pagoSpy: vi.fn() }))
-vi.mock('../../shared/api/cash', () => ({
-  updateMovementStatus: (...a: unknown[]) => pagoSpy(...a),
-  updateCashMovement: vi.fn(async () => {}),
+vi.mock('../../shared/api/cash', async () => ({
+  revisarPendientes: (await import('./basePendientes.testutil')).revisarIgual,
+  resolverPendiente: (...a: unknown[]) => pagoSpy(...a),
   sendPagoProveedorEmail: vi.fn(),
   createSupplierCredit: vi.fn(),
   applySupplierCredit: vi.fn(),
@@ -20,8 +20,9 @@ vi.mock('../../shared/api/cash', () => ({
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashPendientes from './CashPendientes'
+import { enBase } from './basePendientes.testutil'
 
-const mov = (o: Partial<CashMovement>): CashMovement => ({
+const mov = (o: Partial<CashMovement>): CashMovement => enBase({
   id: 'm', session_id: null, status: 'pendiente', amount_crc: 30000, amount_usd: 0,
   created_at: '2026-07-05T18:00:00Z', description: 'Factura 12', subcategory: 'Compra', shift: null,
   supplier_name: 'Proveedor de prueba 1', supplier_id: 'SUP', employee_name: null,
@@ -35,18 +36,21 @@ const sup = (o: Partial<Supplier> = {}): Supplier => ({
   ...o,
 } as unknown as Supplier)
 
+const confirmarModal = async () => fireEvent.click(await screen.findByRole('button', { name: 'Sí, marcar pagado' }))
+
 describe('CashPendientes — comprobante POST-pago', () => {
-  beforeEach(() => { pagoSpy.mockReset(); pagoSpy.mockResolvedValue(undefined) })
+  beforeEach(() => { pagoSpy.mockReset(); pagoSpy.mockResolvedValue({ estado: 'hecho' }) })
 
   it('tras "Marcar todos pagados" aparece el comprobante del pagado; sólo cierra con Cerrar', async () => {
     const onRefresh = vi.fn()
     render(<CashPendientes movements={[mov({ id: 'f1' })]} sessions={[]} suppliers={[sup()]} credits={[]} applications={[]} onRefresh={onRefresh} />)
 
     fireEvent.click(screen.getByRole('button', { name: /Marcar todos pagados/ }))
+    await confirmarModal()
 
     // El pago corre igual que siempre (no se tocó la lógica) y se refresca.
     const titulo = await screen.findByText(/Comprobante de pago ·/)
-    expect(pagoSpy).toHaveBeenCalledWith('f1', 'aprobado')
+    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, 'v-f1')
     expect(onRefresh).toHaveBeenCalled()
 
     // El result view (scoped al modal — "Descargar comprobante"/"WhatsApp" también viven en el grupo).
@@ -65,7 +69,7 @@ describe('CashPendientes — comprobante POST-pago', () => {
 // (19-nov, menores del #300) Pagar y «Aplicar crédito» esperan el refresco silencioso del padre (`refrescando`): hasta
 // entonces la lista puede mostrar como pendiente algo que ya se pagó. Mutaciones que estas pruebas cazan:
 //   · «Aplicar crédito» con `disabled={saving}` (sin `refrescando`) → cae la primera;
-//   · quitar `|| ocupado` de la guarda de `pagar()` → cae la segunda (los botones están grises: la guarda es la 2.ª red);
+//   · quitar `|| ocupado` de la guarda de `pedirPago()` → cae la segunda (los botones están grises: la guarda es la 2.ª red);
 //   · «Aplicar» del modal sin la prop `ocupado` → cae la tercera.
 const credito = (o: Record<string, unknown> = {}) => ({
   id: 'C', supplier_id: 'SUP', origin: 'sobrepago', amount_crc: 50000, amount_usd: 0, currency: 'CRC',
@@ -74,7 +78,7 @@ const credito = (o: Record<string, unknown> = {}) => ({
 }) as never
 
 describe('CashPendientes — pagar y aplicar crédito esperan el refresco', () => {
-  beforeEach(() => { pagoSpy.mockReset(); pagoSpy.mockResolvedValue(undefined) })
+  beforeEach(() => { pagoSpy.mockReset(); pagoSpy.mockResolvedValue({ estado: 'hecho' }) })
   const pantalla = (refrescando: boolean) => (
     <CashPendientes movements={[mov({ id: 'f1' })]} sessions={[]} suppliers={[sup()]} credits={[credito()]} applications={[]}
       onRefresh={vi.fn()} refrescando={refrescando} />
@@ -88,20 +92,22 @@ describe('CashPendientes — pagar y aplicar crédito esperan el refresco', () =
     expect((screen.getByRole('button', { name: /Aplicar crédito/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('la guarda `ocupado` DENTRO de pagar(): con el refresco en curso, un clic que llegue igual no paga', () => {
+  it('la guarda `ocupado` DENTRO de pedirPago(): con el refresco en curso, un clic que llegue igual no paga', () => {
     render(pantalla(true))
     const boton = screen.getByRole('button', { name: /✓ Pagado/ })
     // El botón gris no deja hacer clic: se invoca el onClick de React tal cual, como si el botón se hubiera habilitado por un desfase.
     const clave = Object.keys(boton).find(k => k.startsWith('__reactProps'))!
     ;(boton as unknown as Record<string, { onClick: () => void }>)[clave].onClick()
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(pagoSpy).not.toHaveBeenCalled()
   })
 
   it('control: sin refresco en curso, el mismo clic sí paga', async () => {
     render(pantalla(false))
     fireEvent.click(screen.getByRole('button', { name: /✓ Pagado/ }))
+    await confirmarModal()
     await screen.findByText(/Comprobante de pago ·/)
-    expect(pagoSpy).toHaveBeenCalledWith('f1', 'aprobado')
+    expect(pagoSpy).toHaveBeenCalledWith('f1', { status: 'aprobado' }, 'v-f1')
   })
 
   it('el «Aplicar» del modal de crédito queda gris mientras corre el refresco y vuelve cuando termina', async () => {

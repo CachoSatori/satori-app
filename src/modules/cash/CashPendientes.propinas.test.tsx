@@ -14,7 +14,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import type { CashMovement } from '../../shared/types/database'
 
-vi.mock('../../shared/api/cash', () => ({ updateMovementStatus: vi.fn() }))
+vi.mock('../../shared/api/cash', () => ({ resolverPendiente: vi.fn() }))
 vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
 
 import CashPendientes from './CashPendientes'

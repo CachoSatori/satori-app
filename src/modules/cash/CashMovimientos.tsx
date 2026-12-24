@@ -23,7 +23,8 @@ const CONCEPTOS = [
 import { dateCR } from '../../shared/utils'
 import { MOVEMENT_LABELS, MOVEMENT_TYPES, CAJAS_ORIGEN, METODOS_PAGO, isEgreso, tipoColor, fi, fd, todayStr } from './cashUtils'
 import { saldoTarjetaEfectivo } from './tarjetaPozo'
-import { POZO_CORTE, SUBCAT_APERTURA_POZO } from './cierrePozo'
+import { POZO_CORTE } from './cierrePozo'
+import { isAperturaAjuste, totalEgresos } from './egresoPeriodo'
 import { useManagerOverride } from '../../shared/ManagerOverride'
 import { useDeletionNote } from './deletionNote'
 import { movementAttachments } from '../../shared/api/facturas'
@@ -33,6 +34,8 @@ import { listDocsForMovements, type DocumentRow } from '../../shared/api/documen
 
 // Valor del filtro Tipo que agrupa TODOS los tipos de egreso (isEgreso). No es un movement_type real.
 const TIPO_EGRESOS = '__egresos'
+// (E11) Un rechazado se mostraba como «Pagado»: ahora se dice, porque ya no suma en «Egresos».
+const estadoTexto = (m: CashMovement) => m.status === 'pendiente' ? 'Pendiente' : m.status === 'rechazado' ? 'Rechazado' : 'Pagado'
 const textoFacturaEnEspera = (error: boolean) =>
   error ? 'No se pudieron cargar las facturas: el filtro Factura no se puede aplicar.' : 'Cargando facturas…'
 
@@ -180,8 +183,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
       if (factura === 'con' ? !tiene : tiene) return false
     }
     if (estado) {
-      const s = m.status === 'pendiente' ? 'Pendiente' : 'Pagado'
-      if (s !== estado) return false
+      if (estadoTexto(m) !== estado) return false
     }
     if (busq) {
       const q = busq.toLowerCase()
@@ -238,11 +240,9 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   // el primer día post-corte "Ingresos (período)" mostraría el arranque entero (en prod,
   // ₡744.570) como si fuera venta — justo el número que el corte viene a poner en cero.
   // Sí sigue contando para el SALDO de la tarjeta: ahí es donde tiene que estar.
-  const isAperturaAjuste = (m: CashMovement) =>
-    /ajuste apertura/i.test(m.subcategory || '') || /ajuste apertura/i.test(m.description || '')
-    || m.subcategory === SUBCAT_APERTURA_POZO
+  // La regla vive en egresoPeriodo.ts (E11): la misma que usa Resumen, y deja afuera los rechazados.
   const totIngresos = filtered.filter(m => m.movement_type === 'ingreso' && !isAperturaAjuste(m)).reduce((s, m) => s + m.amount_crc, 0)
-  const totEgresos  = filtered.filter(m => isEgreso(m.movement_type as MovementType) && !isAperturaAjuste(m)).reduce((s, m) => s + m.amount_crc, 0)
+  const totEgresos  = totalEgresos(filtered)
 
   // ── Actions ──────────────────────────────────────────────
   // `mov` solo hace falta para el select de ESTADO: aprobar una propina pendiente tiene que ir
@@ -371,7 +371,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
         m.amount_usd,
         m.method,
         m.caja_origen,
-        m.status === 'pendiente' ? 'Pendiente' : 'Pagado',
+        estadoTexto(m),
         m.subcategory,
         tieneFactura,
         nroFactura,
@@ -474,6 +474,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
             <option value="">Todos</option>
             <option>Pagado</option>
             <option>Pendiente</option>
+            <option>Rechazado</option>
           </select>
           <input className="cd-filter-input" style={{ minWidth: 140 }} value={busq} placeholder="Buscar..."
             onChange={e => setBusq(e.target.value)} />
@@ -686,11 +687,12 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
                   </td>
                   <td>
                     <select className="cd-tbl-select"
-                      style={{ fontWeight: 700, color: isPend ? 'var(--c-oro-texto)' : 'var(--c-musgo)' }}
-                      value={isPend ? 'Pendiente' : 'Pagado'}
+                      style={{ fontWeight: 700, color: isPend ? 'var(--c-oro-texto)' : m.status === 'rechazado' ? 'var(--c-laca)' : 'var(--c-musgo)' }}
+                      value={estadoTexto(m)}
                       onChange={e => handleFieldChange(m.id, 'status', e.target.value === 'Pendiente' ? 'pendiente' : 'aprobado', m)}
                       disabled={saving === m.id}>
-                      <option>Pagado</option>
+                      {/* (E11 r2) Un rechazado no pasa a «Pagado» en un toque: primero vuelve a «Pendiente». */}
+                      {m.status === 'rechazado' ? <option disabled>Rechazado</option> : <option>Pagado</option>}
                       <option>Pendiente</option>
                     </select>
                   </td>
@@ -753,6 +755,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
                 <span>{m.method}</span>
                 <span>{m.caja_origen}</span>
                 {isPend && <span style={{ color: 'var(--c-oro-texto)', fontWeight: 700 }}>Pendiente</span>}
+                {m.status === 'rechazado' && <span style={{ color: 'var(--c-laca)', fontWeight: 700 }}>Rechazado · no suma</span>}
               </div>
             </div>
           )

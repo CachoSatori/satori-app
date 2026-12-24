@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
 313 · La función vieja contra la nueva sobre datos al azar. SOLO Postgres LOCAL: clona una base que tenga hasta la 300 o más (sin la 313), aplica la
-313, guarda las dos funciones viejas en el esquema t313 (texto de la 264 y la 300) y compara. Borra el clon al terminar.
+313, guarda la función vieja en el esquema t313 (texto de la 264) y compara. Borra el clon al terminar.
 
   PGHOST=/tmp PGPORT=5499 PGUSER=postgres python3 scripts/sql/313_equivalencia.py <base plantilla> [bases] [semilla] [--mutar NOMBRE | --mutaciones]
 
 Por cada base de datos ficticia (313_siembra.sql: exactas, repetidas, NC y ND, ya unidas, otra empresa, otro local, dos posibles, fotos de otro, dos emisores…):
   A · el cruce: las facturas de cada proveedor, TODOS los campos, en la lectura completa y en la parcial (los dos locales y «todos»).
   B · confirmar: cada pago con cada rol; misma respuesta (o mismo código y texto de error) y misma fila escrita. Se deshace entre una y otra.
-  C · unir sola: se llama hasta que deja de decir «releer»; mismas uniones, mismos motivos, misma lectura final, con owner, manager y «todos».
-  D · al final de cada base, un pago tras otro, confirmados de verdad: mismo estado final.
+  C · al final de cada base, un pago tras otro, confirmados de verdad: mismo estado final.
 Sale 0 solo si no hay ninguna diferencia. Con --mutar tiene que haberlas (se cuentan).
 """
 from __future__ import annotations
@@ -19,8 +18,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[2]
 if not (os.environ.get('PGHOST', '').startswith('/') or os.environ.get('PGHOST') in ('localhost', '127.0.0.1')):
     sys.exit('313_equivalencia: solo una base LOCAL')
-PROV, CONF, UNIR, POS = ('public._fe_conciliacion_proveedores(text,uuid[])', 'public.fe_pago_exacta_confirmar(uuid)', 'public.fe_pago_exactas_unir(text)',
-                         'public._fe_exactas_proveedores_posibles(text)')
+PROV, CONF = 'public._fe_conciliacion_proveedores(text,uuid[])', 'public.fe_pago_exacta_confirmar(uuid)'
 # nombre → (función, texto que aparece UNA vez, reemplazo)
 MUT = {
     'sin_facturas_de_otros': (PROV, 'select x.comprobante_id from public.fe_cruces x where x.vigente and', 'select x.comprobante_id from public.fe_cruces x where false and'),
@@ -33,10 +31,7 @@ MUT = {
     'otro_proveedor_misma_cedula': (PROV, "or regexp_replace(coalesce(s.cedula, ''), '\\D', '', 'g') = any (v_ceds)", ''),
     'salen_las_de_otros': (PROV, "where (e ->> 'supplier_id')::uuid = any (p_proveedores)", 'where true'),
     'confirmar_otro_proveedor': (CONF, 'array[v_m.supplier_id]', 'array[]::uuid[]'),
-    'confirmar_todos_los_locales': (CONF, '_fe_conciliacion_proveedores(v_m.location_id,', '_fe_conciliacion_proveedores(null,'),
     'confirmar_empates': (CONF, "and x.tipo = 'exacta'", ''),
-    'soltar_ajenas': (UNIR, "where s.motivo <> 'factura_con_foto'", 'where true'),
-    'unir_antes_de_soltar': (UNIR, 'if v_soltar is null then\n        select jsonb_agg(x) into v_unir from (select * from public._fe_exactas_por_unir(p_local, v_parte)', 'v_soltar := null; if true then\n        select jsonb_agg(x) into v_unir from (select * from public._fe_exactas_por_unir(p_local, v_parte)'),
 }
 FUNCIONES = r"""
 create function t313.probar_confirmar(p_fn text, p_mov uuid) returns text language plpgsql as $$
@@ -54,30 +49,11 @@ end $$;
 create function t313.estado() returns text language sql as $$
   select coalesce((select string_agg(x, E'\n' order by x) from (select (to_jsonb(g) - 'id' - 'confirmado_en' - 'deshecho_en')::text as x from public.fe_pago_grupos g) z), '')
       || coalesce((select string_agg(comprobante_id::text, ',' order by comprobante_id) from public.fe_exacta_no_sola), '') $$;
-create function t313.orden(j jsonb) returns text language sql as $$
-  -- grupos_app y soltadas salen por id de fila: en otro orden es lo mismo. Y una foto tomada por dos facturas sale dos veces en
-  -- «recepciones» sin orden fijo entre ellas (así es fe_conciliacion: también cambia entre dos llamadas de la vieja)
-  select (j - 'grupos_app' - 'soltadas' #- '{cruce,recepciones}')::text || coalesce((select string_agg(e::text, ',' order by e::text) from jsonb_array_elements(j -> 'cruce' -> 'recepciones') e), '') || coalesce((select string_agg(e::text, ',' order by e::text) from jsonb_array_elements(j -> 'grupos_app') e), '')
-      || coalesce((select string_agg(e::text, ',' order by e::text) from jsonb_array_elements(j -> 'soltadas') e), '') $$;
-create function t313.probar_unir(p_fn text, p_local text, out r text, out vueltas integer, out hizo integer) language plpgsql as $$
-declare j jsonb;
-begin
-  begin
-    vueltas := 0; hizo := 0;
-    loop
-      begin execute format('select %s($1)', p_fn) into j using p_local; exception when others then r := sqlstate || ' ' || sqlerrm; exit; end;
-      vueltas := vueltas + 1; hizo := hizo + (j ->> 'unidas')::integer + (j ->> 'soltadas_ahora')::integer;
-      exit when not coalesce((j ->> 'releer')::boolean, false) or vueltas > 40;
-    end loop;
-    r := case when vueltas > 40 then 'CICLO: une y suelta lo mismo sin fin' else coalesce(r, t313.orden(j)) || t313.estado() end;
-    raise exception 'DESHACER';
-  exception when others then if sqlerrm <> 'DESHACER' then raise; end if; end;
-end $$;
 create table t313.dif (parte text, caso text, vieja text, nueva text);
 create table t313.cuenta (parte text, k text, n bigint default 1);
 
-create function t313.una_base(p jsonb, semilla double precision, partes text default 'ABCD') returns void language plpgsql as $$
-declare c jsonb; z record; r record; m record; a text; b text; v_loc text; u text; ua record; ub record; e1 text; e2 text; v_ids uuid[];
+create function t313.una_base(p jsonb, semilla double precision, partes text default 'ABC') returns void language plpgsql as $$
+declare c jsonb; z record; r record; m record; a text; b text; v_loc text ; u text; e1 text; e2 text; v_ids uuid[];
 begin
   perform t313.limpiar(); perform t313.sembrar(p, semilla); analyze public.fe_comprobantes, public.documents, public.cash_movements;
   if partes ~ 'A' then
@@ -110,24 +86,14 @@ begin
     end loop;
   end loop;
   end if;
-  if partes ~ 'C' then
-  foreach u in array array['owner', 'manager'] loop
-    perform t313.como(u);
-    foreach v_loc in array array['e15-a', null] loop
-      select * into ua from t313.probar_unir('t313.unir_vieja', v_loc); select * into ub from t313.probar_unir('public.fe_pago_exactas_unir', v_loc);
-      if ua.r <> ub.r then insert into t313.dif values ('C', u || ' ' || coalesce(v_loc, 'todos') || ' semilla ' || semilla, ua.r, ub.r); end if;
-      insert into t313.cuenta values ('C', case when ua.hizo > 0 then 'con algo por hacer' else 'nada por hacer' end, 1), ('C vueltas vieja', ua.vueltas::text, 1), ('C vueltas nueva', ub.vueltas::text, 1), ('C uniones y sueltas', '', ua.hizo);
-    end loop;
-  end loop;
-  end if;
-  if partes !~ 'D' then return; end if;
+  if partes !~ 'C' then return; end if;
   perform t313.como('owner'); v_ids := array(select id from public.cash_movements order by md5(id::text));
   begin foreach z.id in array v_ids loop begin perform t313.confirmar_vieja(z.id); exception when others then null; end; end loop; a := t313.estado(); raise exception 'DESHACER';
   exception when others then if sqlerrm <> 'DESHACER' then raise; end if; end;
   begin foreach z.id in array v_ids loop begin perform public.fe_pago_exacta_confirmar(z.id); exception when others then null; end; end loop; b := t313.estado(); raise exception 'DESHACER';
   exception when others then if sqlerrm <> 'DESHACER' then raise; end if; end;
-  if a <> b then insert into t313.dif values ('D', 'semilla ' || semilla, a, b); end if;
-  insert into t313.cuenta values ('D', 'todos los pagos en fila');
+  if a <> b then insert into t313.dif values ('C', 'semilla ' || semilla, a, b); end if;
+  insert into t313.cuenta values ('C', 'todos los pagos en fila');
 end $$;
 """
 
@@ -147,8 +113,7 @@ def funcion(archivo: str, nombre: str, nueva: str) -> str:
 
 def preparar(plantilla: str, db: str) -> None:
     psql(f'drop database if exists {db};', 'postgres'); psql(f'create database {db} template {plantilla};', 'postgres')
-    psql((R / 'scripts/sql/313_siembra.sql').read_text() + FUNCIONES + funcion('supabase/migrations/264_fe_pago_exacta_1a1.sql', 'fe_pago_exacta_confirmar', 'confirmar_vieja')
-         + funcion('supabase/migrations/300_fe_exactas_solas.sql', 'fe_pago_exactas_unir', 'unir_vieja'), db)
+    psql((R / 'scripts/sql/313_siembra.sql').read_text() + FUNCIONES + funcion('supabase/migrations/264_fe_pago_exacta_1a1.sql', 'fe_pago_exacta_confirmar', 'confirmar_vieja'), db)
     psql((R / 'supabase/migrations/313_fe_confirmar_rapido.sql').read_text(), db)
 
 
@@ -159,7 +124,7 @@ def correr(db: str, bases: int, semilla: int, mutar: str | None) -> int:
         if d.count(viejo) != 1:
             raise SystemExit(f'mutación {mutar}: el texto aparece {d.count(viejo)} veces')
         psql(d.replace(viejo, nuevo), db)
-    hechas, partes = 0, 'ABCD' if not mutar else {PROV: 'A', CONF: 'B', UNIR: 'C'}[MUT[mutar][0]]
+    hechas, partes = 0, 'ABC' if not mutar else {PROV: 'A', CONF: 'B'}[MUT[mutar][0]]
     for k in range(bases):
         chica = k % 3 != 2
         p = f'''{{"prov":{4 if chica else 9},"fe":{26 if chica else 60},"hist":12,"notas":{5 if chica else 10},"pagos":{24 if chica else 60},"dias":{9 if chica else 30},"montos":{3 if chica else 8},"raro":{[0.4, 1.0, 0.7][k % 3]}}}'''

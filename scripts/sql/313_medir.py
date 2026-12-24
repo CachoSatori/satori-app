@@ -18,7 +18,6 @@ R = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('e313', R / 'scripts/sql/313_equivalencia.py'); e = importlib.util.module_from_spec(spec); spec.loader.exec_module(e)
 DB = f'm313_{os.getpid()}'
 CONF = {'ANTES': 't313.confirmar_vieja', 'DESPUÉS': 'public.fe_pago_exacta_confirmar'}
-UNIR = {'ANTES': 't313.unir_vieja', 'DESPUÉS': 'public.fe_pago_exactas_unir'}
 
 
 class Conexion:
@@ -82,8 +81,7 @@ def main() -> None:
                 insert into fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, moneda, total_comprobante, xml_path, xml_sha256, estado_parseo, fuente)
                 select 'e15-a', t313.clave(700000 + n), 'factura', '4.4', lpad((700000 + n)::text, 20, '0'), now(), t313.ced(n % 3 + 2), 'CRC', 777000 + n, 'z', md5('z') || md5('y'), 'ok', 'p' from generate_series(1, 5) n; analyze;""")
             c.fin()
-            print('  proveedores con algo posible: ' + e.psql("select t313.como('owner'); select cardinality(public._fe_exactas_proveedores_posibles('e15-a'))", DB).split()[-1] + ' (prod, 24-dic: 3)')
-            for k, fn in UNIR.items():
+            for k, fn in {'SIN CAMBIO': 'public.fe_pago_exactas_unir'}.items():
                 c = Conexion(); c.q('begin;'); vs = []
                 for _ in range(8):
                     ms, w, r = c.mide(f"select coalesce(j ->> 'releer', 'fin') || ' ' || (j ->> 'unidas') || '+' || (j ->> 'soltadas_ahora') from (select {fn}('e15-a') as j offset 0) x;")
@@ -91,7 +89,7 @@ def main() -> None:
                     if r[0].startswith('fin'):
                         break
                 otra = c.mide(f"select length({fn}('e15-a')::text);")[0]; c.q('rollback;'); c.fin()
-                print(f"  {k:<8} abrir la pantalla con 5 por unir, vueltas en ms cpu (unidas+soltadas): {' · '.join(vs)} = {sum(int(v.split()[0]) for v in vs)} · otra vez, sin nada por hacer: {otra:.0f}", flush=True)
+                print(f"  {k} abrir la pantalla con 5 por unir, vueltas en ms cpu (unidas+soltadas): {' · '.join(vs)} = {sum(int(v.split()[0]) for v in vs)} · otra vez, sin nada por hacer: {otra:.0f}", flush=True)
         finally:
             e.psql(f'drop database if exists {DB} with (force);', 'postgres')
 

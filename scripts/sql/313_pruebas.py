@@ -17,7 +17,7 @@ DB = f'p313_{os.getpid()}'
 MIG = (R / 'supabase/migrations/313_fe_confirmar_rapido.sql').read_text()
 ATRAS = (R / 'scripts/sql/313_rollback.sql').read_text()
 RES: list[tuple[str, bool, str]] = []
-CONF, PROV, UNIR = 'public.fe_pago_exacta_confirmar(uuid)', 'public._fe_conciliacion_proveedores(text,uuid[])', 'public.fe_pago_exactas_unir(text)'
+CONF, PROV = 'public.fe_pago_exacta_confirmar(uuid)', 'public._fe_conciliacion_proveedores(text,uuid[])'
 # nombre → (función, texto, reemplazo, casos que tienen que caer)
 MUT = {
     'todos_los_locales': (CONF, '_fe_conciliacion_proveedores(v_m.location_id,', '_fe_conciliacion_proveedores(null,', {'L1'}),
@@ -25,7 +25,6 @@ MUT = {
     'sin_local': (CONF, 'if not public._fe_puede_local(v_m.location_id) then', 'if false then', {'P manager_sin_local'}),
     'sin_red': (PROV, "is distinct from '9cbab6a75216ac3f92c81609b34e90fe'", 'is null', {'R1'}),
     'empates': (CONF, "and x.tipo = 'exacta'", '', {'E1'}),
-    'lee_todo_siempre': (UNIR, 'if cardinality(v_provs) <= 4 then', 'if false then', {'U1'}),
     'lee_todo_al_confirmar': (CONF, 'public._fe_conciliacion_proveedores(v_m.location_id, array[v_m.supplier_id])', 'public.fe_conciliacion(v_m.location_id, 120)', {'V1'}),
 }
 CASOS = r"""
@@ -104,8 +103,6 @@ def casos() -> list[tuple[str, bool, str]]:
     leer = "select coalesce((select calls from pg_stat_xact_user_functions where funcname = 'fe_conciliacion'), 0);"
     r = psql(f"set track_functions = 'all'; begin; select t313.conf('exacto'); {leer} rollback;").split('\n')
     ok('V1 confirmar no lee el cruce entero', r[-1] == '0', r[-1])
-    r = psql(f"set track_functions = 'all'; begin; select t313.como('owner'); select public.fe_pago_exactas_unir('e15-a') ->> 'unidas'; {leer} select public.fe_pago_exactas_unir('e15-a') ->> 'releer'; {leer} rollback;").split('\n')
-    ok('U1 unir: la vuelta que une no lee el cruce entero; la que lo devuelve, una vez', r[-4:] in (['2', '0', '', '1'], ['1', '0', '', '1']), str(r))
     # R · la red: si alguien cambia fe_conciliacion, se usa la nueva (entera), no la copia
     cambia = "do $x$ begin execute replace(pg_get_functiondef('public.fe_conciliacion(text,integer)'::regprocedure), '''factura_compra'') and h.estado', '''factura_compra'') and true and h.estado'); end $x$;"
     r = psql(f"set track_functions = 'all'; begin; {cambia} select t313.conf('exacto'); {leer} rollback;").split('\n')
@@ -127,7 +124,7 @@ def main() -> int:
         VIEJA['dos_locales'] = psql(CONFIRMA.format(p='dos_locales', u='owner', antes='')).split('\n')[-1]
         foto = """select string_agg(x, '|' order by x) from (select p.oid::regprocedure::text || md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, '') || coalesce(obj_description(p.oid), '') as x from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f') z"""
         antes = psql(foto)
-        for w in ('fe_conciliacion(text,integer)', '_fe_pago_exactas(text,jsonb)', 'fe_pago_exacta_confirmar(uuid)', 'fe_pago_exactas_unir(text)', '_fe_exactas_por_unir(text,jsonb)', '_fe_exactas_por_soltar(text,jsonb)', '_fe_exactas_con_foto(jsonb)'):
+        for w in ('fe_conciliacion(text,integer)', '_fe_pago_exactas(text,jsonb)', 'fe_pago_exacta_confirmar(uuid)'):
             d = psql(f"select pg_get_functiondef('public.{w}'::regprocedure)")
             i = d.index('$function$') + 10
             psql(d[:i] + '/* otra */' + d[i:])

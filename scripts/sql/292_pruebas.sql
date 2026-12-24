@@ -179,7 +179,7 @@ begin
   select array_agg(f->>'nombre' order by f->>'nombre') into n from jsonb_array_elements(v->'fichas') f where f->>'nombre' like 'Ficticio 292 %';
   return n = array['Ficticio 292 plato A', 'Ficticio 292 plato C', 'Ficticio 292 roll S', 'Ficticio 292 salsa P']
      and pg_temp.sin_plata(v)
-     and (select array_agg(k order by k) from jsonb_object_keys(v) k) = array['area', 'fichas', 'insumos', 'jefes', 'local', 'preparaciones', 'resumen']
+     and (select array_agg(k order by k) from jsonb_object_keys(v) k where k <> 'platos') = array['area', 'fichas', 'insumos', 'jefes', 'local', 'preparaciones', 'resumen']
      and not exists (select 1 from jsonb_array_elements(v->'fichas') f, jsonb_object_keys(f) k
                       where k not in ('id', 'nombre', 'tipo', 'area', 'venta_pct', 'estado', 'fuente_version', 'fuente_publicada', 'lineas',
                                       'rinde', 'pasos', 'cuidado', 'alergenos', 'huecos', 'afuera', 'respuestas', 'revision'));

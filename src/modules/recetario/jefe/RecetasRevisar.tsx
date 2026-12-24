@@ -15,8 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import type { Guardado, ResultadoJefe } from '../../../shared/api/recetarioJefe'
 import {
-  baseUnidad, buscar, dudas, estadoTexto, faltan, lineaLista, medidaDeNuevo, medidaPreparacion, muyLejos, NOMBRE_MEDIDA,
-  NOMBRE_U, ordenar, revisionInicial, sinEscribir, sugerencias, textoFaltan, UNIDADES_RINDE, unidadesDe, unidadesPreparacion,
+  baseUnidad, buscar, conSusPlatos, dudas, esPlato, estadoTexto, faltan, lineaLista, medidaDeNuevo, medidaPreparacion, muyLejos, notaPorciones, NOMBRE_MEDIDA,
+  NOMBRE_U, ordenar, PORCIONES_MAX, revisionInicial, sinEscribir, sugerencias, textoFaltan, UNIDADES_RINDE, unidadesDe, unidadesPreparacion,
   unidadPreferida, type AccionJefe, type AreaJefe, type DatosJefe, type FichaJefe, type LineaRev, type Pendiente, type Pestana,
   type Ref, type Revision,
 } from './jefeLogica'
@@ -448,7 +448,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
         <span aria-hidden="true">{!lista ? '⚠' : l.ref?.tipo === 'sub' ? '↳' : ''}</span>
         <span>
           {nombre}
-          {l.ref?.tipo === 'sub' && !l.ref.publicada && <span className="rj-tag">sin escribir</span>}
+          {l.ref?.tipo === 'sub' && !l.ref.publicada && <span className="rj-tag">{esPlato(l.ref) ? 'sin publicar' : 'sin escribir'}</span>}
           {l.ref?.tipo === 'nuevo' && <span className="rj-tag">nuevo</span>}
           {l.deEncuesta && <span className="rj-tag" data-testid="rj-de-encuesta">respondido en la encuesta</span>}
           {l.hueco && l.dicho && l.ref && <span className="rj-linea-dice">en la ficha dice: «{l.dicho}»</span>}
@@ -459,6 +459,8 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
   }
 
   /** La medida que viene elegida: la suya, o la del rinde si es una preparación. */
+  const unidadDeRef = (ref: Ref): UnidadReceta => (esPlato(ref) ? 'porcion' : ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : medidaDeRef(ref) ?? 'g')
+  const porcionesDe = (ref: Ref | null) => (ref?.tipo === 'sub' ? datos.platos?.find(p => p.id === ref.id)?.porciones ?? null : null)
   const medidaDeRef = (ref: Ref): BaseInsumo | null => (ref.tipo === 'sub' ? medidaPreparacion(ref.id, datos.fichas ?? []) : ref.medida)
   /** Pone un ingrediente nuevo, con su medida: en el renglón sin resolver o como renglón agregado. */
   const ponerNuevo = (linea: LineaRev | null, nombre: string, medida: BaseInsumo) => {
@@ -480,21 +482,21 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
       {editando && <p className="cnt-nota">¿Así lo hacen hoy? Tocá lo que esté distinto.</p>}
 
       {hoja?.tipo === 'cual' && (
-        <HojaCual linea={lineaHoja} datos={datos}
+        <HojaCual linea={lineaHoja} datos={conSusPlatos(f, datos)}
           onElegir={ref => {
             if (!lineaHoja) {
               // «+ Agregar algo que falta»: la línea nueva, y enseguida «¿cuánto?»
               const k = `n${Date.now().toString(36)}`
-              const u: UnidadReceta = ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : medidaDeRef(ref) ?? 'g'
+              const u = unidadDeRef(ref)
               cambiar({ ...rev, lineas: [...rev.lineas, { k, ref, cantidad: null, unidad: u, noLleva: false, noSe: false, hueco: 'cuanto', dicho: null, deEncuesta: false, antes: null, nota: null }] })
               setHoja({ tipo: 'cuanto', k }); return
             }
             const medida = ref.tipo === 'sub' ? null : ref.medida
-            const compatible = lineaHoja.unidad === 'a_gusto' || (lineaHoja.unidad !== null && (medida === null || baseUnidad(lineaHoja.unidad) === medida))
+            const compatible = esPlato(ref) ? lineaHoja.unidad === 'porcion' : lineaHoja.unidad === 'a_gusto' || (lineaHoja.unidad !== null && (medida === null || baseUnidad(lineaHoja.unidad) === medida))
             if (compatible && (lineaHoja.unidad === 'a_gusto' || (lineaHoja.cantidad ?? 0) > 0)) {
               ponerLinea(lineaHoja.k, { ref, noLleva: false, noSe: false, dudaTexto: null }); setHoja(null); return
             }
-            const u: UnidadReceta = ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : (compatible && lineaHoja.unidad) || (medidaDeRef(ref) ?? 'g')
+            const u: UnidadReceta = ref.tipo === 'insumo' ? unidadDeRef(ref) : (compatible && lineaHoja.unidad) || unidadDeRef(ref)
             ponerLinea(lineaHoja.k, { ref, unidad: u, cantidad: null, noLleva: false, noSe: false, dudaTexto: null })
             setHoja({ tipo: 'cuanto', k: lineaHoja.k })
           }}
@@ -520,7 +522,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
         </div>
       )}
       {hoja?.tipo === 'cuanto' && lineaHoja && (
-        <HojaCuanto key={lineaHoja.k} linea={lineaHoja} medidaPrep={lineaHoja.ref?.tipo === 'sub' ? medidaDeRef(lineaHoja.ref) : null}
+        <HojaCuanto key={lineaHoja.k} linea={lineaHoja} medidaPrep={lineaHoja.ref?.tipo === 'sub' ? medidaDeRef(lineaHoja.ref) : null} porciones={porcionesDe(lineaHoja.ref)}
           onListo={(cantidad, unidad) => { ponerLinea(lineaHoja.k, { cantidad, unidad, noLleva: false, noSe: false, dudaTexto: null }); setHoja(null) }}
           onNoLleva={() => { ponerLinea(lineaHoja.k, { noLleva: true, noSe: false }); setHoja(null) }}
           onNoSe={() => { ponerLinea(lineaHoja.k, { noSe: true, noLleva: false, dudaTexto: null }); setHoja(null) }}
@@ -621,6 +623,15 @@ function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onNoLlev
   const [busca, setBusca] = useState('')
   const sug = useMemo(() => sugerencias(linea?.nombreFicha ?? linea?.dicho ?? null, datos), [linea, datos])
   const encontrados = useMemo(() => buscar(busca, datos), [busca, datos])
+  const opcion = (r: Ref) => {
+    const falta = r.tipo === 'sub' && r.sinPorciones
+    return (
+      <button key={`${r.tipo}:${'id' in r ? r.id : r.nombre}`} type="button" className="cnt-opcion" disabled={falta} onClick={() => onElegir(r)}>
+        {r.nombre}{esPlato(r) ? ' (plato)' : r.tipo === 'sub' ? ' (preparación)' : ''}
+        {falta && <span className="rj-linea-dice">Falta decir en su ficha cuántas porciones rinde</span>}
+      </button>
+    )
+  }
   const nombreNuevo = (busca.trim() || linea?.nombreFicha || linea?.dicho || '').trim()
   return (
     <div className="rj-hoja" role="dialog" aria-label="¿Cuál es?" data-testid="rj-hoja-cual">
@@ -628,13 +639,13 @@ function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onNoLlev
       <p className="cnt-nota">{linea ? '¿Cuál es?' : '¿Qué lleva?'}{sug.length > 0 ? ' (las más parecidas)' : ''}</p>
       {sug.length > 0 && (
         <div className="rj-sugeridas" data-testid="rj-sugeridas">
-          {sug.map(r => <button key={`${r.tipo}:${'id' in r ? r.id : r.nombre}`} type="button" className="cnt-opcion" onClick={() => onElegir(r)}>{r.nombre}{r.tipo === 'sub' ? ' (preparación)' : ''}</button>)}
+          {sug.map(opcion)}
         </div>
       )}
       <input type="search" className="cnt-buscar-campo" aria-label="Buscar otro" placeholder="🔍 Buscar otro…" value={busca} onChange={e => setBusca(e.target.value)} />
       {encontrados.length > 0 && (
         <div className="rj-sugeridas">
-          {encontrados.map(r => <button key={`${r.tipo}:${'id' in r ? r.id : r.nombre}`} type="button" className="cnt-opcion" onClick={() => onElegir(r)}>{r.nombre}{r.tipo === 'sub' ? ' (preparación)' : ''}</button>)}
+          {encontrados.map(opcion)}
         </div>
       )}
       <div className="rj-sugeridas">
@@ -668,18 +679,20 @@ function Teclas({ texto, onTexto }: { texto: string; onTexto: (t: string) => voi
 }
 const leer = (t: string): number | null => { const x = t.replace(',', '.'); return /^\d+(\.\d+)?$/.test(x) && Number(x) > 0 ? Number(x) : null }
 
-function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, onCerrar }: {
-  linea: LineaRev; medidaPrep: BaseInsumo | null; onListo: (c: number | null, u: UnidadReceta) => void; onNoLleva: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
+function HojaCuanto({ linea, medidaPrep, porciones, onListo, onNoLleva, onNoSe, onCambiar, onCerrar }: {
+  linea: LineaRev; medidaPrep: BaseInsumo | null; porciones: number | null; onListo: (c: number | null, u: UnidadReceta) => void; onNoLleva: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
 }) {
   const medida = linea.ref?.tipo === 'sub' || !linea.ref ? null : linea.ref.medida
-  const ofrecidas = medida ? unidadesDe(medida) : unidadesPreparacion(medidaPrep)
+  const plato = esPlato(linea.ref)
+  const ofrecidas: UnidadReceta[] = plato ? ['porcion'] : medida ? unidadesDe(medida) : unidadesPreparacion(medidaPrep)
   const inicial = linea.unidad && linea.unidad !== 'a_gusto' && ofrecidas.includes(linea.unidad) ? linea.unidad : ofrecidas[0]
   const [unidad, setUnidad] = useState<UnidadReceta>(inicial)
   // el primer número que se toca reemplaza lo que había (como seleccionar todo)
   const [texto, setTexto] = useState(linea.cantidad !== null && !linea.noLleva && !linea.noSe ? num(linea.cantidad) : '')
   const [fresco, setFresco] = useState(true)
   const [seguro, setSeguro] = useState<number | null>(null)
-  const valor = leer(texto)
+  const leido = leer(texto)
+  const valor = plato && leido !== null && leido > PORCIONES_MAX ? null : leido
   const listo = () => {
     if (valor === null) return
     if (muyLejos(linea.antes, valor, unidad)) { setSeguro(valor); return }
@@ -696,7 +709,7 @@ function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, 
   )
   return (
     <div className="rj-hoja" role="dialog" aria-label="¿Cuánto lleva?" data-testid="rj-hoja-cuanto">
-      <p className="rj-hoja-titulo">{linea.ref?.nombre ?? 'Ingrediente'} · ¿cuánto lleva?</p>
+      <p className="rj-hoja-titulo">{linea.ref?.nombre ?? 'Ingrediente'} · {plato ? '¿cuántas porciones lleva?' : '¿cuánto lleva?'}</p>
       {linea.dicho && <p className="cnt-nota">En la ficha dice: «{linea.dicho}»</p>}
       <div className="rj-hoja-cuerpo">
         <div>
@@ -704,18 +717,25 @@ function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, 
           <Teclas texto={fresco ? '' : texto} onTexto={t => { setFresco(false); setTexto(t) }} />
         </div>
         <div className="cnt-paso">
-          <div className="cnt-opciones" role="group" aria-label="Unidad" data-testid="rj-unidades">
+          {plato && (
+            <div className="cnt-opciones" role="group" aria-label="Porciones" data-testid="rj-porciones">
+              {([[0.5, 'Media'], [1, 'Una'], [2, 'Dos']] as const).map(([c, t]) => (
+                <button key={c} type="button" className={`cnt-opcion${valor === c ? ' activa' : ''}`} aria-pressed={valor === c} onClick={() => { setFresco(true); setTexto(num(c)) }}>{t}</button>
+              ))}
+            </div>
+          )}
+          {!plato && <div className="cnt-opciones" role="group" aria-label="Unidad" data-testid="rj-unidades">
             {ofrecidas.map(u => (
               <button key={u} type="button" className={`cnt-opcion${unidad === u ? ' activa' : ''}`} aria-pressed={unidad === u} onClick={() => setUnidad(u)}>{NOMBRE_U[u]}</button>
             ))}
-          </div>
+          </div>}
           <p className="cnt-nota" data-testid="rj-nota-medida">
-            {medida ? `Solo su medida (${NOMBRE_MEDIDA[medida]}).` : !medidaPrep ? 'Peso, volumen o unidades.'
+            {plato ? notaPorciones(porciones) : medida ? `Solo su medida (${NOMBRE_MEDIDA[medida]}).` : !medidaPrep ? 'Peso, volumen o unidades.'
               : baseUnidad(unidad) === medidaPrep ? `Esta preparación rinde en ${NOMBRE_MEDIDA[medidaPrep]}.`
                 : `Esta preparación rinde en ${NOMBRE_MEDIDA[medidaPrep]}. Si la usan en ${NOMBRE_MEDIDA[baseUnidad(unidad) ?? 'g']}, ponelo así: después va a hacer falta la equivalencia.`}
           </p>
           <div className="rj-sugeridas">
-            <button type="button" className="cnt-accion" onClick={() => onListo(null, 'a_gusto')}>A gusto</button>
+            {!plato && <button type="button" className="cnt-accion" onClick={() => onListo(null, 'a_gusto')}>A gusto</button>}
             <button type="button" className="cnt-accion" onClick={onNoLleva}>No lleva</button>
             <button type="button" className="cnt-accion" onClick={onNoSe}>No sé</button>
             {!linea.hueco && <button type="button" className="cnt-accion" onClick={onCambiar}>Cambiar el ingrediente</button>}

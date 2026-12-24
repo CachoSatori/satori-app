@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest'
 const raiz = path.resolve(__dirname, '../../..')
 const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
 const sql = leer('supabase/migrations/292_recetario_revisar_publicar.sql')
+const todo312 = leer('supabase/migrations/312_recetario_plato_en_plato.sql')
+const sql312 = todo312.slice(todo312.indexOf('-- ── 4. '), todo312.indexOf('-- ── 5. '))   // la revisión del jefe: suma claves a las mismas respuestas
 const cliente = leer('src/shared/api/recetarioJefe.ts')
 const parser = leer('src/modules/recetario/jefe/jefeLogica.ts')
 
@@ -41,10 +43,11 @@ describe('contrato 292 — pantalla del jefe', () => {
     for (const fn of ['recetario_jefe_fichas', '_recetario_lineas_json', '_recetario_contenido_json']) {
       for (const k of claves(cuerpo(fn))) expect(k, `${fn}: ${k}`).not.toMatch(PLATA)
     }
+    for (const k of claves(sql312)) expect(k, `312: ${k}`).not.toMatch(PLATA)
   })
 
   it('el parser de la tablet lee solo claves que la base manda (lista blanca) y ninguna de plata', () => {
-    const base = new Set([...claves(cuerpo('recetario_jefe_fichas')), ...claves(cuerpo('_recetario_lineas_json')), ...claves(cuerpo('_recetario_contenido_json'))])
+    const base = new Set([...claves(cuerpo('recetario_jefe_fichas')), ...claves(cuerpo('_recetario_lineas_json')), ...claves(cuerpo('_recetario_contenido_json')), ...claves(sql312)])
     const ini = parser.indexOf('function lineaServidor')
     const fin = parser.indexOf('// ── Unidades')
     const leidas = new Set([...parser.slice(ini, fin).matchAll(/(?:\b[a-zA-Z]+|\))\.([a-z]+(?:_[a-z]+)+|[a-z]+)\b(?=[,)\s?!}])/g)].map(x => x[1])

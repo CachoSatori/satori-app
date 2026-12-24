@@ -30,7 +30,8 @@ const FALTA: Record<string, string> = {
   falta_conversion: 'falta la conversión entre medidas',
   cambio_de_medida: 'cambió la medida desde que se ligó: hay que ligarlo de nuevo',
   producto_sin_costo: 'nunca se compró: espera la factura o un costo a mano (Inventario → Líneas y costos)',
-  preparacion_sin_rinde: 'la preparación no dice cuánto rinde: se corrige en su ficha',
+  plato_de_baja: 'está dado de baja o sacado de uso, y otro plato lo lleva: volver a usarlo o sacarlo del combo',
+  preparacion_sin_rinde: 'no dice cuánto rinde (un plato, en porciones): se corrige en su ficha',
 }
 const AREA: Record<string, string> = { cocina: 'Cocina', sushi: 'Sushi', barra: 'Barra' }
 

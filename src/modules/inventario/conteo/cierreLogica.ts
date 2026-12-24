@@ -92,6 +92,10 @@ export const textoAparte = (x: LugarAparte): string => (x.motivo === 'sin_produc
   ? `Lugar sin productos: ${x.nombre}. Mientras esté así, el stock no arranca. Si no se usa, dalo de baja en «Lugares y orden»: el próximo conteo ya no lo pide.`
   : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`)
 export const claveDistinto = (l: LugarCierre, d: Distinto): string => `${l.id}:${d.producto_id}`
+/** 314 · la marca «está bien» del jefe vale para ESE número de ese conteo: sigue puesta al recargar o al ir a contar otra cosa y volver; si el número cambió, se pide de nuevo. */
+export const claveMarca = (fecha: string, l: LugarCierre, d: Distinto): string => `${fecha}|${claveDistinto(l, d)}|${d.cantidad}`
+export const confirmadosDe = (v: VerCierre, marcas: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(v.resumen.lugares.flatMap(l => l.distintos.filter(d => marcas.has(claveMarca(v.fecha, l, d))).map(d => claveDistinto(l, d))))
 
 /** ¿Todo lo contado ya vale sin que el jefe cierre? Un lugar que nadie contó no cambia nada: de una fecha pasada ya no se cuenta. */
 export const todoVale = (r: ResumenCierre): boolean => {

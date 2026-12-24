@@ -16,18 +16,21 @@ export const CAUSAS: Readonly<Record<ClaseDuda, readonly Causa[]>> = {
   lugar_sin_numero: ['no_esta', 'antes_mal', 'otro_producto', 'no_se'],
 }
 export interface CompraAntes { cantidad: number; fecha: string }
+export interface LugarDeDuda { id: string; nombre: string; cantidad: number }
 interface Base {
   id: string; clase: ClaseDuda; nombre: string; unidad: string; lugar: string | null
   habia: number; entro: number; quedo: number | null; serie: { fecha: string; cantidad: number }[]; compraAntes: CompraAntes | null
   causa: Causa | null; cantidad: number | null; otroProducto: string | null; contesto: string | null; contestadaEn: string | null
 }
 export interface Duda extends Base { huella: string; productoId: string; lugarId: string | null; enLugar: boolean
-  /** Dónde recontar: primero donde más cambió. */
-  lugares: string[] }
+  /** Cuánto se contó en cada lugar; primero donde más cambió. Es adonde se puede ir a recontar. */
+  lugares: LugarDeDuda[] }
 export interface VerDudas { disponible: boolean; fecha: string; anterior: string | null; ceros: number; dudas: Duda[] }
 export type EstadoDuda = 'abierta' | 'contestada' | 'resuelta' | 'anulada' | 'sin_respuesta'
 export interface DudaGerencia extends Base { fechaA: string; estado: EstadoDuda; vista: boolean; motivo: 'mismo_dia' | 'nunca_comprado' | 'dos_areas' | null
-  resueltaComo: string | null; ahora: number | null; antesDijo: number }
+  resueltaComo: string | null; ahora: number | null; antesDijo: number
+  /** Lo último que contestó antes de que la duda cambiara (se recontó, se resolvió o pasó a gerencia). Solo si no hay una respuesta que valga. */
+  previa: { causa: Causa; cantidad: number | null; otroProducto: string | null; contesto: string | null; contestadaEn: string | null } | null }
 export interface VerDudasGerencia { aplica: boolean; dudas: DudaGerencia[] }
 
 type O = Record<string, unknown>
@@ -50,14 +53,17 @@ export function parsearDudas(d: unknown): VerDudas {
   const r = o(d)
   return { disponible: r.disponible === true, fecha: s(r.fecha), anterior: sn(r.anterior), ceros: nn(r.ceros) ?? 0,
     dudas: a(r.dudas).flatMap(y => { const x = o(y); const b = leerBase(x)
-      return b ? [{ ...b, huella: s(x.huella), productoId: s(x.producto_id), lugarId: sn(x.lugar_id), enLugar: x.en_lugar === true, lugares: a(x.lugares).map(s).filter(Boolean) }] : [] }) }
+      return b ? [{ ...b, huella: s(x.huella), productoId: s(x.producto_id), lugarId: sn(x.lugar_id), enLugar: x.en_lugar === true,
+        lugares: a(x.lugares).flatMap(z => { const l = o(z); const q = nn(l.cantidad); return s(l.id) && q !== null ? [{ id: s(l.id), nombre: s(l.nombre), cantidad: q }] : [] }) }] : [] }) }
 }
+const leerPrevia = (x: O): DudaGerencia['previa'] => (s(x.causa) in TEXTO_CAUSA
+  ? { causa: s(x.causa) as Causa, cantidad: nn(x.cantidad), otroProducto: sn(x.otro_producto), contesto: sn(x.contesto), contestadaEn: sn(x.en) } : null)
 const ESTADOS: readonly string[] = ['abierta', 'contestada', 'resuelta', 'anulada', 'sin_respuesta']
 export function parsearDudasGerencia(d: unknown): VerDudasGerencia {
   const r = o(d)
   return { aplica: r.aplica === true, dudas: a(r.dudas).flatMap(y => { const x = o(y); const b = leerBase(x)
     return b ? [{ ...b, fechaA: s(x.fecha_a), estado: (ESTADOS.includes(s(x.estado)) ? s(x.estado) : 'abierta') as EstadoDuda, vista: x.vista === true,
-      motivo: sn(x.para_motivo) as DudaGerencia['motivo'], resueltaComo: sn(x.resuelta_como), ahora: nn(x.ahora), antesDijo: nn(x.antes_dijo) ?? 0 }] : [] }) }
+      motivo: sn(x.para_motivo) as DudaGerencia['motivo'], resueltaComo: sn(x.resuelta_como), ahora: nn(x.ahora), antesDijo: nn(x.antes_dijo) ?? 0, previa: leerPrevia(o(x.previa)) }] : [] }) }
 }
 
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb']
@@ -80,17 +86,21 @@ export function textoDuda(d: Base, v: { anterior: string | null; fecha: string }
   const dia = esHoy ? 'hoy' : `el ${diaCorto(v.fecha, v.fecha)}`
   if (d.clase === 'lugar_sin_numero') return `El ${antes} había ${conGramos(d.habia, d.unidad)} acá. ${esHoy ? 'Hoy' : `El ${diaCorto(v.fecha, v.fecha)}`} este lugar no tiene número.`
   const paso = `Pasó de ${numeroTexto(d.habia)} a ${conUnidad(d.quedo ?? 0, d.unidad)}`
-  if (d.clase === 'bajo') return `${paso} y no hubo compras.`
+  if (d.clase === 'bajo') return `${paso} y no encontramos compras.`
   if (d.entro > 0) return `${paso}. Encontramos compras por ${numeroTexto(d.entro)} entre el ${antes} y ${dia}.`
   if (d.compraAntes) return `Pasó de ${conGramos(d.habia, d.unidad)} a ${conGramos(d.quedo ?? 0, d.unidad)}. Hay una compra de ${conGramos(d.compraAntes.cantidad, d.unidad)} del ${diaCorto(d.compraAntes.fecha, v.fecha)}, anterior al conteo pasado. ¿Llegó después?`
   return `${paso}. No encontramos compras entre el ${antes} y ${dia}.`
 }
 export const textoSerie = (d: Base, fecha: string, hoy: string): string => (d.serie.length === 0 || d.quedo === null ? ''
   : `Últimos conteos: ${d.serie.map(x => numeroTexto(x.cantidad)).join(' · ')} · ${fecha === hoy ? 'hoy ' : ''}${numeroTexto(d.quedo)}`)
+/** Cómo se reparte el total, si se contó en más de un lugar: «el total» no se teclea en uno solo. */
+export const textoReparto = (d: Duda): string => (d.lugares.length < 2 ? '' : `Contado por lugar: ${d.lugares.map(l => `${l.nombre} ${conGramos(l.cantidad, d.unidad)}`).join(' · ')}`)
 export const tituloDuda = (d: Base): string => (d.clase === 'lugar_sin_numero' ? d.lugar ?? 'Un lugar' : d.clase === 'subio' ? 'subió' : 'bajó')
 export const tituloBloque = (n: number): string => `Para mirar antes de cerrar · ${n}`
 export const textoCeros = (n: number): string => (n === 1 ? '1 producto que la vez pasada estaba en cero sigue sin número.' : `${n} productos que la vez pasada estaban en cero siguen sin número.`)
-export const textoSinContestar = (n: number): string => (n === 1 ? 'Queda 1 sin contestar. Se cierra igual y te queda en Pendientes del jefe.' : `Quedan ${n} sin contestar. Se cierra igual y te quedan en Pendientes del jefe.`)
+/** Hasta que salga el PR 2 («Pendientes del jefe»): después de cerrar no hay dónde contestar, y se dice. */
+export const textoSinContestar = (n: number): string => (n === 1 ? 'Queda 1 sin contestar. Se cierra igual y la ve gerencia. Después de cerrar ya no se contesta acá.'
+  : `Quedan ${n} sin contestar. Se cierra igual y las ve gerencia. Después de cerrar ya no se contestan acá.`)
 export const SIN_SENAL_AVISOS = 'Sin señal: todavía no se pueden ver los avisos. Lo contado está guardado.'
 export const FALTA_MANDAR = 'guardada acá, falta mandar'
 
@@ -104,14 +114,16 @@ const MOTIVO: Readonly<Record<string, string>> = {
   nunca_comprado: 'Nunca se compró con este nombre: ¿se hace acá o se compra con otro? No se le pregunta al jefe.',
   dos_areas: 'Se cuenta en Barra y en Cocina. No se le pregunta a ningún jefe.',
 }
-export function textoEstadoDuda(d: DudaGerencia): string {
+/** `cerrado`: el jefe ya cerró ese conteo; lo que no le salió, ya no le va a salir. */
+export function textoEstadoDuda(d: DudaGerencia, cerrado = false): string {
   if (d.estado === 'resuelta') return d.resueltaComo === 'compra' ? 'Se explicó: se cargó una compra.' : d.resueltaComo !== 'reconteo' ? 'Ya no sale: cambió otro dato.'
     : d.ahora === null ? 'Se resolvió: dijeron que no está acá.' : d.quedo === null ? `Se contó: ${conGramos(d.ahora, d.unidad)}.` : `Se recontó: de ${numeroTexto(d.quedo)} a ${conGramos(d.ahora, d.unidad)}.`
   if (d.estado === 'anulada') return 'Anulada: el producto se dio de baja.'
   if (d.causa) return ''
   if (d.motivo) return MOTIVO[d.motivo] ?? ''
   if (d.estado === 'sin_respuesta') return d.vista ? 'Sin respuesta.' : 'Sin respuesta: no le llegó a salir al jefe.'
-  return d.vista ? 'Sin contestar.' : 'Sin contestar: todavía no le salió al jefe (ve hasta 5).'
+  if (d.vista) return 'Sin contestar.'
+  return cerrado ? 'No se le preguntó al jefe: cerró antes de que le saliera (ve hasta 5, o se cargó un dato después).' : 'Sin contestar: todavía no le salió al jefe (ve hasta 5).'
 }
-export const quienContesto = (d: Base): string => (!d.contestadaEn ? d.contesto ?? '' : `${d.contesto ?? 'Jefe'} · ${diaCorto(dateCR(d.contestadaEn), dateCR(d.contestadaEn))}, ${horaCR(d.contestadaEn)}`)
+export const quienContesto = (d: Pick<Base, 'contesto' | 'contestadaEn'>): string => (!d.contestadaEn ? d.contesto ?? '' : `${d.contesto ?? 'Jefe'} · ${diaCorto(dateCR(d.contestadaEn), dateCR(d.contestadaEn))}, ${horaCR(d.contestadaEn)}`)
 export const textoComprasPeriodo = (d: Base): string => (d.entro > 0 ? conUnidad(d.entro, d.unidad) : 'ninguna')

@@ -23,6 +23,7 @@ import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
 import { DudasGerencia } from './DudasGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
+import { cerrado } from './cierreLogica'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
@@ -164,7 +165,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
       {elCierre?.error && <Aviso tipo="error" titulo={`No se pudo leer si el jefe cerró: ${elCierre.error}`} />}
       {elCierre?.dato && <CierreGerencia key={clave} area={area} estado={elCierre.dato} onCambio={cargar} />}
-      {elCierre?.dato?.aplica && <DudasGerencia local={local} area={area} fecha={fecha} version={version} />}
+      {elCierre?.dato?.aplica && <DudasGerencia local={local} area={area} fecha={fecha} version={version} cerrado={cerrado(elCierre.dato.cierres[0])} />}
       {lugares === null ? <p className="cnt-nota">Cargando…</p> : lugares.length === 0 ? (
         <Aviso tipo="info" titulo={`${NOMBRE_AREA[area]} no tiene lugares.`}>Se arman en «Lugares».</Aviso>
       ) : (

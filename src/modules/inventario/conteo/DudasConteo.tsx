@@ -5,13 +5,15 @@ import { Aviso } from '../../../shared/ui/estandar'
 import { Teclado } from './Teclado'
 import { alAbrir, conTecla, numeroQueSeVe, type Tecleo } from './tecleo'
 import { coincide, type ProductoConteo } from './conteoLogica'
-import { CAUSAS, FALTA_MANDAR, TEXTO_CAUSA, horaTexto, textoCeros, textoDuda, textoRespuesta, textoSerie, tituloBloque, tituloDuda, type Causa, type Duda, type VerDudas } from './dudasLogica'
+import { CAUSAS, FALTA_MANDAR, TEXTO_CAUSA, horaTexto, textoCeros, textoDuda, textoReparto, textoRespuesta, textoSerie, tituloBloque, tituloDuda, type Causa, type Duda, type VerDudas } from './dudasLogica'
 import { respuestaDe, type RespuestaDuda } from './colaDudas'
 import type { Respuestas } from './useRespuestasDudas'
 
 export interface ProductoArea { id: string; nombre: string; unidad: string }
-/** El lugar donde se puede recontar esa duda, o null (el producto ya no está en ese lugar, el lugar está aprobado o la fecha cerró). */
-export type DondeContar = (d: Duda) => string | null
+/** `reconteo`: gerencia pidió contar ese lugar de nuevo. Ahí no se ofrece «Hay cero» ni «No está acá»: un toque lo daría por hecho. */
+export interface LugarParaContar { id: string; nombre: string; reconteo: boolean }
+/** Los lugares donde se puede recontar esa duda. Ninguno: el producto ya no está en ese lugar, el lugar está aprobado o la fecha cerró. */
+export type DondeContar = (d: Duda) => LugarParaContar[]
 export interface AccionesDuda {
   donde: DondeContar
   contar: (lugar: string, producto: string) => void
@@ -38,7 +40,9 @@ type Paso = 'ver' | 'causas' | 'cantidad' | 'otro'
 function Tarjeta({ d, ver, hoy, dada, acciones, ocupado }: { d: Duda; ver: VerDudas; hoy: string; dada: (RespuestaDuda & { mandada?: boolean }) | null; acciones: AccionesDuda; ocupado: boolean }) {
   const [paso, setPaso] = useState<Paso>('ver')
   const [cambiando, setCambiando] = useState(false)
-  const lugar = acciones.donde(d)
+  const donde = acciones.donde(d)
+  const lugar = donde[0]
+  const pedidos = donde.filter(l => l.reconteo)
   const titulo = <p className="dud-nombre"><strong>{d.nombre}</strong> · {tituloDuda(d)}</p>
   const dar = (causa: Causa, extra: { cantidad?: number; otro?: ProductoArea } = {}) => {
     acciones.responder({ causa, cantidad: extra.cantidad ?? null, otro: extra.otro ? { id: extra.otro.id, nombre: extra.otro.nombre } : null }, d)
@@ -57,15 +61,17 @@ function Tarjeta({ d, ver, hoy, dada, acciones, ocupado }: { d: Duda; ver: VerDu
       {titulo}
       <p>{textoDuda(d, ver, hoy)}</p>
       {textoSerie(d, ver.fecha, hoy) && <p className="dud-serie">{textoSerie(d, ver.fecha, hoy)}</p>}
+      {textoReparto(d) && <p className="dud-serie">{textoReparto(d)}</p>}
+      {paso === 'ver' && pedidos.length > 0 && <p className="cnt-nota">Pidieron contar de nuevo {pedidos.map(l => l.nombre).join(' y ')}: contalo entero.</p>}
       {paso === 'ver' && (d.clase === 'lugar_sin_numero' && lugar ? (
         <div className="dud-botones">
-          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar, d.productoId)}>Contarlo</button>
-          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar, d.productoId, 'cero')}>Hay cero</button>
-          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar, d.productoId, 'no_esta')}>No está acá</button>
+          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar.id, d.productoId)}>Contarlo</button>
+          {!lugar.reconteo && <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar.id, d.productoId, 'cero')}>Hay cero</button>}
+          {!lugar.reconteo && <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar.id, d.productoId, 'no_esta')}>No está acá</button>}
         </div>
       ) : (
         <div className="dud-botones">
-          {d.clase !== 'lugar_sin_numero' && lugar && <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar, d.productoId)}>Contarlo de nuevo</button>}
+          {d.clase !== 'lugar_sin_numero' && donde.map(l => <button key={l.id} type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(l.id, d.productoId)}>Contarlo de nuevo en {l.nombre}</button>)}
           <button type="button" className="cnt-accion" onClick={() => setPaso('causas')}>{d.clase === 'lugar_sin_numero' ? '¿Qué pasó?' : 'Está bien: ¿qué pasó?'}</button>
         </div>
       ))}

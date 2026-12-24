@@ -1,9 +1,9 @@
 // Cierre del conteo por el jefe del área, en la tablet (mig 307). El jefe ve qué falta, lugar por lugar, elige su nombre y
 // confirma: completo o a medias. Sin señal no se cierra (la base tiene que tener todo): lo contado sigue guardado y sale solo.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
-import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
+import { claveDistinto, claveMarca, confirmadosDe, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 import { todayCR } from '../../../shared/utils'
 import { DudasConteo, type AccionesDuda, type DondeContar } from './DudasConteo'
@@ -33,12 +33,14 @@ export interface DudasDelCierre {
 
 const listado = (xs: readonly string[]) => xs.join(', ')
 
-export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, dudas, onCerrado, onVolver }: {
+export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, marcas, onMarcas, dudas, onCerrado, onVolver }: {
   /** El conteo anterior que quedó sin cerrar; sin ella, el actual. */
   fecha?: string
   area: Area; fuente: FuenteCierre; empleado: string | null; nuevoId: () => string
   /** Manda lo que este aparato tenga en la cola y dice qué quedó sin mandar. */
   mandar: () => Promise<SinMandar>
+  /** Los números muy distintos que el jefe marcó «está bien» (`claveMarca`). Viven afuera: se conservan al ir a contar y volver. */
+  marcas: ReadonlySet<string>; onMarcas: (m: ReadonlySet<string>) => void
   dudas?: DudasDelCierre
   onCerrado: (c: Cierre) => void; onVolver: () => void
 }) {
@@ -47,7 +49,6 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, d
   const [error, setError] = useState<{ texto: string; red: boolean } | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [quien, setQuien] = useState<string | null>(null)
-  const [confirmados, setConfirmados] = useState<ReadonlySet<string>>(new Set())
   const [preguntando, setPreguntando] = useState(false)
   const [cerrando, setCerrando] = useState(false)
   // un id por intento de cierre: si se corta la respuesta y se toca de nuevo, es el MISMO cierre
@@ -64,9 +65,9 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, d
     if (!r.ok) { setError({ texto: r.error, red: r.red === true }); return }
     setError(null)
     setVer(r.data)
-    setConfirmados(new Set())
     setQuien(q => (q && r.data.jefes.some(j => j.id === q) ? q : r.data.jefes.find(j => j.id === empleado)?.id ?? null))
   }, [area, fecha, fuente, mandar, empleado])
+  const confirmados = useMemo<ReadonlySet<string>>(() => (ver ? confirmadosDe(ver, marcas) : new Set()), [ver, marcas])
   // 314: los avisos se piden aparte, cuando ya se sabe qué jefe cierra. No frenan nada: si fallan o tardan, se cierra igual.
   const [avisos, setAvisos] = useState<{ jefe: string; huella: string; ver: VerDudas | null; error: string | null } | null>(null)
   const [anotando, setAnotando] = useState(false)
@@ -169,7 +170,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, d
               d.confirmado ? <p key={d.producto_id} className="cnt-nota"><strong>{d.nombre}</strong>: {textoDistinto(d)}. Muy distinto, ya confirmado.</p> : (
                 <label key={d.producto_id} className="cnt-cierre-distinto">
                   <input type="checkbox" checked={confirmados.has(claveDistinto(l, d))}
-                    onChange={e => { const si = e.target.checked; setConfirmados(p => { const x = new Set(p); if (si) x.add(claveDistinto(l, d)); else x.delete(claveDistinto(l, d)); return x }) }} />
+                    onChange={e => { const x = new Set(marcas); if (e.target.checked) x.add(claveMarca(ver.fecha, l, d)); else x.delete(claveMarca(ver.fecha, l, d)); onMarcas(x) }} />
                   <span><strong>{d.nombre}</strong>: {textoDistinto(d)}.<br /><span className="cnt-nota">Muy distinto a la vez pasada. Marcalo si está bien; si no, volvé a contarlo.</span></span>
                 </label>
               )))}
@@ -187,12 +188,13 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, d
       {dudas && fuente.dudas && quien && (losAvisos === null ? <p className="cnt-nota" role="status">Buscando avisos… Se puede cerrar sin esperar.</p>
         : losAvisos.error ? <p className="cnt-nota" role="status" data-testid="dudas-error">{losAvisos.error}</p>
         : losAvisos.ver && <DudasConteo ver={losAvisos.ver} hoy={todayCR()} respuestas={dudas.respuestas.de} ocupado={anotando || losAvisos.huella !== ver.huella} acciones={{
-          donde: dudas.donde, productos: dudas.productos, contar: (l, p) => dudas.contar(l, p, quien),
+          // la lista de la tablet puede ser de antes: si la base dice que ese lugar tiene un reconteo pedido, vale lo de la base
+          donde: d => dudas.donde(d).map(l => ({ ...l, reconteo: l.reconteo || r.lugares.some(x => x.id === l.id && (x.estado === 'reconteo' || x.estado === 'vale_reconteo')) })), productos: dudas.productos, contar: (l, p) => dudas.contar(l, p, quien),
           anotar: (l, p, que) => {
             if (!dudas.anotar(l, p, que, quien)) { setAviso('No se pudo guardar en este aparato (memoria llena o bloqueada). Probá de nuevo; si sigue, avisá al encargado.'); return }
             setAnotando(true); void cargar().finally(() => { if (vivo.current) setAnotando(false) })
           },
-          responder: (x, d: Duda) => { void dudas.respuestas.responder({ ...x, duda: d.id, huella: d.huella, area, empleado: quien, quien: ver.jefes.find(j => j.id === quien)?.nombre ?? '', en: new Date().toISOString() })
+          responder: (x, d: Duda) => { void dudas.respuestas.responder({ ...x, duda: d.id, huella: d.huella, nombre: d.nombre, area, empleado: quien, quien: ver.jefes.find(j => j.id === quien)?.nombre ?? '', en: new Date().toISOString() })
             .then(res => { if (res?.tipo === 'cambio' && vivo.current) void cargar() }) },
         }} />)}
       <div className="cnt-pie">

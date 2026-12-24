@@ -14,7 +14,7 @@ const DUDAS = [
   { ...base, id: 'd3', clase: 'subio', nombre: 'Salsa de la casa', unidad: 'g', habia: 335, quedo: 605, serie: [['2026-12-21', 335]], para_motivo: 'nunca_comprado', vista: false },
   { ...base, id: 'd4', clase: 'subio', nombre: 'Tequila E', habia: 5.5, quedo: 6.5, serie: [['2026-12-21', 5.5]], compra_antes: { cantidad: 4, fecha: '2026-12-04' }, estado: 'resuelta', resuelta_como: 'reconteo', ahora: 5.5 },
 ]
-const ver = () => render(<DudasGerencia local="l" area="barra" fecha="2026-12-28" version={1} />)
+const ver = (cerrado = false) => render(<DudasGerencia local="l" area="barra" fecha="2026-12-28" version={1} cerrado={cerrado} />)
 afterEach(() => { cleanup(); H.leer.mockReset() })
 
 describe('dudas en «Ver conteos»', () => {
@@ -29,6 +29,13 @@ describe('dudas en «Ver conteos»', () => {
     expect(screen.getByTestId('duda-g-d4').textContent).toMatch(/Compra de antes: 4 el vie 4.*Se recontó: de 6,5 a 5,5\./)
     expect(c.querySelectorAll('button')).toHaveLength(0)
     expect(c.textContent).not.toMatch(/₡|999|Ficticio SA/)
+  })
+  it('lo que contestó antes de que la duda cambiara se lee; con el conteo cerrado, lo que no le salió al jefe ya no le va a salir', async () => {
+    H.leer.mockResolvedValue({ ok: true, data: parsearDudasGerencia({ aplica: true, dudas: [
+      { ...DUDAS[0], id: 'd5', causa: null, contesto: null, contestada_en: null, estado: 'abierta', para_motivo: 'mismo_dia', previa: { causa: 'llego', cantidad: null, otro_producto: null, contesto: 'Jefa Ficticia', en: '2026-12-28T19:52:00Z' } },
+      { ...DUDAS[1], id: 'd6', vista: false }] }) })
+    ver(true); expect((await screen.findByTestId('duda-g-d5')).textContent).toContain('Antes de que cambiara, el jefe había contestado: «Llegó mercadería» · Jefa Ficticia · lun 28, 13:52')
+    expect(screen.getByTestId('duda-g-d6').textContent).toMatch(/No se le preguntó al jefe/)
   })
   it('sin dudas, o con una base sin la 314: nada; si falla, se dice', async () => {
     H.leer.mockResolvedValue({ ok: false, falta: true, error: 'x' }); const v = ver()

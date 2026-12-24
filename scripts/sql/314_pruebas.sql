@@ -53,14 +53,14 @@ declare e uuid := pg_temp.k(concat(p, p_dias, p_lugar, p_origen)); begin
   insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad) select e, pg_temp.k(p || key), value::text::numeric from jsonb_each(p_lin);
 end $f$;
 -- una compra: «recibido» (hora cierta), «foto» (tope) o «sin_confirmar» (emisión)
-create function pg_temp.compra(p text, q text, p_cant numeric, p_llego timestamptz, p_como text, p_costo numeric default 10) returns void language plpgsql as $f$
+create function pg_temp.compra(p text, q text, p_cant numeric, p_llego timestamptz, p_como text, p_costo numeric default 10, p_estado text default 'vigente', p_de text default null) returns void language plpgsql as $f$
 declare n int := (select count(*) + 1 from public.fe_comprobantes where location_id = p); c uuid := pg_temp.k(concat(p, 'fe', n)); v_em timestamptz := case p_como when 'foto' then p_llego - interval '1 day' else p_llego end; begin
   insert into public.fe_comprobantes (id, location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre, moneda, tipo_cambio, total_comprobante, xml_path, xml_sha256, estado_parseo, fuente)
     values (c, p, left(replace(c::text, '-', '') || repeat('0', 50), 50), 'factura', '4.4', lpad(n::text, 20, '0'), v_em, 'FICTICIO', 'Proveedor Ficticio', 'CRC', 1, 900000 + abs(hashtext(c::text)) % 90000000, 'x', encode(sha256(convert_to(c::text, 'UTF8')), 'hex'), 'ok', 'correo');
   if p_como = 'foto' then insert into public.documents (image_path, sha256, tipo, raw_json, estado, created_at)
     select 'x', c::text, 'factura', jsonb_build_object('total', total_comprobante::text), 'pendiente', p_llego from public.fe_comprobantes where id = c; end if;
-  insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, moneda, tipo_cambio, fecha, recibido_en, proveedor, proveedor_nombre, origen, origen_linea, idem_key, fe_comprobante_id, factor_usado, cantidad_original)
-    values (p, 'compra', pg_temp.k(p || q), p_cant, p_costo, 'CRC', 1, (v_em at time zone 'America/Costa_Rica')::date, case p_como when 'recibido' then p_llego end, 'FICTICIO', 'Proveedor Ficticio', 'fe', c::text, c::text, c, 1, p_cant);
+  insert into public.inv_movimientos (location_id, tipo, producto_id, cantidad, costo_unitario, moneda, tipo_cambio, fecha, recibido_en, proveedor, proveedor_nombre, origen, origen_linea, idem_key, fe_comprobante_id, factor_usado, cantidad_original, estado)
+    values (coalesce(p_de, p), 'compra', pg_temp.k(p || q), p_cant, p_costo, 'CRC', 1, (v_em at time zone 'America/Costa_Rica')::date, case p_como when 'recibido' then p_llego end, 'FICTICIO', 'Proveedor Ficticio', 'fe', c::text, c::text, c, 1, p_cant, p_estado);
 end $f$;
 -- como X (null = anon); un error vuelve como {"error": "<sqlstate>:<mensaje>"}
 create function pg_temp.como(p_uid uuid, p_sql text) returns jsonb language plpgsql as $f$
@@ -122,6 +122,11 @@ select pg_temp.r('R11 lista blanca: solo esas claves', (select bool_and((select 
 select pg_temp.r('R12 ni plata, ni costo, ni proveedor, ni cómo se supo la compra', (select bool_and(v::text !~* 'cost|crc|colon|₡|proveed|ficticio|precio|gerencia|foto|confirmar') from _tab));
 select pg_temp.r('R13 el renglón de los que estaban en cero', (select (v->>'ceros')::int from _tab where area = 'cocina') = 18 and (select (v->>'ceros')::int from _tab where area = 'barra') = 1, (select string_agg(v->>'ceros', ' ') from _tab));
 
+select pg_temp.r('R14 cada total dice cómo se reparte por lugar: los lugares suman el total, y primero va donde más cambió', (select bool_and(
+     (select sum((l->>'cantidad')::numeric) from jsonb_array_elements(datos->'lugares') l) = (datos->>'quedo')::numeric
+     and (select bool_and((select string_agg(k, ' ' order by k) from jsonb_object_keys(l) k) = 'cantidad id nombre' and l->>'nombre' ~ '^Lugar ') from jsonb_array_elements(datos->'lugares') l)) from _real where clase <> 'lugar_sin_numero')
+  and (select count(*) > 0 from _real where jsonb_array_length(datos->'lugares') > 1));
+
 -- ── M · margen de medida ──
 select pg_temp.arma('m1');
 select pg_temp.prod('m1', q, u, 'A'), pg_temp.compra('m1', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from (values ('b1', 'botella'), ('b2', 'botella'), ('g1', 'g'), ('g2', 'g'), ('g3', 'g'), ('u1', 'ud'), ('u2', 'ud'), ('u3', 'ud'), ('u4', 'ud')) x(q, u);
@@ -157,6 +162,52 @@ insert into public.inv_conteo_envios (id, location_id, area, lugar_id, fecha_con
 insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad) select pg_temp.k('c1hoy2'), producto_id, cantidad from public.inv_conteo_lineas where envio_id = pg_temp.k('c1hoy');
 select pg_temp.r('C02 vale la hora ORIGINAL del conteo, no la de la corrección', pg_temp.sale('c1') like '%corregida:subio%' and pg_temp.sale('c1') like '%recidia:subio%', pg_temp.sale('c1'));
 select pg_temp.r('C03 lo que entró a medias va en los datos', pg_temp.de(pg_temp.dudas('c1'), 'poco') @> '{"habia": 10, "entro": 4, "quedo": 20}');
+
+select pg_temp.arma('c2');
+select pg_temp.prod('c2', q, 'ud', 'A'), pg_temp.compra('c2', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from unnest(array['foto', 'reci', 'nose', 'ambas']) q;
+select pg_temp.antes('c2', 7, 'A', '{"foto": 10, "reci": 10, "nose": 10, "ambas": 10}'), pg_temp.env('c2', 'e1', 'A', '{"foto": 20, "reci": 20, "nose": 20, "ambas": 20}');
+select pg_temp.compra('c2', 'foto', 48, pg_temp.hora(20, '09:00'), 'foto'), pg_temp.compra('c2', 'reci', 8, pg_temp.hora(9, '09:00'), 'recibido'), pg_temp.compra('c2', 'nose', 6, pg_temp.hora(12, '09:00'), 'sin_confirmar'),
+  pg_temp.compra('c2', 'ambas', 5, pg_temp.hora(12, '09:00'), 'sin_confirmar'), pg_temp.compra('c2', 'ambas', 7, pg_temp.hora(9, '09:00'), 'foto');
+create function pg_temp.citas(p jsonb) returns text language sql as $f$ select string_agg(replace(x->>'nombre', 'Prod ', '') || ':' || coalesce(x->'compra_antes'->>'cantidad', '-'), ' ' order by x->>'nombre') from jsonb_array_elements(p->'dudas') x $f$;
+select pg_temp.r('C04 «¿Llegó después?» solo si no se sabe cuándo llegó: con foto de antes del conteo pasado, o con hora cierta, ya estaba y no se pregunta',
+  pg_temp.citas(pg_temp.dudas('c2')) = 'ambas:5 foto:- nose:6 reci:-' and pg_temp.citas(pg_temp.ger('CO', 'c2')) = 'ambas:5 foto:- nose:6 reci:-', pg_temp.citas(pg_temp.dudas('c2')));
+
+-- ── W · lo que no entra en la cuenta ──
+select pg_temp.arma('w1');
+select pg_temp.prod('w1', q, 'ud', 'A'), pg_temp.compra('w1', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from unnest(array['prueba', 'noinv', 'porconf', 'vieja', 'otrolocal', 'otrafoto', 'sufoto']) q;
+select pg_temp.antes('w1', 7, 'A', '{"prueba": 10, "noinv": 10, "porconf": 10, "vieja": 10, "otrolocal": 10, "otrafoto": 10, "sufoto": 10}');
+update public.inv_productos set inventariable = false where id = pg_temp.k('w1noinv');
+select pg_temp.compra('w1', 'porconf', 10, pg_temp.hora(3, '09:00'), 'recibido', 10, 'a_confirmar'), pg_temp.compra('w1', 'vieja', 10, pg_temp.hora(3, '09:00'), 'recibido', 10, 'reemplazado'),
+  pg_temp.compra('w1', 'otrolocal', 10, pg_temp.hora(3, '09:00'), 'recibido', 10, 'vigente', 'p314z'),
+  pg_temp.compra('w1', 'otrafoto', 10, pg_temp.hora(5, '09:00'), 'sin_confirmar'), pg_temp.compra('w1', 'sufoto', 10, pg_temp.hora(5, '09:00'), 'sin_confirmar');
+-- una foto de antes del conteo pasado: a ₡3 no es la de esa factura (la compra entró y explica); a ₡2, sí (ya estaba: no explica)
+insert into public.documents (image_path, sha256, tipo, raw_json, estado, created_at)
+  select 'x', 'w1' || m.producto_id, 'factura', jsonb_build_object('total', (c.total_comprobante + case when m.producto_id = pg_temp.k('w1sufoto') then 2 when c.total_comprobante::bigint % 2 = 0 then 3 else -3 end)::text), 'pendiente', pg_temp.hora(7, '08:30')
+    from public.inv_movimientos m join public.fe_comprobantes c on c.id = m.fe_comprobante_id where m.producto_id in (pg_temp.k('w1otrafoto'), pg_temp.k('w1sufoto')) and m.cantidad = 10;
+select pg_temp.env('w1', 'e1', 'A', '{"prueba": 10, "noinv": 20, "porconf": 20, "vieja": 20, "otrolocal": 20, "otrafoto": 20, "sufoto": 20}');
+select pg_temp.r('W01 hay un envío de prueba después del bueno', pg_temp.env('w1', 'e2', 'A', '{"prueba": 99}', null, 'prueba')->>'tipo' = 'prueba');
+select pg_temp.r('W02 no cuentan: el envío de prueba, el producto que no va en inventario, la compra que no está vigente, la de otro local ni la foto de otra factura',
+  pg_temp.sale('w1') = 'otrolocal:subio porconf:subio sufoto:subio vieja:subio', pg_temp.sale('w1'));
+-- un lugar dado de baja, con el producto todavía anotado ahí
+select pg_temp.arma('w2'); select pg_temp.prod('w2', q, 'ud', 'A'), pg_temp.compra('w2', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from unnest(array['mudado', 'perdido', 'encero']) q;
+select pg_temp.antes('w2', 7, 'A', '{"mudado": 5, "perdido": 5, "encero": 0}');
+insert into public.inv_producto_lugar (location_id, lugar_id, producto_id, orden, activo, por, en) values ('w2', pg_temp.k('w2B'), pg_temp.k('w2mudado'), 1, true, pg_temp.k('OW'), now() - interval '3 days');
+update public.inv_lugares set baja_en = now() - interval '3 days', baja_por = pg_temp.k('OW') where id = pg_temp.k('w2A');
+select pg_temp.env('w2', 'e1', 'B', '{"mudado": 5}');
+select pg_temp.r('W03 en un lugar dado de baja no se cuenta: lo que se mudó no es duda y lo que se perdió pregunta qué pasó', pg_temp.sale('w2') = 'perdido:lugar_sin_numero' and pg_temp.de(pg_temp.dudas('w2'), 'perdido')->'en_lugar' = 'false'
+  and pg_temp.calc('w2')->>'ceros' = '0', pg_temp.sale('w2'));
+-- importados: dos del mismo lugar y día, y la hora que no es del conteo
+select pg_temp.arma('w3'); select pg_temp.prod('w3', q, 'ud', 'A'), pg_temp.compra('w3', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from unnest(array['dosveces', 'eldia']) q;
+select pg_temp.antes('w3', 7, 'A', '{"dosveces": 10, "eldia": 1}', 'importado', '12:00');
+insert into public.inv_conteo_envios (id, location_id, area, lugar_id, fecha_conteo, tipo, estado, origen, origen_id, enviado_en, recibido_en)
+  select pg_temp.k('w3otro'), 'w3', 'cocina', pg_temp.k('w3A'), pg_temp.hoy() - 7, 'completo', 'reemplazado', 'importado', 'w3otro', pg_temp.hora(7, '13:00'), pg_temp.hora(7, '13:00');
+insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad) values (pg_temp.k('w3otro'), pg_temp.k('w3dosveces'), 20), (pg_temp.k('w3otro'), pg_temp.k('w3eldia'), 10);
+update public.inv_producto_lugar set en = now() - interval '4 days' where location_id = 'w3';
+select pg_temp.compra('w3', 'eldia', 10, pg_temp.hora(7, '10:00'), 'recibido'), pg_temp.env('w3', 'e1', 'A', '{"dosveces": 20, "eldia": 20}');
+select pg_temp.r('W04 de dos importados del mismo día vale el último, y su hora no es la del conteo: lo que llegó ese día suma', pg_temp.sale('w3') = '', pg_temp.sale('w3'));
+-- una compra posterior al conteo no hace «comprado» a lo que ese día nunca se había comprado
+select pg_temp.arma('w5'); select pg_temp.prod('w5', 'a', 'ud', 'A'), pg_temp.antes('w5', 14, 'A', '{"a": 10}'), pg_temp.antes('w5', 7, 'A', '{"a": 20}'), pg_temp.compra('w5', 'a', 5, pg_temp.hora(2, '09:00'), 'recibido');
+select pg_temp.r('W05 comprado por primera vez DESPUÉS del conteo: ese día nunca se había comprado, va a gerencia', pg_temp.calc('w5', 'cocina', 7)->'dudas'->0->>'para_motivo' = 'nunca_comprado', pg_temp.calc('w5', 'cocina', 7)::text);
 
 -- ── I · contra qué conteo ──
 select pg_temp.arma('i1');
@@ -236,6 +287,8 @@ select pg_temp.r('S09 mirar de nuevo no duplica y trae lo contestado', (select c
 select pg_temp.env('s1', 'e2', 'A', '{"c": 45}');
 select pg_temp.r('Z01 recontar hace desaparecer la duda que cerraba, y entra la siguiente', (select string_agg(right(x->>'nombre', 1), '' order by o) from jsonb_array_elements(pg_temp.dudas('s1')->'dudas') with ordinality t(x, o)) = 'dabef');
 select pg_temp.r('Z02 queda «se recontó: de 65 a 45»', (pg_temp.fila('s1', 'c')).estado = 'resuelta' and (pg_temp.fila('s1', 'c')).resuelta_como = 'reconteo' and (pg_temp.fila('s1', 'c')).datos->'quedo' = '65' and (pg_temp.fila('s1', 'c')).resuelta_datos = '{"quedo": 45}', (pg_temp.fila('s1', 'c'))::text);
+select pg_temp.r('Z09 contestar una que ya se resolvió: va a la historia y sigue resuelta', pg_temp.resp('s1', pg_temp.de(v, 'c'), 'no_se') = '{"ok": false, "motivo": "cambio"}' and (pg_temp.fila('s1', 'c')).estado = 'resuelta' and (pg_temp.fila('s1', 'c')).causa is null
+  and (pg_temp.fila('s1', 'c')).historia @> '[{"causa": "no_se", "tarde": true}]' and (pg_temp.fila('s1', 'c')).huella = pg_temp.de(v, 'c')->>'huella') from _s;
 select pg_temp.env('s1', 'e3', 'A', '{"e": 65}'), pg_temp.resp('s1', pg_temp.de(pg_temp.dudas('s1'), 'e'), 'no_se'), pg_temp.env('s1', 'e4', 'A', '{"e": 65}');
 select pg_temp.r('Z03 recontar el mismo número conserva la respuesta', pg_temp.de(pg_temp.dudas('s1'), 'e')->>'causa' = 'no_se');
 create temp table _z on commit drop as select pg_temp.de(pg_temp.dudas('s1'), 'e') as v;
@@ -251,6 +304,23 @@ select pg_temp.r('Z07 una compra cargada después la cierra; un producto dado de
 select pg_temp.arma('z1'); select pg_temp.prod('z1', x, 'ud', 'A') from unnest(array['a', 'b', 'c', 'd', 'e', 'f', 'g']) x; select pg_temp.antes('z1', 7, 'A', '{"a": 5, "b": 5, "c": 5, "d": 5, "e": 5, "f": 5, "g": 5}'), pg_temp.dudas('z1');
 select pg_temp.env('z1', 'e1', 'A', '{"a": 5, "b": 5, "c": 5, "d": 5, "e": 5, "f": 5, "g": 5}'), pg_temp.dudas('z1');
 select pg_temp.r('Z08 abrir «Cerrar» antes de terminar de contar no deja basura: solo quedan las que se vieron', (select string_agg(right(p.nombre, 1) || d.estado, ' ' order by p.nombre) from public.inv_conteo_dudas d join public.inv_productos p on p.id = d.producto_id where d.location_id = 'z1') = 'aresuelta bresuelta cresuelta dresuelta eresuelta');
+
+-- contestó sin señal; mientras, entró la factura del mismo día y la duda pasó a gerencia: la respuesta no se pierde ni se aplica, y gerencia la lee
+select pg_temp.arma('y1'); select pg_temp.prod('y1', q, 'ud', 'A'), pg_temp.compra('y1', q, 1, pg_temp.hora(40, '09:00'), 'recibido') from unnest(array['a', 'b']) q; select pg_temp.antes('y1', 7, 'A', '{"a": 10}'), pg_temp.env('y1', 'e1', 'A', '{"a": 20}');
+create temp table _y on commit drop as select pg_temp.de(pg_temp.dudas('y1'), 'a') as v;
+select pg_temp.compra('y1', 'a', 10, pg_temp.hora(0, '07:00'), 'sin_confirmar');
+select pg_temp.r('Y01 pasa a gerencia y ya no le sale al jefe', jsonb_array_length(pg_temp.dudas('y1')->'dudas') = 0 and (pg_temp.fila('y1', 'a')).para = 'gerencia' and (pg_temp.fila('y1', 'a')).para_motivo = 'mismo_dia' and (pg_temp.fila('y1', 'a')).vista_en is not null);
+select pg_temp.r('Y02 la respuesta que venía en camino queda en la historia, una sola vez, y no se aplica', pg_temp.resp('y1', v, 'otro_producto', null, pg_temp.k('y1b')) = '{"ok": false, "motivo": "cambio"}' and pg_temp.resp('y1', v, 'otro_producto', null, pg_temp.k('y1b')) @> '{"ok": false}'
+  and (pg_temp.fila('y1', 'a')).causa is null and (pg_temp.fila('y1', 'a')).estado = 'abierta' and jsonb_array_length((pg_temp.fila('y1', 'a')).historia) = 1, (pg_temp.fila('y1', 'a'))::text) from _y;
+select pg_temp.r('Y03 gerencia lee lo que había contestado, con quién y cuándo', (pg_temp.de(pg_temp.ger('CO', 'y1'), 'a')->'previa') @> '{"causa": "otro_producto", "otro_producto": "Prod b", "contesto": "Jefa Ficticia"}' and (pg_temp.de(pg_temp.ger('CO', 'y1'), 'a')->'previa'->>'en') is not null
+  and pg_temp.de(pg_temp.ger('CO', 's1'), 'e')->'previa'->>'causa' = 'llego' and pg_temp.de(pg_temp.ger('CO', 's1'), 'a')->'previa' = 'null', pg_temp.ger('CO', 'y1')::text);
+-- las dudas nuevas toman los lugares por id, como el cierre (307): acá la que va primero por plata está en el lugar de id más alto
+create function pg_temp.orden() returns boolean language plpgsql as $f$ declare v boolean; begin
+  delete from public.inv_conteo_dudas where location_id = 'o1'; perform pg_temp.dudas('o1');
+  select count(*) = 2 and array_agg(lugar_id order by ctid) = array_agg(lugar_id order by lugar_id) and (array_agg(lugar_id order by puesto))[1] = greatest(pg_temp.k('o1A'), pg_temp.k('o1B')) into v from public.inv_conteo_dudas where location_id = 'o1';
+  return v; end $f$;
+select pg_temp.arma('o1'); select pg_temp.prod('o1', l, 'ud', l, case when pg_temp.k('o1' || l) = greatest(pg_temp.k('o1A'), pg_temp.k('o1B')) then 100 else 1 end), pg_temp.antes('o1', 7, l, jsonb_build_object(l, 5)) from unnest(array['A', 'B']) l;
+select pg_temp.r('Y04 guardar toma los lugares en el orden del cierre, no en el de la lista (si no, se traban)', pg_temp.orden());
 
 -- ── E · el cierre no depende de las dudas ──
 create function pg_temp.cerrar(p text, p_id text, p_area text default 'cocina', p_quien text default 'JE') returns jsonb language sql as $f$ select pg_temp.como(null, format('public.inv_aparato_cierre_cerrar(%L, %L, %L, %L, %L, true)', pg_temp.cred(p), p_area, pg_temp.k(p || p_quien), pg_temp.k(p || p_id),
@@ -272,7 +342,7 @@ select pg_temp.r('G03 lo resuelto, al final', (select count(*) > 3 and bool_and(
 select pg_temp.arma('g1'); select pg_temp.prod('g1', 'a', 'ud', 'A'), pg_temp.compra('g1', 'a', 1, pg_temp.hora(40, '09:00'), 'recibido'), pg_temp.antes('g1', 7, 'A', '{"a": 5}'), pg_temp.env('g1', 'e1', 'A', '{"a": 9}');
 delete from public.inv_jefes_area where location_id = 'g1';
 select pg_temp.r('G04 área sin jefe: gerencia las ve igual, y leer no guarda nada', pg_temp.de(pg_temp.ger('MA', 'g1'), 'a') @> '{"estado": "abierta", "vista": false}' and not exists (select 1 from public.inv_conteo_dudas where location_id = 'g1'));
-select pg_temp.r('G05 sin plata ni proveedor', pg_temp.claves(pg_temp.ger('OW', 'r314', 'barra')->'dudas') = 'ahora antes_dijo cantidad causa clase compra_antes contestada_en contesto entro estado fecha_a habia id lugar nombre otro_producto para para_motivo quedo resuelta_como serie unidad vista'
+select pg_temp.r('G05 sin plata ni proveedor', pg_temp.claves(pg_temp.ger('OW', 'r314', 'barra')->'dudas') = 'ahora antes_dijo cantidad causa clase compra_antes contestada_en contesto entro estado fecha_a habia id lugar nombre otro_producto para para_motivo previa quedo resuelta_como serie unidad vista'
   and pg_temp.ger('OW', 'r314', 'barra')::text !~* 'cost|crc|₡|proveed', pg_temp.claves(pg_temp.ger('OW', 'r314', 'barra')->'dudas'));
 update public.inv_conteo_areas set cierre_desde = pg_temp.hoy() + 1 where location_id = 'g1';
 select pg_temp.r('G06 un conteo de antes de que cierre el jefe: no aplica', pg_temp.ger('MA', 'g1') = '{"aplica": false, "dudas": []}');
@@ -304,6 +374,10 @@ declare v_def text; v_antes boolean; v_ok boolean; v_e text; begin
 end $f$;
 create function pg_temp.fc() returns text language sql as $f$ select '_inv_dudas_calcular(text,text,date)' $f$;
 create function pg_temp.fr() returns text language sql as $f$ select 'public.inv_aparato_duda_responder(text,text,uuid,uuid,text,text,numeric,uuid)' $f$;
+create function pg_temp.pasa_a_gerencia() returns boolean language plpgsql as $f$ begin
+  perform pg_temp.arma('y2'), pg_temp.prod('y2', 'a', 'ud', 'A'), pg_temp.compra('y2', 'a', 1, pg_temp.hora(40, '09:00'), 'recibido'), pg_temp.antes('y2', 7, 'A', '{"a": 10}');
+  perform pg_temp.env('y2', 'e1', 'A', '{"a": 20}'); perform pg_temp.dudas('y2'); perform pg_temp.compra('y2', 'a', 10, pg_temp.hora(0, '07:00'), 'sin_confirmar'); perform pg_temp.dudas('y2');
+  return (pg_temp.fila('y2', 'a')).para = 'gerencia'; end $f$;
 create function pg_temp.cuantas(p_clase text) returns bigint language sql as $f$ select count(*) from unnest(array['barra', 'cocina']) a, lateral pg_temp.real(a) r where r.clase = p_clase $f$;
 create function pg_temp.sin_costo() returns boolean language plpgsql as $f$ begin perform pg_temp.dudas('r314', 'JB', 'barra'); return not exists (select 1 from public.inv_conteo_dudas where datos::text ~ 'costo'); end $f$;
 select pg_temp.mutar('X01 sin margen: 24 subidas y no 12', pg_temp.fc(), 'cta.habia + cta.entro + cta.margen then', 'cta.habia + cta.entro then', $$pg_temp.cuantas('subio') = 12$$);
@@ -337,6 +411,26 @@ select pg_temp.mutar('X25 la lee cualquier rol', 'public.inv_conteo_dudas(text,t
 select pg_temp.mutar('X26 la respuesta vieja se pierde', pg_temp.fr(), 'historia || public._inv_duda_respuesta(q)', 'historia', $$pg_temp.resp('b1', jsonb_build_object('id', (pg_temp.fila('b1', 'coc')).id, 'huella', (pg_temp.fila('b1', 'coc')).huella), 'antes_mal') @> '{"ok": true}' and (pg_temp.fila('b1', 'coc')).historia @> '[{"causa": "llego"}]'$$);
 select pg_temp.mutar('X27 lo contado que se cayó del envío no se ve', pg_temp.fc(), 'env.f, false, l.cantidad', 'env.f, false, 0', $$pg_temp.cuantas('lugar_sin_numero') = 7$$);
 select pg_temp.mutar('X28 «bajó» aunque haya habido compras', pg_temp.fc(), 'when cta.entro = 0 and cta.quedo', 'when cta.quedo', $$pg_temp.sale('t1') !~ 'entra'$$);
+select pg_temp.mutar('X29 toma los lugares en el orden de la lista', '_inv_dudas_guardar(text,text,date,jsonb)', $$order by (x->>'lugar_id')::uuid nulls last$$, '', 'pg_temp.orden()');
+select pg_temp.mutar('X30 pregunta «¿Llegó después?» por una compra con foto de antes', pg_temp.fc(), $$ and com.como = 'sin_confirmar'))[1]$$, '))[1]', $$pg_temp.citas(pg_temp.dudas('c2')) = 'ambas:5 foto:- nose:6 reci:-'$$);
+select pg_temp.mutar('X31 la respuesta a una que pasó a gerencia se rechaza y se pierde', pg_temp.fr(), $$q.para <> 'jefe' and q.vista_en is null$$, $$q.para <> 'jefe'$$, $$(select pg_temp.resp('y1', v, 'llego') = '{"ok": false, "motivo": "cambio"}' from _y)$$);
+select pg_temp.mutar('X32 se aplica a una que ya es de gerencia', pg_temp.fr(), $$if q.para <> 'jefe' or q.estado$$, 'if q.estado', $$(select pg_temp.resp('y1', v, 'llego') @> '{"ok": false}' from _y)$$);
+select pg_temp.mutar('X33 se contesta una de gerencia que el jefe nunca vio', pg_temp.fr(), $$ or q.para <> 'jefe' and q.vista_en is null then$$, ' then', $$pg_temp.err(pg_temp.resp('b1', jsonb_build_object('id', (pg_temp.fila('b1', 'dos')).id, 'huella', (pg_temp.fila('b1', 'dos')).huella), 'no_se', null, null, 'JB', null, 'barra')) = '22023'$$);
+select pg_temp.mutar('X46 contesta una que ya se resolvió', pg_temp.fr(), $$ or q.estado not in ('abierta', 'contestada')$$, '', $$pg_temp.resp('s1', jsonb_build_object('id', (pg_temp.fila('s1', 'f')).id, 'huella', (pg_temp.fila('s1', 'f')).huella), 'no_se') = '{"ok": false, "motivo": "cambio"}'$$);
+select pg_temp.mutar('X34 cambió de destinatario y no se guarda', '_inv_dudas_guardar(text,text,date,jsonb)', ' or d.para <> excluded.para', '', $$pg_temp.pasa_a_gerencia()$$);
+select pg_temp.mutar('X35 el reparto por lugar es el de la vez pasada', pg_temp.fc(), $$'cantidad', trim_scale(lug.b)$$, $$'cantidad', trim_scale(lug.a)$$, $$(select bool_and((select sum((l->>'cantidad')::numeric) from jsonb_array_elements(r.datos->'lugares') l) = (r.datos->>'quedo')::numeric) from pg_temp.real('barra') r where r.clase <> 'lugar_sin_numero')$$);
+select pg_temp.mutar('X36 el envío de prueba cuenta', pg_temp.fc(), $$e.tipo <> 'prueba' and e.fecha_conteo between$$, 'e.fecha_conteo between', $$pg_temp.sale('w1') !~ 'prueba'$$);
+select pg_temp.mutar('X37 pregunta por lo que no va en inventario', pg_temp.fc(), $$where p.activo and coalesce(p.inventariable, true)
+     group by$$, $$where p.activo
+     group by$$, $$pg_temp.sale('w1') !~ 'noinv'$$);
+select pg_temp.mutar('X38 suma compras que no están vigentes', pg_temp.fc(), $$m.estado = 'vigente' and m.fecha between ant.fa - 21$$, 'm.fecha between ant.fa - 21', $$pg_temp.sale('w1') ~ 'porconf:subio' and pg_temp.sale('w1') ~ 'vieja:subio'$$);
+select pg_temp.mutar('X39 suma compras de otro local', pg_temp.fc(), $$m.location_id = p_local and m.tipo = 'compra'$$, $$m.tipo = 'compra'$$, $$pg_temp.sale('w1') ~ 'otrolocal:subio'$$);
+select pg_temp.mutar('X40 toma la foto de otra factura', pg_temp.fc(), 'abs(k.total - c.total_comprobante) <= 2)', 'abs(k.total - c.total_comprobante) <= 20000)', $$pg_temp.sale('w1') !~ 'otrafoto'$$);
+select pg_temp.mutar('X41 un lugar dado de baja sigue siendo suyo', pg_temp.fc(), 'bool_or(pl.activo and lg.baja_en is null) as hoy', 'bool_or(pl.activo) as hoy', $$pg_temp.sale('w2') = 'perdido:lugar_sin_numero'$$);
+select pg_temp.mutar('X42 de dos importados vale el primero', pg_temp.fc(), $$e.estado = 'vigente' desc, e.recibido_en desc, e.id),$$, $$e.estado = 'vigente' desc, e.recibido_en, e.id),$$, $$pg_temp.sale('w3') !~ 'dosveces'$$);
+select pg_temp.mutar('X43 la hora de un importado cuenta como la del conteo', pg_temp.fc(), $$e.tipo <> 'prueba' and e.origen = 'app' group by$$, $$e.tipo <> 'prueba' group by$$, $$pg_temp.sale('w3') !~ 'eldia'$$);
+select pg_temp.mutar('X44 una compra posterior al conteo cuenta como comprado antes', pg_temp.fc(), $$ and m.fecha <= p_fecha) then 'nunca_comprado'$$, $$) then 'nunca_comprado'$$, $$pg_temp.calc('w5', 'cocina', 7)->'dudas'->0->>'para_motivo' = 'nunca_comprado'$$);
+select pg_temp.mutar('X45 gerencia no ve lo que contestó sobre lo que cambió', 'public.inv_conteo_dudas(text,text,date)', $$case when q.causa is null then (select jsonb_build_object('causa'$$, $$case when false then (select jsonb_build_object('causa'$$, $$pg_temp.de(pg_temp.ger('CO', 'y1'), 'a')->'previa'->>'causa' = 'otro_producto'$$);
 insert into _r314 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m314;
 
 -- ── vuelta atrás ──

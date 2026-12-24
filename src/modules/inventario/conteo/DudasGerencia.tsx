@@ -5,8 +5,8 @@ import { dudasLeer } from '../../../shared/api/invDudas'
 import { nombreUnidad, numeroTexto, type Area } from './conteoLogica'
 import { diaCorto, quienContesto, textoComprasPeriodo, textoEstadoDuda, textoRespuesta, tituloDuda, type DudaGerencia } from './dudasLogica'
 
-/** `version`: cambia cuando la pantalla vuelve a leer el conteo (reabrir, reconteo): se leen de nuevo. */
-export function DudasGerencia({ local, area, fecha, version }: { local: string; area: Area; fecha: string; version: number }) {
+/** `cerrado`: el jefe ya cerró este conteo. `version`: cambia cuando la pantalla vuelve a leer el conteo (reabrir, reconteo): se leen de nuevo. */
+export function DudasGerencia({ local, area, fecha, version, cerrado }: { local: string; area: Area; fecha: string; version: number; cerrado: boolean }) {
   const clave = `${local}:${area}:${fecha}`
   const [leido, setLeido] = useState<{ clave: string; dudas: DudaGerencia[]; error: string | null } | null>(null)
   useEffect(() => {
@@ -32,7 +32,8 @@ export function DudasGerencia({ local, area, fecha, version }: { local: string; 
             {d.clase !== 'lugar_sin_numero' && <p className="cnt-nota">Conteos: {[...d.serie.map(x => x.cantidad), d.quedo].map(numeroTexto).join(' · ')} · Compras del período: {textoComprasPeriodo(d)}
               {d.compraAntes && ` · Compra de antes: ${numeroTexto(d.compraAntes.cantidad)} el ${diaCorto(d.compraAntes.fecha, fecha)}`}</p>}
             {d.causa && <p>Jefe: «{textoRespuesta({ causa: d.causa, cantidad: d.cantidad, otroProducto: d.otroProducto })}» · {quienContesto(d)}{d.antesDijo > 0 && <span className="cnt-nota"> · cambió la respuesta</span>}</p>}
-            {textoEstadoDuda(d) && <p className="cnt-nota">{textoEstadoDuda(d)}</p>}
+            {d.previa && <p>Antes de que cambiara, el jefe había contestado: «{textoRespuesta(d.previa)}» · {quienContesto(d.previa)}</p>}
+            {textoEstadoDuda(d, cerrado) && <p className="cnt-nota">{textoEstadoDuda(d, cerrado)}</p>}
           </li>
         ))}
       </ul>

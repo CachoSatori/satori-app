@@ -161,8 +161,10 @@ returns jsonb language sql stable security definer set search_path = public, pg_
            coalesce(sum(com.cantidad) filter (where com.llego > pro.ha and com.llego <= pro.hb and not (com.como = 'sin_confirmar' and com.dia = p_fecha)), 0) as entro,
            -- C3 y C4: del mismo día del conteo, sin hora cierta o con foto posterior. No suma; si alcanza para explicarlo, no se pregunta
            coalesce(sum(com.cantidad) filter (where com.dia = p_fecha and (com.como = 'sin_confirmar' or com.como = 'foto' and com.llego > pro.hb)), 0) as mismo_dia,
-           -- C2: la última compra de antes del conteo pasado se cita, no se suma
-           (array_agg(jsonb_build_object('cantidad', trim_scale(com.cantidad), 'fecha', com.dia, 'como', com.como) order by com.llego desc) filter (where com.llego <= pro.ha))[1] as antes
+           -- C2: la última compra de antes del conteo pasado se cita, no se suma. Solo si no se sabe cuándo llegó: con hora cierta, o con una foto de antes
+           -- de ese conteo, ya estaba, y «¿Llegó después?» sería una pregunta que el dato contesta
+           (array_agg(jsonb_build_object('cantidad', trim_scale(com.cantidad), 'fecha', com.dia, 'como', com.como) order by com.llego desc)
+              filter (where com.llego <= pro.ha and com.como = 'sin_confirmar'))[1] as antes
       from pro left join com on com.producto_id = pro.id group by pro.id),
   cta as materialized (
     select pro.*, ent.entro, ent.mismo_dia, ent.antes, public._inv_margen_medida(pro.unidad, pro.habia + ent.entro, cardinality(pro.leidos)) as margen
@@ -181,8 +183,9 @@ returns jsonb language sql stable security definer set search_path = public, pg_
                     and m.estado = 'vigente' and m.fecha <= p_fecha) then 'nunca_comprado' end,
            abs(cta.quedo - cta.habia - cta.entro),
            jsonb_build_object('habia', trim_scale(cta.habia), 'entro', trim_scale(cta.entro), 'quedo', trim_scale(cta.quedo), 'compra_antes', cta.antes,
-             'lugares', (select jsonb_agg(lug.lugar_id order by abs(lug.b - coalesce(lug.a, 0)) desc, lug.b desc, lug.lugar_id)   -- dónde recontar: primero donde más cambió
-                           from lug where lug.producto_id = cta.id and lug.b is not null),
+             'lugares', (select jsonb_agg(jsonb_build_object('id', lug.lugar_id, 'nombre', lg.nombre, 'cantidad', trim_scale(lug.b))   -- cómo se reparte y dónde recontar:
+                                  order by abs(lug.b - coalesce(lug.a, 0)) desc, lug.b desc, lug.lugar_id)                             -- primero donde más cambió
+                           from lug join public.inv_lugares lg on lg.id = lug.lugar_id where lug.producto_id = cta.id and lug.b is not null),
              'serie', (select jsonb_agg(jsonb_build_array(s.f, trim_scale(s.q)) order by s.f) from (
                          select t.f, t.q from tot t join tot h on h.producto_id = cta.id and h.f = p_fecha
                           where t.producto_id = cta.id and t.f < p_fecha and (t.f = cta.fa or not t.importado or h.lugares <@ t.lugares) order by t.f desc limit 3) s))
@@ -218,6 +221,7 @@ begin
   select (x->>'id')::uuid, p_local, p_area, (v->>'anterior')::date, p_fecha, (x->>'producto_id')::uuid, (x->>'lugar_id')::uuid, x->>'clase',
          x->>'para', x->>'para_motivo', (x->>'puesto')::int, x->'datos', x->>'huella'
     from jsonb_array_elements(v->'dudas') x
+   order by (x->>'lugar_id')::uuid nulls last                   -- cada fila toma su lugar (FK): en el MISMO orden que el cierre (307, por id), o se traban
   on conflict (id) do update set
     fecha_a = excluded.fecha_a, para = excluded.para, para_motivo = excluded.para_motivo, puesto = excluded.puesto, datos = excluded.datos, huella = excluded.huella,
     estado = case when d.huella = excluded.huella and d.causa is not null then 'contestada' else 'abierta' end,
@@ -296,7 +300,8 @@ begin
      where q.id = any (v_ids)), '[]'::jsonb));
 end $$;
 
--- El jefe contesta: es una NOTA. p_huella: lo que tenía en pantalla. Si ya se recontó y cambió, la respuesta va a la historia y no se aplica.
+-- El jefe contesta: es una NOTA. p_huella: lo que tenía en pantalla. Si mientras tanto se recontó, se resolvió o pasó a gerencia, la respuesta va a
+-- la historia y no se aplica (gerencia la lee en `previa`).
 -- Repetida igual, «repetida». Distinta, queda la nueva y la vieja en la historia. Vale también después del cierre (la que salió sin señal).
 create function public.inv_aparato_duda_responder(p_credencial text, p_area text, p_empleado uuid, p_id uuid, p_huella text, p_causa text,
                                                   p_cantidad numeric default null, p_otro_producto uuid default null)
@@ -304,7 +309,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare d public.inv_dispositivos := public._inv_dudas_jefe(p_credencial, p_area, p_empleado); q public.inv_conteo_dudas; n public.inv_conteo_dudas;
 begin
   select * into q from public.inv_conteo_dudas where id = p_id for update;
-  if not found or q.location_id <> d.location_id or q.area <> p_area or q.para <> 'jefe' then
+  if not found or q.location_id <> d.location_id or q.area <> p_area or q.para <> 'jefe' and q.vista_en is null then   -- la que le salió y después pasó a gerencia, sí
     raise exception 'esa pregunta no es de este local y área' using errcode = '22023';
   end if;
   if p_causa is null or not p_causa = any (case q.clase when 'subio' then array['llego', 'antes_mal', 'otro_producto', 'otra_unidad', 'no_se']
@@ -322,7 +327,7 @@ begin
   n := q;
   n.causa := p_causa; n.cantidad := trim_scale(p_cantidad); n.otro_producto_id := p_otro_producto;
   n.contesto_empleado := p_empleado; n.contesto_aparato := d.id; n.contestada_en := now();
-  if q.estado not in ('abierta', 'contestada') or q.huella is distinct from p_huella then   -- contestó sobre un número que ya no es ese
+  if q.para <> 'jefe' or q.estado not in ('abierta', 'contestada') or q.huella is distinct from p_huella then   -- contestó sobre algo que ya cambió
     if p_huella ~ '^[0-9a-f]{32}$' and jsonb_array_length(q.historia) < 50 and not exists (select 1 from jsonb_array_elements(q.historia) h where h->>'huella' = p_huella and h->>'causa' = p_causa) then
       update public.inv_conteo_dudas set historia = historia || ((public._inv_duda_respuesta(n) - 'habia' - 'quedo') || jsonb_build_object('huella', p_huella, 'tarde', true)) where id = p_id;
     end if;
@@ -358,7 +363,10 @@ begin
              'estado', case when q.estado = 'abierta' and exists (select 1 from public.inv_conteo_cierres c where c.location_id = p_local and c.area = p_area and c.fecha_conteo > p_fecha)
                             then 'sin_respuesta' else q.estado end,
              'causa', q.causa, 'cantidad', q.cantidad, 'otro_producto', o.nombre, 'contesto', (select e.full_name from public.employees e where e.id = q.contesto_empleado),
-             'contestada_en', q.contestada_en, 'resuelta_como', q.resuelta_como, 'ahora', q.resuelta_datos->'quedo', 'antes_dijo', jsonb_array_length(q.historia))
+             'contestada_en', q.contestada_en, 'resuelta_como', q.resuelta_como, 'ahora', q.resuelta_datos->'quedo', 'antes_dijo', jsonb_array_length(q.historia),
+             'previa', case when q.causa is null then (select jsonb_build_object('causa', h->'causa', 'cantidad', h->'cantidad', 'en', h->'en',   -- contestó y después cambió: no se pierde
+                 'otro_producto', (select x.nombre from public.inv_productos x where x.id = (h->>'otro_producto_id')::uuid),
+                 'contesto', (select e.full_name from public.employees e where e.id = (h->>'empleado')::uuid)) from (select q.historia->-1) u(h) where h is not null) end)
            order by q.estado in ('resuelta', 'anulada'), q.puesto, q.id)
       from (select s.id, s.clase, s.producto_id, s.lugar_id, s.fecha_a, s.para, s.para_motivo, s.puesto, s.datos, s.estado, s.causa, s.cantidad, s.otro_producto_id,
                    s.contesto_empleado, s.contestada_en, s.resuelta_como, s.resuelta_datos, s.vista_en, s.historia

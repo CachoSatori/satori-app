@@ -8,6 +8,9 @@ export interface Respuestas {
   responder: (r: RespuestaDuda) => Promise<ResultadoRespuesta | null>
   /** Lo que ya estaba en la base en ese momento (ms) se olvida: la lista que acaba de llegar lo trae. */
   olvidarMandadas: (antesDe: number) => void
+  /** Las que la base no aceptó: se muestran con el motivo hasta que alguien las descarta. */
+  rechazadas: RespuestaDuda[]
+  descartar: (duda: string) => void
 }
 export function useRespuestasDudas(mandar: ((r: RespuestaDuda) => Promise<ResultadoRespuesta>) | undefined, local: string, cadaMs = 30_000): Respuestas {
   const [alm] = useState(() => almacenRespuestas(local))
@@ -42,5 +45,6 @@ export function useRespuestasDudas(mandar: ((r: RespuestaDuda) => Promise<Result
     return (await vaciar()).get(r.duda) ?? null
   }, [alm, vaciar])
   const olvidarMandadas = useCallback((antesDe: number) => setMandadas(m => (m.some(x => x.salio <= antesDe) ? m.filter(x => x.salio > antesDe) : m)), [])
-  return { de: new Map([...mandadas.map(r => [r.duda, { ...r, mandada: true }] as const), ...cola.map(r => [r.duda, r] as const)]), responder, olvidarMandadas }
+  const descartar = useCallback((duda: string) => { alm.guardar(alm.leer().filter(r => r.duda !== duda)); setCola(alm.leer()) }, [alm])
+  return { rechazadas: cola.filter(r => r.rechazo), descartar, de: new Map([...mandadas.map(r => [r.duda, { ...r, mandada: true }] as const), ...cola.map(r => [r.duda, r] as const)]), responder, olvidarMandadas }
 }

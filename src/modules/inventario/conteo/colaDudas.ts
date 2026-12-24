@@ -6,6 +6,8 @@ import type { Causa, Duda, VerDudas } from './dudasLogica'
 
 export interface RespuestaDuda {
   duda: string; huella: string; area: Area; empleado: string; quien: string
+  /** El producto, para poder decir cuál fue si la base no la acepta cuando la tarjeta ya no está. */
+  nombre: string
   causa: Causa; cantidad: number | null; otro: { id: string; nombre: string } | null
   /** Cuándo la tocó (reloj del aparato): solo para mostrarla y saber cuál es la última. */
   en: string
@@ -20,9 +22,10 @@ const clave = (local: string) => `inv.conteo.dudas.v1:${local}`
 /** En el aparato; sin almacenamiento, en memoria (dura lo que la pantalla). */
 export function almacenRespuestas(local: string): AlmacenRespuestas {
   let memoria: RespuestaDuda[] = []
+  let llena = false      // no se pudo escribir: lo del aparato quedó viejo y vale la memoria
   return {
-    leer() { try { const v: unknown = JSON.parse(globalThis.localStorage?.getItem(clave(local)) ?? 'null'); return Array.isArray(v) ? v as RespuestaDuda[] : memoria } catch { return memoria } },
-    guardar(r) { memoria = r; try { if (r.length > 0) globalThis.localStorage?.setItem(clave(local), JSON.stringify(r)); else globalThis.localStorage?.removeItem(clave(local)) } catch { /* queda en memoria */ } },
+    leer() { if (llena) return memoria; try { const v: unknown = JSON.parse(globalThis.localStorage?.getItem(clave(local)) ?? 'null'); return Array.isArray(v) ? v as RespuestaDuda[] : memoria } catch { return memoria } },
+    guardar(r) { memoria = r; try { if (r.length > 0) globalThis.localStorage?.setItem(clave(local), JSON.stringify(r)); else globalThis.localStorage?.removeItem(clave(local)); llena = false } catch { llena = true } },
   }
 }
 export const anotarRespuesta = (alm: AlmacenRespuestas, r: RespuestaDuda): void => alm.guardar([...alm.leer().filter(x => x.duda !== r.duda), r])

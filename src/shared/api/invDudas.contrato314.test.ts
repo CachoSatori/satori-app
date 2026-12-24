@@ -11,7 +11,7 @@ import type { RespuestaDuda } from '../../modules/inventario/conteo/colaDudas'
 const SQL = readFileSync(join(__dirname, '../../../supabase/migrations/314_conteo_dudas.sql'), 'utf8')
 const firma = (fn: string) => [...new RegExp(`create function public\\.${fn}\\(([\\s\\S]*?)\\)\\s*\\nreturns`).exec(SQL)![1].matchAll(/\b(p_\w+)\s/g)].map(m => m[1]).sort()
 const lista = (x: string) => [...x.matchAll(/'(\w+)'/g)].map(m => m[1])
-const r: RespuestaDuda = { duda: 'd', huella: 'h', area: 'barra', empleado: 'e', quien: 'J', causa: 'no_se', cantidad: null, otro: null, en: '' }
+const r: RespuestaDuda = { duda: 'd', huella: 'h', area: 'barra', empleado: 'e', quien: 'J', nombre: 'P', causa: 'no_se', cantidad: null, otro: null, en: '' }
 beforeEach(() => { H.rpc.mockReset().mockResolvedValue({ data: { ok: true }, error: null }) })
 
 describe('contrato 314', () => {

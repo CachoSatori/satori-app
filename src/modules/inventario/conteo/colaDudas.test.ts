@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { almacenRespuestas, anotarRespuesta, mandarRespuestas, type RespuestaDuda, type ResultadoRespuesta } from './colaDudas'
 
-const r = (duda: string, x: Partial<RespuestaDuda> = {}): RespuestaDuda => ({ duda, huella: 'h', area: 'barra', empleado: 'e', quien: 'Jefa F.', causa: 'llego', cantidad: null, otro: null, en: '2026-12-28T15:00:00Z', ...x })
+const r = (duda: string, x: Partial<RespuestaDuda> = {}): RespuestaDuda => ({ duda, huella: 'h', area: 'barra', empleado: 'e', quien: 'Jefa F.', nombre: 'Cerveza B', causa: 'llego', cantidad: null, otro: null, en: '2026-12-28T15:00:00Z', ...x })
 beforeEach(() => localStorage.clear())
 
 describe('respuestas en el aparato', () => {
@@ -43,5 +43,12 @@ describe('respuestas en el aparato', () => {
     const alm = almacenRespuestas('otro'); anotarRespuesta(alm, r('d1'))
     expect(alm.leer().map(x => x.duda)).toEqual(['d1'])
     espia.mockRestore()
+  })
+  it('memoria llena con una ya guardada: la nueva no se pierde mientras la app esté abierta', async () => {
+    const alm = almacenRespuestas('l'); anotarRespuesta(alm, r('d1'))
+    const espia = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('lleno') })
+    anotarRespuesta(alm, r('d2')); expect(alm.leer().map(x => x.duda)).toEqual(['d1', 'd2']); espia.mockRestore()
+    const ok = vi.fn(async (): Promise<ResultadoRespuesta> => ({ tipo: 'ok' })); await mandarRespuestas(alm, ok)
+    expect(ok).toHaveBeenCalledTimes(2); expect(almacenRespuestas('l').leer()).toEqual([])
   })
 })

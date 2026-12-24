@@ -5,6 +5,11 @@ import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { claveDistinto, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
+import { todayCR } from '../../../shared/utils'
+import { DudasConteo, sinContestar, type AccionesDuda, type DondeContar } from './DudasConteo'
+import { SIN_SENAL_AVISOS, textoSinContestar, type Duda, type VerDudas } from './dudasLogica'
+import type { RespuestaDuda, ResultadoRespuesta } from './colaDudas'
+import type { Respuestas } from './useRespuestasDudas'
 
 export interface FuenteCierre {
   /** Sin `fecha`: el conteo actual. */
@@ -12,16 +17,29 @@ export interface FuenteCierre {
   cerrar: (area: Area, p: PedidoCierre) => Promise<ResultadoCierre<Cierre>>
   /** Manda o reenvía el correo. No lanza. */
   correo: (cierre: string) => Promise<boolean>
+  /** 314: lo raro del conteo, solo para el jefe del área. Sin ellas (o con una base sin la 314), el cierre sigue como antes. */
+  dudas?: (area: Area, empleado: string, fecha: string) => Promise<ResultadoCierre<VerDudas>>
+  dudaResponder?: (r: RespuestaDuda) => Promise<ResultadoRespuesta>
+}
+/** 314 · lo que la pantalla de cierre necesita del conteo para las dudas. */
+export interface DudasDelCierre {
+  respuestas: Respuestas
+  donde: DondeContar
+  contar: (lugar: string, producto: string, jefe: string) => void
+  /** Una línea más del conteo, a nombre del jefe. `false`: el aparato no la pudo guardar. */
+  anotar: (lugar: string, producto: string, que: 'cero' | 'no_esta', jefe: string) => boolean
+  productos: AccionesDuda['productos']
 }
 
 const listado = (xs: readonly string[]) => xs.join(', ')
 
-export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, onCerrado, onVolver }: {
+export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, dudas, onCerrado, onVolver }: {
   /** El conteo anterior que quedó sin cerrar; sin ella, el actual. */
   fecha?: string
   area: Area; fuente: FuenteCierre; empleado: string | null; nuevoId: () => string
   /** Manda lo que este aparato tenga en la cola y dice qué quedó sin mandar. */
   mandar: () => Promise<SinMandar>
+  dudas?: DudasDelCierre
   onCerrado: (c: Cierre) => void; onVolver: () => void
 }) {
   const [ver, setVer] = useState<VerCierre | null>(null)
@@ -49,6 +67,26 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
     setConfirmados(new Set())
     setQuien(q => (q && r.data.jefes.some(j => j.id === q) ? q : r.data.jefes.find(j => j.id === empleado)?.id ?? null))
   }, [area, fecha, fuente, mandar, empleado])
+  // 314: los avisos se piden aparte, cuando ya se sabe qué jefe cierra. No frenan nada: si fallan o tardan, se cierra igual.
+  const [avisos, setAvisos] = useState<{ jefe: string; huella: string; ver: VerDudas | null; error: string | null } | null>(null)
+  const [anotando, setAnotando] = useState(false)
+  const turno = useRef(0)
+  const olvidar = dudas?.respuestas.olvidarMandadas
+  const pedirAvisos = useCallback(async (jefe: string, v: VerCierre) => {
+    if (!fuente.dudas) return
+    const mio = ++turno.current
+    const desde = Date.now()
+    const r = await fuente.dudas(area, jefe, v.fecha)
+    if (!vivo.current || turno.current !== mio) return
+    if (r.ok) olvidar?.(desde)
+    setAvisos({ jefe, huella: v.huella, ver: r.ok && r.data.disponible ? r.data : null,
+      error: r.ok || r.falta ? null : r.red && !r.tarde ? SIN_SENAL_AVISOS : 'No se pudieron ver los avisos. Se puede cerrar igual.' })
+  }, [fuente, area, olvidar])
+  useEffect(() => { if (ver && quien) void Promise.resolve().then(() => pedirAvisos(quien, ver)) }, [ver, quien, pedirAvisos])
+  // mientras se vuelven a mirar, quedan los de antes (sin tocar): nada se mueve bajo el dedo
+  const losAvisos = avisos && avisos.jefe === quien ? avisos : null
+  const abiertas = losAvisos?.ver && dudas ? sinContestar(losAvisos.ver, dudas.respuestas.de) : 0
+
   // una sola vez al entrar; después, con «Mirar de nuevo»
   const cargarRef = useRef(cargar)
   useEffect(() => { void Promise.resolve().then(() => cargarRef.current()) }, [])
@@ -76,6 +114,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
     <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}
       {error.red ? <Aviso tipo="atencion" titulo="Sin señal: todavía no se puede cerrar.">Lo contado está guardado en este aparato y sale solo cuando vuelva la señal. No se perdió nada y el conteo sigue abierto.</Aviso>
         : <Aviso tipo="error" titulo={error.texto} />}
+      {error.red && dudas && <p className="cnt-nota">{SIN_SENAL_AVISOS}</p>}
       <div className="cnt-pie">{deNuevo('Probar de nuevo')}{volver}</div>
     </section>
   )
@@ -101,6 +140,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
         : <p data-testid="a-medias-detalle">{faltantes > 0 && <><strong>{faltantes === 1 ? 'Queda 1 producto sin número' : `Quedan ${faltantes} productos sin número`}</strong> (no es cero). </>}Vale lo que sí se contó, y el contador recibe por correo la lista de lo que falta.</p>}
       {sinConfirmar.length > 0 && <Aviso tipo="atencion" titulo={`No va a valer: ${listado(sinConfirmar.map(l => l.nombre))}.`}>Tiene números muy distintos a la vez pasada que no marcaste.</Aviso>}
       {r.aparte.map(x => <Aviso key={x.nombre} tipo="atencion" titulo={textoAparte(x)} />)}
+      {abiertas > 0 && <Aviso tipo="atencion" titulo={textoSinContestar(abiertas)} />}
       <div className="cnt-pie">
         <button type="button" className="cnt-accion primaria" disabled={cerrando} onClick={() => void cerrar(!completo)}>{cerrando ? 'Cerrando…' : completo ? 'Sí, cerrar' : 'Sí, cerrar a medias'}</button>
         <button type="button" className="cnt-accion" disabled={cerrando} onClick={() => setPreguntando(false)}>Todavía no</button>
@@ -144,6 +184,17 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, o
           </div>
         </fieldset>
       )}
+      {dudas && fuente.dudas && quien && (losAvisos === null ? <p className="cnt-nota" role="status">Buscando avisos… Se puede cerrar sin esperar.</p>
+        : losAvisos.error ? <p className="cnt-nota" role="status" data-testid="dudas-error">{losAvisos.error}</p>
+        : losAvisos.ver && <DudasConteo ver={losAvisos.ver} hoy={todayCR()} respuestas={dudas.respuestas.de} ocupado={anotando || losAvisos.huella !== ver.huella} acciones={{
+          donde: dudas.donde, productos: dudas.productos, contar: (l, p) => dudas.contar(l, p, quien),
+          anotar: (l, p, que) => {
+            if (!dudas.anotar(l, p, que, quien)) { setAviso('No se pudo guardar en este aparato (memoria llena o bloqueada). Probá de nuevo; si sigue, avisá al encargado.'); return }
+            setAnotando(true); void cargar().finally(() => { if (vivo.current) setAnotando(false) })
+          },
+          responder: (x, d: Duda) => { void dudas.respuestas.responder({ ...x, duda: d.id, huella: d.huella, area, empleado: quien, quien: ver.jefes.find(j => j.id === quien)?.nombre ?? '', en: new Date().toISOString() })
+            .then(res => { if (res?.tipo === 'cambio' && vivo.current) void cargar() }) },
+        }} />)}
       <div className="cnt-pie">
         <button type="button" className="cnt-accion primaria" disabled={!quien || trabas.length > 0 || nada} onClick={() => { setAviso(null); setPreguntando(true) }}>
           {completo ? 'Cerrar conteo' : 'Cerrar a medias'}</button>

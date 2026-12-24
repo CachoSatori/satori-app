@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { aparatoActivar, aparatoAgregar, aparatoCatalogo, aparatoEnviar, aparatoProductos, aparatoVezPasada } from '../../../shared/api/invConteo'
 import { aparatoCierreCerrar, aparatoCierreVer, cierreCorreo } from '../../../shared/api/invCierre'
+import { aparatoDudaResponder, aparatoDudas } from '../../../shared/api/invDudas'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
 import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
@@ -85,6 +86,9 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
       ver: (area, fecha) => aparatoCierreVer(cred.credencial, area, fecha),
       cerrar: (area, p) => aparatoCierreCerrar(cred.credencial, area, p),
       correo: id => cierreCorreo(id, cred.credencial),
+      // 314: lo raro del conteo, para el jefe, antes de cerrar
+      dudas: (area, empleado, fecha) => aparatoDudas(cred.credencial, area, empleado, fecha),
+      dudaResponder: r => aparatoDudaResponder(cred.credencial, r),
     },
   }), [cred])
   // 269: encuesta de ubicación (desde «Pendientes del jefe» y link directo #encuesta)

@@ -28,6 +28,12 @@ declare ow uuid; j uuid := gen_random_uuid(); d uuid := gen_random_uuid(); t tim
   end loop;
   select count(*) into n from public.inv_conteo_dudas where location_id = 'p314p2';
   t := clock_timestamp(); perform public.inv_aparato_duda_responder(c, 'cocina', j, (v->'dudas'->0->>'id')::uuid, v->'dudas'->0->>'huella', 'no_se'); o := o || 'contestar ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms';
+  if ow <> j then      -- con un dueño en la base (staging), también lo que lee gerencia
+    perform set_config('request.jwt.claims', json_build_object('sub', ow, 'role', 'authenticated')::text, true);
+    t := clock_timestamp(); perform public.inv_conteo_dudas('p314p2', 'cocina', f); o := o || ' · gerencia ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms';
+    perform set_config('request.jwt.claims', '', true);
+  end if;
+  t := clock_timestamp(); perform public.inv_aparato_cierre_cerrar(c, 'cocina', j, gen_random_uuid(), public.inv_aparato_cierre_ver(c, 'cocina', f)->>'huella', true, '[]', f); o := o || ' · cerrar ' || round(extract(epoch from clock_timestamp() - t) * 1000) || ' ms';
   raise exception 'P2 % (% dudas guardadas, % en la tablet)', o, n, jsonb_array_length(v->'dudas');
 end $p2$;
 rollback;

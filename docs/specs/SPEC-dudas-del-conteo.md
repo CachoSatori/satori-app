@@ -145,7 +145,8 @@ quedan en 12 (medido).
 - **C1 · Hora de llegada:** `recibido_en` → hora de la foto en la Bandeja (es un tope: llegó a esa hora o antes) →
   emisión, «sin confirmar». Se compara con la hora **original** del conteo de cada lugar (el primer envío de la app),
   no con la de una corrección ni con la de la aprobación.
-- **C2 · Compras de antes:** se buscan 21 días antes del conteo anterior. No se suman: se citan en la pregunta.
+- **C2 · Compras de antes:** se buscan 21 días antes del conteo anterior. No se suman: se citan en la pregunta, y solo si no se sabe cuándo
+  llegaron. Con hora cierta, o con una foto de antes de ese conteo, ya estaban: preguntar «¿Llegó después?» sería una pregunta mal hecha (§1.1).
 - **C3 · «Sin confirmar» del mismo día del conteo:** no suma. Si con ella el producto deja de ser duda, queda «se
   explica con una compra del mismo día» y va solo a gerencia, sin pregunta al jefe (una salsa).
 - **C4 · Compra con foto posterior al cierre del mismo día:** igual que C3. El 21-dic hubo cuatro, con foto entre las
@@ -255,11 +256,13 @@ La tarjeta contestada se pliega: «Cerveza B · Llegó mercadería · Nombre, 13
 | Título del bloque | «Para mirar antes de cerrar · N» |
 | Lugar sin número | «El ‹día› había ‹cantidad› acá. Hoy este lugar no tiene número.» |
 | Subió, sin compras | «Pasó de ‹X› a ‹Y› ‹unidad›. No encontramos compras entre el ‹día A› y hoy.» |
-| Subió, con compra de antes (C2) | «Pasó de ‹X› a ‹Y›. Hay una compra de ‹N› del ‹día›, anterior al conteo pasado. ¿Llegó después?» |
-| Bajó | «Pasó de ‹X› a ‹Y› ‹unidad› y no hubo compras.» |
+| Subió, con compra de antes sin hora de llegada (C2) | «Pasó de ‹X› a ‹Y›. Hay una compra de ‹N› del ‹día›, anterior al conteo pasado. ¿Llegó después?» |
+| Bajó | «Pasó de ‹X› a ‹Y› ‹unidad› y no encontramos compras.» |
+| En más de un lugar | «Contado en ‹lugar›: ‹n› · ‹lugar›: ‹n›» y un botón por lugar: «Contarlo de nuevo en ‹lugar›» |
+| Lugar con reconteo pedido | «Pidieron contar de nuevo ‹lugar›: contalo entero.» · solo «Contarlo» |
 | Serie | «Últimos conteos: a · b · c · hoy d» (hasta 4) |
 | Renglón de ceros | «N productos que la vez pasada estaban en cero siguen sin número.» |
-| Al cerrar con dudas sin contestar | «Quedan N sin contestar. Se cierra igual y te quedan en Pendientes del jefe.» · [ Sí, cerrar ] [ Todavía no ] |
+| Al cerrar con dudas sin contestar | **Con el PR 1:** «Quedan N sin contestar. Se cierra igual y las ve gerencia. Después de cerrar ya no se contestan acá.» · **desde el PR 2:** «Quedan N sin contestar. Se cierra igual y te quedan en Pendientes del jefe.» · [ Sí, cerrar ] [ Todavía no ] |
 | Sin dudas | El bloque no aparece |
 
 Nunca dice «falta», «sobra», «pérdida» ni un nombre de persona. Nunca un colón, un costo ni un proveedor: la compra se
@@ -536,3 +539,13 @@ No hace: no corrige conteos, no carga ni mueve compras, no escribe en caja, no c
   quién resolvió). «Sin respuesta» se calcula al leer. La historia es una columna. Se suman `para`, `puesto`, `huella` y `vista_en`.
 - **Solo por aparato:** el cierre de la 307 no tiene pantalla con sesión, así que las dos funciones del jefe tampoco la aceptan.
 - **Renglón de ceros:** cuenta productos que siguen en ese lugar. Los 30 de §2.6 eran pares de las dos áreas, con los ya sacados.
+- **Al cerrar con dudas abiertas (24-dic, antes de estrenar):** «te quedan en Pendientes del jefe» no es cierto hasta que salga el PR 2. El PR 1 dice «…
+  las ve gerencia. Después de cerrar ya no se contestan acá.» **El PR 2 devuelve el texto de §3.1** (`textoSinContestar` y su prueba).
+- **«Contarlo de nuevo» dice a qué lugar va.** Si el producto está en varios, la tarjeta muestra cuánto se contó en cada uno y hay un botón por lugar:
+  si no, alguien apurado teclea el total en uno solo. Un lugar que ya no se puede contar sale en el reparto, sin botón.
+- **Con un reconteo pedido por gerencia, solo «Contarlo».** «Hay cero» o «No está acá» darían el reconteo por hecho de un toque, y los números viejos
+  volverían a valer. Al entrar desde la tarjeta, ese lugar pide también lo que falta.
+- **La marca «está bien» de un número muy distinto (307) se conserva** al recalcular, al ir a contar otra cosa y al volver, mientras el número sea el
+  mismo. Se borra al cerrar y al tocar «Cambiar» en quién cuenta.
+- **Una respuesta que llega cuando la duda ya cambió** (se recontó, se resolvió o pasó a gerencia) va a la historia y gerencia la lee en la misma tarjeta.
+  Si la base no la acepta, la tablet lo dice en «Lugares», con el producto y el motivo.

@@ -94,7 +94,7 @@ export function textoDuda(d: Base, v: { anterior: string | null; fecha: string }
 export const textoSerie = (d: Base, fecha: string, hoy: string): string => (d.serie.length === 0 || d.quedo === null ? ''
   : `Últimos conteos: ${d.serie.map(x => numeroTexto(x.cantidad)).join(' · ')} · ${fecha === hoy ? 'hoy ' : ''}${numeroTexto(d.quedo)}`)
 /** Cómo se reparte el total, si se contó en más de un lugar: «el total» no se teclea en uno solo. */
-export const textoReparto = (d: Duda): string => (d.lugares.length < 2 ? '' : `Contado por lugar: ${d.lugares.map(l => `${l.nombre} ${conGramos(l.cantidad, d.unidad)}`).join(' · ')}`)
+export const textoReparto = (d: Duda): string => (d.lugares.length < 2 ? '' : `Contado en ${d.lugares.map(l => `${l.nombre}: ${conGramos(l.cantidad, d.unidad)}`).join(' · ')}`)
 export const tituloDuda = (d: Base): string => (d.clase === 'lugar_sin_numero' ? d.lugar ?? 'Un lugar' : d.clase === 'subio' ? 'subió' : 'bajó')
 export const tituloBloque = (n: number): string => `Para mirar antes de cerrar · ${n}`
 export const textoCeros = (n: number): string => (n === 1 ? '1 producto que la vez pasada estaba en cero sigue sin número.' : `${n} productos que la vez pasada estaban en cero siguen sin número.`)

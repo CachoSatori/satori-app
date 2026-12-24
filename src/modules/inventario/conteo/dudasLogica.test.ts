@@ -24,8 +24,8 @@ describe('textos exactos', () => {
     expect(texto({ clase: 'bajo', habia: 4, quedo: 1 })).toBe('Pasó de 4 a 1 botella y no encontramos compras.')
   })
   it('en más de un lugar, cuánto en cada uno; en uno solo, nada', () => {
-    expect(textoReparto(leer({ lugares: [{ id: 'L1', nombre: 'Heladera', cantidad: 33 }, { id: 'L2', nombre: 'Bodega', cantidad: 32 }] }).dudas[0])).toBe('Contado por lugar: Heladera 33 · Bodega 32')
-    expect(textoReparto(leer({ unidad: 'g', lugares: [{ id: 'L1', nombre: 'Mesa', cantidad: 300 }, { id: 'L2', nombre: 'Cámara', cantidad: 0 }] }).dudas[0])).toBe('Contado por lugar: Mesa 300 g · Cámara 0 g')
+    expect(textoReparto(leer({ lugares: [{ id: 'L1', nombre: 'Heladera', cantidad: 33 }, { id: 'L2', nombre: 'Bodega', cantidad: 32 }] }).dudas[0])).toBe('Contado en Heladera: 33 · Bodega: 32')
+    expect(textoReparto(leer({ unidad: 'g', lugares: [{ id: 'L1', nombre: 'Mesa', cantidad: 300 }, { id: 'L2', nombre: 'Cámara', cantidad: 0 }] }).dudas[0])).toBe('Contado en Mesa: 300 g · Cámara: 0 g')
     expect(textoReparto(leer({}).dudas[0])).toBe(''); expect(leer({ lugares: ['L1', null, { id: 'L2' }] }).dudas[0].lugares).toEqual([])
   })
   it('lugar sin número', () => {

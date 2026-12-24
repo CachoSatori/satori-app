@@ -31,7 +31,7 @@ function armar({ dos = false } = {}) {
   if (dos) { srv.vigentes.set('L1', { tipo: 'parcial', lineas: new Map([linea('p1', 33)]) }); srv.vigentes.set('L2', { tipo: 'completo', lineas: new Map([linea('p3', 2), linea('p1', 32)]) }) }
   const b = { red: true, dudas: 'ok' as 'ok' | 'falla' | 'cuelga' | 'falta' | 'red', cierres: [] as Record<string, unknown>[], contable: true, dadas: new Map<string, RespuestaDuda>(),
     /** El Vino C es un número muy distinto, sin confirmar. */ raro: false, anterior: null as { fecha: string } | null,
-    /** Gerencia pidió contar de nuevo la Heladera; `lista`: la tablet ya bajó una lista que lo dice. */ reconteo: null as { lista: boolean; aprobado?: boolean } | null }
+    /** Gerencia pidió contar de nuevo la Heladera; `lista`: la tablet ya bajó una lista que lo dice. */ reconteo: null as { lista: boolean; aprobado?: boolean; base?: boolean } | null }
   const q = (l: string, p: string) => srv.vigentes.get(l)?.lineas.get(p)?.cantidad
   const dudas = (): VerDudas => {
     const base = { unidad: 'botella', entro: 0, serie: [['2026-12-07', 44], ['2026-12-21', 43]], compra_antes: null }
@@ -60,7 +60,7 @@ function armar({ dos = false } = {}) {
     const lugares = crudo.lugares.map(l => { const v = srv.vigentes.get(l.id); const faltan = l.productos.filter(p => !v?.lineas.has(p.id) && !v?.noEsta?.has(p.id)).map(p => p.nombre)
       return { id: l.id, nombre: l.nombre, total: l.productos.length, contados: l.productos.length - faltan.length, faltan, salen: [], quedan: [],
         distintos: b.raro && l.id === 'L2' ? [{ producto_id: 'p3', nombre: 'Vino C', unidad: 'botella', cantidad: q('L2', 'p3'), confirmado: false, fecha: '2026-12-21', vez_pasada: 22 }] : [],
-        estado: b.reconteo && l.id === 'L1' ? b.reconteo.aprobado ? 'vale_reconteo' : 'reconteo' : b.raro && l.id === 'L2' ? 'a_confirmar' : faltan.length === 0 ? 'listo' : 'a_medias', reconteo_motivo: null } })
+        estado: b.reconteo && b.reconteo.base !== false && l.id === 'L1' ? b.reconteo.aprobado ? 'vale_reconteo' : 'reconteo' : b.raro && l.id === 'L2' ? 'a_confirmar' : faltan.length === 0 ? 'listo' : 'a_medias', reconteo_motivo: null } })
     const r = { total: 4, contados: lugares.reduce((n, l) => n + l.contados, 0), lugares_total: 2, lugares_contados: 2, lugares, aparte: [] }
     return { disponible: true, fecha: fecha ?? HOY, anterior: b.anterior, huella: JSON.stringify([...srv.vigentes].map(([k, v]) => [k, [...v.lineas], [...v.noEsta ?? []]])), se_puede_contar: b.contable, resumen: r, cierre: b.cierres.at(-1) ?? null, jefes: [{ id: 'e2', nombre: 'Jefa F.' }] }
   }
@@ -186,7 +186,7 @@ describe('recontar', () => {
 describe('en más de un lugar', () => {
   it('dice cuánto se contó en cada uno y deja elegir a cuál ir; ahí abre con lo de ESE lugar', async () => {
     const s = armar({ dos: true }); const { u } = await entrar(s); const d = await tarjeta('d1')
-    expect(d.textContent).toContain('Pasó de 43 a 65 botellas'); expect(d.textContent).toContain('Contado por lugar: Heladera 33 · Estante 32')
+    expect(d.textContent).toContain('Pasó de 43 a 65 botellas'); expect(d.textContent).toContain('Contado en Heladera: 33 · Estante: 32')
     expect(within(d).getAllByRole('button').map(x => x.textContent)).toEqual(['Contarlo de nuevo en Heladera', 'Contarlo de nuevo en Estante', 'Está bien: ¿qué pasó?'])
     await u.click(boton(d, 'Contarlo de nuevo en Estante'))
     expect((await screen.findByTestId('teclado-caja')).textContent).toContain('Cerveza B')
@@ -198,7 +198,7 @@ describe('en más de un lugar', () => {
   it('un lugar que ya vale completo no se ofrece, aunque el reparto lo diga', async () => {
     const s = armar({ dos: true }); s.srv.vigentes.get('L2')!.aprobado = true
     await entrar(s); const d = await tarjeta('d1')
-    expect(d.textContent).toContain('Contado por lugar: Heladera 33 · Estante 32')
+    expect(d.textContent).toContain('Contado en Heladera: 33 · Estante: 32')
     expect(within(d).getAllByRole('button').map(x => x.textContent)).toEqual(['Contarlo de nuevo en Heladera', 'Está bien: ¿qué pasó?'])
     expect(within(await tarjeta('d3')).queryByRole('button', { name: /^Contarlo/ })).toBeNull()
   })
@@ -240,8 +240,8 @@ describe('la marca «está bien» de un número muy distinto', () => {
 })
 
 describe('con un reconteo pedido por gerencia', () => {
-  it.each([['la lista de la tablet ya lo dice', true], ['la lista es vieja y solo lo dice la base', false]])('solo «Contarlo»: un toque no lo da por hecho (%s)', async (_t, lista) => {
-    const s = armar(); s.b.reconteo = { lista }; await entrar(s); const d = await tarjeta('d2')
+  it.each([['lo dicen los dos', true, true], ['la lista de la tablet es vieja y lo dice la base', false, true], ['llegó con la lista, después de leer el cierre', true, false]])('solo «Contarlo»: un toque no lo da por hecho (%s)', async (_t, lista, base) => {
+    const s = armar(); s.b.reconteo = { lista, base }; await entrar(s); const d = await tarjeta('d2')
     expect(within(d).getAllByRole('button').map(x => x.textContent)).toEqual(['Contarlo'])
     expect(d.textContent).toContain('Pidieron contar de nuevo Heladera: contalo entero.')
     expect(within(await tarjeta('d3')).queryByText(/Pidieron contar/)).toBeNull()                    // ese lugar no lo pidieron

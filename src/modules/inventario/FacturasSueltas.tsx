@@ -7,14 +7,18 @@
  * con moneda, «hace N días» y «pospuesta N veces». Acciones: «Más tarde» (3 días) y «No es de Satori / descartar» (motivo
  * de la lista; «Otro» con nota). Un emisor que no conocemos lo descartan solo el dueño o el contador. Abajo, «Resueltas
  * (30 días)» con «Deshacer». Nada de esto toca Caja ni pagos (I5).
+ *
+ * Mig 308: las facturas de un proveedor marcado «se paga sin factura física» (ficha del proveedor) no piden foto: aparecen
+ * en su propio grupo, «Sin factura física y sin pago», recién cuando pasaron los días de la marca sin pago unido. En rojo,
+ * una semana después de eso.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { deshacerSuelta, descartarSuelta, getMisLocales, getSueltas, posponerSuelta } from '../../shared/api/feSueltas'
 import { getLocalesCorreo } from '../../shared/api/locales'
-import { agrupar, errorDescarte, MOTIVOS, olvidarMemoria, TEXTO_DESCARTADA, textoHace, textoMasTarde, textoPospuesta, textoTotal,
-  TITULO_CASO, type ListaSueltas, type MotivoDescarte, type Resuelta, type Suelta } from '../../shared/fe/sueltas'
+import { agrupar, errorDescarte, filaRoja, MOTIVOS, olvidarMemoria, TEXTO_DESCARTADA, textoHace, textoMasTarde, textoPospuesta,
+  textoSinPapel, textoTotal, TITULO_GRUPO, type ListaSueltas, type MotivoDescarte, type Resuelta, type Suelta } from '../../shared/fe/sueltas'
 import { dateCR, fmtDate } from '../../shared/utils'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -123,12 +127,13 @@ export default function FacturasSueltas() {
           <>
             <p style={GRIS}>
               Facturas electrónicas emitidas desde el {lista.desde ? fmtDate(lista.desde) : '—'} que todavía no tienen foto en la
-              Bandeja ni pago unido, o que son de un emisor que no conocemos. Lo anterior sigue en Inventario → «🔗 Cruce de compras».
+              Bandeja ni pago unido, o que son de un emisor que no conocemos. Las de un proveedor que se paga sin factura física
+              aparecen solo si pasan sus días sin pago unido. Lo anterior sigue en Inventario → «🔗 Cruce de compras».
             </p>
             {lista.abiertas.length === 0 && <p style={{ fontSize: '0.9rem' }}>No hay facturas sueltas en este local.</p>}
             {agrupar(lista.abiertas).map(g => (
               <section key={g.caso} data-grupo={g.caso} style={{ marginBottom: '1.25rem' }}>
-                <div className="vt-sl">{TITULO_CASO[g.caso]} ({g.filas.length})</div>
+                <div className="vt-sl">{TITULO_GRUPO[g.caso]} ({g.filas.length})</div>
                 <div className="vt-tbl-wrap"><table className="vt-tbl">
                   <thead><tr><th>Emisor</th><th>Fecha</th><th className="r">Total</th><th></th></tr></thead>
                   <tbody>{g.filas.map(s => (
@@ -142,7 +147,8 @@ export default function FacturasSueltas() {
                       </td>
                       <td>
                         {s.fecha_emision ? fmtDate(s.fecha_emision) : '—'}
-                        <div style={{ ...GRIS, color: s.dias > 7 ? 'var(--c-laca)' : GRIS.color }}>{textoHace(s.dias)}</div>
+                        <div style={{ ...GRIS, color: filaRoja(s) ? 'var(--c-laca)' : GRIS.color }}>{textoHace(s.dias)}</div>
+                        {s.sin_papel && <div style={GRIS} data-sin-papel>{textoSinPapel(s)}</div>}
                         {textoPospuesta(s.veces_pospuesta) && <div style={GRIS}>{textoPospuesta(s.veces_pospuesta)}</div>}
                       </td>
                       <td className="r">{textoTotal(s.total, s.moneda)}</td>

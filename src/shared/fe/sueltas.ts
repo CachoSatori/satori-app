@@ -28,6 +28,14 @@ export const TITULO_CASO: Record<CasoSuelta, string> = {
   emisor: 'No conocemos al emisor',
 }
 
+/** Mig 308: los grupos de la lista. «sin_pago» = caso «sin_foto» de un proveedor marcado «se paga sin factura física»: la base
+ *  la muestra recién cuando pasaron los días de la marca sin pago unido. */
+export type GrupoSuelta = CasoSuelta | 'sin_pago'
+export const TITULO_GRUPO: Record<GrupoSuelta, string> = {
+  ...TITULO_CASO,
+  sin_pago: 'Sin factura física y sin pago',
+}
+
 export interface Suelta {
   id: string
   caso: CasoSuelta
@@ -41,6 +49,9 @@ export interface Suelta {
   dias: number
   veces_pospuesta: number
   puede_descartar: boolean
+  /** Mig 308: el proveedor tiene la marca «se paga sin factura física» (con dias_aviso, sus días de espera). */
+  sin_papel: boolean
+  dias_aviso: number | null
 }
 
 export interface Resuelta {
@@ -69,8 +80,9 @@ export interface ListaSueltas {
   resueltas: Resuelta[]
 }
 
-export interface ResumenLocal { location_id: string; total: number; sin_foto: number; emisor: number; viejas: number }
-export interface ResumenSueltas { total: number; sin_foto: number; emisor: number; viejas: number; locales: ResumenLocal[] }
+export interface ResumenLocal { location_id: string; total: number; sin_foto: number; sin_pago: number; emisor: number; viejas: number }
+/** «viejas_sin_pago» (308): de las viejas, cuántas son de proveedores marcados (7 días pasada su espera, no desde la emisión). */
+export interface ResumenSueltas { total: number; sin_foto: number; sin_pago: number; emisor: number; viejas: number; viejas_sin_pago: number; locales: ResumenLocal[] }
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {})
 const txt = (x: unknown): string | null => (typeof x === 'string' && x.trim() !== '' ? x : null)
@@ -90,6 +102,9 @@ export function leerSuelta(x: unknown): Suelta | null {
     id, caso: o.caso, emisor_nombre: txt(o.emisor_nombre), emisor_cedula: txt(o.emisor_cedula), consecutivo: txt(o.consecutivo),
     clave_fin: txt(o.clave_fin), fecha_emision: txt(o.fecha_emision), moneda: txt(o.moneda), total: num(o.total),
     dias: entero(o.dias), veces_pospuesta: entero(o.veces_pospuesta), puede_descartar: o.puede_descartar === true,
+    // 308: sin la 308 (o con algo raro) es una factura «sin foto» de siempre
+    sin_papel: o.caso === 'sin_foto' && o.sin_papel === true && (num(o.dias_aviso) ?? 0) > 0,
+    dias_aviso: o.caso === 'sin_foto' && o.sin_papel === true && (num(o.dias_aviso) ?? 0) > 0 ? entero(o.dias_aviso) : null,
   }
 }
 
@@ -120,28 +135,41 @@ export function leerResumen(raw: unknown): ResumenSueltas {
   const locales = (Array.isArray(o.locales) ? o.locales : []).map((x): ResumenLocal | null => {
     const l = obj(x)
     const id = txt(l.location_id)
-    return id ? { location_id: id, total: entero(l.total), sin_foto: entero(l.sin_foto), emisor: entero(l.emisor), viejas: entero(l.viejas) } : null
+    return id ? { location_id: id, total: entero(l.total), sin_foto: entero(l.sin_foto), sin_pago: entero(l.sin_pago), emisor: entero(l.emisor),
+                  viejas: entero(l.viejas) } : null
   }).filter((x): x is ResumenLocal => x !== null)
-  return { total: entero(o.total), sin_foto: entero(o.sin_foto), emisor: entero(o.emisor), viejas: entero(o.viejas), locales }
+  return { total: entero(o.total), sin_foto: entero(o.sin_foto), sin_pago: entero(o.sin_pago), emisor: entero(o.emisor), viejas: entero(o.viejas),
+           viejas_sin_pago: Math.min(entero(o.viejas), entero(o.viejas_sin_pago)), locales }
 }
 
-/** Abiertas agrupadas por caso (primero «sin foto»), la más vieja primero en cada grupo. */
-export function agrupar(abiertas: Suelta[]): { caso: CasoSuelta; filas: Suelta[] }[] {
+/** El grupo de una fila: «sin foto», «sin factura física y sin pago» (308) o «no conocemos al emisor». */
+export const grupoDe = (s: Suelta): GrupoSuelta => (s.sin_papel ? 'sin_pago' : s.caso)
+
+/** Abiertas agrupadas (primero «sin foto», después «sin factura física y sin pago», al final el emisor), la más vieja primero. */
+export function agrupar(abiertas: Suelta[]): { caso: GrupoSuelta; filas: Suelta[] }[] {
   const orden = (a: Suelta, b: Suelta) => (b.dias - a.dias) || (a.fecha_emision ?? '').localeCompare(b.fecha_emision ?? '') || a.id.localeCompare(b.id)
-  return (['sin_foto', 'emisor'] as CasoSuelta[])
-    .map(caso => ({ caso, filas: abiertas.filter(s => s.caso === caso).sort(orden) }))
+  return (['sin_foto', 'sin_pago', 'emisor'] as GrupoSuelta[])
+    .map(caso => ({ caso, filas: abiertas.filter(s => grupoDe(s) === caso).sort(orden) }))
     .filter(g => g.filas.length > 0)
 }
 
+/** Una fila va en rojo si pasó una semana: desde la emisión, o (308) desde que venció la espera de la marca. */
+export const filaRoja = (s: Pick<Suelta, 'dias' | 'dias_aviso'>): boolean => s.dias > (s.dias_aviso ?? 0) + 7
+/** 308: la línea gris de una fila de un proveedor marcado. */
+export const textoSinPapel = (s: Pick<Suelta, 'dias_aviso'>): string =>
+  `Se paga sin factura física: avisa a los ${s.dias_aviso} días sin pago unido`
+
 // ── Textos ───────────────────────────────────────────────────────────────────────────────────────────────────────
-/** «a sin foto · b de un emisor que no conocemos» (sin la parte que da 0). */
-export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'>): string {
-  return [r.sin_foto > 0 ? `${r.sin_foto} sin foto` : '', r.emisor > 0 ? `${r.emisor} de un emisor que no conocemos` : '']
+/** «a sin foto · c sin pago · b de un emisor que no conocemos» (sin la parte que da 0; «sin pago» es de la 308). */
+export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'> & { sin_pago?: number }): string {
+  const sinPago = r.sin_pago ?? 0
+  return [r.sin_foto > 0 ? `${r.sin_foto} sin foto` : '', sinPago > 0 ? `${sinPago} sin pago` : '',
+          r.emisor > 0 ? `${r.emisor} de un emisor que no conocemos` : '']
     .filter(Boolean).join(' · ')
 }
 /** Con 0 la tarjeta no se dibuja. */
 export const tarjetaVisible = (r: ResumenSueltas | null): r is ResumenSueltas => !!r && r.total > 0
-/** Si alguna tiene más de 7 días, el número va en rojo. */
+/** Si alguna tiene más de 7 días (o, con la marca de la 308, pasó su espera hace más de 7), el número va en rojo. */
 export const tarjetaRoja = (r: ResumenSueltas): boolean => r.viejas > 0
 
 export function textoTotal(total: number | null, moneda: string | null): string {

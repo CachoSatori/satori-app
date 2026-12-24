@@ -78,9 +78,20 @@ describe('textos de la tarjeta', () => {
   const TUTEO_VOSEO = /(^|[^\p{L}])(tu|tus|te|ti|vos|sos|tenés|podés|mostrá|mostralo|guardá|guardalo|abrí|usá)(?=$|[^\p{L}])/iu
   it('los fijos son los del diseño aprobado, con el español en «usted» («Muestre», no «Mostrá»)', () => {
     expect(TEXTOS_TARJETA.recomendado).toBe('Recommended by · Recomendado por')
-    expect(TEXTOS_TARJETA.mostrar_en).toBe('Show this code at Satori when you pay.')
-    expect(TEXTOS_TARJETA.mostrar_es).toBe('Muestre este código en Satori al pagar.')
+    expect(TEXTOS_TARJETA.mostrar_en).toBe('Show this code before you ask for the check.')
+    expect(TEXTOS_TARJETA.mostrar_es).toBe('Muestre este código en Satori antes de pedir la cuenta.')
     for (const t of Object.values(TEXTOS_TARJETA)) expect(TUTEO_VOSEO.test(t), t).toBe(false)
+  })
+  // Con la letra real (DM Sans, medida en Chrome el 24-dic) cada carácter ocupa menos de 0,5 × el tamaño; acá se exige con ese margen.
+  it.each<FormatoTarjeta>(['vertical', 'a5'])('%s: los dos textos entran en una línea dentro del marco', formato => {
+    const { ctx, textos } = ctxFalso()
+    configurarClubUrl('https://club.ejemplo.test')
+    dibujarTarjeta(ctx as never, formato, { negocio: 'Negocio Ficticio', codigo: CODIGO, url: urlReferente(CODIGO), lugar: null }, REC)
+    const dentro = 2 * (PLANOS[formato].placa.x + PLANOS[formato].placa.lado / 2) - 2 * PLANOS[formato].marco.inset
+    for (const t of [TEXTOS_TARJETA.mostrar_en, TEXTOS_TARJETA.mostrar_es]) {
+      const p = textos.find(x => x.t === t)!
+      expect(t.length * Number(/([\d.]+)px/.exec(p.font)![1]) * 0.5, t).toBeLessThan(dentro)
+    }
   })
   it('pie: la marca y el local solo si hay uno (LC-ML)', () => {
     expect(pieTarjeta('Local Uno')).toBe('SATORI SUSHI BAR · LOCAL UNO')

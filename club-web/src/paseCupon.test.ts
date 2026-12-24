@@ -49,6 +49,8 @@ async function alta(ruta = '/alta', o = {}) {
 }
 
 beforeEach(() => {
+  // el iframe de OpenTable del portal no sale a la red en la prueba
+  Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, { disableIframePageLoading: true, handleDisabledFileLoadingAsSuccess: true })
   bajados.length = pedidos.length = 0
   localStorage.clear(); sessionStorage.clear(); localStorage.setItem('club.lang', 'es')
   Object.defineProperty(navigator, 'userAgent', { value: ANDROID, configurable: true })
@@ -80,13 +82,27 @@ test('tras el alta, sin tocar nada: el QR de socio (el que lee la caja), su nomb
   const pase = document.querySelector('.pase')!.textContent!
   for (const x of ['Ana Prueba', '15\u00a0% de descuento para su mesa', 'SQC K27 MA4', t.pase_activa]) expect(pase).toContain(x)
   expect([...document.querySelectorAll('.pasos li')].map(e => e.textContent)).toEqual(t.pase_pasos)
-  expect(botones()).toEqual([t.guardar_telefono, t.reservar_titulo])   // ni «Anotar a otra persona» ni «Abrir mi portal»
+  expect(botones()).toEqual([t.guardar_telefono, t.reservar_titulo, t.pase_datos])   // ni «Anotar a otra persona» ni «Abrir mi portal»
 })
 test('el link privado no está en la pantalla, ni en la barra, ni en el historial', async () => {
   const push = vi.spyOn(history, 'pushState'), rep = vi.spyOn(history, 'replaceState')
   await alta(); await hay('.pase canvas')
   expect(document.documentElement.outerHTML).not.toContain(TOK)
   expect(JSON.stringify([...push.mock.calls, ...rep.mock.calls, location.href])).not.toContain(TOK)
+})
+test.each(['es', 'en'] as const)('%s: «Mis datos y privacidad», abajo de todo, abre su portal sin que el link privado pase por la barra ni el historial', async l => {
+  localStorage.setItem('club.lang', l)
+  await alta(); await hay('.pase canvas')
+  const b = document.querySelector('#app')!.lastElementChild as HTMLElement
+  expect(b.textContent).toBe(l === 'es' ? 'Mis datos y privacidad' : 'My data and privacy')
+  const largo = history.length
+  const push = vi.spyOn(history, 'pushState').mockClear(), rep = vi.spyOn(history, 'replaceState').mockClear()
+  b.click()
+  await vi.waitFor(() => expect(boton(TEXTOS[l].socio_baja_boton)).toBeTruthy())
+  expect([push.mock.calls, rep.mock.calls.map(c => c[2])]).toEqual([[], ['/p/']])
+  expect([location.pathname, history.length]).toEqual(['/p/', largo])
+  expect(document.documentElement.outerHTML).not.toContain(TOK)
+  expect(sessionStorage.getItem('club.alta')).toBeNull()
 })
 test('si recarga cuando ya está activo: la promo vigente de la base, no la del alta; sin promo, ninguna', async () => {
   const conPromos = async (promociones: unknown[]) => {

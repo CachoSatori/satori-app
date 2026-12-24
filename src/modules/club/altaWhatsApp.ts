@@ -101,7 +101,7 @@ export function textoTarjetaWhatsApp(nombre: string, urlPortal: string): string 
   const pila = nombrePila(nombre)
   return `${pila ? `Hola, ${pila}. ` : 'Hola. '}Le compartimos su tarjeta del Club Satori para sus huéspedes, con su QR. ` +
     `En su portal la puede descargar para imprimir o compartir por WhatsApp: ${urlPortal}\n` +
-    'Cada huésped que muestre el código en Satori al pagar le suma personas a su cuenta.'
+    'Cada huésped que muestre el código en Satori antes de pedir la cuenta le suma personas a su cuenta.'
 }
 
 /** Igual que `linkPortalWhatsApp` (hallazgo 230): el link lleva al portal, así que sin el número confirmado no hay link. */

@@ -25,8 +25,8 @@ export type FormatoTarjeta = 'a5' | 'vertical'
  */
 export const TEXTOS_TARJETA = {
   recomendado: 'Recommended by · Recomendado por',
-  mostrar_en: 'Show this code at Satori when you pay.',
-  mostrar_es: 'Muestre este código en Satori al pagar.',
+  mostrar_en: 'Show this code before you ask for the check.',
+  mostrar_es: 'Muestre este código en Satori antes de pedir la cuenta.',
   marca: 'SATORI SUSHI BAR',
 } as const
 

@@ -842,6 +842,10 @@ async function pintarPase(tok: string, p: Portal, espera: HTMLElement) {
   const reserva = reservaDelSocio(socio)
   // iPhone: solo la imagen hasta que Apple apruebe la billetera
   const conBilletera = WALLET_GOOGLE_ACTIVO && !esIOS(navigator)
+  // su portal (baja, cumpleaños, sus datos). Es un botón y no un <a href>: el token pasa directo a la memoria de la pestaña y la
+  // barra va de /alta a /p/, así que el link privado no aparece en la pantalla, ni en la barra, ni en el historial
+  const datos = h('button', { type: 'button', class: 'btn liso chico' }, t.pase_datos)
+  datos.addEventListener('click', () => { tokenPortal(`/p/${tok}`, history); scrollTo(0, 0); void ruta() })
   const imagen = (o: Partial<ImagenQr>) => seccionGuardarQr(cod, { principal: true, aLaVista: true, boton: t.guardar_telefono, nota: t.alta_guarde, ...o })
   pintar(
     h('h1', {}, titulo),
@@ -858,6 +862,7 @@ async function pintarPase(tok: string, p: Portal, espera: HTMLElement) {
     h('section', { class: 'tarjeta' },
       h('h2', {}, t.pase_como),
       h('ol', { class: 'pasos' }, ...t.pase_pasos.map(x => h('li', {}, x)))),
+    datos,
   )
   anunciar(titulo)
 }

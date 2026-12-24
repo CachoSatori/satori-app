@@ -358,10 +358,11 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                     <ul className="cd-pago-problemas">
                       {[...porTexto].map(([texto, ps]) => (
                         <li key={texto} data-problema={ps[0].res.estado}>
+                          {ps.length > 1 && <div>{texto}</div>}{/* con muchas, la lista se desplaza: el motivo va arriba */}
                           {ps.map(({ row }) => (
                             <strong key={row.id}>{[row.ref || row.fecha, row.residual || !row.usd ? fi(row.residual) : '', row.usd ? fd(row.usd) : ''].filter(Boolean).join(' · ')}</strong>
                           ))}
-                          <div>{texto}</div>
+                          {ps.length === 1 && <div>{texto}</div>}
                         </li>
                       ))}
                     </ul>

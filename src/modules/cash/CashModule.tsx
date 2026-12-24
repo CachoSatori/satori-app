@@ -14,7 +14,7 @@ import {
 import type { CashSession, CashMovement, Supplier, SupplierCredit, CreditApplication, CashCierreDia } from '../../shared/types/database'
 import { getJornadasConVentas } from '../../shared/api/jornadasConVentas'
 import { desdeVentanaVentas } from './diasSinCierre'
-import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, renovarMarca, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
+import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, filasDelLocal, LOCAL_CAJA, marcaVigente, renovarMarca, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
@@ -95,6 +95,10 @@ export default function CashModule() {
   // pestañas cuentan con `movsCuenta` (el viejo fuera, misma regla que la Caja Diaria: aplicarReemplazos). Solo la
   // Caja Diaria recibe además los del turno SIN filtrar, para ofrecer «Terminar el cambio».
   const { cuenta: movsCuenta } = useMovimientosSinReemplazados(allMovements, { alResolver: () => { void loadAll() } })
+
+  // (24-dic) Movimientos y Resumen reciben las MISMAS filas: las del local de esta Caja (quien ve varios locales no los mezcla).
+  const movsLocal = useMemo(() => filasDelLocal(movsCuenta, LOCAL_CAJA), [movsCuenta])
+  const sesionesLocal = useMemo(() => filasDelLocal(sessions, LOCAL_CAJA), [sessions])
 
   const pendCount = movsCuenta.filter(m => m.status === 'pendiente').length
 
@@ -357,8 +361,8 @@ export default function CashModule() {
         )}
         {tab === 'movimientos' && (
           <CashMovimientos
-            movements={movsCuenta}
-            sessions={sessions}
+            movements={movsLocal}
+            sessions={sesionesLocal}
             onRefresh={loadAll}
           />
         )}
@@ -389,8 +393,9 @@ export default function CashModule() {
         )}
         {tab === 'resumen' && (
           <CashResumen
-            movements={movsCuenta}
-            sessions={sessions}
+            movements={movsLocal}
+            sessions={sesionesLocal}
+            applications={creditApps}
           />
         )}
         {tab === 'descuentos' && <CashDescuentos local={LOCAL_CAJA} />}

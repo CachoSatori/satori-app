@@ -36,17 +36,15 @@ describe('egresos', () => {
     cleanup()
     render(<CashResumen movements={conTurno} sessions={ses} />)
     expect(tarjeta('Total Egresos')).toBe(fi(12000))
-    expect(screen.queryByTestId('egreso-con-sin-turno')).toBeNull()
   })
 
-  it('con un pago sin turno, Resumen muestra al lado el mismo egreso que Movimientos', () => {
+  it('con un pago sin turno, «Total Egresos» de Resumen es el mismo que Movimientos (24-dic: ya sin la línea de al lado)', () => {
     const movs = [...conTurno, mov('banco', 5000, { session_id: null, method: 'Transferencia' }), mov('banco-no', 300, { session_id: null, status: 'rechazado' })]
     render(<CashMovimientos movements={movs} sessions={ses} onRefresh={vi.fn()} />)
     expect(tarjeta('Egresos (período)')).toBe(fi(17000))
     cleanup()
     render(<CashResumen movements={movs} sessions={ses} />)
-    expect(tarjeta('Total Egresos')).toBe(fi(12000))
-    expect(screen.getByTestId('egreso-con-sin-turno').textContent).toContain(fi(17000))
+    expect(tarjeta('Total Egresos')).toBe(fi(17000))
   })
 
   it('la apertura del pozo no es un gasto: no suma en ninguna de las dos', () => {
@@ -55,7 +53,7 @@ describe('egresos', () => {
     expect(tarjeta('Egresos (período)')).toBe(fi(12000))
     cleanup()
     render(<CashResumen movements={movs} sessions={ses} />)
-    expect(screen.queryByTestId('egreso-con-sin-turno')).toBeNull()
+    expect(tarjeta('Total Egresos')).toBe(fi(12000))
   })
 
   it('el CSV dice «Rechazado», no «Pagado»', async () => {

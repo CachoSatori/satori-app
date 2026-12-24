@@ -171,7 +171,7 @@ export default function Resultados({ local, mes, onMes, memoria, esOwner, activo
                 </>
               )}
             </section>
-            <Mas {...{ rep, tab, esOwner, memoria, mas, detalleAbierto, onIr }} socios={activos.socios}
+            <Mas {...{ tab, esOwner, memoria, mas, detalleAbierto, onIr }} socios={activos.socios}
               onPctGuardado={() => { memoria.olvidar(mes, local, 'tablero'); reintentar() }} />
           </div>
         </>

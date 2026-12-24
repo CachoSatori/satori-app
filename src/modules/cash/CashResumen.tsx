@@ -4,7 +4,6 @@ import type { MovementType } from '../../shared/types/database'
 import { MOVEMENT_LABELS, EGRESO_TYPES, isEgreso, fi, fd, formatDate } from './cashUtils'
 import { getCierresDia } from '../../shared/api/cash'
 import { computeOverShort } from './cierreStats'
-import { POZO_CORTE } from './cierrePozo'
 import { sumaEnEgresos } from './egresoPeriodo'
 import { filasDelLocal, LOCAL_CAJA } from './fechaPendiente'
 import { agrupar, cierresSelladosEnOtroMes, conVentasSinPropinas, cuentaPeriodo, noSuman, pendientesDe, sumaEnIngresos, type Monto } from './periodoCaja'
@@ -183,7 +182,8 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
         </div>
       </div>
       <p data-testid="que-es-resultado" style={nota}>
-        «Resultado» es el efectivo y el banco que pasaron por Caja, sin las ventas con tarjeta: no es la utilidad del negocio (esa está en Finanzas).
+        «Resultado» es el efectivo y el banco de Caja, con los pagos pendientes ya restados y sin las ventas con tarjeta: no es la utilidad del negocio
+        (esa está en Finanzas).
       </p>
       {cierresCorridos.map(([mes, dias]) => (
         <p key={mes} data-testid="cierre-corrido" style={nota}>
@@ -194,8 +194,8 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
 
       {ventasSinPropinas && (
         <p data-testid="ventas-sin-propinas" style={nota}>
-          Antes del {formatDate(POZO_CORTE)} las ventas del cierre se guardaban ya sin las propinas pagadas, y esas propinas también
-          están en los egresos: en esos días se restan dos veces (en Movimientos, igual).
+          Del 28/06 al 21/07/2026 las ventas del cierre se guardaron ya sin las propinas pagadas, y esas propinas también están en
+          los egresos: en esos días se restan dos veces.
         </p>
       )}
 
@@ -248,7 +248,7 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
       {/* Resultado */}
       <div className={`cd-resumen-resultado ${resultado.crc >= 0 ? 'pos' : 'neg'}`}>
         <span>RESULTADO NETO</span>
-        <span>{resultado.crc >= 0 ? '+' : ''}{montoTexto(resultado)}</span>
+        <span>{resultado.crc >= 0 ? '+' : ''}{fi(resultado.crc)}{resultado.usd !== 0 && ` · ${resultado.usd > 0 ? '+' : ''}${fd(resultado.usd)}`}</span>
       </div>
 
       {/* Lo que está en Movimientos y no es ingreso ni egreso: a la vista, para que nadie lo busque en los totales. */}

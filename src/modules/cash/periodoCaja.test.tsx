@@ -109,6 +109,16 @@ describe('Resumen = Movimientos, por fecha', () => {
     expect(screen.getByTestId('que-es-resultado').textContent).toMatch(/no es la utilidad del negocio/)
   })
 
+  it('«Pendientes» es solo del mes elegido', () => {
+    const con = [...movs, mov('pend-set', 4000, { session_id: 's1', status: 'pendiente', method: 'Transferencia' })]
+    abrirResumen(con, ses, '2026-08')
+    expect(tarjeta('Pendientes').textContent).toContain(`${fi(7000)}1 pago,`)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2026-09' } })
+    expect(tarjeta('Pendientes').textContent).toContain(`${fi(4000)}1 pago,`)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'all' } })
+    expect(tarjeta('Pendientes').textContent).toContain(`${fi(11000)}2 pagos,`)
+  })
+
   it('las categorías suman el total, también con ₡ negativos y dólares (vuelto en colones de un cobro en dólares)', () => {
     const conUsd = [venta('v1', '2026-08-10', 100000, '2026-08-11T03:00:00Z'), venta('v2', '2026-08-11', -8000, '2026-08-12T03:00:00Z', 50),
       mov('aceite', 5000, { movement_type: 'ingreso', subcategory: 'Ingreso adicional' }), mov('socios', 0, { movement_type: 'egreso_socios', amount_usd: 20 })]
@@ -117,13 +127,17 @@ describe('Resumen = Movimientos, por fecha', () => {
     expect(tarjeta('Total Ingresos').textContent).toContain(`${fd(50)} aparte`)
     expect(tarjeta('Total Egresos').textContent).toContain(`${fd(20)} aparte`)
     expect(tarjeta('Resultado').textContent).toContain(`+${fd(30)} aparte`)
+    // Los dólares nunca entran en el ₡: ni en la tarjeta, ni en el pie, ni en la tendencia.
+    expect(valor('Resultado')).toBe(`+${fi(97000)}`)
+    expect(screen.getByText('RESULTADO NETO').parentElement!.textContent).toBe(`RESULTADO NETO+${fi(97000)} · +${fd(30)}`)
+    expect([...screen.getByText('Ago 2026', { selector: 'td' }).parentElement!.querySelectorAll('td')].map(td => td.textContent)).toEqual(['Ago 2026', fi(97000), '₡0', `+${fi(97000)}`])
     expect(screen.getByText('Ventas cierre').parentElement!.textContent).toContain(`${fi(92000)} · ${fd(50)}`)
     expect(screen.getByText('Ingreso adicional').parentElement!.textContent).toContain(fi(5000))
   })
 
   it('el saldo a favor se dice y no cambia el total (Movimientos suma la factura entera)', () => {
     const app = (id: string, mId: string, monto: number, reversed = false) => ({ id, credit_id: 'k', applied_to_movement_id: mId, amount_applied: monto, reversed }) as unknown as CreditApplication
-    abrirResumen(movs, ses, '2026-08', [app('1', 'con-turno', 6000), app('2', 'con-turno', 999, true), app('3', 'gasto-set', 777)])
+    abrirResumen(movs, ses, '2026-08', [app('1', 'con-turno', 6000), app('2', 'con-turno', 999, true), app('3', 'gasto-set', 777), app('4', 'rechazado', 500)])   // ni revertido, ni de otro mes, ni de un rechazado
     expect(screen.getByTestId('con-saldo-a-favor').textContent).toContain(fi(6000))
     expect(valor('Total Egresos')).toBe(fi(64500))
   })
@@ -150,14 +164,25 @@ describe('el cierre sellado pasada la medianoche', () => {
   })
 })
 
-describe('meses de antes del corte del pozo (22-jul)', () => {
-  it('avisa que las propinas se restan dos veces; después del corte, no', () => {
-    // El 20-jul sellado el 23: manda el día del cierre, no el del sello.
-    abrirResumen([venta('vieja', '2026-07-20', 50000, '2026-07-23T18:00:00Z')], [])
-    expect(screen.getByTestId('ventas-sin-propinas').textContent).toMatch(/Antes del 22\/07\/2026 .* se restan dos veces/)
+describe('aviso de propinas restadas dos veces (cierres del 28-jun al 21-jul)', () => {
+  const avisa = (movs: CashMovement[], ym?: string) => {
+    abrirResumen(movs, [], ym)
+    const t = screen.queryByTestId('ventas-sin-propinas')?.textContent ?? null
     cleanup()
-    abrirResumen([venta('nueva', '2026-07-22', 50000, '2026-07-23T04:00:00Z')], [])
-    expect(screen.queryByTestId('ventas-sin-propinas')).toBeNull()
+    return t
+  }
+
+  it('como en prod: junio, con cierres del 1 al 6 completos, no avisa; julio sí, por los del 28 y 29-jun sellados el 6-jul', () => {
+    const movs = [venta('3-jun', '2026-06-03', 50000, '2026-06-09T18:00:00Z'), venta('28-jun', '2026-06-28', 40000, '2026-07-06T19:15:00Z')]
+    expect(avisa(movs, '2026-06')).toBeNull()
+    expect(avisa(movs, '2026-07')).toMatch(/Del 28\/06 al 21\/07\/2026 .* se restan dos veces/)
+    expect(avisa(movs)).not.toBeNull()
+  })
+
+  it('manda el día del cierre, no el del sello, y desde el 22-jul no avisa', () => {
+    expect(avisa([venta('v', '2026-06-27', 1000, '2026-07-06T19:15:00Z')])).toBeNull()
+    expect(avisa([venta('v', '2026-07-21', 1000, '2026-07-23T18:00:00Z')])).not.toBeNull()
+    expect(avisa([venta('v', '2026-07-22', 1000, '2026-07-23T04:00:00Z')])).toBeNull()
   })
 })
 

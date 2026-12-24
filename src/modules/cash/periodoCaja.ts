@@ -58,10 +58,16 @@ export function cierresSelladosEnOtroMes(filas: { m: CashMovement; mes: string }
   return [...r].map(([dia, mes]) => ({ dia, mes })).sort((a, b) => a.dia.localeCompare(b.dia))
 }
 
+/** Primer cierre que guardó las ventas ya sin las propinas pagadas. Los del 1 al 6-jun las guardaron completas (medido en prod). */
+export const VENTAS_SIN_PROPINAS_DESDE = '2026-06-28'
+
 /**
- * Antes del corte del pozo el Cierre del día guardaba las ventas YA sin las propinas pagadas, y esas propinas son además un
- * egreso: quedan restadas dos veces (medido en prod: 8,6 % de los egresos de junio y 6,2 % de julio). Es del dato viejo y pasa
- * igual en Movimientos: no se corrige acá, se avisa.
+ * Del 28-jun al corte del pozo, el Cierre del día guardó las ventas YA sin las propinas pagadas, y esas propinas son además un
+ * egreso: quedan restadas dos veces. Se ve en el mes en que cuenta el cierre: los del 28 y 29-jun se sellaron en julio, así que
+ * es todo de julio (9,0 % de sus egresos, medido en prod). Es del dato viejo y pasa igual en Movimientos: no se corrige, se avisa.
  */
-export const conVentasSinPropinas = (movs: CashMovement[]): boolean =>
-  movs.some(m => m.subcategory === SUBCAT_VENTAS_CIERRE && !esPostCorte(fechaOperativa(m, new Map())))
+export const conVentasSinPropinas = (movs: CashMovement[]): boolean => movs.some(m => {
+  if (m.subcategory !== SUBCAT_VENTAS_CIERRE) return false
+  const dia = fechaOperativa(m, new Map())
+  return dia >= VENTAS_SIN_PROPINAS_DESDE && !esPostCorte(dia)
+})

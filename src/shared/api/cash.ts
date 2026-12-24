@@ -1096,6 +1096,7 @@ export async function sendCierreEmail(cierreId: string): Promise<void> {
 // functions.invoke reenvía el JWT; la Edge Function 'pago-notificar' EXIGE auth, relee movimiento+proveedor
 // server-side (anti-IDOR) y envía por Resend. NUNCA lanza: LA PLATA MANDA — el pago ya quedó pagado; si el
 // email falla, `proveedor_notificado_at` queda NULL y la UI ofrece reintento. NO pasar contenido libre.
+// (24-dic) Repetir la misma llamada enseguida no manda otro correo (sello y clave de idempotencia; ver unaVez.ts).
 // (19-nov, dueño) UN correo por pago: se llama UNA vez por proveedor con TODOS los ids pagados en esa acción
 // (`{ movimiento_ids }`); la función arma la lista de facturas, la fecha real del pago y lo pagado con crédito.
 // Pase: primero la Edge nueva (acepta los dos formatos), después esta app. Red de seguridad por si la app llega
@@ -1125,6 +1126,36 @@ export async function sendPagoProveedorEmail(movementIds: string[]): Promise<voi
     }
   } catch {
     /* función no desplegada / sin RESEND_API_KEY / envío falló → se ignora; queda para reintento */
+  }
+}
+
+/**
+ * (24-dic) Cómo terminó un envío a mano del comprobante:
+ *  · salio     → la función lo confirmó (ahora o de antes)
+ *  · rechazado → el servicio de correo dijo que no: seguro que no salió, y el próximo intento lleva marca nueva
+ *  · fallo     → no salió por otra cosa (sin permiso, no se pudo leer un dato)
+ *  · duda      → pudo haber salido: el próximo intento repite el MISMO pedido
+ */
+export type ResultadoCorreo = 'salio' | 'rechazado' | 'fallo' | 'duda'
+
+/**
+ * Manda el comprobante de UN pago porque alguien tocó el botón. Va aparte de `sendPagoProveedorEmail` (la automática).
+ * Marcas (un uuid; repetirlo no manda otro correo): `reenvio` = ya se había avisado y se quiere de nuevo; `intento` =
+ * nuevo intento después de un rechazo. Sin marca = el mismo pedido que el automático: si aquel salió, no sale otro.
+ * No lanza.
+ */
+export async function enviarComprobanteAMano(movementId: string, marca: { reenvio?: string; intento?: string } = {}): Promise<ResultadoCorreo> {
+  try {
+    const { data, error } = await supabase.functions.invoke('pago-notificar', { body: { movimiento_ids: [movementId], ...marca } })
+    if (error) {
+      const http = (error as { context?: { status?: number } }).context?.status ?? 0
+      return http >= 400 && http < 500 ? 'fallo' : 'duda'
+    }
+    const r = data as { ok?: unknown; rechazado?: unknown; sin_confirmar?: unknown } | null
+    if (r?.ok === true) return 'salio'
+    return r?.rechazado === true ? 'rechazado' : r?.ok === false && r.sin_confirmar !== true ? 'fallo' : 'duda'
+  } catch {
+    return 'duda'
   }
 }
 

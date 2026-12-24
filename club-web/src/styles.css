@@ -59,6 +59,7 @@ a { color: var(--tinta); text-underline-offset: 3px; }
        background: var(--tinta); color: var(--fondo); font: 600 1.05rem/1.25 var(--sans); cursor: pointer;
        padding: 0.8rem 1rem; text-align: center; text-decoration: none; margin-top: 1rem; }
 .btn.sec { background: transparent; color: var(--tinta); border-color: var(--linea); }
+a.btn { display: flex; align-items: center; justify-content: center; }
 .btn.liso { background: transparent; color: var(--tinta); border-color: transparent; min-height: 44px; margin-top: 0.35rem; font-weight: 500;
        text-decoration: underline; text-underline-offset: 3px; }
 .btn[disabled] { opacity: 0.55; cursor: default; }
@@ -91,7 +92,7 @@ main > .tarjeta:first-child, main > h1 + .tarjeta, main > .sub + .tarjeta { marg
 .pase canvas { display: block; width: min(230px, 62vw); height: auto; margin: 0.25rem auto 0; background: #fff; image-rendering: pixelated; }
 .pase .codigo { font-size: 1.1rem; letter-spacing: 0.16em; margin: 0.1rem 0 0; }
 .pase.cupon canvas { width: min(262px, 68vw); }
-.pase.cupon .benef { font-size: 1.25rem; }
+.pase.cupon .benef { font-size: 1.15rem; }
 .pasos { list-style: none; counter-reset: paso; margin: 0.6rem 0 0; padding: 0; }
 .pasos li { counter-increment: paso; display: flex; gap: 0.7rem; align-items: flex-start; padding: 0.4rem 0; }
 .pasos li::before { content: counter(paso); flex: none; width: 1.7rem; height: 1.7rem; display: grid; place-items: center; border: 1px solid var(--oro);
@@ -204,3 +205,5 @@ h1, h2, .nombre, .saldo .num, .cuenta, .codigo, .btn, .tab, label, input, select
 .qr-imagen .codigo { text-align: center; }
 /* (24-dic) El formulario del alta va pegado a la promesa, sin filete en el medio */
 .tarjeta.alta { border-top: 0; margin-top: 0.25rem; padding-top: 0; }
+/* Pantallas bajas: «antes de pedir la cuenta» entra sin bajar */
+@media (max-height: 700px) { .pase.cupon canvas { width: 180px; } }

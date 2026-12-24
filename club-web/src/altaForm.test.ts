@@ -55,10 +55,11 @@ test('el alta pide nombre, WhatsApp, cumpleaños (opcional, con permiso), edad y
 
 test('el alta dice el beneficio antes del formulario, en ES y EN', () => {
   const b = document.querySelector('.beneficio')!
-  expect(b.textContent).toBe(t.alta_beneficio(BENEFICIO_ALTA))
+  expect(b.textContent).toBe('15\u00a0% de descuento para usted y su mesa, cada vez que viene.')
   expect(b.compareDocumentPosition(document.querySelector('form')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const n = BENEFICIO_ALTA.match(/\d+/)![0]
   for (const l of ['es', 'en'] as const) expect(TEXTOS[l].alta_beneficio(BENEFICIO_ALTA)).toContain(n)
+  expect(b.textContent).toContain(n)
 })
 
 test('el aviso de privacidad está plegado, completo, y sin aceptarlo no se envía', async () => {
@@ -67,7 +68,20 @@ test('el aviso de privacidad está plegado, completo, y sin aceptarlo no se env�
   for (const p of t.alta_aviso.split('\n')) expect(d.textContent).toContain(p)
   llenar({ ok: false }); enviar(); await Promise.resolve()
   expect(altas()).toHaveLength(0)
-  expect(document.body.textContent).toContain(t.alta_falta)
+  expect($('a-ok-falta').textContent).toBe(t.alta_falta_aviso)
+})
+
+test('cada falta se dice al lado de su campo, con el foco en el primero, y se va al corregirla', () => {
+  llenar({ mayor: false, ok: false }); $<HTMLInputElement>('a-nombre').value = ''; $<HTMLInputElement>('a-wa').value = ''
+  enviar()
+  expect(altas()).toHaveLength(0)
+  expect(['a-nombre', 'a-wa', 'a-mayor', 'a-ok'].map(i => $(`${i}-falta`).textContent))
+    .toEqual([t.alta_falta_nombre, t.alta_falta_whatsapp, t.alta_mayor_falta, t.alta_falta_aviso])
+  expect(document.activeElement!.id).toBe('a-nombre')
+  expect($('a-wa').getAttribute('aria-describedby')).toBe('a-wa-falta')
+  $('a-wa').dispatchEvent(new Event('input'))
+  expect($('a-wa-falta').hidden).toBe(true)
+  expect($('a-wa').hasAttribute('aria-invalid')).toBe(false)
 })
 
 test('sin «mayor de 18» no se envía y avisa', async () => {

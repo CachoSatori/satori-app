@@ -18,6 +18,7 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: { from: (t: string) => {
     select: () => q, order: () => q, limit: (n: number) => { filas = filas.slice(0, n); return q }, maybeSingle: () => { uno = true; return q },
     eq: (c: string, v: unknown) => filtro(x => x[c] === v), neq: (c: string, v: unknown) => filtro(x => x[c] !== v), in: (c: string, v: unknown[]) => filtro(x => v.includes(x[c])),
     gte: (c: string, v: string) => filtro(x => String(x[c]) >= v), lte: (c: string, v: string) => filtro(x => String(x[c]) <= v), lt: (c: string, v: string) => filtro(x => String(x[c]) < v),
+    like: (c: string, v: string) => filtro(x => String(x[c] ?? '').includes(v.replaceAll('%', ''))),
     then: (ok: (v: unknown) => unknown) => Promise.resolve(H.falla === t ? { data: null, error: { message: 'falló' } } : { data: uno ? filas[0] ?? null : filas, error: null }).then(ok),
   }
   return q

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { computeOverShort, overShortEstado, OVER_SHORT_TOL } from './cierreStats'
-import type { CashCierreDia } from '../../shared/types/database'
+import { overShortEstado, OVER_SHORT_TOL } from './cierreStats'
+import { computeOverShort } from './cuadro'
+import type { CashCierreDia, CashMovement } from '../../shared/types/database'
 
 // Fixture mínimo de un cierre; se sobreescribe lo relevante por caso.
 const cierre = (over: Partial<CashCierreDia>): CashCierreDia => ({
@@ -38,7 +39,7 @@ describe('computeOverShort — agregados sobre cierres con/sin diferencia', () =
   ]
 
   it('cuenta cuadraron vs no, y suma neta y absoluta', () => {
-    const s = computeOverShort(cierres)
+    const s = computeOverShort(cierres, [])
     expect(s.total).toBe(4)
     expect(s.nCuadraron).toBe(2)           // 0 y 300
     expect(s.nDescuadraron).toBe(2)        // 1500 y -2000
@@ -47,9 +48,9 @@ describe('computeOverShort — agregados sobre cierres con/sin diferencia', () =
   })
 
   it('ordena por fecha descendente y clasifica cada ítem', () => {
-    const s = computeOverShort(cierres)
-    expect(s.items.map(i => i.session_date)).toEqual(['2026-07-05', '2026-07-04', '2026-07-03', '2026-07-02'])
-    const byDate = Object.fromEntries(s.items.map(i => [i.session_date, i.estado]))
+    const s = computeOverShort(cierres, [])
+    expect(s.items.map(i => i.fecha)).toEqual(['2026-07-05', '2026-07-04', '2026-07-03', '2026-07-02'])
+    const byDate = Object.fromEntries(s.items.map(i => [i.fecha, i.estado]))
     expect(byDate['2026-07-03']).toBe('sobrante')
     expect(byDate['2026-07-04']).toBe('faltante')
     expect(byDate['2026-07-02']).toBe('cuadro')
@@ -57,32 +58,33 @@ describe('computeOverShort — agregados sobre cierres con/sin diferencia', () =
 
   it('excluye cierres parciales (solo completo cuenta)', () => {
     const conParcial = [...cierres, cierre({ session_date: '2026-07-06', tipo: 'parcial_mediodia', diferencia_crc: 99999 })]
-    const s = computeOverShort(conParcial)
+    const s = computeOverShort(conParcial, [])
     expect(s.total).toBe(4)                // el parcial NO entra
-    expect(s.items.some(i => i.session_date === '2026-07-06')).toBe(false)
+    expect(s.items.some(i => i.fecha === '2026-07-06')).toBe(false)
   })
 
   it('acota por mes cuando se pasa YYYY-MM', () => {
     const conJunio = [...cierres, cierre({ session_date: '2026-06-20', diferencia_crc: -5000 })]
-    const soloJulio = computeOverShort(conJunio, '2026-07')
+    const soloJulio = computeOverShort(conJunio, [], '2026-07')
     expect(soloJulio.total).toBe(4)
     expect(soloJulio.sumaNeta).toBe(-200)
-    const soloJunio = computeOverShort(conJunio, '2026-06')
+    const soloJunio = computeOverShort(conJunio, [], '2026-06')
     expect(soloJunio.total).toBe(1)
     expect(soloJunio.items[0].estado).toBe('faltante')
   })
 
-  it('NULL-SAFE: diferencia_crc/ajuste null (fila vieja) cuenta como que cuadró (0), sin romper', () => {
-    // database.ts miente: en la base estos campos son nullable. Un cierre viejo puede traerlos null.
-    const nulo = cierre({ session_date: '2026-07-07' })
-    ;(nulo as unknown as Record<string, unknown>).diferencia_crc = null
-    ;(nulo as unknown as Record<string, unknown>).ajuste_tipo = null
-    ;(nulo as unknown as Record<string, unknown>).ajuste_motivo = null
-    const s = computeOverShort([nulo])
-    expect(s.total).toBe(1)
-    expect(s.nCuadraron).toBe(1)
-    expect(s.sumaNeta).toBe(0)
-    expect(s.items[0].estado).toBe('cuadro')
-    expect(s.items[0].ajuste_tipo).toBe('')
+  it('sin la diferencia guardada (fila vieja): «Sin dato», ni cuadró ni descuadró, y no rompe', () => {
+    const nulo = { ...cierre({ session_date: '2026-07-07' }), diferencia_crc: null, ajuste_tipo: null, ajuste_motivo: null } as unknown as CashCierreDia
+    const s = computeOverShort([nulo], [])
+    expect([s.total, s.nCuadraron, s.nDescuadraron, s.nSinDato, s.sumaNeta]).toEqual([1, 0, 0, 1, 0])
+    expect([s.items[0].titular, s.items[0].ajuste_tipo]).toEqual(['Sin dato', ''])
+  })
+
+  it('dólares: con los colones bien no cuadró; el ajuste es el de ESE día; los ₡ de «Neto» no cambian', () => {
+    const ajuste = (dia: string, usd: number, o: object = {}) => ({ subcategory: 'Ajuste de cierre', description: `Ajuste de cierre ${dia} · Faltante · x`, movement_type: 'egreso_operativo', amount_usd: usd, ...o }) as CashMovement
+    const s = computeOverShort([...cierres, cierre({ session_date: '2026-07-06', diferencia_crc: 100, ajuste_tipo: 'Faltante' })],
+      [ajuste('2026-07-06', 20), ajuste('2026-07-01', 99), ajuste('2026-07-02', 50, { subcategory: 'Gas' })])
+    expect([s.nCuadraron, s.nDescuadraron, s.sumaNeta, s.sumaAbs]).toEqual([2, 3, -100, 3900])
+    expect(s.items.map(i => i.titular)).toEqual(['Faltaron $ 20,00', 'Cuadró', 'Faltaron ₡2.000', 'Sobraron ₡1.500', 'Cuadró'])
   })
 })

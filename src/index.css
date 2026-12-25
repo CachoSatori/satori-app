@@ -615,6 +615,8 @@ html, body, #root {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 24-dic: la tarjeta «Caja» dice una frase («Faltaron ₡12.300»), no un número: entra entera, en dos renglones si hace falta. */
+.inicio-cifra-palabras { font-size: 1.35rem; line-height: 1.55; white-space: normal; }
 .inicio-cifra-sub {
   font-size: 0.75rem;
   color: var(--c-gris);
@@ -764,6 +766,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
   .inicio-cifra + .inicio-cifra { padding-left: 0; border-left: none; border-top: 1px solid var(--c-linea); }
   .inicio-cifra-valor { grid-column: 2; grid-row: 1 / span 2; font-size: 1.5rem; margin-top: 0 !important; text-align: right; }
   .inicio-cifra-sub { grid-column: 1; }
+  .inicio-cifra-palabras { font-size: 1.2rem; line-height: 1.3; max-width: 55vw; }
   .inicio .module-card { padding: 1.25rem 0.75rem; min-height: 0; }
   .inicio .module-kanji { font-size: 1.9rem; }
 }
@@ -4326,6 +4329,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
 /* Responsive */
 @media (max-width: 600px) {
   .resumen-body { padding: 1rem; }
+  .resumen-header { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 1rem; }   /* 24-dic: con «Compartir» se salía de ancho a 390 px */
   .resumen-grid { grid-template-columns: 1fr; }
   .resumen-kpi-row { grid-template-columns: repeat(2, 1fr); }
 }

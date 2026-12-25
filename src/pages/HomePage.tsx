@@ -16,10 +16,13 @@ import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
+import { leerUltimoCierre } from '../shared/api/cuadroCierre'
+import type { Cuadro } from '../modules/cash/cuadro'
+import { COLOR_TONO } from '../modules/cash/textoDiferencia'
 import { leerDelDia, ORDEN, pedirTurno } from './colaInicio'
 import {
-  COLUMNAS_TURNO, deQueDia, diaCaja, diaPropinas, hayCaja, hayPropinas, leerPasado, personasConPropina, textoCaja, textoPropinas,
-  type Cifra, type DiaCaja, type DiaPropinas, type MovCaja, type Pasado, type TurnoCaja, type TurnoPropinas,
+  COLUMNAS_TURNO, deQueDia, diaPropinas, hayPropinas, leerPasado, personasConPropina, tarjetaCaja, textoPropinas,
+  type Cifra, type DiaPropinas, type Pasado, type TurnoPropinas,
 } from './cifrasInicio'
 import { guardarRenglones, leerRenglones } from './renglonesInicio'
 import { guardarCuentaClub, leerCuentaClub } from './clubInicio'
@@ -57,7 +60,9 @@ interface HomeStatus {
   ventaPromPax:     number
   propinas:         DiaPropinas
   tipWorkers:       number
-  caja:             DiaCaja
+  /** Si cuadró el último cierre del día (null = no hay ninguno), y si hoy hay un turno abierto. */
+  cuadro:           Cuadro | null
+  cajaAbiertaHoy:   boolean
   /** El mes del PoS que se leyó para la meta: de ahí sale la última venta, sin otra lectura. */
   mes:              DiasMap | null
   invTotal:         number
@@ -80,12 +85,13 @@ function fallo(r: PromiseSettledResult<unknown>): boolean {
   return r.status === 'rejected' || !!(r.value as { error?: unknown } | null)?.error
 }
 
-async function fetchHomeStatus(): Promise<HomeStatus> {
+/** `cifras`: el rol ve los tres números (el personal no: a esos no se les baja el cuadre de la caja). */
+async function fetchHomeStatus(cifras: boolean): Promise<HomeStatus> {
   const today = todayCR()
   const curMonth = today.slice(0, 7)
 
   const [tipRes, cashRes, pendRes, metaRes, sopsRes, ventasRes, suppliersRes,
-         tipDetailRes, cashSessionsRes, cashMovsRes, ingredientsRes, conteosRes] = await Promise.allSettled([
+         tipDetailRes, cashSessionsRes, cuadroRes, ingredientsRes, conteosRes] = await Promise.allSettled([
     // Open tip session
     supabase.from('tip_sessions').select('shift_type,created_at').eq('status', 'open').limit(1).maybeSingle(),
     // Open cash session
@@ -106,14 +112,9 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
       .eq('session_date', today)
       .order('created_at', { ascending: true }),
     // Today's cash sessions
-    supabase.from('cash_sessions')
-      .select('id,status,session_date').eq('session_date', today)
-      .order('created_at', { ascending: false }),
-    // Today's cash movements (need session IDs — will filter below)
-    supabase.from('cash_movements')
-      .select('session_id,movement_type,amount_crc')
-      .gte('created_at', today + 'T00:00:00')
-      .neq('status', 'rechazado'),
+    supabase.from('cash_sessions').select('status').eq('session_date', today),
+    // ¿Cuadró la caja en el último cierre? (24-dic: antes un saldo que no contaba las ventas del cierre)
+    cifras ? leerUltimoCierre(today) : Promise.resolve(null),
     // Ingredients (stock levels for low-stock alert). Compras P1 (2-dic): con «📊 Stock» en pausa no se lee: no hay aviso
     // de stock que mostrar y una falla de esta lectura no debe dar «no se pudo comprobar todo».
     STOCK_EN_PAUSA
@@ -133,7 +134,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   if (fallo(metaRes))        fallas.add('meta')
   if (fallo(ventasRes))      fallas.add('venta')
   if (fallo(tipDetailRes))   fallas.add('propinasDia')
-  if (fallo(cashSessionsRes) || fallo(cashMovsRes)) fallas.add('cajaDia')
+  if (fallo(cashSessionsRes) || fallo(cuadroRes)) fallas.add('cajaDia')
 
   const tipSession  = tipRes.status  === 'fulfilled' ? (tipRes.value.data  as { shift_type: string; created_at: string } | null)   : null
   const cashSession = cashRes.status === 'fulfilled' ? (cashRes.value.data as { cajero_name: string; created_at: string } | null) : null
@@ -181,7 +182,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   const ventaPax  = hoyVentas.pax
   const ventaPromPax = hoyVentas.promPax
 
-  // ── Propinas y Caja: todos los turnos de hoy (`cifrasInicio.ts`) ──
+  // ── Propinas: todos los turnos de hoy (`cifrasInicio.ts`) ──
   const turnosHoy = tipDetailRes.status === 'fulfilled' ? (tipDetailRes.value.data as unknown as TurnoPropinas[] | null) ?? [] : []
   let pozos = new Map<string, number>()
   let tipWorkers = 0
@@ -189,9 +190,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     try { [pozos, tipWorkers] = await Promise.all([leerPozos(turnosHoy), personasConPropina(turnosHoy)]) } catch { fallas.add('propinasDia') }
   }
   const propinas = diaPropinas(turnosHoy, pozos)
-  const caja = diaCaja(
-    cashSessionsRes.status === 'fulfilled' ? (cashSessionsRes.value.data as TurnoCaja[] | null) ?? [] : [],
-    cashMovsRes.status === 'fulfilled' ? (cashMovsRes.value.data as MovCaja[] | null) ?? [] : [])
+  const turnosCaja = cashSessionsRes.status === 'fulfilled' ? (cashSessionsRes.value.data as { status: string }[] | null) ?? [] : []
 
   // ── Inventario: stock bajo / sin stock ──────────────────────
   const ingData = ingredientsRes.status === 'fulfilled'
@@ -217,7 +216,8 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     ventaPromPax,
     propinas,
     tipWorkers,
-    caja,
+    cuadro:           cuadroRes.status === 'fulfilled' ? cuadroRes.value : null,
+    cajaAbiertaHoy:   turnosCaja.some(t => t.status === 'open'),
     mes,
     invTotal,
     invLowStock,
@@ -248,7 +248,7 @@ const ROLE_LANDING: Partial<Record<UserRole, string>> = {
 type Tarjeta = 'proveedores' | 'sueltas' | 'recetas' | 'club' | 'cumples'
 /** Los números de hoy que todavía no tienen datos (y se leyeron bien): esos muestran el último día que los tiene. */
 function sinDatosHoy(s: HomeStatus): Cifra[] {
-  const vacia: Record<Cifra, boolean> = { venta: !(s.ventaNeta > 0 || s.ventaPax > 0), propinasDia: !hayPropinas(s.propinas), cajaDia: !hayCaja(s.caja) }
+  const vacia: Record<Cifra, boolean> = { venta: !(s.ventaNeta > 0 || s.ventaPax > 0), propinasDia: !hayPropinas(s.propinas) }
   return (Object.keys(vacia) as Cifra[]).filter(c => vacia[c] && !s.fallas.includes(c))
 }
 /** La cuenta de excepciones del Club. `canjes` null = todavía no se sabe cuáles ya muestra el bloque. `en` = de qué hora, si vino guardada. */
@@ -276,6 +276,8 @@ function Inicio() {
 
   const landing = profile ? ROLE_LANDING[profile.role] : undefined
   const landKey = profile ? `satori-landed-${profile.id}` : ''
+  const role = profile?.role ?? ''
+  const isManager = ['owner', 'manager', 'contador'].includes(role)
   const mustLand = !!profile && !!landing && sessionStorage.getItem(landKey) !== '1'
 
   useEffect(() => {
@@ -287,15 +289,14 @@ function Inicio() {
   useEffect(() => {
     if (mustLand) return   // nos vamos ya — no dispares las consultas del Home
     let vivo = true
-    leerDelDia(fetchHomeStatus)
+    leerDelDia(() => fetchHomeStatus(isManager))
       .then(s => { if (vivo) { setStatus(s); if (sinDatosHoy(s).length === 0) setPasado({}) } })
       .catch(() => { if (vivo) setStatusFallo(true) })
     return () => { vivo = false }
-  }, [mustLand])
+  }, [mustLand, isManager])
 
   const gestionaClub = profile?.role === 'owner' || profile?.role === 'manager'
   const rolClub = profile?.role
-  const role = profile?.role ?? ''
   const usuario = profile?.id ?? ''
   useEffect(() => {
     if (mustLand || !gestionaClub) return
@@ -325,8 +326,6 @@ function Inicio() {
     return () => { vivo = false; cuenta.soltar(); avisos.soltar() }
   }, [mustLand, gestionaClub, rolClub, usuario, role, vueltaClub])
 
-  const isManager = ['owner', 'manager', 'contador'].includes(role)
-
   useEffect(() => {
     if (!isManager || !status) return
     const faltan = sinDatosHoy(status)
@@ -334,7 +333,7 @@ function Inicio() {
     let vivo = true
     leerDelDia(() => leerPasado(todayCR(), faltan, status.mes))   // chica: no hace fila detrás de las pesadas
       .then(p => { if (vivo) setPasado(p) })
-      .catch(() => { if (vivo) setPasado({ venta: 'fallo', propinasDia: 'fallo', cajaDia: 'fallo' }) })
+      .catch(() => { if (vivo) setPasado({ venta: 'fallo', propinasDia: 'fallo' }) })
     return () => { vivo = false }
   }, [isManager, status])
 
@@ -415,7 +414,7 @@ function Inicio() {
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
     const sinComprobar = [...status.fallas]
     if (alerta === 'fallo') sinComprobar.push('cierres')
-    for (const c of ['venta', 'propinasDia', 'cajaDia'] as const) if (pasado?.[c] === 'fallo') sinComprobar.push(c)
+    for (const c of ['venta', 'propinasDia'] as const) if (pasado?.[c] === 'fallo') sinComprobar.push(c)
     return calcularPendientes({
       cashOpen:      status.cashOpen,
       cashOpenHours: status.cashOpenHours,
@@ -594,8 +593,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
     : status.fallas.includes('meta') ? 'meta sin comprobar' : ''
   const unir = (...x: string[]) => x.filter(Boolean).join(' · ')
   const monto = (n: number) => (n > 0 ? fi(n) : '—')
-  const saldo = (d: DiaCaja) => (d.ingresos > 0 || d.saldo !== 0 ? `${d.saldo > 0 ? '+' : ''}${fi(d.saldo)}` : '—')
-  const v = pasado?.venta, pr = pasado?.propinasDia, cj = pasado?.cajaDia
+  const v = pasado?.venta, pr = pasado?.propinasDia
+  const caja = status && !falta('cajaDia') ? tarjetaCaja(status.cuadro, status.cajaAbiertaHoy, hoy) : null
 
   return (
     <>
@@ -614,11 +613,14 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
           pasado: () => (pr && pr !== 'fallo' ? [pr.fecha, monto(pr.dia.pozo), unir(textoPropinas(pr.dia, pr.personas), status!.propinas.abierto !== null ? 'hoy abierto' : '')] : null),
           nada: status?.tipOpen ? `Abierto · ${status.tipShift}` : 'Sin turno hoy',
         })}
-        {cifra('cajaDia', 'Caja', 'Caja de hoy', {
-          hoy: () => [saldo(status!.caja), textoCaja(status!.caja)],
-          pasado: () => (cj && cj !== 'fallo' ? [cj.fecha, saldo(cj.dia), unir(textoCaja(cj.dia), status!.caja.abierto ? 'hoy abierto' : '')] : null),
-          nada: status?.caja.abierto ? 'Turno abierto' : 'Sin turno hoy',
-        })}
+        {/* 24-dic (dueño): en vez de un saldo, si la caja cuadró en el último cierre. */}
+        <div className="inicio-cifra" data-cifra="cajaDia">
+          <dt>{caja?.titulo ?? 'Caja'}</dt>
+          <dd className="inicio-cifra-valor inicio-cifra-palabras" style={caja && status?.cuadro?.tono ? { color: COLOR_TONO[status.cuadro.tono] } : undefined}>
+            {caja?.valor ?? (falta('cajaDia') ? '—' : '…')}
+          </dd>
+          <dd className="inicio-cifra-sub">{caja?.sub ?? (falta('cajaDia') && <span className="pildora pildora-pendiente">sin comprobar</span>)}</dd>
+        </div>
       </dl>
 
       <LugarInicio titulo="Para hacer hoy" cuantos={pendientes?.length ?? 0} reserva={reserva} listo={listo}>

@@ -4,7 +4,12 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import { supabase } from '../../shared/api/supabase'
 import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
 import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
-import { todayCR, fi } from '../../shared/utils'
+import { leerCierreDe } from '../../shared/api/cuadroCierre'
+import type { Cuadro } from '../cash/cuadro'
+import { todayCR, fi, fd } from '../../shared/utils'
+import { formatDate } from '../cash/cashUtils'
+import { COLOR_TONO } from '../cash/textoDiferencia'
+import { leerCajaDelDia, type CajaDia } from './cajaDelDia'
 import { CORTE_POS, restarDias, ventasDelRango } from '../ventas/ventasFuente'
 import { totalesDelDia } from '../ventas/totalesVentas'
 
@@ -23,13 +28,10 @@ interface DaySnapshot {
   /** La lectura del PoS falló (no es lo mismo que «no hubo ventas»). */
   ventasError: boolean
 
-  // Caja (from cash_sessions + cash_movements)
-  cajaIngresos:  number
-  cajaEgresos:   number
-  cajaSaldo:     number
-  cajeroName:    string
-  hasCaja:       boolean
-  cajaStatus:    string
+  // Caja por fecha, la misma cuenta que Movimientos (24-dic). 'fallo' = no se pudo leer (no es lo mismo que ₡0 ni «sin turno»).
+  caja:          CajaDia | 'fallo'
+  /** Si el Cierre del día cuadró. `mediodia` = falta cerrar la noche; null = el día no tiene cierre. */
+  cierre:        Cuadro | 'mediodia' | null | 'fallo'
 
   // Propinas: TODOS los turnos del día (antes, uno solo); el pozo de cada uno, de `leerPozos`
   tipPool:    number
@@ -44,22 +46,20 @@ interface DaySnapshot {
 
 async function fetchSnapshot(date: string): Promise<DaySnapshot> {
   const snap: DaySnapshot = {
-    date, hasVentas: false, ventasError: false, hasCaja: false, hasTips: false,
+    date, hasVentas: false, ventasError: false, hasTips: false,
     ventaNeta: 0, ventaBruta: 0, salon: 0, delivery: 0, pax: 0, promPax: 0,
-    cajaIngresos: 0, cajaEgresos: 0, cajaSaldo: 0, cajeroName: '', cajaStatus: '',
+    caja: 'fallo', cierre: 'fallo',
     tipPool: 0, tipPayout: 0, tipWorkers: 0, tipTurnos: 0, tipsError: false, tipsStatus: '',
   }
 
-  // Run all 3 queries in parallel
-  const [ventasRes, cajaRes, tipsRes] = await Promise.allSettled([
+  // Todas juntas; cada una falla por su cuenta
+  const [ventasRes, cajaRes, cierreRes, tipsRes] = await Promise.allSettled([
     // Ventas: del PoS (16-nov: nunca más el xls)
     ventasDelRango(date, date),
 
-    // Caja — load ALL sessions for the day (BUG-8 FIX: was only loading latest)
-    supabase.from('cash_sessions')
-      .select('id, status, cajero_name, initial_cash_crc, initial_suppliers_crc')
-      .eq('session_date', date)
-      .order('created_at', { ascending: false }),
+    // Caja: antes solo lo que tenía turno, y las ventas del Cierre del día se guardan sin turno (24-dic)
+    leerCajaDelDia(date),
+    leerCierreDe(date),
 
     // Tips — show open OR closed sessions (INT-4 FIX)
     supabase.from('tip_sessions')
@@ -81,33 +81,10 @@ async function fetchSnapshot(date: string): Promise<DaySnapshot> {
     snap.ventasError = true
   }
 
-  // Process caja — now handles ALL sessions for the day (BUG-8 FIX)
-  if (cajaRes.status === 'fulfilled' && cajaRes.value.data) {
-    const sessions = cajaRes.value.data as { id: string; status: string; cajero_name: string }[]
-    if (sessions.length > 0) {
-      snap.hasCaja    = true
-      // Show most recent cajero name; prefer open session if any
-      const openSess  = sessions.find(s => s.status === 'open') ?? sessions[0]
-      snap.cajaStatus = openSess.status
-      snap.cajeroName = openSess.cajero_name ?? ''
-
-      // Get movements for ALL sessions of the day
-      const sessionIds = sessions.map(s => s.id)
-      for (const sid of sessionIds) {
-        const { data: movs } = await supabase
-          .from('cash_movements')
-          .select('movement_type, amount_crc')
-          .eq('session_id', sid)
-          .neq('status', 'rechazado')
-        if (movs) {
-          const ms = movs as { movement_type: string; amount_crc: number }[]
-          snap.cajaIngresos += ms.filter(m => m.movement_type === 'ingreso').reduce((s, m) => s + m.amount_crc, 0)
-          snap.cajaEgresos  += ms.filter(m => m.movement_type !== 'ingreso' && m.movement_type !== 'traspaso').reduce((s, m) => s + m.amount_crc, 0)
-        }
-      }
-      snap.cajaSaldo = snap.cajaIngresos - snap.cajaEgresos
-    }
-  }
+  if (cajaRes.status === 'fulfilled') snap.caja = cajaRes.value
+  else console.error(cajaRes.reason)
+  if (cierreRes.status === 'fulfilled') snap.cierre = cierreRes.value
+  else console.error(cierreRes.reason)
 
   // Propinas del día: la suma de sus turnos. Si algo no se lee, se dice: nunca un pozo a medias.
   try {
@@ -137,6 +114,30 @@ async function fetchSnapshot(date: string): Promise<DaySnapshot> {
   return snap
 }
 
+// ── Caja: lo que dicen la pantalla y el texto de «Compartir» ──
+const cerrado = (c: DaySnapshot['cierre']): c is Cuadro => typeof c === 'object' && c !== null
+/** El día tuvo Caja: un turno, un movimiento o un cierre. */
+const hayCaja = (s: DaySnapshot) => (s.caja !== 'fallo' && (s.caja.turnos.length > 0 || s.caja.movimientos > 0)) || cerrado(s.cierre) || s.cierre === 'mediodia'
+/** El turno abierto si hay uno; si no, el más nuevo. */
+const turnoDe = (s: DaySnapshot) => (s.caja === 'fallo' ? undefined : s.caja.turnos.find(t => t.status === 'open') ?? s.caja.turnos[0])
+
+function textoCierre(c: DaySnapshot['cierre']): string {
+  if (c === 'fallo') return 'no se pudo leer'
+  if (c === 'mediodia') return 'falta cerrar la noche'
+  return c === null ? 'sin cierre' : [c.titular, c.detalle].filter(Boolean).join(' · ')
+}
+
+/** Lo que hay que saber para leer los números de Caja de ese día. */
+function notasCaja(s: DaySnapshot): string[] {
+  if (s.caja === 'fallo') return []
+  const { selladoEl, cierresDeOtroDia: otros } = s.caja
+  return [
+    cerrado(s.cierre) || s.cierre === 'fallo' ? '' : s.date === todayCR() ? 'Las ventas de hoy entran al hacer el Cierre del día.' : 'Este día no tiene Cierre del día.',
+    selladoEl ? `Las ventas del cierre de este día cuentan el ${formatDate(selladoEl)}, cuando se selló.` : '',
+    otros.length > 0 ? `Incluye las ventas ${otros.length === 1 ? 'del cierre' : 'de los cierres'} del ${otros.map(formatDate).join(', ')}, ${otros.length === 1 ? 'sellado' : 'sellados'} el ${formatDate(s.date)}.` : '',
+  ].filter(Boolean)
+}
+
 // ── Share helper ──────────────────────────────────────────────
 function buildShareText(date: string, snap: DaySnapshot): string {
   const dayLabel = new Date(date + 'T12:00:00').toLocaleDateString('es-CR', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -162,13 +163,21 @@ function buildShareText(date: string, snap: DaySnapshot): string {
   } else {
     lines.push(snap.tipsError ? '💵 Propinas: no se pudieron leer' : '💵 Propinas: sin turno')
   }
-  if (snap.hasCaja) {
-    const status = snap.cajaStatus === 'closed' ? '✅ cerrado' : '🔴 abierto'
-    lines.push(`🏦 Caja: +${fi(snap.cajaIngresos)} / -${fi(snap.cajaEgresos)} ${status}`)
-    if (snap.cajaSaldo !== 0) lines.push(`   Saldo neto: *${fi(snap.cajaSaldo)}*`)
+  if (snap.caja === 'fallo') {
+    lines.push('🏦 Caja: no se pudo leer')
+  } else if (hayCaja(snap)) {
+    const { ingresos, egresos, resultado } = snap.caja.cuenta
+    const turno = turnoDe(snap)
+    const status = !turno ? 'sin turno' : turno.status === 'closed' ? '✅ cerrado' : '🔴 abierto'
+    lines.push(`🏦 Caja: +${fi(ingresos.crc)} / -${fi(egresos.crc)} ${status}`)
+    lines.push(`   Saldo: *${fi(resultado.crc)}*`)
+    lines.push('   _Sin las ventas con tarjeta y con los pagos pendientes ya restados._')
+    if (ingresos.usd !== 0 || egresos.usd !== 0) lines.push(`   Dólares aparte: +${fd(ingresos.usd)} / -${fd(egresos.usd)}`)
+    for (const n of notasCaja(snap)) lines.push(`   ${n}`)
   } else {
     lines.push('🏦 Caja: sin turno')
   }
+  if (snap.cierre === 'fallo' || hayCaja(snap)) lines.push(`🔒 Cierre de caja: *${textoCierre(snap.cierre)}*`)
   lines.push('━━━━━━━━━━━━━━━━━━━━━')
   lines.push('_Satori Sushi Bar · Santa Teresa, CR_')
   return lines.join('\n')
@@ -201,10 +210,12 @@ export default function ResumenDiario() {
   const [copied, setCopied]     = useState(false)
   useEffect(() => {
     setLoading(true)
+    let vivo = true   // al pasar rápido de día, la respuesta del anterior no pisa la del elegido
     fetchSnapshot(date)
-      .then(setSnap)
+      .then(s => { if (vivo) setSnap(s) })
       .catch(console.error)
-      .finally(() => setLoading(false))
+      .finally(() => { if (vivo) setLoading(false) })
+    return () => { vivo = false }
   }, [date])
 
   // Día a día (antes saltaba entre los días con xls cargado; ahora todo día tiene PoS).
@@ -239,7 +250,7 @@ export default function ResumenDiario() {
             onChange={e => setDate(e.target.value)}
             style={{ background: 'var(--c-panel)', border: '1px solid var(--c-linea)', borderRadius: 2, padding: '0.35rem 0.5rem', color: 'var(--c-tinta)', fontSize: '0.82rem', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}
           />
-          {snap && (snap.hasVentas || snap.hasTips || snap.hasCaja) && (
+          {snap && (snap.hasVentas || snap.hasTips || hayCaja(snap)) && (
             <button
               onClick={() => shareResumen(buildShareText(date, snap), setCopied)}
               style={{ padding:'0.35rem 0.75rem', borderRadius:2, border:'1px solid var(--c-musgo-borde)', background: copied ? 'var(--c-musgo-fondo)' : 'transparent', color: copied ? 'var(--c-musgo)' : 'var(--c-musgo)', fontSize:'0.75rem', cursor:'pointer', whiteSpace:'nowrap', transition:'all .2s' }}>
@@ -329,44 +340,7 @@ export default function ResumenDiario() {
             </div>
 
             {/* ── CAJA ── */}
-            {isOwner && (
-              <div className={`resumen-card ${snap.hasCaja ? '' : 'empty'}`} onClick={() => navigate('/caja')}>
-                <div className="resumen-card-header">
-                  <span className="resumen-card-kanji">金</span>
-                  <div>
-                    <div className="resumen-card-title">Caja</div>
-                    <div className="resumen-card-sub">{snap.cajeroName || 'Movimientos del día'}</div>
-                  </div>
-                  {snap.hasCaja ? (
-                    <span className={`resumen-status ${snap.cajaStatus === 'closed' ? 'ok' : 'open'}`}>
-                      {snap.cajaStatus === 'closed' ? '✓ Cerrado' : '● Abierto'}
-                    </span>
-                  ) : <span className="resumen-status pending">Sin turno</span>}
-                </div>
-                {snap.hasCaja ? (
-                  <div className="resumen-card-body">
-                    <div className="resumen-kpi-row">
-                      <div className="resumen-kpi">
-                        <div className="resumen-kpi-label">Ingresos</div>
-                        <div className="resumen-kpi-val" style={{ color: 'var(--c-musgo)' }}>{fi(snap.cajaIngresos)}</div>
-                      </div>
-                      <div className="resumen-kpi">
-                        <div className="resumen-kpi-label">Egresos</div>
-                        <div className="resumen-kpi-val" style={{ color: 'var(--c-laca)' }}>{fi(snap.cajaEgresos)}</div>
-                      </div>
-                      <div className="resumen-kpi">
-                        <div className="resumen-kpi-label">Saldo neto</div>
-                        <div className="resumen-kpi-val" style={{ color: snap.cajaSaldo >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)' }}>
-                          {fi(snap.cajaSaldo)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="resumen-empty-hint">Abrí el turno de caja</div>
-                )}
-              </div>
-            )}
+            {isOwner && <TarjetaCaja snap={snap} esHoy={date === today} onIr={() => navigate('/caja')} />}
 
             {/* ── PROPINAS ── */}
             {isOwner && (
@@ -408,32 +382,84 @@ export default function ResumenDiario() {
 
           </div>
 
-          {/* Cross-module reconciliation */}
-          {isOwner && snap.hasVentas && snap.hasTips && snap.hasCaja && (
+          {/* 24-dic (dueño): se fue «Diferencia ventas vs caja» (comparaba la venta con tarjeta contra el efectivo: nunca cuadraba). */}
+          {isOwner && (snap.cierre === 'fallo' || hayCaja(snap)) && (
             <div className="resumen-reconcile">
               <div className="resumen-reconcile-title">Cuadre del día</div>
-              <div className="resumen-reconcile-row">
-                <span>Venta neta (POS)</span>
-                <strong>{fi(snap.ventaNeta)}</strong>
-              </div>
-              <div className="resumen-reconcile-row">
-                <span>Ingresos caja registrados</span>
-                <strong>{fi(snap.cajaIngresos)}</strong>
-              </div>
-              <div className="resumen-reconcile-row">
-                <span>Propinas distribuidas</span>
-                <strong style={{ color: 'var(--c-laca)' }}>- {fi(snap.tipPayout)}</strong>
-              </div>
-              <div className="resumen-reconcile-row resumen-reconcile-total">
-                <span>Diferencia ventas vs caja</span>
-                <strong style={{ color: Math.abs(snap.ventaNeta - snap.cajaIngresos) < 10000 ? 'var(--c-musgo)' : 'var(--c-laca)' }}>
-                  {fi(snap.ventaNeta - snap.cajaIngresos)}
+              <div className="resumen-reconcile-row" data-testid="cierre-cuadro" style={{ gap: '0.75rem', borderBottom: 'none' }}>
+                <span>Cierre de caja</span>
+                <strong style={{ textAlign: 'right', color: cerrado(snap.cierre) && snap.cierre.tono ? COLOR_TONO[snap.cierre.tono] : 'var(--c-gris)' }}>
+                  {textoCierre(snap.cierre)}
                 </strong>
               </div>
+              {(snap.hasVentas || snap.hasTips || snap.caja !== 'fallo') && (
+                <div className="resumen-reconcile-title" style={{ margin: '0.875rem 0 0.25rem' }}>Otros números del día (no son una resta)</div>
+              )}
+              {snap.hasVentas && (
+                <div className="resumen-reconcile-row">
+                  <span>Venta neta (POS)</span>
+                  <strong>{fi(snap.ventaNeta)}</strong>
+                </div>
+              )}
+              {snap.caja !== 'fallo' && (
+                <div className="resumen-reconcile-row">
+                  <span>Ingresos de Caja (sin tarjeta)</span>
+                  <strong>{fi(snap.caja.cuenta.ingresos.crc)}</strong>
+                </div>
+              )}
+              {snap.hasTips && (
+                <div className="resumen-reconcile-row">
+                  <span>Propinas distribuidas</span>
+                  <strong>{fi(snap.tipPayout)}</strong>
+                </div>
+              )}
             </div>
           )}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** Los dólares van aparte, sin convertir, como en Caja → Resumen. */
+const Kpi = ({ nombre, crc, usd, color }: { nombre: string; crc: number; usd: number; color: string }) => (
+  <div className="resumen-kpi">
+    <div className="resumen-kpi-label">{nombre}</div>
+    <div className="resumen-kpi-val" style={{ color }}>{fi(crc)}</div>
+    {usd !== 0 && <div style={{ fontSize: '0.72rem', color: 'var(--c-azul)', fontVariantNumeric: 'tabular-nums' }}>{fd(usd)} aparte</div>}
+  </div>
+)
+
+function TarjetaCaja({ snap, esHoy, onIr }: { snap: DaySnapshot; esHoy: boolean; onIr: () => void }) {
+  const { caja } = snap, hay = hayCaja(snap), turno = turnoDe(snap)
+  return (
+    <div className={`resumen-card ${hay && caja !== 'fallo' ? '' : 'empty'}`} data-testid="tarjeta-caja" onClick={onIr}>
+      <div className="resumen-card-header">
+        <span className="resumen-card-kanji">金</span>
+        <div>
+          <div className="resumen-card-title">Caja</div>
+          <div className="resumen-card-sub">{turno?.cajero_name || 'Movimientos del día'}</div>
+        </div>
+        {turno
+          ? <span className={`resumen-status ${turno.status === 'closed' ? 'ok' : 'open'}`}>{turno.status === 'closed' ? '✓ Cerrado' : '● Abierto'}</span>
+          : <span className="resumen-status pending">{caja === 'fallo' ? 'Sin comprobar' : 'Sin turno'}</span>}
+      </div>
+      {caja === 'fallo' ? (
+        <div className="resumen-empty-hint">No se pudo leer la Caja de este día</div>
+      ) : hay ? (
+        <div className="resumen-card-body">
+          <div className="resumen-kpi-row">
+            <Kpi nombre="Ingresos" {...caja.cuenta.ingresos} color="var(--c-musgo)" />
+            <Kpi nombre="Egresos" {...caja.cuenta.egresos} color="var(--c-laca)" />
+            <Kpi nombre="Saldo" {...caja.cuenta.resultado} color={caja.cuenta.resultado.crc >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)'} />
+          </div>
+          {['Efectivo y banco, con lo pendiente ya restado y sin las ventas con tarjeta. Igual que en Movimientos.', ...notasCaja(snap)].map(n => (
+            <p key={n} style={{ fontSize: '0.72rem', color: 'var(--c-gris)', lineHeight: 1.45, margin: '0.6rem 0 0' }}>{n}</p>
+          ))}
+        </div>
+      ) : (
+        <div className="resumen-empty-hint">{esHoy ? 'Abrí el turno de caja' : 'Sin turno ni movimientos de Caja este día'}</div>
+      )}
     </div>
   )
 }

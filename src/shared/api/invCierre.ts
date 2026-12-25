@@ -9,8 +9,8 @@ import type { Area } from '../../modules/inventario/conteo/conteoLogica'
 
 const sb = supabase as unknown as SupabaseClient
 /** `falta`: la base todavía no tiene la 307 (la app salió antes): no se ofrece nada. `cambio`: lo que se miraba ya no es lo que hay.
- *  `tarde`: hubo señal, pero la base cortó por tiempo (va junto con `red`: se puede reintentar). */
-export type ResultadoCierre<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; tarde?: boolean; falta?: boolean; cambio?: boolean }
+ *  `sinCodigo`: contestó la puerta (502, 504…) y no la base: no se sabe si se hizo. `tarde`: hubo señal, pero la base cortó por tiempo (va junto con `red`: se puede reintentar). */
+export type ResultadoCierre<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean; tarde?: boolean; sinCodigo?: boolean; falta?: boolean; cambio?: boolean }
 
 const SIN_SENAL = 'Sin señal: probá de nuevo en un rato.'
 export async function rpcCierre<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<ResultadoCierre<T>> {
@@ -20,8 +20,9 @@ export async function rpcCierre<T>(fn: string, args: Record<string, unknown>, po
     if (error.code === 'PGRST202' || error.code === '42883') return { ok: false, falta: true, error: 'Esta función todavía no está en la base: avisá al dueño.' }
     if (clasificarError(error).tipo === 'red') return { ok: false, red: true, ...(error.code === '57014' ? { tarde: true } : {}), error: SIN_SENAL }
     const m = error.message ?? ''
-    const propio = ['42501', '22023', 'P0001'].includes(error.code ?? '') && m
-    return { ok: false, cambio: error.details === 'cambio', error: propio ? m.charAt(0).toUpperCase() + m.slice(1) + (/[.:!?]$/.test(m) ? '' : '.') : porDefecto }
+    // 54000: el tope de la 316 (200 mermas por tablet y día), con su texto para la pantalla
+    const propio = ['42501', '22023', 'P0001', '54000'].includes(error.code ?? '') && m
+    return { ok: false, ...(error.code ? {} : { sinCodigo: true }), cambio: error.details === 'cambio', error: propio ? m.charAt(0).toUpperCase() + m.slice(1) + (/[.:!?]$/.test(m) ? '' : '.') : porDefecto }
   } catch { return { ok: false, red: true, error: SIN_SENAL } }
 }
 const o = (d: unknown): Record<string, unknown> => (d && typeof d === 'object' && !Array.isArray(d) ? d as Record<string, unknown> : {})

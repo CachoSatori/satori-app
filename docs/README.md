@@ -139,6 +139,8 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   alérgenos, foto en bucket privado), vista de línea (paso a paso, escalar, sin red, PDF), propuestas del personal con
   aprobación y diff, costo vivo y enlace con el PoS solo para gerencia, importación desde las planillas. Cuatro fases,
   tres migraciones propuestas (numeración coordinada con Líneas y costos v2) y 11 decisiones abiertas.
+- **[specs/SPEC-merma.md](./specs/SPEC-merma.md)** — ✅ **24-dic-2026, decidida.** Lo que se tira se anota en la tablet del área cuando pasa; nunca cambia un
+  conteo ni «se gastó». Cuatro PR; el 1 es la mig 316 ([PASE-316](./pases/PASE-316-merma-anotar.md)).
 - **[specs/SPEC-dudas-del-conteo.md](./specs/SPEC-dudas-del-conteo.md)** — ✅ **24-dic-2026, decidida.** Lo raro de un conteo se le pregunta al jefe
   del área antes de cerrar, con el producto enfrente. Tres PR; el 1 es la mig 314 ([PASE-314](./pases/PASE-314-dudas-del-conteo.md)).
 - **[specs/SPEC-recetario-consumo-por-producto.md](./specs/SPEC-recetario-consumo-por-producto.md)** — ⏳ **19-dic-2026, espera

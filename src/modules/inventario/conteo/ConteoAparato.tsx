@@ -6,6 +6,10 @@ import { Aviso } from '../../../shared/ui/estandar'
 import { aparatoActivar, aparatoAgregar, aparatoCatalogo, aparatoEnviar, aparatoProductos, aparatoVezPasada } from '../../../shared/api/invConteo'
 import { aparatoCierreCerrar, aparatoCierreVer, cierreCorreo } from '../../../shared/api/invCierre'
 import { aparatoDudaResponder, aparatoDudas } from '../../../shared/api/invDudas'
+import { aparatoMermaAnotar, aparatoMermaAnular, aparatoMermaHoy } from '../../../shared/api/invMermas'
+import { BotonesMerma, MermaAparato } from './MermaAparato'
+import { useMermas, type FuenteMermas } from './useMermas'
+import { almacenMermas, reactivarMermas } from './colaMerma'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, reactivarPorCredencial } from './colaConteo'
 import { guardarCredencial, hayStorage, leerCredencial, type CredencialAparato } from './almacenAparato'
@@ -91,6 +95,15 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
       dudaResponder: r => aparatoDudaResponder(cred.credencial, r),
     },
   }), [cred])
+  // 316: «Anotar merma». La cola vive acá: sale sola aunque se esté contando o en otra pantalla.
+  const fuenteMermas = useMemo<FuenteMermas>(() => ({
+    local: cred.local, areas: cred.areas,
+    hoy: area => aparatoMermaHoy(cred.credencial, area),
+    anotar: (x, reloj) => aparatoMermaAnotar(cred.credencial, x, reloj),
+    anular: (...x) => aparatoMermaAnular(cred.credencial, ...x),
+  }), [cred])
+  const mermas = useMermas(fuenteMermas)
+  const [merma, setMerma] = useState<Area | null>(null)
   // 269: encuesta de ubicación (desde «Pendientes del jefe» y link directo #encuesta)
   const fuenteEncuesta = useMemo<FuenteEncuesta>(() => ({
     abrir: area => encuestaAbrir(cred.credencial, area),
@@ -177,8 +190,12 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
     <PendientesJefe key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} area={pendientes}
       onRevisar={() => setRevisar(pendientes)} onRecetas={() => setRecetas(pendientes)} onUbicacion={() => setEncuesta(pendientes)} onSalir={salirPendientes} />
   )
+  // 316: el conteo queda montado detrás de «Anotar merma»: quien estaba contando vuelve al mismo lugar, con su nombre y lo tecleado
   return (
     <>
+      {merma && <MermaAparato key={merma} local={cred.local} area={merma} mermas={mermas} pedirLista={fuente.catalogo} onSalir={() => setMerma(null)} />}
+      <div hidden={merma !== null}>
+      <BotonesMerma areas={cred.areas} mermas={mermas} onAbrir={setMerma} />
       <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} areas={cred.areas} onAbrir={setPendientes} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
@@ -199,6 +216,7 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
         </div>
       )}
       <ConteoFlujo fuente={fuente} />
+      </div>
     </>
   )
 }
@@ -224,6 +242,7 @@ function Activar({ onListo, onCancelar }: { onListo: (c: CredencialAparato) => v
     }
     // lo que quedó trabado porque el aparato no estaba habilitado vuelve a la cola y sale solo (mismo id)
     reactivarPorCredencial(almacenLocal(CLAVE_COLA))
+    reactivarMermas(almacenMermas(cred.local))
     onListo(cred)
   }
 

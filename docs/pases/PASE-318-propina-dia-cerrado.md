@@ -29,7 +29,7 @@ propinas · los turnos sin ajustes se pagan por lo mismo que antes.
 ## Guardas
 La 318 se para sin tocar nada si ya está aplicada (entera o a medias), si falta `get_my_role`, `mis_locales` o `puede_ver_local`, o si a las cuatro
 tablas que usa les falta una columna.
-sha256 del `.sql`: `5e099200095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a23311`
+sha256 del `.sql` (el guion no es parte de la huella): `5e0992-00095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a23311`
 
 | Función | `md5(prosrc)` después (el guion no es parte de la huella) |
 |---|---|

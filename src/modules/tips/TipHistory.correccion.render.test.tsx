@@ -117,7 +117,111 @@ describe('día cerrado', () => {
   })
 })
 
+describe('ajuste pendiente y descuadre previo', () => {
+  it('con la transferencia pendiente: dice lo pagado de verdad, no ofrece «Lo devolvieron» y no guarda', async () => {
+    H.previa.mockImplementation(async () => cerrado({ vigente: 45000, ajustes: 5000, correcciones: 1, ajustes_pendientes: 1, monto_pendiente: 5000 }))
+    await abrir(); const caja = await screen.findByTestId('correccion-cerrada')
+    poner(0, 32000)
+    expect(digitos(caja.querySelector('p')!.textContent)).toBe('₡40000₡5000')
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+    expect(screen.getByTestId('falta-correccion').textContent).toContain('aprobala o rechazala primero')
+    expect(guardar().disabled).toBe(true)
+  })
+  it('lo pagado ya era distinto: no dice «no hay diferencia»', async () => {
+    H.previa.mockImplementation(async () => cerrado({ vigente: 39000 }))
+    await abrir(); const caja = await screen.findByTestId('correccion-cerrada')
+    expect(caja.textContent).toContain('esta corrección no lo cambia')
+    expect(caja.textContent).not.toContain('No hay diferencia')
+  })
+})
+
+describe('respuesta perdida', () => {
+  it.each(['Cancelar', '✕'])('al salir con «%s» suelta la copia: «Ver» muestra lo que quedó en la base', async boton => {
+    H.corregir.mockRejectedValueOnce(new ErrorCorreccion(INCIERTO, { incierto: true }))
+    await abrir(); await screen.findByTestId('correccion-cerrada')
+    fireEvent.change(screen.getByRole('textbox', { name: /Motivo/ }), { target: { value: 'x' } })
+    fireEvent.click(guardar()); await screen.findByTestId('error-edicion')
+    H.entradas = [ent('a', 35000, 32500), ent('b', 10000, 32500)]   // sí había quedado guardado
+    fireEvent.click(screen.getByRole('button', { name: boton }))
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    await waitFor(() => expect(document.body.textContent).toMatch(/32\.500/))
+  })
+})
+
+it('después de una respuesta perdida, si los turnos nuevos llegan con el detalle ya abierto, el pozo también se corrige', async () => {
+  H.corregir.mockRejectedValueOnce(new ErrorCorreccion(INCIERTO, { incierto: true }))
+  const vista = (s: TipSession) => <TipHistory sessions={[s]} employees={EMPS} rolePoints={PUNTOS} isManager onSaved={onSaved} />
+  const r = render(vista(SES))
+  fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+  const editar = await screen.findByRole('button', { name: /Editar/ }); await waitFor(() => expect((editar as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(editar)
+  fireEvent.change(await screen.findByRole('textbox', { name: /Motivo/ }), { target: { value: 'x' } })
+  fireEvent.click(guardar()); await screen.findByTestId('error-edicion')
+  H.entradas = [ent('a', 35000, 32500), ent('b', 10000, 32500)]
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' })); fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+  await waitFor(() => expect(document.body.textContent).toMatch(/32\.500/))
+  r.rerender(vista({ ...SES, pool_total_crc: 65000 } as TipSession))
+  await waitFor(() => expect(document.body.textContent).toMatch(/Pool total: ₡65\.000/))
+})
+
+describe('qué se manda', () => {
+  it('la cobertura, y la barra electrónica borrada va en 0', async () => {
+    const ses = { ...SES, pool_barra_electronico_crc: 4000, pool_barra_crc: 0 } as unknown as TipSession
+    const emps = [...EMPS, { id: 'c', full_name: 'Caro Barra', role: 'barman', is_active: true }] as unknown as Employee[]
+    H.previa.mockImplementation(async () => previaDe(ses, [{ ...ent('a', 30000, 27000) }, { ...ent('b', 10000, 37000), covered_role: 'runner' }, ent('c', 0, 0)]))
+    render(<TipHistory sessions={[ses]} employees={emps} rolePoints={[...PUNTOS, { role: 'runner', points: 5 }, { role: 'barman', points: 5 }] as unknown as RoleTipPoints[]} isManager />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    const editar = await screen.findByRole('button', { name: /Editar/ }); await waitFor(() => expect((editar as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(editar)
+    const barra = await screen.findByTitle(/^Barra electrónico/)
+    fireEvent.change(barra, { target: { value: '' } })
+    fireEvent.click(guardar())
+    await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    expect(Object.fromEntries(pedido().personas.map(p => [p.employee_id, p.covered_role]))).toEqual({ a: null, b: 'runner', c: null })
+    expect(pedido().pozos.pool_barra_electronico_crc).toBe(0)
+    expect(pedido().pozos.pool_total_crc).toBe(60000)   // 20.000 + 30.000 + 10.000: sin la barra
+  })
+  it('usa el tipo de cambio que tiene la base, no el de la pantalla', async () => {
+    H.previa.mockImplementation(async () => { const p = previaDe(SES, ENTRADAS); return { ...p, turno: { ...p.turno, exchange_rate: 600 } } })
+    await abrir(); await waitFor(() => expect(electronico(0)).toBeTruthy())
+    fireEvent.change(screen.getAllByText('Electrónico $')[0].parentElement!.querySelector('input')!, { target: { value: '10' } })
+    fireEvent.click(guardar())
+    await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    expect(pedido().pozos.pool_total_crc).toBe(66000)   // 60.000 + US$10 × 600
+  })
+  it('al reabrir, el motivo, la elección y el id son nuevos', async () => {
+    await abrir(); await screen.findByTestId('correccion-cerrada')
+    poner(0, 35000)
+    fireEvent.change(screen.getByRole('textbox', { name: /Motivo/ }), { target: { value: 'motivo viejo' } })
+    fireEvent.click(screen.getByLabelText('Se paga hoy en efectivo'))
+    fireEvent.click(guardar()); await waitFor(() => expect(H.corregir).toHaveBeenCalledTimes(1))
+    await screen.findByTestId('correccion-guardada')
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    const editar = await screen.findByRole('button', { name: /Editar/ }); await waitFor(() => expect((editar as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(editar)
+    await screen.findByTestId('correccion-cerrada')
+    expect((screen.getByRole('textbox', { name: /Motivo/ }) as HTMLTextAreaElement).value).toBe('')
+    poner(0, 36000)
+    expect((screen.getAllByRole('radio') as HTMLInputElement[]).some(r => r.checked)).toBe(false)
+    fireEvent.change(screen.getByRole('textbox', { name: /Motivo/ }), { target: { value: 'otro' } })
+    fireEvent.click(screen.getByLabelText('Se paga hoy en efectivo')); fireEvent.click(guardar())
+    await waitFor(() => expect(H.corregir).toHaveBeenCalledTimes(2))
+    expect(pedido(1).id).not.toBe(pedido(0).id)
+  })
+})
+
 describe('abrir', () => {
+  it('si abre otro turno mientras lee el primero, no le mete la edición del primero', async () => {
+    let soltar = (_p: Previa) => {}
+    H.previa.mockImplementation(() => new Promise<Previa>(r => { soltar = r }))
+    const OTRO = { ...SES, id: 's2', session_date: '2026-12-21' } as unknown as TipSession
+    render(<TipHistory sessions={[SES, OTRO]} employees={EMPS} rolePoints={PUNTOS} isManager />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Ver' })[0])
+    const editar = await screen.findByRole('button', { name: /Editar/ }); await waitFor(() => expect((editar as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(editar)
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Ver' })[1])
+    soltar(cerrado())
+    await waitFor(() => expect(screen.getByRole('button', { name: '✏ Editar' })).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Guardar cambios/ })).toBeNull()
+  })
   it('se edita lo que la base tiene AHORA, no la copia de la pantalla; sacar a alguien va en «quitar»', async () => {
     H.previa.mockImplementation(async () => previaDe(SES, [ent('a', 31000, 30500), ent('b', 10000, 30500)], { huella: 'h9' }))
     await abrir()

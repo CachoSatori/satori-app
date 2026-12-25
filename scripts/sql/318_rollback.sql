@@ -1,6 +1,7 @@
 -- Vuelta atrás de la 318. Las correcciones ya hechas (propinas, montos y ajustes en Caja) QUEDAN: son plata que se movió.
 -- El rastro no se borra si tiene filas: queda la tabla, sin acceso desde la app. Sin filas, sale todo.
--- En el mismo momento va el PR que vuelve la app al commit anterior (la pantalla nueva llama a estas funciones).
+-- OJO: sin estas funciones, un turno que quede sin pago vuelve entero a «Propinas por pagar», aunque ya tenga ajustes.
+-- En prod va como migración NUEVA (regla 10). En el mismo momento va el PR que vuelve la app al commit anterior (la pantalla nueva llama a estas funciones).
 begin;
 drop function if exists public.propina_turno_corregir(uuid, uuid, text, jsonb, uuid[], jsonb, text, text, boolean);
 drop function if exists public.propina_correccion_previa(uuid);
@@ -8,7 +9,9 @@ drop function if exists public.propina_correcciones_por_ver();
 drop function if exists public.propina_correccion_vista(uuid);
 drop function if exists public._propina_correccion_permiso(uuid);
 drop function if exists public._propina_correccion_caja(text);
+drop function if exists public.propina_ajustes_desde(date);
 drop function if exists public._propina_correccion_estado(uuid);
+drop function if exists public._propina_ajustes(uuid);
 do $r318$
 begin
   if to_regclass('public.propina_correcciones') is null then return; end if;

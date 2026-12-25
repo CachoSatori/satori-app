@@ -44,16 +44,17 @@ describe('Inicio', () => {
 describe('Cierre del día ya cerrado', () => {
   it('dice qué se corrigió y que los números no cambian', async () => {
     H.delDia.mockResolvedValue([c('1', -5000, 'devuelto_efectivo')])
-    render(<PropinaCorregidaCierre fecha="2026-12-20" />)
+    render(<PropinaCorregidaCierre fecha="2026-12-20" local="local-a" />)
     await screen.findByText('Propina corregida después del cierre')
+    expect(H.delDia).toHaveBeenCalledWith('2026-12-20', 'local-a')
     expect(plano()).toMatch(/Devolvieron ₡\s?5\.000 en efectivo\. Motivo: motivo 1.*Los números de este cierre no cambian/)
   })
   it('sin correcciones no muestra nada; si no se pudo leer, lo dice', async () => {
     H.delDia.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('x'))
-    const r = render(<PropinaCorregidaCierre fecha="2026-12-20" />)
+    const r = render(<PropinaCorregidaCierre fecha="2026-12-20" local="local-a" />)
     await waitFor(() => expect(H.delDia).toHaveBeenCalled())
     expect(screen.queryByTestId('propina-corregida')).toBeNull()
-    r.rerender(<PropinaCorregidaCierre fecha="2026-12-21" />)
+    r.rerender(<PropinaCorregidaCierre fecha="2026-12-21" local="local-a" />)
     expect((await screen.findByTestId('propina-corregida')).textContent).toContain('No se pudo leer')
   })
 })

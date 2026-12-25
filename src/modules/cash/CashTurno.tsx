@@ -17,6 +17,7 @@ import {
 } from '../../shared/api/cash'
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
+import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
 import { getActiveEmployees, getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
@@ -800,9 +801,15 @@ export default function CashTurno({
   // El ALTA de ingresos nuevos ahora es por el asistente "➕ Agregar" (F4.3c). Se conserva el estado
   // `ingresos` (drafts en memoria) porque el cierre (handleCierre) y la lista lo siguen usando, y el ×
   // para quitar un ingreso ya registrado.
+  // Quitar un ajuste de propinas (mig 318) deja la diferencia sin resolver: se avisa antes. Lo demás, sin pregunta nueva.
+  const siguePeseAlAjuste = (id: string) => {
+    const aviso = avisoQuitarAjuste(sessionMovements.filter(m => m.id === id))
+    return !aviso || window.confirm(`¿Eliminar este movimiento?${aviso}`)
+  }
   const removeIngreso = async (id: string) => {
     const row = displayIngresos.find(i => i.id === id)
     if (row?.persistedId) {
+      if (!siguePeseAlAjuste(row.persistedId)) return
       const auth = await requireManager()
       if (!auth.ok) return
       const note = await askNote('ingreso')
@@ -822,6 +829,7 @@ export default function CashTurno({
     m.movement_type !== 'ingreso' && m.movement_type !== 'traspaso'
     && m.movement_type !== 'egreso_mercaderia' && m.status !== 'rechazado')
   const removeEgreso = async (id: string) => {
+    if (!siguePeseAlAjuste(id)) return
     const auth = await requireManager()
     if (!auth.ok) return
     const note = await askNote('egreso')
@@ -1284,7 +1292,7 @@ export default function CashTurno({
               <div key={p.session_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.55rem 0.5rem', borderBottom: '1px solid var(--c-linea)' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>Propinas {shiftLabel(p.shift_type)} · {formatDate(p.session_date)}</div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--c-tinta)' }}>{fi(p.total_electronico_crc)} electrónico a entregar</div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--c-tinta)' }}>{fi(p.total_electronico_crc)} electrónico a entregar{p.ajustado_crc ? ` · ${notaAjustado(p)}` : ''}</div>
                 </div>
                 {canManage && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', whiteSpace: 'nowrap' }}>

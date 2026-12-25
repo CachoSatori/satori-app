@@ -1,9 +1,13 @@
 // Corregir un turno cerrado: qué se dice según lo que conteste la base. Nunca «guardado» sin saberlo. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-const H = vi.hoisted(() => ({ rpc: vi.fn(), cola: vi.fn(async () => 0) }))
-vi.mock('./supabase', () => ({ supabase: { rpc: (f: string, a: unknown) => ({ abortSignal: () => H.rpc(f, a) }) } }))
+const H = vi.hoisted(() => ({ rpc: vi.fn(), cola: vi.fn(async () => 0), filtros: [] as unknown[][] }))
+vi.mock('./supabase', () => {
+  const q: Record<string, unknown> = { order: async () => ({ data: [], error: null }) }
+  for (const k of ['select', 'eq']) q[k] = (...a: unknown[]) => { if (k === 'eq') H.filtros.push(a); return q }
+  return { supabase: { rpc: (f: string, a: unknown) => ({ abortSignal: () => H.rpc(f, a) }), from: () => q } }
+})
 vi.mock('../offline/outbox', async orig => ({ ...await orig<object>(), pendingCount: H.cola }))
-import { COLA_PENDIENTE, corregirTurno, ErrorCorreccion, INCIERTO, leerPrevia, SIN_SENAL, type PedidoCorreccion } from './propinaCorreccion'
+import { COLA_PENDIENTE, correccionesDelDia, corregirTurno, ErrorCorreccion, INCIERTO, leerPrevia, SIN_SENAL, type PedidoCorreccion } from './propinaCorreccion'
 
 const P: PedidoCorreccion = { id: 'i', sesion: 's', huella: 'h', personas: [], quitar: ['q'], motivo: 'm', eleccion: 'ya_pagado', confirmaMonto: true,
   pozos: { pool_efectivo_crc: 0, pool_efectivo_usd: 0, pool_barra_crc: 0, pool_barra_electronico_crc: 0, pool_total_crc: 0 } }
@@ -18,7 +22,7 @@ describe('corregirTurno', () => {
     expect(await corregirTurno(P)).toMatchObject({ diferencia: 5 })
     expect(H.rpc.mock.calls).toEqual([['propina_turno_corregir', { p_id: 'i', p_session: 's', p_huella: 'h', p_personas: [], p_quitar: ['q'], p_pozos: P.pozos, p_motivo: 'm', p_eleccion: 'ya_pagado', p_confirma_monto: true }]])
   })
-  it.each([['PC001', true], ['PC007', true], ['PC002', false], ['PC006', false], ['42501', false], ['22023', false]])('%s: el mensaje de la base tal cual (cambio: %s)', async (code, cambio) => {
+  it.each([['PC001', true], ['PC007', true], ['PC002', false], ['PC006', false], ['PC008', false], ['42501', false], ['22023', false]])('%s: el mensaje de la base tal cual (cambio: %s)', async (code, cambio) => {
     H.rpc.mockResolvedValue({ data: null, error: { code, message: 'Mensaje claro.' }, status: 400 })
     expect(await error(corregirTurno(P))).toMatchObject({ message: 'Mensaje claro.', cambio, incierto: false })
   })
@@ -40,6 +44,12 @@ describe('corregirTurno', () => {
     expect((await error(corregirTurno(P))).message).toBe(SIN_SENAL)
     expect(H.rpc).not.toHaveBeenCalled()
   })
+})
+it('el cartel del cierre pide SU local y SU día; sin local no adivina', async () => {
+  H.filtros = []
+  await correccionesDelDia('2026-12-20', 'local-a')
+  expect(H.filtros).toEqual(expect.arrayContaining([['location_id', 'local-a'], ['dia_caja', '2026-12-20'], ['caso', 'dia_cerrado']]))
+  await expect(correccionesDelDia('2026-12-20', undefined)).rejects.toThrow()
 })
 describe('leerPrevia', () => {
   it('con cosas de este aparato sin mandar, no deja (entrarían después y pisarían la corrección)', async () => {

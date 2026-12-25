@@ -79,6 +79,29 @@ describe('día cerrado', () => {
   })
 })
 
+describe('un ajuste todavía pendiente en Caja', () => {
+  // 40.000 pagados + transferencia de 5.000 pendiente
+  const p = (c: Partial<Previa> = {}) => previa({ electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1, ajustes_pendientes: 1, monto_pendiente: 5000, ...c })
+  it.each([['sube', 50000], ['baja', 42000], ['vuelve al original', 40000]])('%s: no ofrece opciones ni deja guardar, y dice qué hacer', (_n, elec) => {
+    const r = ver(p(), elec, { eleccion: 'no_se_recupera' })
+    expect(r).toMatchObject({ opciones: [], eleccion: null, enCaja: null, porResolver: 5000 })
+    expect(r.falta).toContain('Hay una transferencia de ajuste pendiente')
+  })
+  it('tampoco con el día sin cerrar ni sin pago', () => {
+    for (const c of [{ caso: 'dia_abierto' }, { caso: 'pendiente' }, { caso: 'sin_pago', pago: null, vigente: null }] as Partial<Previa>[]) expect(ver(p(c), 47000).falta).toContain('pendiente')
+  })
+  it('sin tocar la plata (horas) sí se puede', () => { expect(ver(p(), 45000)).toMatchObject({ diferencia: 0, falta: null, yaDistinto: false }) })
+})
+it('lo pagado ya no coincidía y esta corrección no lo cambia: lo dice', () => {
+  expect(ver(previa({ vigente: 39000 }), 40000)).toMatchObject({ yaDistinto: true, pagado: 39000, corresponde: 40000, falta: null })
+  expect(ver(previa(), 40000).yaDistinto).toBe(false)
+})
+it('sin pago pero con ajustes: dice cuánto queda por pagar, y no deja bajar de lo ya ajustado', () => {
+  const p = previa({ caso: 'sin_pago', pago: null, vigente: null, electronico: 45000, ajustes: 5000, correcciones: 1 })
+  expect(ver(p, 47000).enCaja).toContain('Quedan por pagar ₡42000')
+  expect(ver(p, 4000).falta).toContain('Los ajustes')
+})
+
 describe('día sin cerrar: ni motivo ni elección', () => {
   it('sin pago', () => { expect(ver(previa({ caso: 'sin_pago', pago: null, vigente: null }), 45000, { motivo: '' })).toMatchObject({ cerrado: false, diferencia: 0, falta: null, enCaja: 'Este turno no está pagado en Caja: ahí no cambia nada.' }) })
   it('pendiente y pagado: dice de cuánto a cuánto', () => {

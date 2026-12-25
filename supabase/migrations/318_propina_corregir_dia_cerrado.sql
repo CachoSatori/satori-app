@@ -16,6 +16,8 @@
 -- El movimiento nuevo usa subcategoría y descripción propias («Ajuste de propinas»): no es «Propinas por turno», así que
 -- no cuenta como pago de otro turno ni en «propinas pagadas del día»; el P&L lo excluye.
 -- Escrituras en cash_movements (I5): un update (solo amount_crc de ese pago) y un insert (el ajuste). Nada más.
+-- Los ajustes se cuentan por TURNO (no por pago): si borran el pago viejo, al volver a pagarlo se descuenta lo ya ajustado.
+-- Con un ajuste todavía pendiente no se guarda otra diferencia: primero se aprueba o se rechaza.
 -- NO toca: la cuenta del cierre, cierres sellados, sagrados, datos viejos ni funciones que ya existen. Sin pg_net.
 -- Vuelta atrás: scripts/sql/318_rollback.sql. Pruebas: scripts/sql/318_pruebas.py y 318_concurrencia.sh.
 
@@ -68,7 +70,7 @@ create table public.propina_correcciones (
 );
 comment on table public.propina_correcciones is
   'Mig 318. Cada corrección de un turno de propinas ya cerrado: antes, después, motivo, qué pasó con la plata, quién y cuándo. Solo inserción; la escribe SOLO propina_turno_corregir. Leen owner, manager y contador del local.';
-create index propina_correcciones_pago on public.propina_correcciones (pago_id);
+create index propina_correcciones_turno on public.propina_correcciones (tip_session_id);
 create index propina_correcciones_dia on public.propina_correcciones (location_id, dia_caja);
 
 create table public.propina_correcciones_vistas (
@@ -101,6 +103,25 @@ create trigger trg_propina_correcciones_vistas_inmutable before update or delete
 create trigger trg_propina_correcciones_vistas_sin_truncate before truncate on public.propina_correcciones_vistas
   for each statement execute function public._propina_correcciones_inmutable();
 
+-- ── 2a. Lo ya ajustado de un turno ─────────────────────────────────────────────────────────────
+-- Cuenta el movimiento VIVO, como está ahora: borrado o rechazado = 0; si le cambian el monto o el tipo a mano, vale lo nuevo.
+-- Lo registrado sin plata («ya estaba pagado», «no se recupera») cuenta por la diferencia anotada.
+create function public._propina_ajustes(p_session uuid)
+returns table (cuantos integer, suma numeric, pendientes integer, suma_pendiente numeric, detalle jsonb)
+language sql stable security definer set search_path = public, pg_temp as $f$
+  select count(*)::integer, coalesce(sum(x.monto), 0), (count(*) filter (where x.estado = 'pendiente'))::integer,
+         coalesce(sum(x.monto) filter (where x.estado = 'pendiente'), 0),
+         coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'estado', x.estado, 'monto', x.monto) order by x.id), '[]'::jsonb)
+    from (select c.id,
+                 case when c.movimiento_id is null then 'anotado' else coalesce(m.status, 'borrado') end as estado,
+                 case when c.movimiento_id is null then c.diferencia
+                      when m.id is null or m.status = 'rechazado' then 0
+                      when m.movement_type = 'ingreso' then -m.amount_crc
+                      when m.movement_type like 'egreso%' then m.amount_crc
+                      else 0 end as monto
+            from public.propina_correcciones c left join public.cash_movements m on m.id = c.movimiento_id
+           where c.tip_session_id = p_session and c.eleccion is not null) x $f$;
+
 -- ── 2. Cómo está el turno y su pago (una sola fuente para la pantalla y para guardar) ───────────
 -- Lo que devuelve es también lo que se compara (huella): si algo de acá cambió desde que la persona lo vio, no se guarda.
 create function public._propina_correccion_estado(p_session uuid) returns jsonb
@@ -115,8 +136,7 @@ declare
   v_iguales integer;
   v_dia     date;
   v_cerrado boolean := false;
-  v_ajustes numeric := 0;
-  v_previas integer := 0;
+  v_aj      record;
 begin
   select * into t from public.tip_sessions where id = p_session;
   if not found then return null; end if;
@@ -147,16 +167,8 @@ begin
                       (p.created_at at time zone 'America/Costa_Rica')::date);
     v_cerrado := exists (select 1 from public.cash_cierres_dia c
                           where c.session_date = v_dia and c.location_id = p.location_id and c.tipo = 'completo');
-    -- lo ya cubierto por correcciones anteriores: el movimiento VIVO (borrado o rechazado = 0) o lo registrado sin plata
-    select count(*), coalesce(sum(case
-             when c.movimiento_id is null then c.diferencia
-             when m.id is null or m.status = 'rechazado' then 0
-             when m.movement_type = 'ingreso' then -m.amount_crc
-             else m.amount_crc end), 0)
-      into v_previas, v_ajustes
-      from public.propina_correcciones c left join public.cash_movements m on m.id = c.movimiento_id
-     where c.pago_id = p.id and c.eleccion is not null;
   end if;
+  select * into v_aj from public._propina_ajustes(t.id);
 
   return jsonb_build_object(
     'turno', jsonb_build_object('id', t.id, 'fecha', t.session_date, 'turno', t.shift_type, 'local', t.location_id, 'estado', t.status,
@@ -170,9 +182,12 @@ begin
                  when v_cerrado then 'dia_cerrado' else 'dia_abierto' end,
     'pago', case when p.id is null then null else jsonb_build_object('id', p.id, 'monto', p.amount_crc, 'estado', p.status,
       'metodo', p.method, 'caja', p.caja_origen, 'dia', v_dia) end,
-    'ajustes', v_ajustes,
-    'correcciones', v_previas,
-    'vigente', case when p.id is null then null else p.amount_crc + v_ajustes end);
+    'ajustes', v_aj.suma,
+    'correcciones', v_aj.cuantos,
+    'ajustes_pendientes', v_aj.pendientes,
+    'monto_pendiente', v_aj.suma_pendiente,
+    'ajustes_detalle', v_aj.detalle,
+    'vigente', case when p.id is null then null else p.amount_crc + v_aj.suma end);
 end $f$;
 
 -- ── 3. A qué día va la plata que se mueve ahora ───────────────────────────────────────────────
@@ -275,7 +290,7 @@ begin
   v_antes := public._propina_correccion_estado(p_session);
   perform 1 from public.cash_movements m
     where m.id = nullif(v_antes#>>'{pago,id}', '')::uuid
-       or m.id in (select c.movimiento_id from public.propina_correcciones c where c.pago_id = nullif(v_antes#>>'{pago,id}', '')::uuid)
+       or m.id in (select c.movimiento_id from public.propina_correcciones c where c.tip_session_id = p_session)
     order by m.id for update;
   v_antes := public._propina_correccion_estado(p_session);
   if md5(v_antes::text) <> p_huella then
@@ -340,19 +355,24 @@ begin
   if v_pago is not null and (v_elec <> v_elec_a or (v_antes->>'correcciones')::int > 0) then
     v_dif := v_elec - v_vig;
   end if;
+  -- Un ajuste pendiente puede terminar pagado o rechazado: mientras tanto no se sabe cuánto se pagó, y no se mide otra diferencia.
+  if (v_antes->>'ajustes_pendientes')::int > 0 and (v_elec <> v_elec_a or v_dif <> 0) then
+    raise exception 'Hay una transferencia de ajuste pendiente: aprobala o rechazala primero.' using errcode = 'PC008';
+  end if;
   if v_dif <> 0 and ((v_antes->>'pagos')::int > 1 or (v_antes->>'turnos_iguales')::int > 0) then
     raise exception 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a intentar.' using errcode = 'PC005';
   end if;
 
+  -- Lo que queda por pagar (o el pago que se cambia) es el electrónico menos lo ya ajustado: nunca menos que cero.
+  if v_caso <> 'dia_cerrado' and v_elec <> v_elec_a and v_elec < (v_antes->>'ajustes')::numeric then
+    raise exception 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' using errcode = 'PC005';
+  end if;
   if v_caso in ('pendiente', 'dia_abierto') then
     if p_eleccion is not null then
       raise exception 'La caja de ese día no está cerrada: no hace falta elegir qué pasó con la plata.' using errcode = 'PC001';
     end if;
     if v_dif <> 0 then
       v_monto := v_elec - (v_antes->>'ajustes')::numeric;
-      if v_monto < 0 then
-        raise exception 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' using errcode = 'PC005';
-      end if;
       update public.cash_movements set amount_crc = v_monto where id = v_pago;
     end if;
   elsif v_caso = 'dia_cerrado' then
@@ -426,12 +446,26 @@ begin
   insert into public.propina_correcciones_vistas (correccion_id, visto_por) values (p_id, auth.uid()) on conflict do nothing;
 end $f$;
 
+-- ── 6b. Lo ya ajustado, para «Propinas por pagar» ───────────────────────────────────────────────
+-- Un turno que vuelve a quedar sin pago (borraron o rechazaron el viejo) se paga por el electrónico MENOS esto.
+create function public.propina_ajustes_desde(p_desde date) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $f$
+begin
+  if public.get_my_role() is null or public.get_my_role()::text not in ('owner', 'manager', 'cajero', 'contador') then
+    raise exception 'No autorizado.' using errcode = '42501';
+  end if;
+  return coalesce((select jsonb_object_agg(t.id, a.suma)
+    from (select distinct c.tip_session_id as id from public.propina_correcciones c
+           where c.turno_fecha >= p_desde and public.puede_ver_local(c.location_id)) t
+    cross join lateral public._propina_ajustes(t.id) a where a.suma <> 0), '{}'::jsonb);
+end $f$;
+
 -- ── 7. Permisos ────────────────────────────────────────────────────────────────────────────────
 revoke all on function public._propina_correcciones_inmutable(), public._propina_correccion_estado(uuid), public._propina_correccion_caja(text),
-  public._propina_correccion_permiso(uuid) from public, anon, authenticated;
-revoke all on function public.propina_correccion_previa(uuid), public.propina_correcciones_por_ver(), public.propina_correccion_vista(uuid),
+  public._propina_correccion_permiso(uuid), public._propina_ajustes(uuid) from public, anon, authenticated;
+revoke all on function public.propina_correccion_previa(uuid), public.propina_correcciones_por_ver(), public.propina_correccion_vista(uuid), public.propina_ajustes_desde(date),
   public.propina_turno_corregir(uuid, uuid, text, jsonb, uuid[], jsonb, text, text, boolean) from public, anon;
-grant execute on function public.propina_correccion_previa(uuid), public.propina_correcciones_por_ver(), public.propina_correccion_vista(uuid),
+grant execute on function public.propina_correccion_previa(uuid), public.propina_correcciones_por_ver(), public.propina_correccion_vista(uuid), public.propina_ajustes_desde(date),
   public.propina_turno_corregir(uuid, uuid, text, jsonb, uuid[], jsonb, text, text, boolean) to authenticated;
 comment on function public.propina_turno_corregir(uuid, uuid, text, jsonb, uuid[], jsonb, text, text, boolean) is
   'Mig 318. Corrige un turno de propinas cerrado en una sola transacción. Si su pago contó en un día con cierre completo, no lo toca: pide motivo y elección, y si hubo plata crea un movimiento aparte.';

@@ -8,6 +8,8 @@ import { diaOperativoBorrado, planBorradoDia } from './borrarDia'
 import { basePozoParaCierre, deberiaPozo, esFilaDelCierre, fechaOperativa, SUBCAT_APERTURA_POZO } from './cierrePozo'
 import { saldoCajaFuerte } from './cashUtils'
 import { saldoPozoEfectivo } from './pozo'
+import { avisoQuitarAjuste, notaAjustado, SUBCAT_AJUSTE_PROPINA } from './ajustePropina'
+import { summarizeTipPayouts } from '../../shared/api/tips'
 import { propinaEgresoFields, propinasPagadasEnFecha, propinasPorPagarDe, propKey } from './propinaPago'
 
 const HOY = '2026-12-25', AHORA = '2026-12-25T18:00:00Z'
@@ -68,5 +70,31 @@ it('la base busca el pago con la misma clave que la app (propKey)', () => {
   expect(SQL318).toContain("'Propinas turno ' || to_char(t.session_date, 'YYYY-MM-DD') || ' '")
   expect(SQL318).toContain("when t.shift_type in ('AM', 'Mediodía', 'Mañana') then 'Mediodía' when t.shift_type in ('PM', 'Noche') then 'Noche'")
   expect(['AM', 'Mediodía', 'Mañana', 'PM', 'Noche'].map(s => propKey(turno('2026-12-20', s)).slice(26))).toEqual(['Mediodía', 'Mediodía', 'Mediodía', 'Noche', 'Noche'])
-  expect(SUBCATEGORIA_318).toBe('Ajuste de propinas')
+  expect(SUBCATEGORIA_318).toBe(SUBCAT_AJUSTE_PROPINA)
+})
+
+describe('borraron el pago viejo de un turno que ya tenía un ajuste', () => {
+  const fila = (id: string) => ({ id, session_date: '2026-12-20', shift_type: 'PM', exchange_rate: 500, pool_barra_electronico_crc: 10000, tip_entries: [{ payout_crc: 0, tip_amount_crc: 35000, tip_amount_usd: 0 }] })
+  it('electrónico 45.000 con 5.000 ya ajustados: por pagar 40.000, y el pozo termina en 100.000 − 45.000', () => {
+    const [p] = summarizeTipPayouts([fila('t')], { t: 5000 })
+    expect(p).toMatchObject({ total_electronico_crc: 40000, ajustado_crc: 5000 })
+    const otraVez = { ...pago, id: 'pago2', ...propinaEgresoFields(p) } as CashMovement
+    expect(saldoPozoEfectivo([apertura, ajuste318(5000, 'efectivo', { created_at: AHORA }), otraVez]).crc).toBe(55000)
+  })
+  it('una devolución de 5.000 suma; con todo ya ajustado no queda nada por pagar; los demás turnos, igual que siempre', () => {
+    expect(summarizeTipPayouts([fila('t')], { t: -5000 })[0].total_electronico_crc).toBe(50000)
+    expect(summarizeTipPayouts([fila('t')], { t: 45000 })).toEqual([])
+    expect(summarizeTipPayouts([fila('t')], { otro: 5000 })).toEqual(summarizeTipPayouts([fila('t')]))
+  })
+  it('la lista dice por qué no es todo el electrónico', () => {
+    expect(notaAjustado({ ajustado_crc: 5000 })).toContain('ya se ajustaron')
+    expect(notaAjustado({ ajustado_crc: -5000 })).toContain('corrección anterior')
+    expect(notaAjustado({})).toBe('')
+  })
+})
+it('rechazar o borrar un ajuste avisa; cualquier otro movimiento, no', () => {
+  const paga = ajuste318(5000, 'transferencia', { created_at: AHORA }), devuelve = ajuste318(-5000, 'efectivo', { created_at: AHORA })
+  expect(avisoQuitarAjuste([pago, paga])).toContain('se le debe al equipo')
+  expect(avisoQuitarAjuste([devuelve])).toContain('devolvió')
+  expect(avisoQuitarAjuste([pago, apertura, undefined])).toBe('')
 })

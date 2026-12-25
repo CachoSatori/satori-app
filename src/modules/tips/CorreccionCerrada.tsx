@@ -20,7 +20,11 @@ export default function CorreccionCerrada({ r, motivo, onMotivo, onElegir, confi
       style={{ marginTop: '0.9rem', padding: '0.75rem', borderLeft: `3px solid ${GOLD}`, background: 'var(--c-oro-fondo)', fontSize: '0.84rem', lineHeight: 1.45 }}>
       <p style={{ margin: 0 }}>
         <strong>La caja de ese día ya cerró.</strong>{' '}
-        {r.diferencia === 0
+        {r.porResolver !== 0
+          ? <>Se pagó {formatCRC(r.pagado - r.porResolver)} y hay un ajuste de {formatCRC(Math.abs(r.porResolver))} pendiente en Caja.</>
+          : r.yaDistinto
+          ? <>Se pagó {formatCRC(r.pagado)} y corresponde {formatCRC(r.corresponde)}; esta corrección no lo cambia.</>
+          : r.diferencia === 0
           ? <>Se pagó {formatCRC(r.pagado)}. No hay diferencia de plata.</>
           : <>Se pagó {formatCRC(r.pagado)}; con este cambio corresponde {formatCRC(r.corresponde)}. Diferencia: <strong>{r.diferencia > 0 ? '+' : '−'}{formatCRC(Math.abs(r.diferencia))}</strong>.</>}
       </p>

@@ -5,13 +5,13 @@ import { fi, shiftLabel } from '../../shared/utils'
 import { textoEleccion } from '../tips/correccionTurno'
 import { fechaCorta } from './fechaPendiente'
 
-export default function PropinaCorregidaCierre({ fecha }: { fecha: string }) {
+export default function PropinaCorregidaCierre({ fecha, local }: { fecha: string; local: string | undefined }) {
   const [leido, setLeido] = useState<{ fecha: string; filas: CorreccionDelDia[] | 'fallo' } | null>(null)
   useEffect(() => {
     let vivo = true
-    import('../../shared/api/propinaCorreccion').then(m => m.correccionesDelDia(fecha)).catch(() => 'fallo' as const).then(filas => { if (vivo) setLeido({ fecha, filas }) })
+    import('../../shared/api/propinaCorreccion').then(m => m.correccionesDelDia(fecha, local)).catch(() => 'fallo' as const).then(filas => { if (vivo) setLeido({ fecha, filas }) })
     return () => { vivo = false }
-  }, [fecha])
+  }, [fecha, local])
   if (!leido || leido.fecha !== fecha || leido.filas.length === 0) return null
   return (
     <div data-testid="propina-corregida" style={{ marginTop: '0.75rem', padding: '0.5rem 0.75rem', borderLeft: '3px solid var(--c-oro-texto)', background: 'var(--c-oro-fondo)', fontSize: '0.78rem', lineHeight: 1.45 }}>

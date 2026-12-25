@@ -31,6 +31,8 @@ export interface Revision {
   diferencia: number
   opciones: readonly { id: Eleccion; texto: string }[]
   eleccion: Eleccion | null      // la elegida, solo si vale para esta diferencia
+  yaDistinto: boolean            // lo pagado ya no coincidía con lo guardado, y esta corrección no lo cambia
+  porResolver: number            // ajuste todavía pendiente en Caja (0 = ninguno); incluido en `pagado`
   pideMonto: boolean             // la diferencia es mayor que todo lo pagado
   enCaja: string | null          // qué va a pasar en Caja
   falta: string | null           // qué falta para poder guardar
@@ -42,14 +44,18 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   const toca = p.pago !== null && (electronico !== p.electronico || p.correcciones > 0)
   const diferencia = toca ? Math.round((electronico - pagado) * 100) / 100 : 0
   const cerrado = p.caso === 'dia_cerrado'
-  const opciones = !cerrado || diferencia === 0 ? [] : diferencia > 0 ? SUBE : BAJA
+  // Con un ajuste pendiente no se sabe cuánto se pagó: no se ofrece ninguna opción hasta que se resuelva en Caja.
+  const frenada = p.ajustes_pendientes > 0 && (electronico !== p.electronico || diferencia !== 0)
+  const opciones = !cerrado || diferencia === 0 || frenada ? [] : diferencia > 0 ? SUBE : BAJA
   const eleccion = opciones.some(o => o.id === v.eleccion) ? v.eleccion : null
-  const pideMonto = cerrado && diferencia > pagado
+  const pideMonto = cerrado && !frenada && diferencia > pagado
   const monto = plata(Math.abs(diferencia))
   const donde = p.caja.session_id ? `la Caja Diaria abierta del ${dia(p.caja.dia)}` : `la caja, con fecha de hoy (${dia(p.caja.dia)})`
 
   let enCaja: string | null = null
-  if (p.caso === 'sin_pago') enCaja = electronico !== p.electronico ? 'Este turno no está pagado en Caja: ahí no cambia nada.' : null
+  if (frenada) enCaja = null
+  else if (p.caso === 'sin_pago') enCaja = electronico === p.electronico ? null
+    : p.ajustes ? `Este turno no está pagado en Caja. Quedan por pagar ${plata(electronico - p.ajustes)}: el resto ya se ajustó.` : 'Este turno no está pagado en Caja: ahí no cambia nada.'
   else if (!cerrado) enCaja = diferencia !== 0
     ? `En Caja, el pago${p.caso === 'pendiente' ? ' pendiente' : ''} pasa de ${plata(p.pago!.monto)} a ${plata(electronico - p.ajustes)}.` : null
   else if (diferencia === 0) enCaja = 'En Caja no cambia nada.'
@@ -59,13 +65,15 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   else if (eleccion) enCaja = 'En Caja no se mueve plata: solo queda anotado.'
 
   let falta: string | null = null
-  if (diferencia !== 0 && (p.pagos > 1 || p.turnos_iguales > 0)) falta = 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a abrirlo.'
-  else if (!cerrado) { if (diferencia !== 0 && electronico < p.ajustes) falta = 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' }
+  if (frenada) falta = 'Hay una transferencia de ajuste pendiente: aprobala o rechazala primero en Caja → Pendientes.'
+  else if (diferencia !== 0 && (p.pagos > 1 || p.turnos_iguales > 0)) falta = 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a abrirlo.'
+  else if (!cerrado) { if (electronico !== p.electronico && electronico < p.ajustes) falta = 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' }
   else if (!v.motivo.trim()) falta = 'Escribí el motivo de la corrección.'
   else if (opciones.length && !eleccion) falta = 'Elegí qué pasó con la diferencia.'
   else if (eleccion && EN_EFECTIVO.includes(eleccion) && p.caja.sin_cerrar) falta = `Falta el cierre del ${dia(p.caja.sin_cerrar)}. Hacelo primero: si no, ese conteo no va a cuadrar por esta plata.`
   else if (pideMonto && v.montoConfirmado !== electronico) falta = 'La diferencia es más grande que todo lo que se pagó. Confirmá el monto.'
-  return { cerrado, pagado, corresponde: electronico, diferencia, opciones, eleccion, pideMonto, enCaja, falta }
+  return { cerrado, pagado, corresponde: electronico, diferencia, opciones, eleccion, pideMonto,
+    yaDistinto: cerrado && diferencia === 0 && Math.abs(electronico - pagado) >= 0.01, porResolver: p.ajustes_pendientes > 0 ? p.monto_pendiente : 0, enCaja, falta }
 }
 
 /** Lo que se dice después de guardar. */

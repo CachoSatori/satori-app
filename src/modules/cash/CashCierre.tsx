@@ -43,6 +43,7 @@ import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
 import PropinaCorregidaCierre from './PropinaCorregidaCierre'
+import { notaAjustado } from './ajustePropina'
 import { claveConfirmacion, fechaCorta, fechaInicialCierre, pideConfirmarFecha, type EstadoPendiente } from './fechaPendiente'
 
 const fi2 = (n: number | undefined) => fi(n ?? 0)
@@ -727,7 +728,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
         <div key={p.session_id} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'0.5rem', padding:'0.45rem 0.25rem', borderBottom:'1px solid var(--c-linea)' }}>
           <div>
             <div style={{ fontSize:'0.8rem', fontWeight:600 }}>Propinas {shiftLabel(p.shift_type)} · {formatDate(p.session_date)}</div>
-            <div style={{ fontSize:'0.68rem', color:'var(--c-gris)' }}>pendiente de pago</div>
+            <div style={{ fontSize:'0.68rem', color:'var(--c-gris)' }}>pendiente de pago{p.ajustado_crc ? ` · ${notaAjustado(p)}` : ''}</div>
           </div>
           <div style={{ display:'flex', alignItems:'center', gap:'0.6rem' }}>
             <span style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight:700 }}>{fi2(p.total_electronico_crc)}</span>
@@ -900,7 +901,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
               📝 {completo.notas}
             </div>
           )}
-          <PropinaCorregidaCierre fecha={fecha} />
+          <PropinaCorregidaCierre fecha={fecha} local={(completo as { location_id?: string }).location_id} />
         </div>
       )}
 

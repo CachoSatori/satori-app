@@ -92,11 +92,22 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const [montoOk,   setMontoOk]   = useState<number | null>(null)
   const [guardado,  setGuardado]  = useState<string | null>(null)
   const modalActual = useRef<string | null>(null)
+  // Un guardado sin respuesta (o que chocó) deja la copia de la pantalla en duda: al salir se vuelve a leer todo.
+  const enDuda = useRef<string | null>(null)
+  const releer = useRef<string | null>(null)
 
   const ptsMap = useMemo(() => new Map(rolePoints.map(r => [r.role, r.points])), [rolePoints])
 
   useLayoutEffect(() => { modalActual.current = modalId }, [modalId])
-  const closeModal = useCallback(() => { setModalId(null); setEditMode(false); setEditErr(null) }, [])
+  const closeModal = useCallback(() => {
+    setModalId(null); setEditMode(false); setEditErr(null)
+    const sid = enDuda.current
+    if (!sid) return
+    enDuda.current = null
+    setCalcCache(prev => { const n = { ...prev }; delete n[sid]; return n })
+    releer.current = sid   // y otra vez cuando lleguen los turnos nuevos (el efecto de abajo): el pozo sale de ahí
+    void Promise.resolve(onSaved?.()).catch(() => {})
+  }, [onSaved])
 
   const [filterEmp,   setFilterEmp]   = useState<string>('all')
   const [filterMonth, setFilterMonth] = useState<string>('all')
@@ -115,8 +126,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   )
 
   // ── Cargar el cálculo de una sesión (entradas → reparto) ──
-  const loadCalc = useCallback(async (s: TipSession): Promise<HistoryCalc | null> => {
-    if (calcCache[s.id]) return calcCache[s.id]
+  const loadCalc = useCallback(async (s: TipSession, aunqueEste = false): Promise<HistoryCalc | null> => {
+    if (calcCache[s.id] && !aunqueEste) return calcCache[s.id]
     setLoadingId(s.id); setFalloId(null)
     try {
       const entries = await getTipEntriesBySession(s.id)
@@ -133,6 +144,15 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
       setLoadingId(null)
     }
   }, [calcCache, employees, rolePoints, onCalcReady])
+
+  // Llegaron los turnos después de un guardado en duda: el detalle que se abrió en el medio usó el pozo viejo.
+  const cargar = useRef(loadCalc)
+  useLayoutEffect(() => { cargar.current = loadCalc })
+  useEffect(() => {
+    const s = sessions.find(x => x.id === releer.current)
+    releer.current = null
+    if (s) void cargar.current(s, true)
+  }, [sessions])
 
   const handleExpand = (s: TipSession) => {
     if (expandedId === s.id) { setExpandedId(null); return }
@@ -271,12 +291,13 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
         confirmaMonto: rev.pideMonto,
       })
       // Ya quedó guardado: si la recarga falla, eso no es un error de la corrección.
+      enDuda.current = null
       soltarCopia()
       setGuardado(textoGuardado(res, formatCRC))
       closeModal()
       await Promise.resolve(onSaved?.()).catch(() => {})
     } catch (e) {
-      if (e instanceof ErrorCorreccion && e.cambio) soltarCopia()   // al volver a abrirlo se lee de nuevo
+      if (e instanceof ErrorCorreccion && (e.cambio || e.incierto)) enDuda.current = sid   // al salir se lee de nuevo
       setEditErr(e instanceof Error ? e.message : 'Error guardando los cambios')
     } finally {
       setSaving(false)
@@ -641,7 +662,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                     style={{ padding: '7px 16px', borderRadius: 4, border: `1px solid ${TEAL}`, background: TEAL, color: 'var(--c-fondo)', fontWeight: 700, fontSize: '0.82rem', cursor: (saving || bloqueaEdit) ? 'default' : 'pointer', opacity: (saving || bloqueaEdit) ? 0.6 : 1 }}>
                     {saving ? 'Guardando…' : '💾 Guardar cambios'}
                   </button>
-                  <button onClick={() => { setEditMode(false); setEditErr(null) }} disabled={saving}
+                  <button onClick={() => { if (enDuda.current) { closeModal(); return } setEditMode(false); setEditErr(null) }} disabled={saving}
                     style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${BORDER}`, background: 'transparent', color: MUTED, fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}>
                     Cancelar
                   </button>

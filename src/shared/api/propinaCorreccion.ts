@@ -27,6 +27,9 @@ export interface Previa {
   pago: { id: string; monto: number; dia: string } | null
   ajustes: number
   correcciones: number
+  /** Ajustes que todavía pueden terminar pagados o rechazados: mientras haya uno, no se corrige otra diferencia. */
+  ajustes_pendientes: number
+  monto_pendiente: number
   /** Lo pagado hasta hoy: el pago, más o menos lo ya ajustado. */
   vigente: number | null
   caja: { session_id: string | null; dia: string; sin_cerrar: string | null }
@@ -104,10 +107,11 @@ export const marcarCorreccionVista = (id: string) => rpc<null>('propina_correcci
 // ── Cierre del día: qué se corrigió después de cerrarlo ──
 export type CorreccionDelDia = Pick<CorreccionPorVer, 'id' | 'turno' | 'diferencia' | 'eleccion' | 'motivo' | 'en'> & { fecha: string }
 /** RLS: dueño, encargado y contador del local. A los demás la base les devuelve vacío. */
-export async function correccionesDelDia(dia: string): Promise<CorreccionDelDia[]> {
+export async function correccionesDelDia(dia: string, local: string | undefined): Promise<CorreccionDelDia[]> {
+  if (!local) throw new Error('cierre sin local')   // no se adivina: el dueño ve varios locales
   const { data, error } = await sb.from('propina_correcciones')
     .select('id, fecha:turno_fecha, turno, diferencia, eleccion, motivo, en:hecho_en')
-    .eq('dia_caja', dia).eq('caso', 'dia_cerrado').order('hecho_en', { ascending: true })
+    .eq('location_id', local).eq('dia_caja', dia).eq('caso', 'dia_cerrado').order('hecho_en', { ascending: true })
   if (error) throw new Error(error.message)
   return (data ?? []) as unknown as CorreccionDelDia[]
 }

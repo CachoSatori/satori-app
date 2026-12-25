@@ -2,13 +2,15 @@
 // Propinas por pagar: un fallo de lectura no es «no hay». En la Caja Diaria y en el Cierre del día. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import type { CashSession } from '../../shared/types/database'
+import { flushSync } from 'react-dom'
+import { useEffect, useState } from 'react'
+import type { CashMovement, CashSession } from '../../shared/types/database'
 
-const H = vi.hoisted(() => ({ leer: vi.fn(), rol: 'manager', cerrar: vi.fn(async () => ({ cierre_id: 'c1', idempotente: false })), parcial: vi.fn(async () => ({})), cierres: [] as unknown[], sesiones: [] as unknown[] }))
+const H = vi.hoisted(() => ({ leer: vi.fn(), rol: 'manager', cerrar: vi.fn(async () => ({ cierre_id: 'c1', idempotente: false })), parcial: vi.fn(async () => ({})), cierres: [] as unknown[], sesiones: [] as unknown[], movs: [] as unknown[], crear: vi.fn(), crearDia: vi.fn(async () => 'm') }))
 vi.mock('../../shared/api/cash', async orig => {
   const real = await orig<Record<string, unknown>>()
   const nada = Object.fromEntries(Object.entries(real).filter(([, v]) => typeof v === 'function').map(([k]) => [k, vi.fn(async () => [])]))
-  return { ...real, ...nada, getPreviousCierre: vi.fn(async () => null), getCierresDia: vi.fn(async () => H.cierres), getCashSessions: vi.fn(async () => H.sesiones), saveCierreParcial: H.parcial, cerrarDiaCompleto: H.cerrar }
+  return { ...real, ...nada, getPreviousCierre: vi.fn(async () => null), getCierresDia: vi.fn(async () => H.cierres), getCashSessions: vi.fn(async () => H.sesiones), getAllCashMovements: vi.fn(async () => H.movs), createCashMovement: H.crear, createDayMovement: H.crearDia, saveCierreParcial: H.parcial, cerrarDiaCompleto: H.cerrar }
 })
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/tips', () => ({ getActiveEmployees: vi.fn(async () => []), getTipPayoutsSince: H.leer }))
@@ -33,7 +35,7 @@ const reintentar = () => fireEvent.click(screen.getByRole('button', { name: 'Rei
 const colgada = () => new Promise(() => {})
 let pregunta: ReturnType<typeof vi.fn<(t: string) => boolean>>
 beforeEach(() => {
-  vi.clearAllMocks(); H.leer.mockReset(); H.rol = 'manager'; H.cierres = []; H.sesiones = []; TOPE_PROPINAS.ms = 12_000
+  vi.clearAllMocks(); H.leer.mockReset(); H.rol = 'manager'; H.cierres = []; H.sesiones = []; H.movs = []; TOPE_PROPINAS.ms = 12_000
   pregunta = vi.fn<(t: string) => boolean>(() => false); Object.defineProperty(window, 'confirm', { value: pregunta, configurable: true, writable: true })
 })
 afterEach(() => { cleanup() })
@@ -146,4 +148,115 @@ it.each(PANTALLAS)('%s: dice «ya se ajustaron» en un turno con ajustes', async
   render(pantalla())
   fireEvent.click(await screen.findByText(/(Propinas del día|Propinas por pagar) · 1/))
   expect(await screen.findByText(/ya se ajustaron ₡\s?5\.000 aparte/)).toBeTruthy()
+})
+
+// ── Pagar solo con lo recién leído (S1). El pago ya se hizo, pero Caja se releyó de una copia que no lo tiene. ──
+const AYER = '2026-08-10', ANTES = '2026-08-09'
+const deAyer = (crc = 45000) => [{ session_id: 't1', session_date: AYER, shift_type: 'AM', total_payout_crc: crc, total_electronico_crc: crc }]
+const pago = { id: 'pg', session_id: 's1', status: 'aprobado', movement_type: 'egreso_personal', subcategory: 'Propinas por turno', method: 'Efectivo', caja_origen: 'Registradora',
+  amount_crc: 45000, amount_usd: 0, description: `Propinas turno ${AYER} Mediodía`, created_at: `${AYER}T20:00:00Z` } as unknown as CashMovement
+const turnoCon = (movs: CashMovement[], onError = vi.fn(), s = SES()) => <CashTurno openSession={s} suppliers={[]} sessions={[]} sessionMovements={movs} allMovements={movs} onSessionOpen={vi.fn()} onSessionClose={vi.fn()} onMovAdded={vi.fn()} onError={onError} onRefresh={vi.fn()} />
+const abrirSeccion = async () => fireEvent.click(await screen.findByText(/(Propinas del día|Propinas por pagar) · 1/))
+const boton = (r: RegExp) => screen.getByRole('button', { name: r }) as HTMLButtonElement
+/** Toca aunque esté deshabilitado: prueba la guarda de adentro, no solo la del botón. */
+const forzar = (b: HTMLButtonElement) => {
+  const k = Object.keys(b).find(x => x.startsWith('__reactProps'))!
+  act(() => { (b as unknown as Record<string, { onClick: () => void }>)[k].onClick() })
+}
+
+describe('Caja Diaria · el pago ya hecho no se repite', () => {
+  it.each([['falló', () => Promise.reject(new Error('x')), 'Pagar ahora'], ['sigue leyendo', colgada, 'Leyendo…']])('la relectura %s: la fila se ve, pero ni se paga ni se deja pendiente', async (_n, segunda, dice) => {
+    pregunta.mockReturnValue(true)
+    H.leer.mockResolvedValueOnce(deAyer()).mockImplementationOnce(segunda)
+    const r = render(turnoCon([])); await abrirSeccion()
+    expect(boton(/Pagar ahora/).disabled).toBe(false)
+    r.rerender(turnoCon([pago], vi.fn(), SES()))   // se pagó: la fila se va
+    expect(screen.queryByText(/Propinas por pagar · 1/)).toBeNull()
+    H.leer.mockImplementation(segunda); r.rerender(turnoCon([]))   // sin señal: la copia guardada no tiene el pago
+    if (dice === 'Pagar ahora') { await screen.findByText(NO_SE_LEYO); expect(texto()).toContain('Tocá Reintentar para poder pagar.') }
+    expect(texto()).toMatch(/45\.000/)
+    for (const b of [boton(new RegExp(dice)), boton(/Dejar pendiente/)]) { expect(b.disabled).toBe(true); forzar(b) }
+    expect(pregunta).not.toHaveBeenCalled(); expect(H.crear).not.toHaveBeenCalled()
+  })
+  it('empieza a releer con la pregunta abierta: no se paga y lo dice', async () => {
+    H.leer.mockResolvedValueOnce(deAyer()).mockImplementation(colgada)
+    const onError = vi.fn()
+    const Caja = () => {
+      const [s, set] = useState(SES())
+      useEffect(() => { pregunta.mockImplementation(() => { flushSync(() => set(SES())); return true }) }, [])
+      return turnoCon([], onError, s)
+    }
+    render(<Caja />); await abrirSeccion()
+    fireEvent.click(boton(/Pagar ahora/))
+    expect(pregunta).toHaveBeenCalledTimes(1); expect(H.crear).not.toHaveBeenCalled()
+    expect(onError.mock.calls[0][0]).toContain('No se registró')
+  })
+  it('leído: se paga como siempre', async () => {
+    pregunta.mockReturnValue(true); H.leer.mockResolvedValue(deAyer()); H.crear.mockResolvedValue(pago)
+    render(turnoCon([])); await abrirSeccion(); fireEvent.click(boton(/Pagar ahora/))
+    await waitFor(() => expect(H.crear).toHaveBeenCalledTimes(1))
+  })
+  it('si la última lectura dio vacío, al releer también dice «Leyendo…», en el mismo renglón', async () => {
+    H.leer.mockResolvedValueOnce([]).mockImplementation(colgada)
+    const r = render(turno())
+    await waitFor(() => expect(texto()).not.toContain('Leyendo las propinas'))
+    const renglones = screen.getAllByRole('status').length
+    r.rerender(turno(SES()))
+    expect(texto()).toContain('Leyendo las propinas por pagar…')
+    expect(screen.getAllByRole('status')).toHaveLength(renglones)
+  })
+})
+
+describe('Cierre del día · el pago ya hecho no se repite', () => {
+  const ir = (f: string) => fireEvent.change(screen.getByLabelText('Fecha del cierre'), { target: { value: f } })
+  const pagarYVolver = async (relectura: () => Promise<unknown>) => {
+    pregunta.mockReturnValue(true)
+    H.leer.mockResolvedValueOnce(deAyer()).mockImplementationOnce(colgada).mockImplementation(relectura)
+    render(<CashCierre onRefresh={() => {}} openSession={null} fechaInicial={AYER} />); await abrirSeccion()
+    H.crearDia.mockImplementationOnce(async () => { H.movs = [pago]; return 'm' })
+    fireEvent.click(boton(/Pagar ahora/))
+    await waitFor(() => expect(texto()).toMatch(/Propinas del día · 0/))
+    expect(H.crearDia).toHaveBeenCalledTimes(1)
+    H.movs = []   // sin señal: la copia guardada no tiene el pago
+    ir(ANTES); await waitFor(() => expect(texto()).toMatch(/Propinas del día · leyendo/))
+    ir(AYER); await waitFor(() => expect(texto()).toMatch(/Propinas del día · 1/))
+  }
+  it.each([['falló', () => Promise.reject(new Error('x')), /Pagar ahora/], ['sigue leyendo', colgada, /Leyendo…/]] as const)('la relectura %s: la fila se ve, pero no se paga', async (_n, relectura, dice) => {
+    await pagarYVolver(relectura)
+    const b = await screen.findByRole('button', { name: dice }) as HTMLButtonElement
+    if (_n === 'falló') { await screen.findByText(NO_SE_LEYO); expect(texto()).toContain('Tocá Reintentar para poder pagar.') }
+    expect(b.disabled).toBe(true); forzar(b)
+    expect(pregunta).toHaveBeenCalledTimes(1); expect(H.crearDia).toHaveBeenCalledTimes(1)
+  })
+  it('deja de estar leído con la pregunta abierta: no se paga y lo dice', async () => {
+    H.leer.mockResolvedValueOnce(deAyer()).mockImplementation(colgada)
+    render(<CashCierre onRefresh={() => {}} openSession={null} fechaInicial={AYER} />); await abrirSeccion()
+    pregunta.mockImplementation(() => { flushSync(() => ir(ANTES)); return true })
+    fireEvent.click(boton(/Pagar ahora/))
+    expect(pregunta).toHaveBeenCalledTimes(1); expect(H.crearDia).not.toHaveBeenCalled()
+    expect(await screen.findByText(/No se registró/)).toBeTruthy()
+  })
+})
+
+describe('de qué días', () => {
+  it('la lista de un día no aparece en otro', async () => {
+    H.leer.mockResolvedValueOnce(deAyer()).mockImplementation(colgada)
+    const h = renderHook(({ d }) => usePropinasPorPagar(d), { initialProps: { d: AYER } })
+    await waitFor(() => expect(h.result.current.lista).toHaveLength(1))
+    h.rerender({ d: ANTES })
+    expect(h.result.current).toMatchObject({ estado: 'cargando', lista: null })
+  })
+  it('un día que falla no hereda la lista del anterior', async () => {
+    H.leer.mockResolvedValueOnce(deAyer()).mockRejectedValue(new Error('x'))
+    const h = renderHook(({ d }) => usePropinasPorPagar(d), { initialProps: { d: AYER } })
+    await waitFor(() => expect(h.result.current.lista).toHaveLength(1))
+    h.rerender({ d: ANTES })
+    await waitFor(() => expect(h.result.current).toMatchObject({ estado: 'fallo', lista: null }))
+  })
+  it.each([['2026-12-25', '2026-11-25'], ['2026-03-01', '2026-01-30']])('pide desde 30 días antes: %s → %s', async (d, desde) => {
+    H.leer.mockResolvedValue([])
+    const h = renderHook(() => usePropinasPorPagar(d))
+    await waitFor(() => expect(h.result.current.estado).toBe('leido'))
+    expect(H.leer.mock.calls).toEqual([[desde]])
+  })
 })

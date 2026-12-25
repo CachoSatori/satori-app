@@ -44,7 +44,7 @@ import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
 import PropinaCorregidaCierre from './PropinaCorregidaCierre'
 import { notaAjustado } from './ajustePropina'
-import { CONFIRMAR_SIN_LEER, detalleSinLeer, NO_SE_LEYO, usePropinasPorPagar } from './usePropinasPorPagar'
+import { CONFIRMAR_SIN_LEER, detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { claveConfirmacion, fechaCorta, fechaInicialCierre, pideConfirmarFecha, type EstadoPendiente } from './fechaPendiente'
 
@@ -682,8 +682,9 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // propinas sea de un día anterior (así la resta cae en el día correcto). El movimiento salda
   // el pendiente (description = propKey) y la matemática se recalcula sola al refrescar.
   const pagarPropinaCierre = async (p: TipPayoutSummary) => {
-    if (!profile || payingProp || saving) return
+    if (!profile || payingProp || saving || !propinas.puedePagar()) return
     if (!window.confirm(`¿PAGAR ahora las propinas de ${shiftLabel(p.shift_type)} del ${formatDate(p.session_date)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.) Se registra el egreso real y se descuenta del cierre.`)) return
+    if (!propinas.puedePagar()) { setError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
     setPayingProp(p.session_id)
     setError(null)
     try {
@@ -737,9 +738,9 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
           </div>
           <div style={{ display:'flex', alignItems:'center', gap:'0.6rem' }}>
             <span style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight:700 }}>{fi2(p.total_electronico_crc)}</span>
-            <button onClick={() => pagarPropinaCierre(p)} disabled={payingProp !== null || saving}
-              className="cierre-btn gold" style={{ padding:'5px 12px', fontSize:'0.74rem', width:'auto' }}>
-              {payingProp === p.session_id ? 'Pagando…' : '💵 Pagar ahora'}
+            <button onClick={() => pagarPropinaCierre(p)} disabled={payingProp !== null || saving || propinas.estado !== 'leido'}
+              className="cierre-btn gold" style={{ padding:'5px 12px', fontSize:'0.74rem', width:'auto', minWidth:'8rem' }}>
+              {payingProp === p.session_id ? 'Pagando…' : propinas.estado === 'cargando' ? 'Leyendo…' : '💵 Pagar ahora'}
             </button>
           </div>
         </div>

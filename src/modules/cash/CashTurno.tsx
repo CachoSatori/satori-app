@@ -18,7 +18,7 @@ import {
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
-import { detalleSinLeer, NO_SE_LEYO, usePropinasPorPagar } from './usePropinasPorPagar'
+import { detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
@@ -312,9 +312,10 @@ export default function CashTurno({
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
   const pagarPropina = async (p: TipPayoutSummary, status: 'aprobado' | 'pendiente') => {
-    if (!openSession || !profile || payingProp) return   // anti doble-registro
+    if (!openSession || !profile || payingProp || !propinas.puedePagar()) return   // anti doble-registro
     const accion = status === 'aprobado' ? 'PAGAR ahora' : 'dejar PENDIENTE'
     if (!window.confirm(`¿${accion} las propinas de ${shiftLabel(p.shift_type)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.)`)) return
+    if (!propinas.puedePagar()) { onError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
     setPayingProp(p.session_id)
     try {
       // Forma del egreso COMPARTIDA (propinaEgresoFields) — idéntica a la histórica de esta puerta.
@@ -1270,8 +1271,11 @@ export default function CashTurno({
           {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
         </ErrorLectura>
       )}
-      {openSession && propinas.estado === 'cargando' && !propinas.lista && (
-        <div role="status" style={{ fontSize: '0.78rem', color: 'var(--c-gris)', padding: '0.5rem' }}>Leyendo las propinas por pagar…</div>
+      {/* Sin filas a la vista: el renglón está siempre (vacío si ya se leyó), así al releer no se corre nada. */}
+      {openSession && propinas.estado !== 'fallo' && propinasPorPagar.length === 0 && (
+        <div role="status" style={{ fontSize: '0.78rem', color: 'var(--c-gris)', padding: '0.5rem', minHeight: '1.2em' }}>
+          {propinas.estado === 'cargando' ? 'Leyendo las propinas por pagar…' : ''}
+        </div>
       )}
       {propinasPorPagar.length > 0 && (
         <div className="cd-section">
@@ -1298,11 +1302,11 @@ export default function CashTurno({
                 {canManage && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', whiteSpace: 'nowrap' }}>
                     <span style={{ fontWeight: 700, color: 'var(--c-laca)', marginRight: '0.25rem' }}>{fi(p.total_electronico_crc)}</span>
-                    <button onClick={() => pagarPropina(p, 'aprobado')} disabled={payingProp === p.session_id} title="Registrar el pago ahora"
-                      style={{ background: 'var(--c-tinta)', border: 'none', color: 'var(--c-fondo)', borderRadius: 3, padding: '4px 10px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', opacity: payingProp === p.session_id ? 0.5 : 1 }}>
-                      {payingProp === p.session_id ? 'Guardando…' : 'Pagar ahora'}</button>
-                    <button onClick={() => pagarPropina(p, 'pendiente')} disabled={payingProp === p.session_id} title="Dejar pendiente (se paga después, como un proveedor)"
-                      style={{ background: 'none', border: '1px solid var(--c-oro-texto)', color: 'var(--c-oro-texto)', borderRadius: 3, padding: '4px 8px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', opacity: payingProp === p.session_id ? 0.5 : 1 }}>Dejar pendiente</button>
+                    <button onClick={() => pagarPropina(p, 'aprobado')} disabled={payingProp === p.session_id || propinas.estado !== 'leido'} title="Registrar el pago ahora"
+                      style={{ background: 'var(--c-tinta)', border: 'none', color: 'var(--c-fondo)', borderRadius: 3, padding: '4px 10px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', minWidth: '6.5rem', opacity: payingProp === p.session_id || propinas.estado !== 'leido' ? 0.5 : 1 }}>
+                      {payingProp === p.session_id ? 'Guardando…' : propinas.estado === 'cargando' ? 'Leyendo…' : 'Pagar ahora'}</button>
+                    <button onClick={() => pagarPropina(p, 'pendiente')} disabled={payingProp === p.session_id || propinas.estado !== 'leido'} title="Dejar pendiente (se paga después, como un proveedor)"
+                      style={{ background: 'none', border: '1px solid var(--c-oro-texto)', color: 'var(--c-oro-texto)', borderRadius: 3, padding: '4px 8px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', minWidth: '6.5rem', opacity: payingProp === p.session_id || propinas.estado !== 'leido' ? 0.5 : 1 }}>Dejar pendiente</button>
                   </div>
                 )}
               </div>

@@ -17,6 +17,7 @@ import type { Mermas } from './useMermas'
 
 const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16) }))
+const relojMs = () => Date.now()
 const TECLAS: readonly Tecla[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'borrar']
 const SIN_SENAL = 'Sin señal: quedó guardada en esta tablet y sale sola cuando vuelva.'
 
@@ -81,7 +82,7 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
   /** Pregunta lo que haya que preguntar y, si no queda nada, la guarda. El id nació al elegir el producto: guardar dos veces es la misma. */
   function guardar(motivo: Motivo, conNota: string | null, ya: ReadonlySet<Pregunta['que']>, e = elegido, v = valor) {
     if (!e || !empleado || v <= 0) return
-    const ahora = Date.now()
+    const ahora = relojMs()
     const recientes = [...mermas.cola.filter(x => x.producto === e.p.id && !x.deshecha).map(x => ({ cantidad: x.cantidad, min: (ahora - Date.parse(x.anotada_en)) / 60_000 })),
       ...deHoy.filter(f => f.producto_id === e.p.id && !f.anulada).map(f => ({ cantidad: f.cantidad, min: Math.max(0, (ahora + (hoy?.desfase ?? 0) - Date.parse(f.momento)) / 60_000) }))]
     const p = preguntaDe({ producto: e.p, valor: v, enKilos: e.kilos }, recientes, ya)

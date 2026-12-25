@@ -1,0 +1,159 @@
+// @vitest-environment happy-dom
+// 316 · «Anotar merma» entera, desde el inicio de Satori Conteo: toques contados, preguntas, sin señal, deshacer, anular y lo que la tablet no muestra.
+// La base es de mentira (`BD`) y hace lo mismo que la 316 con los ids. Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { FRENO } from './frenoToques'
+import type { ItemMerma } from './colaMerma'
+
+const BD = vi.hoisted(() => ({ filas: new Map<string, Record<string, unknown>>(), senal: true, falta: false, siempre: ['p1'] as string[], rechazo: null as null | { motivo: string; credencial?: boolean }, intentos: [] as string[], anular: null as null | { motivo: string }, otras: [] as Record<string, unknown>[] }))
+const H = vi.hoisted(() => ({ aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(async () => ({ tipo: 'ok' })), aparatoVezPasada: vi.fn(), aparatoActivar: vi.fn() }))
+vi.mock('../../../shared/api/invConteo', () => H)
+vi.mock('../../../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(async () => ({ ok: false, error: 'x' })) }))
+vi.mock('../../../shared/api/invLugaresAparato', () => ({}))
+vi.mock('../../../shared/api/recetasEncuesta', () => ({ recetasAbrir: vi.fn(async () => ({ ok: false, error: 'x' })) }))
+vi.mock('../../../shared/api/invCierre', () => ({ aparatoCierreVer: vi.fn(async () => ({ ok: false, falta: true, error: 'x' })) }))
+vi.mock('../../../shared/api/invDudas', () => ({}))
+vi.mock('../../../shared/api/recetarioJefe', () => ({ jefeFichas: vi.fn(async () => ({ ok: false, error: 'x' })) }))
+vi.mock('../../../shared/api/invMermas', async () => {
+  const { parsearMermaHoy } = await import('./mermaLogica')
+  return {
+    aparatoMermaHoy: vi.fn(async () => (BD.falta ? { ok: false, falta: true, error: 'x' } : !BD.senal ? { ok: false, red: true, error: 'x' }
+      : { ok: true, data: parsearMermaHoy({ disponible: true, hoy: '2026-12-09', ahora: new Date().toISOString(), siempre: BD.siempre, mermas: [...BD.filas.values(), ...BD.otras] }) })),
+    aparatoMermaAnotar: vi.fn(async (_c: string, x: ItemMerma) => {
+      if (!BD.senal) return { tipo: 'red' }
+      BD.intentos.push(x.id)
+      if (BD.rechazo) return { tipo: 'rechazo', ...BD.rechazo }
+      if (!BD.filas.has(x.id)) BD.filas.set(x.id, { id: x.id, producto_id: x.producto, nombre: x.nombre, cantidad: x.cantidad, unidad: x.unidad, tecleado: x.enKilos ? x.tecleado : null, tecleado_unidad: x.enKilos ? 'kg' : null, motivo: x.motivo, nota: x.nota, momento: x.anotada_en, dia: '2026-12-09', anulada: false, quien: x.empleado })
+      return { tipo: 'ok', cantidad: x.cantidad, momento: x.anotada_en }
+    }),
+    aparatoMermaAnular: vi.fn(async (_c: string, _a: string, _e: string, id: string, motivo: string) => {
+      if (!BD.senal) return { tipo: 'red' }
+      if (BD.anular) return { tipo: 'rechazo', ...BD.anular }
+      BD.filas.set(id, { ...BD.filas.get(id), anulada: true, motivo_anular: motivo }); return { tipo: 'ok' }
+    }),
+  }
+})
+import ConteoAparato from './ConteoAparato'
+import { aparatoMermaAnular } from '../../../shared/api/invMermas'
+
+const CAT = { local: 'l', area: 'cocina', hoy: '2026-12-09', fecha_conteo: '2026-12-07', abierta: true, empleados: [{ id: 'e1', nombre: 'Nombre A.' }, { id: 'e2', nombre: 'Nombre B.' }], lugares: [
+  { id: 'L1', nombre: 'Cámara 1', orden: 1, envio: null, productos: [{ id: 'p1', nombre: 'Pescado A', unidad: 'g', orden: 1 }, { id: 'p2', nombre: 'Aguacate', unidad: 'ud', orden: 2 }] },
+  { id: 'L2', nombre: 'Seco', orden: 2, envio: null, productos: [{ id: 'p3', nombre: 'Arroz', unidad: 'ud', orden: 1, unidad_base: 'g', contenido_base: 5000 }, { id: 'p4', nombre: 'Salsa B', unidad: 'galon', orden: 2 }] }] }
+const cred = (areas = ['cocina']) => localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify({ credencial: 'v'.repeat(64), local: 'l', areas, nombre: 'Tablet', vence_en: '2027-01-01' }))
+let toques = 0
+const tocar = async (x: HTMLElement | string) => { toques++; await act(async () => { fireEvent.click(typeof x === 'string' ? screen.getByRole('button', { name: x }) : x) }) }
+const teclear = async (n: string) => { const antes = toques; for (const c of n) await tocar(c === ',' ? 'coma' : c); toques = antes }   // el número se cuenta aparte
+const pasar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const abrir = async () => { const r = render(<ConteoAparato propia />); await pasar(0); return r }
+const senal = async (hay: boolean) => { BD.senal = hay; Object.defineProperty(navigator, 'onLine', { value: hay, configurable: true }); await act(async () => { window.dispatchEvent(new Event(hay ? 'online' : 'offline')) }); await pasar(0) }
+const merma = () => within(screen.getByTestId('merma'))
+const entrar = async () => { await abrir(); await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre A.' })) }
+const cola = (): ItemMerma[] => JSON.parse(localStorage.getItem('inv.merma.cola.v1:l') ?? '[]')
+
+beforeEach(() => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-09T16:12:00Z')); localStorage.clear(); toques = 0; Object.assign(FRENO, { asentar: 0, doble: 0, pausa: 0 })
+  Object.assign(BD, { senal: true, falta: false, siempre: ['p1'], rechazo: null, intentos: [], anular: null, otras: [] }); BD.filas.clear()
+  H.aparatoCatalogo.mockImplementation(async (_c: string, area: string) => (BD.senal ? { ok: true, data: { ...CAT, area } } : { ok: false, red: true, error: 'x' })); cred()
+  Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+})
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+describe('anotar', () => {
+  it('4 toques más el número la primera, 2 más el número la siguiente; dice qué quedó y sale sola', async () => {
+    await abrir(); await tocar('Anotar merma')
+    expect(merma().getByText('Merma · Cocina · hoy, mié 9-dic')).toBeTruthy(); expect(merma().getByText('¿Quién anota?')).toBeTruthy()
+    await tocar(merma().getByRole('button', { name: 'Nombre A.' }))
+    await tocar(within(screen.getByTestId('merma-siempre')).getByRole('button', { name: 'Pescado A' })); await teclear('800'); await tocar('Se venció o se puso feo')
+    expect(toques).toBe(4); expect(screen.getByTestId('merma-hecho').textContent).toContain('Anotado: 800 g de Pescado A · se venció o se puso feo.')
+    await tocar(within(screen.getByTestId('merma-siempre')).getByRole('button', { name: 'Pescado A' })); await teclear('300'); await tocar('Se cayó o se rompió')
+    expect(toques).toBe(6); expect(BD.filas.size).toBe(0)
+    await pasar(8100); expect([...BD.filas.values()].map(f => [f.cantidad, f.motivo])).toEqual([[800, 'se_vencio'], [300, 'se_cayo']]); expect(cola()).toEqual([])
+    expect(merma().getByText('Anotado hoy · 2')).toBeTruthy()
+  })
+  it('sin número no se puede guardar', async () => { await entrar(); await tocar('Pescado A'); expect((screen.getByRole('button', { name: 'Se cayó o se rompió' }) as HTMLButtonElement).disabled).toBe(true); expect(merma().getByText(/Primero poné cuánto/)).toBeTruthy() })
+  it('doble toque en el motivo: una sola', async () => {
+    await entrar(); Object.assign(FRENO, { asentar: 400, doble: 350, pausa: 600 }); await pasar(700)
+    await tocar('Pescado A'); await pasar(700); await teclear('800'); const b = screen.getByRole('button', { name: 'Se cayó o se rompió' })
+    await act(async () => { fireEvent.click(b); fireEvent.click(b) }); expect(cola()).toHaveLength(1)
+  })
+  it('«5» en gramos: pregunta, y «5 kg» guarda 5000 g tecleados como 5 kg', async () => {
+    await entrar(); await tocar('Pescado A'); await teclear('5'); await tocar('Se cayó o se rompió')
+    expect(screen.getByTestId('merma-pregunta').textContent).toContain('¿Son 5 gramos o 5 kilos?'); expect(cola()).toEqual([])
+    await tocar('5 kg'); expect(cola()).toMatchObject([{ tecleado: 5, enKilos: true, cantidad: 5000, unidad: 'g' }]); expect(screen.getByTestId('merma-hecho').textContent).toContain('Anotado: 5 kg de Pescado A')
+  })
+  it('por unidad con contenido, en kilos: divide por el contenido; sin contenido no se ofrece', async () => {
+    await entrar(); await tocar('Seco'); await tocar('Arroz'); await tocar('kg'); await teclear('1'); await tocar('Se cayó o se rompió'); expect(cola()).toMatchObject([{ tecleado: 1, enKilos: true, cantidad: 0.2, unidad: 'ud' }])
+    await tocar('‹ Lugares'); await tocar('Cámara 1'); await tocar('Aguacate'); expect(screen.queryByRole('button', { name: 'kg' })).toBeNull(); expect(screen.getByRole('button', { name: '½' })).toBeTruthy()
+  })
+  it('número raro: «Corregir» no guarda; «Sí», sí', async () => {
+    await entrar(); await tocar('Seco'); await tocar('Salsa B'); await teclear('24'); await tocar('Se cayó o se rompió'); expect(screen.getByTestId('merma-pregunta').textContent).toContain('¿Seguro que son 24 galones?')
+    await tocar('Corregir'); expect(cola()).toEqual([]); await tocar('Se cayó o se rompió'); await tocar('Sí'); expect(cola()).toHaveLength(1)
+  })
+  it('repetida a los 3 minutos: «No, era esa» no guarda; «Sí, es otra», sí. También si la anotó otra tablet', async () => {
+    BD.otras = [{ id: 'x9', producto_id: 'p2', nombre: 'Aguacate', cantidad: 2, unidad: 'ud', motivo: 'se_cayo', momento: '2026-12-09T16:09:00Z', dia: '2026-12-09', anulada: false }]
+    await entrar(); await tocar('Cámara 1'); await tocar('Aguacate'); await teclear('2'); await tocar('Se cayó o se rompió')
+    expect(screen.getByTestId('merma-pregunta').textContent).toContain('Hace 3 min ya se anotaron 2 ud de este producto. ¿Es otra?')
+    await tocar('No, era esa'); expect(cola()).toEqual([]); await tocar('Aguacate'); await teclear('2'); await tocar('Se cayó o se rompió'); await tocar('Sí, es otra'); expect(cola()).toHaveLength(1)
+  })
+  it('«Otro…» pide qué pasó', async () => {
+    await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Otro…'); expect((screen.getByRole('button', { name: 'Anotar' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Contá en pocas palabras qué pasó.'), { target: { value: ' se mojó ' } }); await tocar('Anotar'); expect(cola()).toMatchObject([{ motivo: 'otro', nota: 'se mojó' }])
+  })
+  it('lo buscado que no está: dice por qué', async () => { await entrar(); fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: 'zzz' } }); expect(screen.getByTestId('merma-no-esta').textContent).toContain('Solo se anota lo que se cuenta'); fireEvent.change(screen.getByLabelText('Buscar'), { target: { value: 'agua' } }); expect(merma().getByRole('button', { name: 'Aguacate' })).toBeTruthy() })
+  it('la tablet no pudo guardar: lo dice y no borra lo tecleado', async () => {
+    await entrar(); await tocar('Pescado A'); await teclear('800'); const ls = globalThis.localStorage
+    vi.stubGlobal('localStorage', { getItem: (k: string) => ls.getItem(k), setItem: () => { throw new Error('lleno') }, removeItem: () => undefined }); await tocar('Se cayó o se rompió'); vi.unstubAllGlobals()
+    expect(merma().getByText(/Esta tablet no la pudo guardar/)).toBeTruthy(); expect(screen.getByTestId('merma-numero').textContent).toBe('800 g'); expect(screen.queryByTestId('merma-hecho')).toBeNull()
+  })
+})
+
+describe('deshacer y anular', () => {
+  it('«Deshacer» en los 8 segundos: nunca llega a la base', async () => { await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(5000); await tocar('Deshacer'); await pasar(60_000); expect(BD.intentos).toEqual([]); expect(cola()).toEqual([]); expect(merma().getByText('Anotado hoy · 0')).toBeTruthy() })
+  it('una que ya salió: dos toques, con motivo; queda a la vista, tachada', async () => {
+    await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); toques = 0
+    await tocar('Anular'); expect(screen.getByText('¿Anular esta merma?')).toBeTruthy(); await tocar('Me equivoqué de cantidad'); expect(toques).toBe(2)
+    expect(vi.mocked(aparatoMermaAnular).mock.lastCall?.slice(1)).toEqual(['cocina', 'e1', [...BD.filas.keys()][0], 'cantidad'])
+    expect(merma().getByText('Anulada. Queda a la vista, tachada.')).toBeTruthy(); expect(screen.getByTestId('merma-hoy').querySelector('s')?.textContent).toContain('Pescado A · 800 g'); expect(merma().getByText('Anotado hoy · 0')).toBeTruthy()
+  })
+  it('si no le toca, lo dice la base; sin señal, también se dice', async () => {
+    BD.otras = [{ id: 'x9', producto_id: 'p2', nombre: 'Aguacate', cantidad: 2, unidad: 'ud', motivo: 'se_cayo', momento: '2026-12-09T14:09:00Z', dia: '2026-12-09', anulada: false }]; BD.anular = { motivo: 'Solo la anula quien la anotó o el jefe de Cocina.' }
+    await entrar(); await tocar('Anular'); await tocar('No era merma'); expect(merma().getByText('Solo la anula quien la anotó o el jefe de Cocina.')).toBeTruthy()
+    BD.anular = null; BD.senal = false; await tocar('Anular'); await tocar('No era merma'); expect(merma().getByText(/Sin señal: para anular/)).toBeTruthy()
+  })
+})
+
+describe('sin señal', () => {
+  it('guarda, lo dice, sobrevive a cerrar la app y sale sola al volver, una sola vez', async () => {
+    await entrar(); await senal(false); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió')
+    expect(screen.getByTestId('merma-hecho').textContent).toContain('Sin señal: quedó guardada en esta tablet y sale sola cuando vuelva.'); await pasar(40_000)
+    expect(screen.getByTestId('merma-hoy').textContent).toContain('falta mandar'); expect(BD.intentos).toEqual([]); cleanup()
+    await abrir(); expect(cola()).toHaveLength(1); await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre B.' })); expect(screen.getByTestId('merma-hoy').textContent).toContain('ves solo lo que anotó esta tablet')
+    await senal(true); await pasar(100); expect(BD.filas.size).toBe(1); expect(cola()).toEqual([]); await pasar(60_000); expect(BD.intentos).toHaveLength(1)
+  })
+  it('se perdió la respuesta: reintenta el mismo id y queda una', async () => {
+    const { aparatoMermaAnotar } = await import('../../../shared/api/invMermas'); const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!
+    vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { await real(...x); return { tipo: 'red' } })
+    await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); expect(cola()).toHaveLength(1); await pasar(30_000); expect(cola()).toEqual([]); expect(BD.filas.size).toBe(1); expect(BD.intentos).toHaveLength(2); expect(new Set(BD.intentos).size).toBe(1)
+  })
+  it('primera vez sin señal y sin lista', async () => { await senal(false); await abrir(); await tocar('Anotar merma'); expect(merma().getByText('Sin señal y sin la lista guardada en esta tablet: conectate una vez.')).toBeTruthy() })
+  it('rechazada: se ve en el inicio y adentro, con el motivo', async () => {
+    BD.rechazo = { motivo: 'Ese producto ya no se cuenta en Cocina: avisale al jefe.' }; await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100)
+    expect(merma().getByText('Ese producto ya no se cuenta en Cocina: avisale al jefe.')).toBeTruthy(); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.getByText('Una merma no se guardó.')).toBeTruthy()
+    BD.rechazo = null; await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre A.' })); await tocar('Mandar de nuevo'); await pasar(100); expect(BD.filas.size).toBe(1)
+  })
+})
+
+describe('el inicio y lo que no se muestra', () => {
+  it('base sin la 316, o área sin habilitar: no hay botón', async () => { BD.falta = true; await abrir(); expect(screen.queryByText('Anotar merma')).toBeNull() })
+  it('con las dos áreas, un botón por área: sigue siendo un toque', async () => { cred(['barra', 'cocina']); await abrir(); expect(within(screen.getByTestId('botones-merma')).getAllByRole('button').map(b => b.textContent)).toEqual(['Anotar merma de Barra', 'Anotar merma de Cocina']) })
+  it('nunca quién anotó, ni plata, ni las palabras que acusan', async () => {
+    await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100)
+    expect(screen.getByTestId('merma-hoy').textContent).not.toMatch(/Nombre|e1/); expect(screen.getByTestId('merma').textContent).not.toMatch(/₡|costo|proveedor|pérdida|faltante|robo/i)
+    expect(screen.getByTestId('merma').textContent).toContain('El recorte de limpieza no se anota: ya está en la receta. La comida del personal y las cortesías tampoco van acá.')
+  })
+  it('quien estaba contando vuelve al mismo lugar', async () => {
+    await abrir(); const nombre = screen.getAllByRole('button', { name: 'Nombre B.' })[0]; await tocar(nombre); await tocar(screen.getByText('Seco')); expect(screen.getByText('Salsa B')).toBeTruthy()
+    await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.queryByText('¿Quién cuenta?')).toBeNull(); expect(screen.getByText('Salsa B')).toBeTruthy()
+  })
+})

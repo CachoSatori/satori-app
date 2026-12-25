@@ -381,7 +381,9 @@ momento (es la apuesta de toda la spec; se mide con la métrica de §1) · de lo
 | §2.1 «Anotar merma», un botón | Con la tablet habilitada para dos áreas, «Anotar merma de Barra» y «Anotar merma de Cocina» | Preguntar el área sería un toque más: así siguen siendo 4 |
 | §2.1 al día siguiente, quien la anotó | «Es de ayer: solo la anula el jefe de ‹Área›.» | «Ya no se anula desde acá» no sería cierto: el jefe todavía puede. Sin jefe marcado, sí dice ese texto |
 | §2.1 «Usa la cola del conteo» | Cola propia (`colaMerma.ts`) con las mismas garantías, una por local | La del conteo supone un lugar en cada envío, y con algo ahí no se puede cerrar |
-| §2.1 «Deshacer» | La merma espera esos 8 segundos en la tablet antes de salir. Si ya se intentó mandar y no hubo respuesta, se manda y se anula sola (motivo «deshecha») | No se sabe si llegó: sacarla de la tablet podía dejar en la base una que nadie ve |
+| §2.1 «Deshacer» | La merma espera esos 8 segundos en la tablet antes de salir. Si ya se intentó mandar y no hubo respuesta, queda «falta deshacer»: con señal, la base dice si estaba y la anula (motivo «deshecha»); si no estaba, se saca. Si llegó y ya pasó el día, dice que quedó anotada y quién la anula | No se sabe si llegó: decir «no queda anotada» podía ser falso (ronda 2) |
+| §2.1 inicio | Dice cuántas faltan mandar, deshacer o no se guardaron. «Descartar» pide confirmar | Una merma se podía perder sin que nadie se enterara (ronda 2) |
+| §2.1 «Anotado hoy» | Se lee al abrir, al volver a mirar la tablet y cada minuto | La app queda abierta días y varias tablets anotan en la misma área (ronda 2) |
 | §2.2 período, «Días sin merma», «se gastó», «Dicho al cerrar el conteo» | Dos fechas a elección (7 días). Lo demás, en los PR 2 y 4 | El período entre conteos lo define `_inv_merma_periodo` (PR 2) |
 | §3 en kilos, por unidad | Lo ofrece solo con el contenido en gramos. La base convierte; la tablet manda lo tecleado | Con el contenido en ml no hay kilos |
 | §5.3 «lo de siempre» | Los primeros días está vacío: se busca por lugar (un toque más) | Sale de lo anotado |

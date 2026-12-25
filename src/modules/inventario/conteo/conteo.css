@@ -391,12 +391,13 @@
 .mer-filas li.anulada { color: var(--c-gris); }
 .mer-filas .cnt-accion.texto { min-height: 44px; border-color: var(--c-linea); color: var(--c-tinta); }
 @media (min-width: 768px) {
-  .cnt.mer { max-width: 1120px; }
-  .mer-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 1.25rem; align-items: start; }
+  .cnt.mer { max-width: 1120px; --mer-teclado: 380px; }
+  .mer-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) var(--mer-teclado); gap: 1.25rem; align-items: start; }
   .mer-panel, .mer.con-producto .mer-panel, .mer.con-producto .mer-lista { display: flex; }
   /* el teclado acompaña al bajar: un lugar de Barra tiene más de 100 productos. Si no entra en el alto, se desplaza adentro */
   .mer-panel { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow-y: auto; overscroll-behavior: contain; }
-  .mer.con-aviso .mer-panel { top: 6rem; max-height: calc(100vh - 6.5rem); }
+  /* el aviso, solo sobre la columna de la lista: al final de una lista larga, el teclado sube y lo taparía */
+  .mer-aviso { margin-right: calc(var(--mer-teclado) + 1.25rem); }
   .mer-solo-celular { display: none; }
   .mer-hoy:not(.abierto) .mer-hoy-lista { display: block; }
 }

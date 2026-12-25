@@ -11,7 +11,8 @@
 - **Esquema:** una tabla, `inv_mermas` (RLS sin políticas ni grants, sin plata ni proveedor), su candado y cuatro funciones. No reemplaza ninguna.
 - **Lo que amplía para la tablet (`anon` con la credencial del aparato, solo sus áreas y su local):** `inv_aparato_merma_hoy` lee lo anotado hoy y ayer, sin
   nombres; `inv_aparato_merma_anotar` agrega una fila; `inv_aparato_merma_anular` la anula, una vez y en su plazo.
-- **Candado:** la fila no se edita, no se borra y no se vacía, tampoco por SQL directo. Un script de datos que tenga que corregir algo pide una migración firmada.
+- **Candado:** la fila no se edita, no se borra y no se vacía, tampoco por SQL directo. **Anular sí se puede**, una vez y sin migración: el script
+  de abajo, con firma y turno de prod. Cambiar cualquier otra cosa de una fila pide una migración firmada.
 - **No toca:** conteos, `inv_movimientos`, `inv_stock`, `inv_consumo_real`, `cash_movements` (I5), sagrados, Edge ni secretos. No toma candados de lugares, envíos ni
   áreas: no se cruza con contar ni con cerrar.
 
@@ -46,15 +47,31 @@ select count(*) from public.inv_mermas;                                         
 commit;
 ```
 
-## Prueba (24-dic)
+## Anular pasado el plazo (hasta que el PR 2 le dé el botón a gerencia)
 
-- **Postgres 16 local, con y sin la 314** (`scripts/sql/316_pruebas.py`): «316-OK 94 casos (29 mutaciones caen)». Compara, antes y después de anotar y anular, todas las tablas
+En la tablet anula quien la anotó, el mismo día, o el jefe hasta el final del día siguiente. Después, con firma del dueño (regla 1), por `execute_sql`:
+
+```sql
+begin;
+update public.inv_mermas
+   set anulada_en = now(), anulada_motivo = 'no_era',        -- o 'producto', 'cantidad', 'repetida'
+       anulada_perfil = '<id del perfil de quien lo pide>'
+ where id = '<id de la merma>' and anulada_en is null;       -- 1 fila; con 0 o con más, rollback
+commit;
+```
+
+Una anulada no se puede volver atrás: se anota de nuevo.
+
+## Prueba (24-dic, ronda 2)
+
+- **Postgres 16 local, con y sin la 314** (`scripts/sql/316_pruebas.py`): «316-OK 109 casos (40 mutaciones caen)». Compara, antes y después de anotar y anular, todas las tablas
   `inv_*`, caja, facturas y fotos, y lo que devuelven `inv_stock` e `inv_consumo_real` en las dos áreas: iguales.
 - **Varias conexiones** (`scripts/sql/316_concurrencia.sh`): el mismo id a la vez desde dos aparatos, una fila; anular a la vez, una vez; con un cierre en curso no espera; 40 s
   con siete aparatos (anotar los mismos ids, anular, mirar, 810 envíos de conteo, 35 cierres): 0 trabas, 190 ids y 190 mermas.
 - **Staging (Postgres 17), transacción descartada:** aplica; 15 mermas sobre los productos de allá y stock, consumo, conteos, compras y caja quedan iguales; ninguna función de antes
   cambia. **P2** con 26 000 mermas y 400 productos: anotar 2 a 3 ms, anular 2 a 8, mirar 4 a 5, gerencia 6 a 7 (7 días) y 88 a 94 (tres meses, 3343 filas). Meta: menos de 1 s.
   Ledger 307 antes y después, sin restos.
+- **Con lista larga** (un lugar de 110 productos, tocando el 109): teclado, número y motivos enteros a la vista en 1180×820, 820×1180, 1024×768 y 390×844, también con el aviso «Anotado».
 - **Pantallas:** ver el PR (app real contra una base local). **Sin verificar:** la tablet física.
 
 ## Criterios de parada

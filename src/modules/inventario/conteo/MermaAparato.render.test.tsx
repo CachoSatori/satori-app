@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // 316 · «Anotar merma» entera, desde el inicio de Satori Conteo: toques contados, preguntas, sin señal, deshacer, anular y lo que la tablet no muestra.
 // La base es de mentira (`BD`) y hace lo mismo que la 316 con los ids. Datos ficticios.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { FRENO } from './frenoToques'
@@ -220,6 +222,11 @@ describe('ninguna se pierde callada', () => {
     const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!; vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { await new Promise(ok => setTimeout(ok, 500)); return real(...x) })
     vi.mocked(aparatoMermaAnotar).mockClear(); await senal(true); await senal(true); await pasar(2000); expect(aparatoMermaAnotar).toHaveBeenCalledTimes(1); expect(BD.filas.size).toBe(1)
   })
+})
+
+it('lista larga en la tablet: el teclado acompaña al bajar y el aviso no se le pone encima (se midió en navegador con 110 productos)', () => {
+  const ancho = /@media \(min-width: 768px\) \{\n {2}\.cnt\.mer[\s\S]*?\n\}/.exec(readFileSync(join(__dirname, 'conteo.css'), 'utf8'))![0]
+  expect(ancho).toMatch(/\.mer-panel \{ position: sticky; top: [^;]+; max-height: calc\(100vh/); expect(ancho).toMatch(/\.mer-aviso \{ margin-right: calc\(var\(--mer-teclado\)/)
 })
 
 describe('el inicio y lo que no se muestra', () => {

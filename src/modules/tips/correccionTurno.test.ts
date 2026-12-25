@@ -1,0 +1,106 @@
+// Corregir un turno cerrado: qué se le muestra a la persona antes de guardar. Cuentas a mano, datos ficticios.
+import { describe, expect, it } from 'vitest'
+import type { Eleccion, Previa } from '../../shared/api/propinaCorreccion'
+import { BAJA, SUBE, electronicoDe, revisar, textoEleccion, textoGuardado } from './correccionTurno'
+import { previaDe } from './previaFalsa.testutil'
+
+const SES = { exchange_rate: 500, pool_barra_electronico_crc: 10000, session_date: '2026-12-20', shift_type: 'PM' }
+const PAGO = { id: 'p', monto: 40000, dia: '2026-12-20' }
+// electrónico guardado = 30.000 + 10.000 de barra = 40.000 = lo pagado
+const previa = (c: Partial<Previa> = {}) => previaDe(SES, [{ tip_amount_crc: 30000, tip_amount_usd: 0 }], { caso: 'dia_cerrado', pagos: 1, pago: PAGO, vigente: 40000, ...c })
+const ver = (p: Previa, elec: number, v: { motivo?: string; eleccion?: Eleccion | null; monto?: number | null } = {}) =>
+  revisar(p, elec, { motivo: v.motivo ?? 'motivo', eleccion: v.eleccion ?? null, montoConfirmado: v.monto ?? null }, n => `₡${n}`, d => d)
+
+describe('electronicoDe', () => {
+  it('30.000 + US$20 × 500 + barra 10.000 = 50.000; quien no trabajó no suma', () => {
+    expect(electronicoDe([{ active: true, propina_crc: 30000, propina_usd: 20 }, { active: false, propina_crc: 9999, propina_usd: 9 }], 500, 10000)).toBe(50000)
+  })
+  it('redondea a dos decimales igual que la base: US$0,01 × 505,50 = 5,055 → 5,06', () => {
+    expect(electronicoDe([{ active: true, propina_crc: '', propina_usd: 0.01 }], 505.5, '')).toBe(5.06)
+  })
+  it('con céntimos no aparece una diferencia que no existe', () => {
+    expect(electronicoDe([{ active: true, propina_crc: 0.1, propina_usd: '' }, { active: true, propina_crc: 0.2, propina_usd: '' }], 500, '')).toBe(0.3)
+  })
+})
+
+describe('día cerrado', () => {
+  it('sin diferencia: pide el motivo, no pide elegir y dice que Caja no cambia', () => {
+    const r = ver(previa(), 40000, { motivo: '  ' })
+    expect(r).toMatchObject({ cerrado: true, diferencia: 0, opciones: [], enCaja: 'En Caja no cambia nada.' })
+    expect(r.falta).toContain('motivo')
+    expect(ver(previa(), 40000).falta).toBeNull()
+  })
+  it('sube 5.000: tres opciones, ninguna marcada; una elección de baja no vale', () => {
+    const r = ver(previa(), 45000)
+    expect(r).toMatchObject({ pagado: 40000, corresponde: 45000, diferencia: 5000, opciones: SUBE, eleccion: null, enCaja: null })
+    expect(r.falta).toBe('Elegí qué pasó con la diferencia.')
+    expect(ver(previa(), 45000, { eleccion: 'no_se_recupera' }).eleccion).toBeNull()
+  })
+  it('baja 5.000: dos opciones', () => { expect(ver(previa(), 35000)).toMatchObject({ diferencia: -5000, opciones: BAJA }) })
+  it.each([
+    ['efectivo_hoy', 45000, 'Salen ₡5000 en efectivo de la caja, con fecha de hoy (2026-12-25). El pago viejo no se toca.'],
+    ['transferencia', 45000, 'Queda una transferencia de ₡5000 en Caja → Pendientes. No sale efectivo.'],
+    ['ya_pagado', 45000, 'En Caja no se mueve plata: solo queda anotado.'],
+    ['devuelto_efectivo', 35000, 'Entran ₡5000 en efectivo a la caja, con fecha de hoy (2026-12-25). El pago viejo no se toca.'],
+    ['no_se_recupera', 35000, 'En Caja no se mueve plata: solo queda anotado.'],
+  ] as const)('%s: dice qué pasa en Caja y se puede guardar', (eleccion, elec, texto) => {
+    expect(ver(previa(), elec, { eleccion })).toMatchObject({ enCaja: texto, falta: null })
+  })
+  it('con la Caja Diaria abierta, dice que va a esa caja', () => {
+    expect(ver(previa({ caja: { session_id: 's', dia: '2026-12-24', sin_cerrar: null } }), 45000, { eleccion: 'efectivo_hoy' }).enCaja).toContain('la Caja Diaria abierta del 2026-12-24')
+  })
+  it('segunda corrección: mide contra lo vigente (45.000), no contra el pago original', () => {
+    expect(ver(previa({ electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1 }), 52000).diferencia).toBe(7000)
+    expect(ver(previa({ electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1 }), 40000).diferencia).toBe(-5000)
+  })
+  it('un pago viejo que no coincide y nadie tocó el electrónico: no inventa una diferencia', () => {
+    expect(ver(previa({ vigente: 39000 }), 40000)).toMatchObject({ diferencia: 0, falta: null })
+  })
+  it('una transferencia de ajuste rechazada: guardar lo mismo vuelve a pedir la elección', () => {
+    expect(ver(previa({ electronico: 45000, vigente: 40000, correcciones: 1 }), 45000)).toMatchObject({ diferencia: 5000, falta: 'Elegí qué pasó con la diferencia.' })
+  })
+  it('diferencia mayor que lo pagado: confirmar ESE monto (si cambia, se pide de nuevo)', () => {
+    expect(ver(previa(), 400000, { eleccion: 'efectivo_hoy' })).toMatchObject({ pideMonto: true, falta: expect.stringContaining('Confirmá el monto') })
+    expect(ver(previa(), 400000, { eleccion: 'efectivo_hoy', monto: 400000 }).falta).toBeNull()
+    expect(ver(previa(), 410000, { eleccion: 'efectivo_hoy', monto: 400000 }).falta).toContain('Confirmá el monto')
+    expect(ver(previa(), 80000, { eleccion: 'efectivo_hoy' }).pideMonto).toBe(false)   // justo el doble: todavía no
+  })
+  it('un día anterior sin cerrar: el efectivo no; la transferencia y «ya pagado» sí', () => {
+    const p = previa({ caja: { session_id: null, dia: '2026-12-25', sin_cerrar: '2026-12-24' } })
+    expect(ver(p, 45000, { eleccion: 'efectivo_hoy' }).falta).toContain('Falta el cierre del 2026-12-24')
+    expect(ver(p, 35000, { eleccion: 'devuelto_efectivo' }).falta).toContain('Falta el cierre')
+    expect(ver(p, 45000, { eleccion: 'transferencia' }).falta).toBeNull()
+    expect(ver(p, 45000, { eleccion: 'ya_pagado' }).falta).toBeNull()
+  })
+  it('dos pagos o dos turnos iguales: con diferencia no se guarda; sin diferencia sí', () => {
+    expect(ver(previa({ pagos: 2 }), 45000, { eleccion: 'efectivo_hoy' }).falta).toContain('repetido')
+    expect(ver(previa({ turnos_iguales: 1 }), 45000, { eleccion: 'efectivo_hoy' }).falta).toContain('repetido')
+    expect(ver(previa({ pagos: 2 }), 40000).falta).toBeNull()
+  })
+})
+
+describe('día sin cerrar: ni motivo ni elección', () => {
+  it('sin pago', () => { expect(ver(previa({ caso: 'sin_pago', pago: null, vigente: null }), 45000, { motivo: '' })).toMatchObject({ cerrado: false, diferencia: 0, falta: null, enCaja: 'Este turno no está pagado en Caja: ahí no cambia nada.' }) })
+  it('pendiente y pagado: dice de cuánto a cuánto', () => {
+    expect(ver(previa({ caso: 'pendiente' }), 45000, { motivo: '' })).toMatchObject({ falta: null, enCaja: 'En Caja, el pago pendiente pasa de ₡40000 a ₡45000.' })
+    expect(ver(previa({ caso: 'dia_abierto' }), 45000, { motivo: '' })).toMatchObject({ falta: null, enCaja: 'En Caja, el pago pasa de ₡40000 a ₡45000.' })
+  })
+  it('deshicieron el cierre con 5.000 ya ajustados: 47.000 deja el pago en 42.000', () => {
+    const p = previa({ caso: 'dia_abierto', electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1 })
+    expect(ver(p, 47000).enCaja).toBe('En Caja, el pago pasa de ₡40000 a ₡42000.')
+    expect(ver(p, 4000).falta).toContain('Los ajustes')
+  })
+})
+
+it('después de guardar dice qué quedó en Caja', () => {
+  const r = (eleccion: Eleccion | null, diferencia: number) => textoGuardado({ caso: 'dia_cerrado', eleccion, diferencia, movimiento_id: null, repetido: false }, n => `₡${n}`)
+  expect(r('efectivo_hoy', 5000)).toContain('la salida de ₡5000')
+  expect(r('devuelto_efectivo', -5000)).toContain('la entrada de ₡5000')
+  expect(r('transferencia', 5000)).toContain('Pendientes')
+  expect(r('no_se_recupera', -5000)).toContain('no se movió plata')
+})
+it('cada elección tiene su frase', () => {
+  const t = (['efectivo_hoy', 'transferencia', 'ya_pagado', 'devuelto_efectivo', 'no_se_recupera', null] as const).map(e => textoEleccion(e, '₡5'))
+  expect(new Set(t).size).toBe(6)
+  expect(t[5]).toBe('Sin cambio en Caja')
+})

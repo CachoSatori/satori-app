@@ -42,6 +42,7 @@ import { MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, esParInvalido, NOTA_REEMPLAZ
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
+import PropinaCorregidaCierre from './PropinaCorregidaCierre'
 import { claveConfirmacion, fechaCorta, fechaInicialCierre, pideConfirmarFecha, type EstadoPendiente } from './fechaPendiente'
 
 const fi2 = (n: number | undefined) => fi(n ?? 0)
@@ -899,6 +900,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
               📝 {completo.notas}
             </div>
           )}
+          <PropinaCorregidaCierre fecha={fecha} />
         </div>
       )}
 

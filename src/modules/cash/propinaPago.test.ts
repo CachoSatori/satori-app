@@ -32,7 +32,7 @@ const mov = (over: Partial<CashMovement>): CashMovement => ({
 const sesion = (id: string, date: string): CashSession => ({ id, session_date: date } as CashSession)
 
 describe('propinaPago — forma del egreso (idéntica en las dos puertas)', () => {
-  it('propKey usa la convención de reconcilePropinaEgreso (fecha + turno legible)', () => {
+  it('propKey usa la convención del libro (fecha + turno legible)', () => {
     expect(propKey(tip())).toBe('Propinas turno 2026-07-03 Mediodía')
     expect(propKey(tip({ shift_type: 'PM' }))).toBe('Propinas turno 2026-07-03 Noche')
   })

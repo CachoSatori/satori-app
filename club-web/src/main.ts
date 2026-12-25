@@ -3,7 +3,8 @@
  *   /r/{codigo8}  turista: obtiene su cupón 10 % (o ve el que ya tiene en este teléfono)
  *   /c/{codigo10} cupón: vigente → lo muestra (y se fija cada ~20 s si ya se usó); usado hace < 7 días → «Gracias por su
  *                 visita» con la reseña de Google del local (158); si no, el aviso de siempre
- *   /p/{token}    portal del referente: saldo, QR para compartir, «Canjear» (código de 10 min) e historial
+ *   /p/{token}    portal: un pase, dos modos (24-dic). Anfitrión: saldo, «Invitar a un huésped», «Usar mis créditos» (código de
+ *                 10 min) y su gente; si es encargado, «Mi equipo». Socio: su pase. Con los dos roles, el interruptor de abajo
  *   /k/{codigo6}  código de canje: lo lee la caja; abierto en un navegador, solo un aviso
  *   /s/{codigo9}  QR fijo del socio del Local Club: lo lee la caja; abierto en un navegador, solo un aviso
  *   /alta         autoalta del socio (LC-DES-07): nombre + WhatsApp + mayor de 18 + aviso de privacidad + Turnstile →
@@ -27,17 +28,18 @@ import { esUrlResena, marcarClicResena, rutaSondeo, sondearCupon, vistaDelCupon 
 import { modoPortal } from './portalEquipo'
 import { marcarResenaSocio, tarjetaResenaSocio, type ResenaSocio } from './resenaSocio'
 import { leerAvance, textosAvance } from './avance'
+import { puntosCredito, type Vista } from './portalModos'
 import { leerRetos, textosReto } from './retos'
-import { crearAltaLista, crearTokenPase, crearTokenPortal } from './portalToken'
+import { crearAltaLista, CLAVE_APARATO_LOCAL, crearOlvido, crearTokenPase, crearTokenPortal } from './portalToken'
 import { tarjetaReservar, urlReservaSocio, urlWidgetOpenTable } from './reservar'
 import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
-import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
-import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
+import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp, type IdiomaMensaje } from './compartir'
+import { nombreTarjeta } from './tarjetaCompartir'
 import { BENEFICIO_ALTA, beneficioVigente, textoBeneficio } from './beneficio'
 import { IMAGEN, accionGuardar, archivoCupon, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
-import { leerEncargado, textosEncargado } from './encargado'
-import { esTablet, vigilarInactividad } from './tabletLocal'
+import { leerEncargado, textosEncargado, type SeccionEncargado } from './encargado'
+import { FORM_AVISAR_MS, FORM_BORRAR_MS, esTablet, vigilarInactividad } from './tabletLocal'
 import { diasParaVencer } from './cuponVence'
 
 let idioma: Idioma = idiomaInicial()
@@ -307,7 +309,7 @@ function pararReloj() { if (reloj) { clearInterval(reloj); reloj = null } }
 // (`ruta` = 'invitacion-codigo', con sus textos); la caja lo escanea igual que el de un canje.
 interface OpcionesCanje { ruta: string; titulo: string; txt: string; boton: string }
 function seccionCanje(token: string, via: 'portal' | 'pase' = 'portal', o: OpcionesCanje = { ruta: 'canje', titulo: t.canje_titulo, txt: t.canje_txt, boton: t.canje_boton }): HTMLElement {
-  const sec = h('section', { class: 'tarjeta canje', 'aria-label': o.titulo })
+  const sec = h('section', { class: 'tarjeta canje', 'aria-label': o.titulo || t.canje_titulo })
   const inicial = () => {
     pararReloj()
     const err = h('div')
@@ -319,7 +321,7 @@ function seccionCanje(token: string, via: 'portal' | 'pase' = 'portal', o: Opcio
       boton.disabled = false; boton.textContent = o.boton
       err.append(avisoEl('err', msgError(r.ok ? 'servicio' : r.error)))
     })
-    sec.replaceChildren(h('h2', {}, o.titulo), h('p', {}, o.txt), err, boton)
+    sec.replaceChildren(...[o.titulo && h('h2', {}, o.titulo)].filter(Boolean) as Node[], h('p', {}, o.txt), err, boton)
   }
   const mostrar = async (codigo: string, venceEn: string) => {
     const canvas = await qr(urlCanje(codigo), `QR ${codigo}`)
@@ -346,165 +348,199 @@ function seccionCanje(token: string, via: 'portal' | 'pase' = 'portal', o: Opcio
   return sec
 }
 
+// ── El portal: un pase, dos modos (24-dic) ───────────────────────────────────
+/** Botones de «uno u otro»: el modo del pase, «Mis invitados / Mi equipo» y el idioma del huésped. */
+function unoDe<V extends string>(clase: string, rotulo: string, opciones: Array<[V, string]>, actual: V | null, alElegir: (v: V) => void) {
+  const botones = opciones.map(([v, txt]) => h('button', { type: 'button', onclick: () => { marcar(v); alElegir(v) } }, txt))
+  const marcar = (v: V | null) => botones.forEach((b, i) => b.setAttribute('aria-pressed', String(opciones[i][0] === v)))
+  marcar(actual)
+  return { el: h('div', { class: clase, role: 'group', 'aria-label': rotulo }, ...botones), marcar }
+}
+
+/** Una hoja desde abajo y su botón. No toca el historial: «atrás» sale del portal, igual que antes. */
+function crearHoja(id: string, titulo: string, boton: HTMLElement, ...dentro: Hijo[]): HTMLDialogElement {
+  const cerrar = h('button', { type: 'button', class: 'cerrar', 'aria-label': t.resena_socio_cerrar }, '×')
+  const hoja = h('dialog', { class: 'hoja', 'aria-labelledby': id },
+    h('div', { class: 'hoja-dentro' }, h('div', { class: 'hoja-cab' }, h('h2', { id }, titulo), cerrar), ...dentro)) as HTMLDialogElement
+  cerrar.addEventListener('click', () => hoja.close())
+  hoja.addEventListener('click', e => { if (e.target === hoja) hoja.close() })   // tocar afuera
+  boton.setAttribute('aria-haspopup', 'dialog')
+  boton.addEventListener('click', () => { if (hoja.showModal) hoja.showModal(); else hoja.setAttribute('open', '') })
+  return hoja
+}
+
+/** El botón que se tocó ya no está: el foco sigue en lo que mostró (teclado y lector de pantalla). */
+function enfocar(el: HTMLElement) { el.tabIndex = -1; el.focus({ preventScroll: true }) }
+
+/** Avance en puntos («3 de 6»). */
+const puntos = (n: number, de: number, rotulo: string) => h('div', { class: 'puntos', role: 'img', 'aria-label': rotulo },
+  ...Array.from({ length: de }, (_, i) => h('span', { class: i < n ? 'lleno' : '' })))
+
 /**
- * (Piloto, del #117; puesta al día 16-nov) El link del anfitrión para WhatsApp (check-in de Airbnb): lo MISMO que codifica
- * su QR (`/r/<código>`), nunca el link de este portal. «Copiar link» y un botón de WhatsApp por idioma del huésped.
+ * «Invitar a un huésped»: el mensaje listo en el idioma del HUÉSPED (no el de la pantalla) y UN botón de WhatsApp. El link es lo
+ * MISMO que codifica su QR (`/r/<código>`), nunca el de este portal. En «Otras formas», el QR en pantalla y la tarjeta A5 (A-008).
  */
-function seccionLink(codigo: string, locales: LocalPub[] | null): HTMLElement[] {
-  const link = linkAnfitrion(CLUB_BASE_URL, codigo)
-  if (!link) return []
+function invitar(p: Portal, locales: LocalPub[] | null): HTMLElement[] {
+  const link = linkAnfitrion(CLUB_BASE_URL, p.codigo) ?? urlReferente(p.codigo)
   const lugar = lugarDelMensaje(locales)
-  const campo = h('input', { type: 'text', id: 'p-link', class: 'link', readonly: true, value: link, 'aria-label': t.portal_link }) as HTMLInputElement
-  campo.addEventListener('focus', () => campo.select())
+  const lienzo = qr(urlReferente(p.codigo), `QR ${p.codigo}`).catch(() => null)   // desde ya: sin señal, el QR sirve igual
   const estado = h('p', { class: 'sub', role: 'status' })
+  const decir = (txt: string) => { estado.textContent = txt; anunciar(txt) }
+  const elLink = h('span', { class: 'link' }, link)
+  const mensaje = h('p', { class: 'msj' })
+  const enviar = h('a', { class: 'btn', target: '_blank', rel: 'noopener noreferrer' }, t.wa_enviar)
+  const enIdioma = (i: IdiomaMensaje) => {
+    const txt = mensajeWhatsapp(i, LOCAL.nombre, lugar, link)
+    mensaje.lang = i; mensaje.replaceChildren(txt.slice(0, -link.length), elLink)   // el mensaje termina en el link (compartir.ts)
+    enviar.setAttribute('href', urlWhatsapp(txt))
+  }
+  enIdioma('en')
   const copiar = h('button', { type: 'button', class: 'btn sec' }, t.copiar_link)
   copiar.addEventListener('click', async () => {
     let ok = false
-    try { await navigator.clipboard.writeText(link); ok = true } catch { /* sin permiso o sin API: se selecciona el campo */ }
-    if (!ok) { campo.focus(); campo.select() }
-    estado.textContent = ok ? t.link_copiado : t.link_no_copiado
-    anunciar(estado.textContent)
+    try { await navigator.clipboard.writeText(link); ok = true } catch { getSelection()?.selectAllChildren(elLink) }   // sin permiso o sin API
+    decir(ok ? t.link_copiado : t.link_no_copiado)
   })
-  const wa = (idiomaMsj: 'es' | 'en', rotulo: string) => h('a', { class: 'btn sec', target: '_blank', rel: 'noopener noreferrer',
-    href: urlWhatsapp(mensajeWhatsapp(idiomaMsj, LOCAL.nombre, lugar, link)) }, rotulo)
-  return [
-    h('h3', {}, t.portal_link),
-    h('p', { class: 'sub' }, t.portal_link_ayuda),
-    campo,
-    h('div', { class: 'fila' }, copiar),
-    h('div', { class: 'fila' }, wa('es', t.whatsapp_es), wa('en', t.whatsapp_en)),
-    estado,
-  ]
-}
-
-/**
- * IDEA A-008 (18-dic): «Su tarjeta para los huéspedes». La tarjeta de Satori con el MISMO QR de arriba (`urlReferente`):
- * «Descargar para imprimir» (PDF A5) y «Compartir por WhatsApp» (imagen 1080×1920; ver tarjetaCompartir.ts). El nombre
- * grande es el del negocio del anfitrión (mig 278, el mismo de la ficha del manager); sin negocio, o sin la 278, el de la
- * persona. El pie nombra el local solo con uno encendido (LC-ML). La imagen se prepara a pedido (`prepararAlVer`): no al
- * abrir el portal, sino cuando la sección se ve o al apoyar el dedo en «Compartir», para poder compartirla dentro del
- * toque (iOS). En la computadora (sin compartir archivos) no se prepara nunca: va a wa.me con el texto.
- */
-function seccionTarjeta(p: Portal, locales: LocalPub[] | null): HTMLElement {
-  const lugar = lugarDelMensaje(locales)
-  const link = urlReferente(p.codigo)
-  const datos = { negocio: nombreTarjeta(p), codigo: p.codigo, url: link, lugar }
-  const estado = h('p', { class: 'sub', role: 'status' })
-  const decir = (txt: string) => { estado.textContent = txt; anunciar(txt) }
-  let png: File | null = null
-  let preparando: Promise<File> | null = null
-  // la plantilla (y qrcode) se cargan aparte, recién cuando hacen falta
-  const tarjeta = () => import('./tarjetaReferente')
-  const prepararPng = () => (preparando ??= tarjeta()
-    .then(async m => (png = new File([await m.tarjetaPng(datos)], m.archivoTarjeta(p.codigo, 'png'), { type: 'image/png' })))
-    .catch(e => { preparando = null; throw e }))
-  const prepararCallado = () => { void prepararPng().catch(() => { /* se reintenta al tocar */ }) }
-  const imprimir = h('button', { type: 'button', class: 'btn' }, t.tarjeta_imprimir) as HTMLButtonElement
+  const verQr = h('button', { type: 'button', class: 'btn sec' }, t.mostrar_qr)
+  verQr.addEventListener('click', async () => {
+    const caja = h('div', { class: 'portal-qr' }, await lienzo ?? h('p', { class: 'sub' }, t.qr_sin_dibujo),
+      h('p', { class: 'codigo centro' }, p.codigo), h('p', { class: 'sub' }, p.equipo ? t.equipo_indicaciones : t.portal_indicaciones))
+    verQr.replaceWith(caja); enfocar(caja); caja.scrollIntoView?.({ block: 'nearest' })
+  })
+  const imprimir = h('button', { type: 'button', class: 'btn sec' }, t.tarjeta_imprimir) as HTMLButtonElement
   imprimir.addEventListener('click', async () => {
     imprimir.disabled = true; decir(t.tarjeta_generando)
     try {
-      const m = await tarjeta()
-      m.bajarArchivo(await m.tarjetaPdf(datos), m.archivoTarjeta(p.codigo, 'pdf')); decir(t.tarjeta_descargada)
+      const m = await import('./tarjetaReferente')   // la plantilla (fuentes y fotos) baja solo si la piden
+      m.bajarArchivo(await m.tarjetaPdf({ negocio: nombreTarjeta(p), codigo: p.codigo, url: urlReferente(p.codigo), lugar }), m.archivoTarjeta(p.codigo, 'pdf'))
+      decir(t.tarjeta_descargada)
     }
     catch { decir(t.tarjeta_error) }
     finally { imprimir.disabled = false }
   })
-  const compartir = h('button', { type: 'button', class: 'btn sec' }, t.tarjeta_compartir) as HTMLButtonElement
-  compartir.addEventListener('click', async () => {
-    // todo lo que abre algo va primero, sin esperar: el navegador solo lo permite dentro del toque
-    const accion = accionCompartirTarjeta(navigator, png, mensajeWhatsapp(idioma, LOCAL.nombre, lugar, link))
-    if (accion.tipo === 'whatsapp') { window.open(accion.url, '_blank', 'noopener'); return }
-    if (accion.tipo === 'archivo') {
-      try { await navigator.share(accion.datos) }
-      catch (e) { if ((e as { name?: string })?.name !== 'AbortError') decir(t.tarjeta_error) }
-      return
-    }
-    compartir.disabled = true; decir(t.tarjeta_generando)
-    try { await prepararPng(); decir(t.tarjeta_otra_vez) }
-    catch { decir(t.tarjeta_error) }
-    finally { compartir.disabled = false }
-  })
-  const seccion = h('section', { class: 'tarjeta', id: 'tarjeta', 'aria-label': t.tarjeta_titulo },
-    h('h2', {}, t.tarjeta_titulo),
-    h('p', {}, t.tarjeta_txt),
-    h('div', { class: 'fila' }, imprimir, compartir),
-    estado)
-  // solo donde se comparte la imagen (celular): a pedido, nunca al abrir
-  if (comparteImagenes(navigator)) {
-    compartir.addEventListener('pointerdown', prepararCallado, { once: true })
-    prepararAlVer(seccion, prepararCallado, window as unknown as EntornoDiferido)
-  }
-  return seccion
+  const boton = h('button', { type: 'button', class: 'btn' }, t.invitar)
+  return [boton, crearHoja('hoja-invitar', t.invitar, boton,
+    h('p', { class: 'rotulo' }, t.huesped_habla),
+    unoDe<IdiomaMensaje>('seg', t.huesped_habla, [['en', t.ingles], ['es', t.espanol]], 'en', enIdioma).el,
+    h('p', { class: 'ceja' }, t.mensaje_envia), mensaje, enviar, copiar, estado,
+    h('details', {}, h('summary', {}, t.otras_formas), verQr, imprimir))]
 }
 
-/** (16-nov) «Reservar una mesa» en la pestaña del anfitrión: el OpenTable de su local con la campaña `referente`; sin link, nada. */
-function tarjetaReservaAnfitrion(p: Portal): HTMLElement | null {
-  const tarjeta = tarjetaReservar({ titulo: t.reservar_titulo, txt: t.reservar_anfitrion_txt, boton: t.reservar_boton, abrir: t.reservar_abrir,
-    falla: t.reservar_falla, marco: t.reservar_marco }, urlReservaAnfitrion(p), null)
-  return tarjeta ? h('section', { class: 'tarjeta' }, tarjeta) : null
+/** «Usar mis créditos»: el código de canje de siempre, o cuánto falta para el primer crédito. */
+function usarCreditos(token: string, p: Portal, porCredito: number | null): HTMLElement[] {
+  if (p.equipo || !(p.creditos > 0)) return []
+  const boton = h('button', { type: 'button', class: 'btn liso' }, t.usar_creditos)
+  return [boton, crearHoja('hoja-creditos', t.usar_creditos, boton,
+    modoPortal(p).canje ? seccionCanje(token, 'portal', { ruta: 'canje', titulo: '', txt: t.canje_txt, boton: t.canje_boton })
+      : avisoEl('inf', t.canje_no_alcanza(porCredito ? porCredito - p.personas : null)),
+    p.vencimiento_meses ? h('p', { class: 'sub chico' }, t.portal_vence(p.vencimiento_meses)) : null)]
 }
+
+/** Los movimientos: los 3 últimos y «Ver todo». Nunca nombres de huéspedes (la base no los manda). */
+function suGente(p: Portal): HTMLElement {
+  const filas = p.movimientos.map((m, i) => h('li', { hidden: i >= 3 },
+    h('span', {}, t.mov[m.tipo] ?? m.tipo, h('span', { class: 'f' }, fecha(m.fecha, false))),
+    h('span', { class: m.personas > 0 ? 'mas' : 'menos' },
+      // el canje se muestra en créditos (lo que el referente canjeó); el resto, en personas
+      m.tipo === 'canje' && m.creditos != null ? t.canje_creditos(num(Number(m.creditos)), Number(m.creditos))
+        : `${m.personas > 0 ? '+' : '−'}${Math.abs(m.personas)}`)))
+  // la base manda hasta 10: con 10 puede haber más, y el botón dice lo que hace
+  const todo = h('button', { type: 'button', class: 'btn liso' }, filas.length < 10 ? t.ver_todo : t.ver_ultimos(filas.length))
+  todo.addEventListener('click', () => { filas.forEach(f => { f.hidden = false }); todo.remove(); enfocar(filas[3]) })
+  return h('section', { class: 'tarjeta su-gente' }, h('h2', {}, t.su_gente),
+    filas.length === 0 ? h('p', { class: 'sub' }, t.sin_movimientos) : h('ul', { class: 'movs' }, ...filas), filas.length > 3 && todo)
+}
+
+const creditosTxt = (p: Portal) => `${num(p.creditos)} ${p.creditos === 1 ? t.portal_creditos_uno : t.portal_creditos}`
+
+/** Lo del anfitrión en una pantalla: cuánto tiene, cuánto le falta e «Invitar». D7 A (mig 157): el equipo ve personas, no créditos. */
+function panelInvitados(token: string, p: Portal, locales: LocalPub[] | null): Hijo[] {
+  const x = p.equipo ? null : puntosCredito(p)
+  const reserva = urlReservaAnfitrion(p)   // (16-nov) el OpenTable de su local, campaña `referente`; sin link, nada
+  return [
+    p.equipo
+      ? h('section', { class: 'recuadro' },
+          h('p', { class: 'ceja' }, t.equipo_titulo),
+          h('p', {}, h('strong', {}, t.equipo_mes(Number(p.personas_registradas_mes ?? 0)))),
+          h('p', { class: 'sub' }, t.equipo_total(Number(p.personas_registradas ?? 0))))
+      : h('section', { class: 'recuadro' },
+          h('p', { class: 'saldo' }, h('span', { class: 'num' }, num(p.creditos)),
+            h('span', {}, (p.creditos === 1 ? t.portal_creditos_uno : t.portal_creditos) + (p.valor_credito_crc ? ` · ${colones(p.creditos * p.valor_credito_crc)}` : ''))),
+          x && puntos(x.llenos, x.de, t.puntos_de(x.llenos, x.de)),
+          h('p', {}, h('strong', {}, t.portal_faltan(p.personas_proximo_credito))),
+          h('p', { class: 'sub chico' }, t.credito_regla(x?.de ?? 6, p.vencimiento_meses ?? null))),
+    ...invitar(p, locales),
+    ...usarCreditos(token, p, x?.de ?? null),
+    suGente(p),
+    reserva && h('a', { class: 'btn sec', href: reserva, target: '_blank', rel: 'noopener noreferrer' }, t.reservar_titulo),
+    // el pase es uno por persona: si también es socio, sus botones están en el modo «Socio»
+    !p.socio && WALLET_GOOGLE_ACTIVO && h('details', { class: 'en-telefono' }, h('summary', {}, t.pase_telefono), botonWallet(token), botonActualizarPase(token)),
+  ]
+}
+
+/** Lo último que miraba (modo o «Mi equipo»): cambiar de idioma no lo mueve. En memoria y solo para ESE portal. */
+let vistaPortal: { token: string; vista: Vista } | null = null
+
+/** Cuánto se espera a la consulta de encargado antes de dibujar sin ella. */
+const ESPERA_EQUIPO_MS = 300
 
 async function paginaPortal(token: string) {
+  // mig 283: si es encargado de algún negocio, «Mi equipo». El portal no lo espera: si tarda, se suma al llegar, en un lugar ya
+  // guardado (nada se corre bajo el dedo); si falla, nada
+  const pedidoEquipo = api<unknown>(`portal/${token}/encargado`)
   // los locales encendidos, solo para nombrar el lugar en el mensaje de WhatsApp (LC-ML); si falla, sin lugar
   const [r, locs] = await Promise.all([api<Portal>(`portal/${token}`), api<LocalPub[]>('locales')])
   if (!r.ok) return pintar(h('h1', {}, t.inicio), avisoEl('err', msgError(r.error)))
-  const p = r.data
-  const canvas = await qr(urlReferente(p.codigo), `QR ${p.codigo}`)
-  const compartir = h('button', { type: 'button', class: 'btn sec' }, t.compartir)
-  compartir.addEventListener('click', () => canvas.toBlob(async b => {
-    if (!b) return
-    const f = new File([b], `satori-${p.codigo}.png`, { type: 'image/png' })
-    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean }
-    try {
-      if (nav.canShare?.({ files: [f] })) await navigator.share({ files: [f], title: 'Satori', url: urlReferente(p.codigo) })
-      else if (navigator.share) await navigator.share({ title: 'Satori', url: urlReferente(p.codigo) })
-      else descargar.click()
-    } catch { /* cancelado */ }
-  }, 'image/png'))
-  const descargar = h('a', { class: 'btn sec', href: canvas.toDataURL('image/png'), download: `satori-${p.codigo}.png` }, t.descargar)
+  const p = r.data, x = t   // el idioma con el que se dibujó
+  const aTiempo = await Promise.race([pedidoEquipo, new Promise<null>(ok => setTimeout(() => ok(null), ESPERA_EQUIPO_MS))])
   const esAnfitrion = p.anfitrion !== false
-  const modo = modoPortal(p)   // D7 A (mig 157): el equipo ve personas registradas; nunca «Canjear»
-  const saldo = modo.equipo
-    ? h('section', { class: 'tarjeta' },
-        h('h2', {}, t.equipo_titulo),
-        h('p', {}, h('strong', {}, t.equipo_mes(Number(p.personas_registradas_mes ?? 0)))),
-        h('p', { class: 'sub' }, t.equipo_total(Number(p.personas_registradas ?? 0))))
-    : h('section', { class: 'tarjeta' },
-        h('p', { class: 'saldo' }, h('span', { class: 'num' }, num(p.creditos)),
-          h('span', {}, (p.creditos === 1 ? t.portal_creditos_uno : t.portal_creditos) + (p.valor_credito_crc ? ` · ${colones(p.creditos * p.valor_credito_crc)}` : ''))),
-        h('p', { class: 'sub' }, t.portal_personas(p.personas)),
-        h('p', {}, h('strong', {}, t.portal_faltan(p.personas_proximo_credito))),
-        p.vencimiento_meses ? h('p', { class: 'sub' }, t.portal_vence(p.vencimiento_meses)) : null)
-  const anfitrion: HTMLElement[] = !esAnfitrion ? [] : [
-    saldo,
-    ...(modo.canje ? [seccionCanje(token)] : []),
-    h('section', { class: 'tarjeta portal-qr' },
-      h('h2', {}, t.portal_qr), canvas, h('p', { class: 'codigo', style: 'text-align:center' }, p.codigo),
-      h('p', {}, modo.equipo ? t.equipo_indicaciones : t.portal_indicaciones),
-      h('div', { class: 'fila' }, compartir, descargar),
-      ...seccionLink(p.codigo, locs.ok && Array.isArray(locs.data) ? locs.data : null),
-    ),
-    seccionTarjeta(p, locs.ok && Array.isArray(locs.data) ? locs.data : null),
-    ...[tarjetaReservaAnfitrion(p)].filter((x): x is HTMLElement => !!x),
-    h('section', { class: 'tarjeta' },
-      h('h2', {}, t.historial),
-      p.movimientos.length === 0 ? h('p', { class: 'sub' }, t.sin_movimientos) :
-        h('ul', { class: 'movs' }, ...p.movimientos.map(m => h('li', {},
-          h('span', {}, h('span', {}, t.mov[m.tipo] ?? m.tipo), h('br'), h('span', { class: 'f' }, fecha(m.fecha, false))),
-          h('span', { class: m.personas > 0 ? 'mas' : 'menos' },
-            // el canje se muestra en créditos (lo que el referente canjeó); el resto, en personas
-            m.tipo === 'canje' && m.creditos != null ? t.canje_creditos(num(Number(m.creditos)), Number(m.creditos))
-              : `${m.personas > 0 ? '+' : '−'}${Math.abs(m.personas)}`)))),
-    ),
-  ]
-  pintar(
-    h('h1', {}, t.portal_hola(p.nombre)),
-    botonWallet(token, !!p.socio),   // B2: un pase por persona (socio y/o anfitrión)
-    p.socio?.codigo_socio ? seccionGuardarQr(p.socio.codigo_socio) : null,   // E8: a la vista sin bajar; con Wallet, segundo
-    seccionEncargado(token),    // mig 283: si es encargado de algún negocio, una sección por negocio (si no, nada)
-    ...pestanas(p.socio ? [tarjetaResena(token, p), seccionSocio(token, p.socio)].filter((x): x is HTMLElement => !!x) : [], anfitrion),
-    botonActualizarPase(token),   // E8: al final, ya no compite con los botones principales
-  )
+  // el saldo, también fuera de su pantalla: tocarlo lleva ahí
+  const saldo = () => esAnfitrion && h('button', { type: 'button', class: 'recuadro saldo-corto', onclick: () => ir('invitados') },
+    p.equipo ? h('span', {}, h('strong', {}, t.equipo_mes(Number(p.personas_registradas_mes ?? 0)))) : h('span', {}, h('strong', {}, creditosTxt(p)), ` ${t.como_anfitrion}`),
+    h('span', { 'aria-hidden': 'true' }, '›'))
+  // cada panel se arma al abrirlo: la reseña no se marca «mostrada» ni OpenTable carga si no se ve
+  const paneles = new Map<Vista, { el: HTMLElement; armar: () => Hijo[] }>()
+  const zona = h('div'), lugarEquipo = h('div'), lugarModo = h('div')
+  const sumar = (v: Vista, armar: () => Hijo[]) => { const el = h('div', { id: `panel-${v}`, hidden: true }); paneles.set(v, { el, armar }); zona.append(el) }
+  if (esAnfitrion) sumar('invitados', () => panelInvitados(token, p, locs.ok && Array.isArray(locs.data) ? locs.data : null))
+  if (p.socio) sumar('socio', () => [saldo(), tarjetaResena(token, p), seccionSocio(token, p, p.socio as NonNullable<Portal['socio']>)])
+  const grupos: Partial<Record<'segmento' | 'modos', ReturnType<typeof unoDe<Vista>>>> = {}
+  let actual: Vista | null = null
+  const deAnfitrion = h('div', {}, p.negocio && h('p', { class: 'sub negocio-de' }, p.negocio), lugarEquipo)
+  const ponerModos = (inicio: Vista, rotulo: string) => {   // fijo abajo; `modo-lugar` le guarda el espacio
+    grupos.modos = unoDe<Vista>('modo', x.modo_rotulo, [[inicio, rotulo], ['socio', x.modo_socio]], null, v => ir(v))
+    lugarModo.replaceChildren(h('div', { class: 'modo-lugar' }, grupos.modos.el))
+  }
+  if (esAnfitrion && p.socio) ponerModos('invitados', x.modo_anfitrion)
+  const marcar = () => { grupos.segmento?.marcar(actual); grupos.modos?.marcar(actual === 'equipo' && esAnfitrion ? 'invitados' : actual) }
+  const mostrar = (v: Vista) => {
+    actual = v; vistaPortal = { token, vista: v }
+    for (const [k, panel] of paneles) {
+      if (k === v && !panel.el.hasChildNodes()) panel.el.append(...panel.armar().filter(Boolean) as Node[])
+      panel.el.hidden = k !== v
+    }
+    deAnfitrion.hidden = v === 'socio'
+    marcar()
+  }
+  const ir = (v: Vista) => { mostrar(v); scrollTo(0, 0) }
+  const conEquipo = (e: Res<unknown>) => {
+    const equipo = e.ok ? leerEncargado(e.data) : []
+    if (equipo.length > 0) {
+      sumar('equipo', () => [saldo(), ...equipo.map(s => seccionEquipo(token, s))])
+      if (esAnfitrion) {
+        grupos.segmento = unoDe<Vista>('seg', x.que_ver, [['invitados', x.mis_invitados], ['equipo', x.mi_equipo]], null, v => ir(v))
+        lugarEquipo.className = 'seg-lugar'; lugarEquipo.replaceChildren(grupos.segmento.el)
+      } else if (p.socio) ponerModos('equipo', x.mi_equipo)
+      else mostrar('equipo')
+      marcar()
+    } else if (paneles.size === 0) zona.replaceChildren(e.ok ? avisoEl('inf', x.sin_pase) : avisoEl('err', msgError(e.error)))   // p. ej., se dio de baja y recargó
+  }
+  if (aTiempo) conEquipo(aTiempo)
+  else { if (esAnfitrion) lugarEquipo.className = 'seg-lugar'; void pedidoEquipo.then(conEquipo) }
+  const antes = vistaPortal?.token === token && paneles.has(vistaPortal.vista) ? vistaPortal.vista : null
+  const primera = antes ?? (esAnfitrion ? 'invitados' : p.socio ? 'socio' : null)
+  if (primera) mostrar(primera)
+  pintar(h('h1', {}, t.portal_hola(p.nombre)), deAnfitrion, zona, lugarModo)
 }
 
 /** Qué guarda «Guardar en mi teléfono» / «Guardar mi QR» y cómo se dice. */
@@ -528,8 +564,9 @@ function guardarImagen(o: ImagenQr): HTMLElement {
   const vista = h('div', { class: 'qr-imagen' })
   const decir = (txt: string) => { estado.textContent = txt; anunciar(txt) }
   let lista: { archivo: File; src: string } | null = null
-  const preparar = async () => {
-    if (lista) return lista
+  let enCurso: Promise<{ archivo: File; src: string }> | null = null   // tocar antes de que termine no la arma dos veces
+  const preparar = () => (enCurso ??= armar().catch(e => { enCurso = null; throw e }))
+  const armar = async () => {
     const c = await imagenQrSocio(await qr(o.url, `QR ${o.codigo}`, IMAGEN.qr, IMAGEN.margen), o.codigo, { titulo: o.titulo, uso: o.uso })
     const b = await new Promise<Blob>((ok, mal) => c.toBlob(v => (v ? ok(v) : mal(new Error('sin imagen'))), 'image/png'))
     return (lista = { archivo: new File([b], o.archivo, { type: 'image/png' }), src: c.toDataURL('image/png') })
@@ -573,35 +610,24 @@ function guardarImagen(o: ImagenQr): HTMLElement {
 const seccionGuardarQr = (codigo: string, o: Partial<ImagenQr> = {}) => guardarImagen({ codigo, url: urlSocio(codigo), archivo: archivoQrSocio(codigo),
   titulo: t.qr_img_titulo, uso: t.qr_img_uso, boton: t.qr_guardar, principal: !WALLET_GOOGLE_ACTIVO, nota: t.qr_guardar_txt, ...o })
 
-// ── Mig 283: el portal del ENCARGADO de un negocio ──
-// Se pide aparte (GET /api/portal/:token/encargado); si falla o no es encargado de nada, no se muestra nada. Una sección
-// por negocio a su cargo: avance hacia la meta del mes, el ranking del equipo (nombre de pila y tarjetas; nunca datos de
-// clientes), lo ganado (invitaciones y sorpresas) y dónde está su QR.
-function seccionEncargado(token: string): HTMLElement {
-  const caja = h('div', { class: 'encargado' })
-  void api<unknown>(`portal/${token}/encargado`).then(r => {
-    const secciones = r.ok ? leerEncargado(r.data) : []
-    caja.replaceChildren(...secciones.map(s => {
-      const x = textosEncargado(s, t, iso => fecha(iso, false))
-      const barra = h('div', { class: 'avance-barra', role: 'img', 'aria-label': x.avance },
-        ...Array.from({ length: s.meta }, (_, i) => h('span', { class: i < x.llenos ? 'lleno' : '' })))
-      return h('section', { class: 'tarjeta', 'aria-label': x.titulo },
-        h('h2', {}, x.titulo),
-        h('p', { class: 'sub' }, t.enc_rol),
-        h('div', { class: 'avance' + (s.tarjetas >= s.meta ? ' ganada' : '') },
-          h('p', {}, h('strong', {}, x.avance)), barra, h('p', {}, x.meta), h('p', { class: 'sub' }, t.enc_meta_txt)),
-        h('h3', {}, t.enc_ranking),
-        s.equipo.length === 0 ? h('p', { class: 'sub' }, t.enc_sin_equipo)
-          : h('ol', { class: 'ranking-equipo' }, ...s.equipo.map(m => h('li', {}, h('span', {}, m.nombre), ' · ', h('strong', {}, t.enc_tarjetas(m.tarjetas))))),
-        h('h3', {}, t.enc_ganado),
-        x.ganado.length === 0 ? h('p', { class: 'sub' }, t.enc_nada) : h('ul', {}, ...x.ganado.map(g => h('li', {}, g))),
-        // ronda 2: con una invitación disponible, el código /k/ para la caja (el mismo mecanismo que «Canjear»)
-        ...(s.invitaciones.some(i => i.estado === 'disponible')
-          ? [seccionCanje(token, 'portal', { ruta: 'invitacion-codigo', titulo: t.enc_codigo_titulo, txt: t.enc_codigo_txt, boton: t.enc_codigo_boton })]
-          : []))
-    }))
-  })
-  return caja
+// ── Mig 283: «Mi equipo», para el ENCARGADO de uno o más negocios ──
+// Una sección por negocio a su cargo: avance hacia la meta del mes, el ranking del equipo (nombre de pila y tarjetas; nunca
+// datos de clientes), lo ganado (invitaciones y sorpresas) y, con una invitación disponible, su código para la caja.
+function seccionEquipo(token: string, s: SeccionEncargado): HTMLElement {
+  const x = textosEncargado(s, t, iso => fecha(iso, false))
+  return h('section', { class: 'equipo', 'aria-label': x.titulo },
+    h('h2', {}, x.titulo),
+    h('p', { class: 'sub' }, t.enc_rol),
+    h('div', { class: 'recuadro' + (s.tarjetas >= s.meta ? ' ganada' : '') },
+      h('p', {}, h('strong', {}, x.avance)), puntos(x.llenos, s.meta, x.avance), h('p', {}, x.meta), h('p', { class: 'sub chico' }, t.enc_meta_txt)),
+    // ronda 2: con una invitación disponible, el código /k/ para la caja (el mismo mecanismo que «Canjear»)
+    s.invitaciones.some(i => i.estado === 'disponible')
+      && seccionCanje(token, 'portal', { ruta: 'invitacion-codigo', titulo: t.enc_codigo_titulo, txt: t.enc_codigo_txt, boton: t.enc_codigo_boton }),
+    h('h3', {}, t.enc_ranking),
+    s.equipo.length === 0 ? h('p', { class: 'sub' }, t.enc_sin_equipo)
+      : h('ol', { class: 'movs' }, ...s.equipo.map((m, i) => h('li', {}, h('span', {}, `${i + 1} · ${m.nombre}`), h('span', { class: m.tarjetas > 0 ? 'mas' : 'sub' }, t.enc_tarjetas(m.tarjetas))))),
+    h('h3', {}, t.enc_ganado),
+    x.ganado.length === 0 ? h('p', { class: 'sub' }, t.enc_nada) : h('ul', {}, ...x.ganado.map(g => h('li', {}, g))))
 }
 
 // ── B2: «Agregar a Google Wallet» (apagado por flag hasta desplegar el Edge) ──
@@ -654,7 +680,7 @@ function tarjetaResena(token: string, p: Portal): HTMLElement | null {
 /** El OpenTable del local del socio, con la campaña «local» (el portal y el pase al terminar el alta). */
 const reservaDelSocio = (socio: NonNullable<Portal['socio']>) => urlReservaSocio(socio.reserva_url, 'local')
 
-function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLElement {
+function seccionSocio(token: string, p: Portal, socio: NonNullable<Portal['socio']>): HTMLElement {
   const err = h('div')
   const baja = h('button', { type: 'button', class: 'btn sec' }, t.socio_baja_boton) as HTMLButtonElement
   const activo = socio.estado === 'activo'
@@ -678,12 +704,11 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
         h('h3', {}, x.titulo), h('p', {}, h('strong', {}, x.principal)), barra, h('p', { class: 'sub' }, x.detalle)))
     })
   }
+  // (24-dic) el pase es lo primero: el mismo del alta, con el QR que lee la caja
+  const cod = socio.codigo_socio
   const qrBox = h('div', { class: 'socio-qr' })
-  if (socio.codigo_socio) {
-    const cod = socio.codigo_socio
-    void qr(urlSocio(cod), `QR ${cod}`).then(c => qrBox.replaceChildren(
-      h('h2', {}, t.socio_qr), c, h('p', { class: 'codigo', style: 'text-align:center' }, cod), h('p', { class: 'sub' }, t.socio_qr_txt)))
-  }
+  if (cod) void qr(urlSocio(cod), `QR ${cod}`).catch(() => null).then(c => qrBox.replaceChildren(c ?? h('p', { class: 'sub' }, t.pase_sin_qr)))
+  const pase = cod ? tarjetaPase(p.nombre, cod, qrBox, beneficio && h('p', { class: 'benef beneficio' }, beneficio), activo) : null
   // mig 169: retos de temporada baja («3 almuerzos este mes»); se piden aparte y, si fallan o no hay, no se muestra nada
   const retosBox = h('div')
   if (activo) {
@@ -703,7 +728,7 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
   const cumpleBox = seccionCumple(token)
   const sec = h('section', { class: 'tarjeta', 'aria-label': t.socio_titulo },
     h('h2', {}, t.socio_titulo),
-    beneficio && h('p', { class: 'beneficio' }, h('strong', {}, beneficio)),
+    !pase && beneficio && h('p', { class: 'beneficio' }, h('strong', {}, beneficio)),
     h('p', {}, activo ? t.socio_activo : t.socio_pendiente),
     // Club compartido (08-nov): texto genérico, no la promo de un local
     activo && vigente !== '' && h('p', {}, t.socio_vale_todos),
@@ -711,7 +736,6 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
     ...premios.map(p => h('p', {}, t.socio_premio(p.vence_en ? fecha(p.vence_en + 'T12:00:00-06:00', false) : '—'))),
     activo && socio.visitas_mes != null && h('p', { class: 'sub' }, t.socio_visitas(socio.visitas_mes)),
     activo && avanceBox,
-    qrBox,
     // D 16-nov (el dueño): «Reservar» con el widget de OpenTable armado desde el link del local del socio (mig 179), en el
     // idioma del portal; debajo, el link tal cual. Sin link del local, el rid por defecto. Nada del socio va a OpenTable.
     // Opción B (16-nov): campaña «local» (esta tarjeta vive solo en «Mi Club», que existe solo si hay socio de Local Club).
@@ -724,14 +748,25 @@ function seccionSocio(token: string, socio: NonNullable<Portal['socio']>): HTMLE
     if (!window.confirm(t.socio_baja_confirmar)) return
     baja.disabled = true; err.replaceChildren()
     const r = await api<boolean>(`portal/${token}/baja`, { method: 'POST' })
-    if (r.ok) {
-      document.querySelector('.guardar-qr')?.remove()   // ya no es socio: su QR no identifica nada
-      sec.replaceChildren(h('h2', {}, t.socio_titulo), avisoEl('ok', t.socio_baja_listo)); anunciar(t.socio_baja_listo); return
+    if (r.ok) {   // ya no es socio: su QR no identifica nada
+      todo.replaceChildren(h('section', { class: 'tarjeta' }, h('h2', {}, t.socio_titulo), avisoEl('ok', t.socio_baja_listo))); anunciar(t.socio_baja_listo); return
     }
     baja.disabled = false; err.append(avisoEl('err', msgError(r.error)))
   })
-  return sec
+  // B2 y E8: la billetera y «Guardar mi QR» pegados al pase; «Actualizar mi pase», al final
+  const todo = h('div', {}, pase, botonWallet(token, true), cod && seccionGuardarQr(cod), sec, botonActualizarPase(token))
+  return todo
 }
+
+/** El pase del socio: el del alta y el del portal. */
+const tarjetaPase = (nombre: string, cod: string, elQr: HTMLElement, beneficio: Hijo, activo: boolean) =>
+  h('section', { class: 'pase', 'aria-label': t.qr_img_titulo },
+    h('div', { class: 'cab' },
+      h('div', {}, h('p', { class: 'ceja' }, t.socio_titulo), h('p', { class: 'nom' }, nombre)),
+      h('img', { src: '/marca/daruma.png', alt: '', width: '29', height: '32' })),
+    beneficio, elQr,
+    h('p', { class: 'codigo' }, enGrupos(cod, 3)),
+    h('p', { class: 'sub chico' }, activo ? t.pase_muestre : t.pase_activa))
 
 /** 173: «Su cumpleaños» en «Mi Club». Se pide aparte; si falla o no corresponde, no se muestra nada. */
 function seccionCumple(token: string): HTMLElement {
@@ -769,22 +804,6 @@ function seccionCumple(token: string): HTMLElement {
     box.replaceChildren(form)
   })
   return box
-}
-
-/** A4.5: con los dos roles, dos pestañas («Mi Club» y «Anfitrión»); con uno, una sola sección. */
-function pestanas(miClub: HTMLElement[], anfitrion: HTMLElement[]): HTMLElement[] {
-  if (miClub.length === 0) return anfitrion
-  if (anfitrion.length === 0) return miClub
-  const panelA = h('div', { role: 'tabpanel', id: 'panel-mi-club', 'aria-labelledby': 'tab-mi-club' }, ...miClub)
-  const panelB = h('div', { role: 'tabpanel', id: 'panel-anfitrion', 'aria-labelledby': 'tab-anfitrion', hidden: true }, ...anfitrion)
-  const bA = h('button', { type: 'button', role: 'tab', id: 'tab-mi-club', 'aria-controls': 'panel-mi-club', 'aria-selected': 'true', class: 'tab' }, t.pestana_mi_club) as HTMLButtonElement
-  const bB = h('button', { type: 'button', role: 'tab', id: 'tab-anfitrion', 'aria-controls': 'panel-anfitrion', 'aria-selected': 'false', class: 'tab' }, t.pestana_anfitrion) as HTMLButtonElement
-  const elegir = (a: boolean) => {
-    bA.setAttribute('aria-selected', String(a)); bB.setAttribute('aria-selected', String(!a))
-    panelA.hidden = !a; panelB.hidden = a
-  }
-  bA.addEventListener('click', () => elegir(true)); bB.addEventListener('click', () => elegir(false))
-  return [h('div', { class: 'tabs', role: 'tablist' }, bA, bB), panelA, panelB]
 }
 
 // Turnstile (Cloudflare): el script se carga solo en /alta y al pedir un cupón (/r/).
@@ -856,14 +875,7 @@ async function pintarPase(tok: string, p: Portal, espera: HTMLElement) {
   const imagen = (o: Partial<ImagenQr>) => seccionGuardarQr(cod, { principal: true, aLaVista: true, boton: t.guardar_telefono, nota: t.alta_guarde, ...o })
   pintar(
     h('h1', {}, titulo),
-    h('section', { class: 'pase', 'aria-label': t.qr_img_titulo },
-      h('div', { class: 'cab' },
-        h('div', {}, h('p', { class: 'ceja' }, t.socio_titulo), h('p', { class: 'nom' }, p.nombre)),
-        h('img', { src: '/marca/daruma.png', alt: '', width: '29', height: '32' })),
-      vigente && h('p', { class: 'benef' }, t.pase_beneficio(vigente)),
-      canvas ?? h('p', { class: 'sub' }, t.pase_sin_qr),
-      h('p', { class: 'codigo' }, enGrupos(cod, 3)),
-      h('p', { class: 'sub chico' }, activo ? t.pase_muestre : t.pase_activa)),
+    tarjetaPase(p.nombre, cod, canvas ?? h('p', { class: 'sub' }, t.pase_sin_qr), vigente && h('p', { class: 'benef' }, t.pase_beneficio(vigente)), activo),
     ...(conBilletera ? guardarConBilletera(tok, imagen({ principal: false, boton: t.donde_imagen, nota: t.donde_imagen_txt })) : [imagen({})]),
     reserva && h('a', { class: 'btn sec', href: reserva, target: '_blank', rel: 'noopener noreferrer' }, t.reservar_titulo),
     h('section', { class: 'tarjeta' },
@@ -876,16 +888,8 @@ async function pintarPase(tok: string, p: Portal, espera: HTMLElement) {
 
 /** «Guardar en mi teléfono» con billetera: un botón y dos opciones (la billetera o la imagen). */
 function guardarConBilletera(tok: string, imagen: HTMLElement): HTMLElement[] {
-  const cerrar = h('button', { type: 'button', class: 'cerrar', 'aria-label': t.resena_socio_cerrar }, '×')
-  const hoja = h('dialog', { class: 'hoja', 'aria-labelledby': 'hoja-titulo' },
-    h('div', { class: 'hoja-dentro' },
-      h('div', { class: 'hoja-cab' }, h('h2', { id: 'hoja-titulo' }, t.donde_titulo), cerrar),
-      botonWallet(tok, true), h('p', { class: 'sub chico' }, t.donde_billetera_txt),
-      imagen)) as HTMLDialogElement
-  cerrar.addEventListener('click', () => hoja.close())
-  hoja.addEventListener('click', e => { if (e.target === hoja) hoja.close() })   // tocar afuera
-  const abrir = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'dialog' }, t.guardar_telefono)
-  abrir.addEventListener('click', () => { if (hoja.showModal) hoja.showModal(); else hoja.setAttribute('open', '') })
+  const abrir = h('button', { type: 'button', class: 'btn' }, t.guardar_telefono)
+  const hoja = crearHoja('hoja-titulo', t.donde_titulo, abrir, botonWallet(tok, true), h('p', { class: 'sub chico' }, t.donde_billetera_txt), imagen)
   return [h('div', { class: 'guardar-qr' }, abrir, h('p', { class: 'sub' }, t.alta_guarde)), hoja]
 }
 
@@ -913,12 +917,28 @@ function pintarAltaTablet(tok: string) {
   })
 }
 
+/**
+ * El formulario en la tablet del local: a medio llenar y sin tocar, a los 2 minutos pregunta y a los 3 se vacía. `hayDatos` mira solo
+ * los campos de la persona (Turnstile agrega uno propio) y es falso mientras se envía: vacío o enviando, el reloj no corre. Tocar
+ * o escribir lo pone en cero, así que quien lee el aviso de privacidad no pierde nada sin que se le pregunte.
+ */
+function vigilarFormulario(hayDatos: () => boolean) {
+  const vaciar = () => { olvidarAlta(); scrollTo(0, 0); void ruta() }
+  const sigue = h('button', { type: 'button', class: 'btn', onclick: () => pregunta.remove() }, t.tablet_sigo)
+  const nuevo = h('button', { type: 'button', class: 'btn sec', onclick: vaciar }, t.tablet_nuevo)
+  const pregunta = h('div', { class: 'pregunta', role: 'group', 'aria-label': t.tablet_sigue }, h('p', {}, t.tablet_sigue), h('div', { class: 'fila' }, sigue, nuevo))
+  pararTablet?.()
+  pararTablet = vigilarInactividad(vaciar, { ms: FORM_BORRAR_MS, corre: hayDatos,
+    antes: { ms: FORM_AVISAR_MS, mostrar: () => { app.append(pregunta); anunciar(t.tablet_sigue) }, el: pregunta } })
+}
+
 async function paginaAlta() {
   const lista = altaLista.leer((performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload')
   if (lista !== null) return pintarAltaLista(lista)
   // Formulario a la vista = puede ser otra persona (la tablet del local): el portal que se abrió antes en esta pestaña se
   // olvida. No se distingue de quien abre /alta por error en su teléfono: gana la privacidad; vuelve a entrar con su link.
-  tokenPortal.olvidar(); paseNuevo = null
+  tokenPortal.olvidar(); tokenPase.olvidar(); paseNuevo = null
+  try { if (esTablet(location.search)) localStorage.setItem(CLAVE_APARATO_LOCAL, '1'); else localStorage.removeItem(CLAVE_APARATO_LOCAL) } catch { /* sin storage */ }
   const ref = (new URLSearchParams(location.search).get('ref') || '').toUpperCase()
   // LC-ML: el local viene en el enlace o el QR del local (`?local=<id>`); si hay más de uno encendido y no vino, se elige
   const localUrl = (new URLSearchParams(location.search).get('local') || '').toLowerCase()
@@ -999,6 +1019,8 @@ async function paginaAlta() {
     caja, err, enviar, h('p', { class: 'sub chico centro' }, t.alta_activa))
   pintar(h('h1', {}, t.alta_titulo), h('p', { class: 'beneficio destaca' }, h('strong', {}, textoBeneficio(BENEFICIO_ALTA, idioma)), ' ', t.alta_para),
     h('p', { class: 'sub' }, t.alta_sub), h('section', { class: 'tarjeta alta' }, form))
+  if (esTablet(location.search)) vigilarFormulario(() => !enviar.disabled
+    && ([nombre, wa, cDia, cMes, selLocal].some(c => c.value !== '') || [ok, mayor, cPermiso].some(c => c.checked)))
   // LC-ML: con más de un local encendido (y sin uno válido en el enlace), la persona elige
   void api<LocalPub[]>('locales').then(r => {
     if (!r.ok || !Array.isArray(r.data) || r.data.length < 2 || r.data.some(l => l.id === localElegido)) return
@@ -1103,15 +1125,33 @@ function paginaPase(token: string) {
 }
 
 // ── Router ───────────────────────────────────────────────────────────────────
-const tokenPortal = crearTokenPortal(() => { try { return sessionStorage } catch { return null } })
-const tokenPase = crearTokenPase(() => { try { return sessionStorage } catch { return null } })
-const altaLista = crearAltaLista(() => { try { return sessionStorage } catch { return null } })
-// «atrás» y «adelante» pueden devolver una página tal como quedó, con el QR o el portal de otra persona a la vista
+const deLaPestana = () => { try { return sessionStorage } catch { return null } }
+const delNavegador = () => { try { return localStorage } catch { return null } }
+/** La tablet del local: la llave no se guarda en la pestaña, solo en memoria: al volver con «atrás» no está (`soltarSiCambio`) y sale el inicio; al recargar, también. */
+const enTablet = () => { try { return localStorage.getItem(CLAVE_APARATO_LOCAL) === '1' } catch { return false } }
+const tokenPortal = crearTokenPortal(deLaPestana, crearOlvido('p', deLaPestana, delNavegador), enTablet)
+const tokenPase = crearTokenPase(deLaPestana, crearOlvido('w', deLaPestana, delNavegador), enTablet)
+const altaLista = crearAltaLista(deLaPestana)
+// «atrás» y «adelante» pueden devolver una página tal como quedó, con el QR o el portal de otra persona a la vista. El portal (y /w/)
+// se saca de la pantalla al congelarse; al volver se repone solo si en esta pestaña sigue siendo el mismo (portalToken.ts), y si no,
+// sale el inicio. Así no se ve ni un instante, y quien vuelve a SU portal lo encuentra como lo dejó.
+const CON_LLAVE = /^\/[pw]\/?$/
+let congelado: Node[] = []
+window.addEventListener('pagehide', e => {
+  if (!e.persisted || !CON_LLAVE.test(location.pathname)) return
+  document.querySelectorAll('dialog').forEach(d => { if (d.open) d.close() })
+  congelado = [...app.childNodes]; app.replaceChildren(); aviso.textContent = ''
+})
 window.addEventListener('pageshow', e => {
   if (!e.persisted) return
-  if (/^\/p\/?$/.test(location.pathname)) { if (tokenPortal.soltarSiCambio()) void ruta(); return }
+  if (CON_LLAVE.test(location.pathname)) {
+    const antes = congelado; congelado = []
+    if ((/^\/p/.test(location.pathname) ? tokenPortal : tokenPase).soltarSiCambio()) void ruta()
+    else app.replaceChildren(...antes)
+    return
+  }
   if (!/^\/alta\/?$/.test(location.pathname)) return
-  olvidarAlta(); tokenPortal.olvidar()
+  olvidarAlta(); tokenPortal.olvidar(); tokenPase.olvidar()
   if (!document.querySelector('#app form')) void ruta()   // estaba en «¡Listo!»; el formulario a medio llenar se respeta
 })
 

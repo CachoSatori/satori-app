@@ -60,7 +60,7 @@ test('wa.me sin destinatario y con el texto entero codificado (el link llega com
 
 test('la pantalla tiene los rótulos en los dos idiomas', () => {
   for (const k of ['es', 'en'] as const) {
-    for (const c of ['portal_link', 'portal_link_ayuda', 'copiar_link', 'link_copiado', 'link_no_copiado', 'whatsapp_es', 'whatsapp_en'] as const) {
+    for (const c of ['invitar', 'huesped_habla', 'ingles', 'espanol', 'wa_enviar', 'copiar_link', 'link_copiado', 'link_no_copiado'] as const) {
       expect(typeof TEXTOS[k][c]).toBe('string'); expect((TEXTOS[k][c] as string).length).toBeGreaterThan(3)
     }
   }
@@ -72,10 +72,6 @@ test('16-nov: el mensaje en español para los huéspedes no tutea ni vosea (va e
   expect(m).toMatch(/tienen .* Ábranlo y muestren/)
 })
 
-test('16-nov: main.ts pone el link y los WhatsApp en la tarjeta del QR del anfitrión (no en «Mi Club»)', () => {
-  const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
-  const i = main.indexOf('const anfitrion: HTMLElement[]')
-  const anf = main.slice(i, main.indexOf('pintar(', i))
-  expect(anf).toMatch(/portal-qr[\s\S]*seccionLink\(p\.codigo/)
-  expect(main.slice(main.indexOf('function seccionSocio'))).not.toContain('seccionLink(')
+test('24-dic: el mensaje termina en el link (la pantalla lo separa para poder seleccionarlo)', () => {
+  for (const i of ['es', 'en'] as const) for (const lugar of [null, 'Lugar Ejemplo']) expect(mensajeWhatsapp(i, 'Satori Sushi Bar', lugar, `${BASE}/r/${CODIGO}`).endsWith(`: ${BASE}/r/${CODIGO}`)).toBe(true)
 })

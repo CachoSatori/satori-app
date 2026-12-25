@@ -16,7 +16,7 @@ test.each(L)('%s: el alta, «¡Listo!», el pase y el portal pendiente dicen cu�
 test.each(L)('%s: todo lo que dice cuándo mostrar el QR del socio o del cupón dice «antes de pedir la cuenta»', l => {
   const t = TEXTOS[l]
   for (const s of [t.antes_cuenta, t.cupon_img_uso('x'), t.alta_listo, t.alta_listo_sin_link, t.pase_muestre, t.pase_pasos[1], t.socio_pendiente,
-    t.socio_activo, t.socio_qr_txt, t.s_txt, t.qr_img_uso]) expect(s).toMatch(ANTES[l])
+    t.socio_activo, t.s_txt, t.qr_img_uso]) expect(s).toMatch(ANTES[l])
 })
 test.each(L)('%s: ningún texto fijo manda a mostrar el QR al pagar', l => {
   for (const [k, v] of Object.entries(TEXTOS[l])) expect(String(v), k).not.toMatch(/al pagar|when you pay|when paying/i)

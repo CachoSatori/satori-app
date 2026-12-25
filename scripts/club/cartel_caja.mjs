@@ -160,7 +160,7 @@ const guia = documento('Guía rápida de caja · Club Satori', `<section class="
   <div class="dos sec">
     <div><h2>Canje con código</h2>
       <ol>
-        <li>El anfitrión toca «Canjear» en su portal y te muestra un código de 6 caracteres.</li>
+        <li>El anfitrión toca «Usar mis créditos» y «Canjear» en su portal y te muestra un código de 6 caracteres.</li>
         <li>Escanealo o escribilo. Vale 10 minutos y una sola vez.</li>
         <li>Elegí 1, 1,5 o 2 créditos. Los que no le alcanzan salen en gris.</li>
         <li>Sin código no hay canje. Si no tiene celular, lo hace el manager.</li>

@@ -14,10 +14,57 @@ export interface Historial { replaceState(data: unknown, unused: string, url?: s
 /** (16-nov) Mismo cuidado para /w/{token}, el botón «Canjear» del pase de Wallet: su token también es una llave. */
 export const CLAVE_TOKEN_PASE = 'club.pase'
 
+/**
+ * (24-dic) Cuándo se olvidó por última vez la llave en ESTA pestaña. Hace falta aparte de sessionStorage: si en el medio hubo otro sitio,
+ * Chrome vuelve con «atrás» a la página de antes con una copia VIEJA de sessionStorage, y recargarla también lee esa copia. localStorage
+ * sí vuelve al día (medido en Chrome, congelada y recargada) y, a diferencia de una cookie, no viaja al servidor. Guarda solo un número al
+ * azar por pestaña y una hora: ni la llave ni datos de nadie. Por pestaña, para que abrir /alta en otra no cierre el portal de esta.
+ */
+export interface Olvido {
+  /** La hora anotada; 0 si no se pudo. `crear`: si la pestaña todavía no tiene número, se le pone. Al olvidar no hace falta: sin
+   *  número, nunca hubo una llave. */
+  anotar(crear: boolean): number
+  /** null = no se sabe (sin almacén, o alguien borró los datos del sitio). */
+  desde(): number | null
+}
+export const CLAVE_PESTANA = 'club.pestana'
+const PESTANAS_MAX = 50
+export function crearOlvido(prefijo: 'p' | 'w', almacen: () => Almacen | null, comun: () => Almacen | null, ahora: () => number = Date.now): Olvido {
+  const clave = `club.olvido.${prefijo}`
+  const pestana = (crear = false) => {
+    const a = almacen(), v = a?.getItem(CLAVE_PESTANA)
+    if (v || !crear) return v || null
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(36).padStart(2, '0')).join('')
+    a?.setItem(CLAVE_PESTANA, id)
+    return a?.getItem(CLAVE_PESTANA) ?? null
+  }
+  const leer = (): Array<[string, number]> => {
+    try { const v = JSON.parse(comun()?.getItem(clave) || '[]'); return Array.isArray(v) ? v.filter(x => Array.isArray(x) && typeof x[1] === 'number') : [] } catch { return [] }
+  }
+  const desde = () => { try { const id = pestana(); return leer().find(x => x[0] === id)?.[1] ?? null } catch { return null } }
+  return {
+    anotar(crear) {
+      try {
+        const id = pestana(crear), h = ahora()
+        if (!id) return 0
+        comun()?.setItem(clave, JSON.stringify([[id, h], ...leer().filter(x => x[0] !== id)].slice(0, PESTANAS_MAX)))
+        return desde() === h ? h : 0
+      } catch { return 0 }
+    },
+    desde,
+  }
+}
+
+/** La tablet del local queda marcada al abrir `/alta?tablet=1` (y se desmarca con un `/alta` común): ahí no se guarda ninguna llave. */
+export const CLAVE_APARATO_LOCAL = 'club.tablet'
+
 /** El token de /{prefijo}/{token}: lo saca de la barra (replaceState a /{prefijo}/) y lo guarda en memoria y en el
  *  almacén de esta pestaña; en /{prefijo}/ (después de limpiar, al cambiar de idioma o al recargar) lo devuelve de ahí. */
-export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () => Almacen | null) {
+export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () => Almacen | null, olvido?: Olvido, soloMemoria: () => boolean = () => false) {
   let enMemoria: string | null = null
+  let hora = 0           // cuándo se abrió el link: lo olvidado después de esa hora no vuelve
+  let cerrado = false    // volvió congelada y no se pudo saber: no se vuelve a leer del almacén
+  const borrar = () => { try { almacen()?.removeItem?.(clave); almacen()?.removeItem?.(`${clave}.h`) } catch { /* sin storage */ } }
   const conToken = new RegExp(`^/${prefijo}/([^/]+)/?$`)
   const sinToken = new RegExp(`^/${prefijo}/?$`)
   /** El token para esta ruta (o null si no es la ruta). Si viene en la ruta, la limpia. */
@@ -25,36 +72,46 @@ export function crearTokenRuta(prefijo: 'p' | 'w', clave: string, almacen: () =>
     const m = pathname.match(conToken)
     if (m) {
       const tok = m[1].toLowerCase()
-      enMemoria = tok
-      try { almacen()?.setItem(clave, tok) } catch { /* sin storage: queda en memoria */ }
+      enMemoria = tok; cerrado = false
+      hora = olvido?.anotar(true) ?? 0   // el portal que se abrió antes en esta pestaña tampoco vuelve
+      if (soloMemoria()) borrar()
+      else try { almacen()?.setItem(clave, tok); almacen()?.setItem(`${clave}.h`, String(hora)) } catch { /* sin storage: queda en memoria */ }
       historial.replaceState(null, '', `/${prefijo}/`)
       return tok
     }
-    if (!sinToken.test(pathname)) return null
+    if (!sinToken.test(pathname) || cerrado) return null
     if (enMemoria) return enMemoria
-    try { enMemoria = almacen()?.getItem(clave) || null } catch { enMemoria = null }
+    try {
+      const tok = almacen()?.getItem(clave) || null
+      hora = Number(almacen()?.getItem(`${clave}.h`) || 0)
+      // hora 0 = no se pudo anotar, o lo guardó la versión anterior: vale mientras no haya un olvido. Con hora, tiene que estar la anotación
+      const desde = olvido ? olvido.desde() ?? (hora ? Infinity : 0) : 0
+      enMemoria = tok && desde <= hora ? tok : null
+    } catch { enMemoria = null }
     return enMemoria
   }
   return Object.assign(token, {
     /** Lo borra de la memoria y de la pestaña (E8: la persona siguiente en la tablet del local). */
     olvidar() {
       enMemoria = null
-      try { almacen()?.removeItem?.(clave) } catch { /* sin storage */ }
+      olvido?.anotar(false)
+      borrar()
     },
-    /** Al volver con «atrás» o «adelante» a una página congelada: si en la pestaña ya no está ESTE token (se borró o es de
-     *  otra persona), suelta el de la memoria y devuelve true: hay que dibujar de nuevo. Sin storage no se sabe: también. */
+    /** Al volver con «atrás» o «adelante» a una página congelada: si en la pestaña ya no está ESTE token (se olvidó o es de
+     *  otra persona), suelta el de la memoria y devuelve true: hay que dibujar de nuevo. Si no se puede saber: también. */
     soltarSiCambio(): boolean {
       let guardado: string | null = null
       try { guardado = almacen()?.getItem(clave) || null } catch { /* sin storage */ }
-      if (enMemoria !== null && guardado === enMemoria) return false
-      enMemoria = null
+      const desde = olvido ? olvido.desde() : 0
+      if (enMemoria !== null && guardado === enMemoria && desde !== null && desde <= hora) return false
+      enMemoria = null; cerrado = desde === null
       return true
     },
   })
 }
 
-export const crearTokenPortal = (almacen: () => Almacen | null) => crearTokenRuta('p', CLAVE_TOKEN_PORTAL, almacen)
-export const crearTokenPase = (almacen: () => Almacen | null) => crearTokenRuta('w', CLAVE_TOKEN_PASE, almacen)
+export const crearTokenPortal = (almacen: () => Almacen | null, olvido?: Olvido, soloMemoria?: () => boolean) => crearTokenRuta('p', CLAVE_TOKEN_PORTAL, almacen, olvido, soloMemoria)
+export const crearTokenPase = (almacen: () => Almacen | null, olvido?: Olvido, soloMemoria?: () => boolean) => crearTokenRuta('w', CLAVE_TOKEN_PASE, almacen, olvido, soloMemoria)
 
 /**
  * E8 (22-dic) · La pantalla «¡Listo!» del alta. Cambiar de idioma o recargar volvía al formulario y el socio nuevo perdía

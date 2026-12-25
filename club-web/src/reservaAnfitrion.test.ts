@@ -1,7 +1,6 @@
 // (16-nov) «Reservar una mesa» en la pestaña del anfitrión: el OpenTable del local del miembro con la campaña `referente`
 // (#220). Sin link del local, no hay tarjeta (nunca el rid por defecto ni otro local). Links ficticios.
 import { test, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { urlReservaOpenTable } from './reservar'
 
@@ -38,11 +37,4 @@ test('mig 182: anfitrión puro (sin `socio`) con el link arriba → su OpenTable
 test('mig 182: el link de arriba se usa antes que el de `socio` (prod sin la 182 sigue con `socio`)', () => {
   const otro = 'https://www.opentable.com/restref/client/?rid=7&ot_source=Club'
   expect(urlReservaAnfitrion({ reserva_url: otro, socio: { reserva_url: OT } })).toBe(`${otro}&ot_campaign=referente`)
-})
-
-test('main.ts pinta la tarjeta en la pestaña del anfitrión con este link (y el de «Mi Club» sigue con `local`)', () => {
-  const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
-  const anf = main.slice(main.indexOf('const anfitrion: HTMLElement[]'), main.indexOf('pintar(', main.indexOf('const anfitrion: HTMLElement[]')))
-  expect(anf).toContain('tarjetaReservaAnfitrion(p)')
-  expect(main).toMatch(/urlReservaSocio\(socio\.reserva_url, 'local'\)/)
 })

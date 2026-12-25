@@ -52,7 +52,7 @@ const socio = (extra = {}) => ({ nombre: 'Ana Prueba', codigo: 'ABCD2345', perso
 
 const oyentes: Array<[string, EventListener]> = []
 const oir = window.addEventListener.bind(window)
-window.addEventListener = ((k: string, f: EventListener) => { if (k === 'pageshow') oyentes.push([k, f]); oir(k, f) }) as never
+window.addEventListener = ((k: string, f: EventListener) => { if (k.startsWith('page')) oyentes.push([k, f]); oir(k, f) }) as never
 async function montar(ruta: string, wallet = false, tipo = 'navigate') {
   for (const [k, f] of oyentes.splice(0)) window.removeEventListener(k, f)   // una página por vez
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: tipo }] as unknown as PerformanceEntryList)
@@ -94,10 +94,10 @@ beforeEach(() => {
 })
 afterEach(() => { vi.doUnmock('./config') })
 
-test('portal: «Guardar mi QR» arriba de todo; en Android descarga la imagen y la deja a la vista', async () => {
+test('portal del socio: primero el pase con su QR y, pegado, «Guardar mi QR»; en Android descarga la imagen y la deja a la vista', async () => {
   await montar(`/p/${TOK}`)
   await tocar()
-  expect(document.querySelector('#app > h1')!.nextElementSibling!.className).toBe('guardar-qr')
+  expect(document.querySelector('#panel-socio .pase')!.nextElementSibling!.className).toBe('guardar-qr')
   expect(boton()!.className).toBe('btn')
   expect(document.body.textContent).toContain(t.qr_guardar_txt)
   expect(bajados).toEqual([archivoQrSocio('ABCD2345K')])
@@ -299,13 +299,52 @@ test('volver a una página congelada: el pase pasa al formulario; el formulario 
   expect(document.getElementById('a-nombre')).toBe(nombre)
   expect(portalGuardado()).toBeNull()
 })
-test('«Adelante» a un portal congelado: si ya se olvidó, sale el inicio; si es el mismo, no cambia', async () => {
+// happy-dom no congela de verdad: el recorrido (portal → otro sitio → /alta → atrás ×2) está hecho en Chrome; la copia vieja del
+// almacén se imita en portalToken.test.ts
+const congelar = (persisted = true) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
+const vacia = () => document.getElementById('app')!.childNodes.length === 0 && document.getElementById('aviso')!.textContent === ''
+test('el portal se saca de la pantalla al congelarse; al volver, su dueño lo encuentra igual y sin pedir nada', async () => {
   await montar(`/p/${TOK}`)
   await vi.waitFor(() => expect(boton()).toBeTruthy())
+  congelar(false); expect(vacia()).toBe(false)   // recargar o cerrar: nada
+  const antes = boton(), pedidos = vi.mocked(fetch).mock.calls.length
+  congelar(); expect(vacia()).toBe(true)
+  volver(); expect(boton()).toBe(antes); expect(vi.mocked(fetch).mock.calls.length).toBe(pedidos)
+})
+test.each(['p', 'w'])('/%s/ congelada y olvidada en el medio: al volver sale el inicio', async r => {
+  await montar(`/${r}/${TOK}`)
+  await vi.waitFor(() => expect(document.querySelector('#app button')).toBeTruthy())
+  congelar(); expect(vacia()).toBe(true)
+  sessionStorage.removeItem(r === 'p' ? 'club.portal' : 'club.pase')
   volver()
-  expect(boton()).toBeTruthy()
-  sessionStorage.removeItem('club.portal')
-  volver()
-  expect(boton()).toBeNull()
+  expect(document.querySelector('h1')!.textContent).toBe(t.inicio); expect(document.querySelector('#app button')).toBeNull()
+})
+test('abrir /alta olvida también la llave del pase de Wallet', async () => {
+  sessionStorage.setItem('club.pase', TOK)
+  await montar('/alta')
+  expect(sessionStorage.getItem('club.pase')).toBeNull()
+})
+test('tablet marcada con `/alta?tablet=1`: el portal no queda guardado y al volver con «atrás» sale el inicio; un `/alta` común la desmarca', async () => {
+  localStorage.removeItem('club.tablet')
+  await montar('/alta?tablet=1'); await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(portalGuardado()).toBeNull()
+  congelar(); volver()
+  expect(boton()).toBeNull(); expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
+  await montar('/alta'); await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(portalGuardado()).toBe(TOK)
+  congelar(); volver(); expect(boton()).toBeTruthy()
+})
+test('en la página real el olvido se anota en localStorage, no en una cookie: nada viaja al servidor', async () => {
+  localStorage.removeItem('club.olvido.p'); const antes = document.cookie
+  await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(JSON.parse(localStorage.getItem('club.olvido.p')!)).toEqual([[sessionStorage.getItem('club.pestana'), Number(sessionStorage.getItem('club.portal.h'))]])
+  expect(document.cookie).toBe(antes); expect(JSON.stringify({ ...localStorage })).not.toContain(TOK)
+  const copiaVieja = { ...sessionStorage } as Record<string, string>
+  await montar('/alta')
+  for (const [k, v] of Object.entries(copiaVieja)) sessionStorage.setItem(k, v)   // Chrome vuelve con la copia vieja
+  await montar('/p/')
   expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
 })

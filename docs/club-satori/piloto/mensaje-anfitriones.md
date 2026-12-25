@@ -12,7 +12,7 @@ Hola, <nombre>:
 Le escribimos de **Satori Sushi Bar** con una novedad del **Club Satori**, el programa para quienes nos recomiendan.
 
 **Qué cambia**
-- Ya no hay tarjetas de papel. Usted tiene un **portal propio** con su QR, su saldo y el botón «Canjear»: <link del portal>.
+- Ya no hay tarjetas de papel. Usted tiene un **portal propio** con su QR, su saldo y «Usar mis créditos»: <link del portal>.
   Guárdelo; es solo suyo.
 - Cada persona que llega con su cupón suma: **cada 6 personas, 1 crédito** (se suma de a medio crédito). **Cada crédito
   vale <valor del crédito>** en su cuenta en Satori.
@@ -28,12 +28,12 @@ Le escribimos de **Satori Sushi Bar** con una novedad del **Club Satori**, el pr
 3. Con iPhone, por ahora: abra su portal y agréguelo a la pantalla de inicio.
 
 **Cómo comparte su link**
-- En su portal, toque «Compartir» y mándelo por WhatsApp, o muestre su QR en recepción. También le podemos dar un
+- En su portal, toque «Invitar a un huésped» y «Enviar por WhatsApp», o muestre su QR en recepción («Otras formas»). También le podemos dar un
   **cartel para la recepción** con su QR.
 - Quien lo escanea obtiene su cupón del 10 % y lo muestra a su salonero antes de pedir la cuenta.
 
 **Cómo canjea sus créditos**
-Para canjear sus créditos: toque «Canjear» en su portal y presente el código en caja. Listo.
+Para canjear sus créditos: toque «Usar mis créditos» y «Canjear» en su portal, y presente el código en caja. Listo.
 
 Cuidamos sus datos según nuestro aviso de privacidad: <link del aviso de privacidad>
 
@@ -47,7 +47,7 @@ Hi <name>,
 This is **Satori Sushi Bar** with news about **Club Satori**, our program for the people who recommend us.
 
 **What changes**
-- No more paper cards. You have your **own portal** with your QR, your balance and the “Redeem” button: <portal link>.
+- No more paper cards. You have your **own portal** with your QR, your balance and “Use my credits”: <portal link>.
   Keep it; it is just for you.
 - Every guest who comes with your coupon counts: **every 6 guests, 1 credit** (you earn half a credit at a time). **Each
   credit is worth <credit value>** on your bill at Satori.
@@ -63,12 +63,12 @@ This is **Satori Sushi Bar** with news about **Club Satori**, our program for th
 3. On iPhone, for now: open your portal and add it to your home screen.
 
 **How to share your link**
-- In your portal, tap “Share” and send it on WhatsApp, or show your QR at the front desk. We can also give you a
+- In your portal, tap “Invite a guest” and “Send on WhatsApp”, or show your QR at the front desk (“Other ways”). We can also give you a
   **front-desk poster** with your QR.
 - Whoever scans it gets a 10% coupon and shows it to their server before asking for the check.
 
 **How to redeem your credits**
-To redeem your credits: tap “Redeem” in your portal and show the code at the register. Done.
+To redeem your credits: tap “Use my credits” and “Redeem” in your portal, and show the code at the register. Done.
 
 We take care of your data under our privacy notice: <link del aviso de privacidad>
 
@@ -80,7 +80,7 @@ Satori Sushi Bar
 - Los créditos vencen a los 12 meses **sin actividad** (cuentan desde la última actividad, no desde que se gana cada crédito).
 - El valor del crédito va siempre como `<valor del crédito>` (el vigente al mandarlo, de la configuración del local); no se escribe en el repo.
 - El español va con **usted**; el inglés queda igual.
-- El canje se explica simple: «Canjear» en el portal y el código en caja.
+- El canje se explica simple: «Usar mis créditos» y «Canjear» en el portal, y el código en caja.
 
 ## Abierto
 - El texto para iPhone depende de cuándo se encienda Apple Wallet.

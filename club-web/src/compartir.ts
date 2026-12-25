@@ -5,8 +5,8 @@
  * que su QR, como link: `<dominio>/r/<código>` (la página donde el huésped obtiene su cupón del 10 %). NUNCA el link del
  * portal (`/p/<token>`): ese es privado (saldo y canje).
  *
- * El mensaje va en el idioma del HUÉSPED, que no es el de la pantalla del anfitrión: por eso hay un botón por idioma y los
- * dos textos viven acá (aprobados por el dueño el 11-nov), no en i18n.ts.
+ * El mensaje va en el idioma del HUÉSPED, que no es el de la pantalla del anfitrión: lo elige en «Invitar a un huésped» (24-dic:
+ * un solo botón de WhatsApp) y los dos textos viven acá (aprobados por el dueño el 11-nov), no en i18n.ts. Terminan en el link.
  * LC-ML: ningún local escrito en el código. El lugar («Santa Teresa») sale de la API de locales: se nombra solo cuando hay
  * exactamente un local encendido; con dos o más, el cupón vale en cualquiera y el mensaje no nombra ninguno.
  */

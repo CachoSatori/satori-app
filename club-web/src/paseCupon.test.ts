@@ -6,7 +6,7 @@ import jsQR from 'jsqr'
 import { TEXTOS } from './i18n'
 import { CLUB_BASE_URL } from './qrFormato'
 import { diasParaVencer } from './cuponVence'
-import { TABLET_BORRAR_MS } from './tabletLocal'
+import { FORM_AVISAR_MS, FORM_BORRAR_MS, TABLET_BORRAR_MS } from './tabletLocal'
 
 const TOK = 'a'.repeat(64), REF = 'HJ7K2MPQ', CUPON = 'ABCDE23456'
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'
@@ -27,9 +27,9 @@ const pedidos: string[] = []
 
 const oyentes: EventListener[] = []
 const oir = window.addEventListener.bind(window)
-window.addEventListener = ((k: string, f: EventListener) => { if (k === 'pageshow') oyentes.push(f); oir(k, f) }) as never
+window.addEventListener = ((k: string, f: EventListener) => { if (k.startsWith('page')) oyentes.push(f); oir(k, f) }) as never
 async function montar(ruta: string, { wallet = false, tipo = 'navigate' } = {}) {
-  for (const f of oyentes.splice(0)) window.removeEventListener('pageshow', f)
+  for (const f of oyentes.splice(0)) for (const k of ['pageshow', 'pagehide']) window.removeEventListener(k, f)
   vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: tipo }] as unknown as PerformanceEntryList)
   document.body.innerHTML = '<main id="app"></main><p id="aviso"></p>'
   history.replaceState(null, '', ruta)
@@ -197,16 +197,79 @@ test('tablet: al minuto sin tocarla vuelve el formulario; tocarla lo corre; dorm
   expect(TABLET_BORRAR_MS).toBe(60_000)       // lo que promete `tablet_borra`
   reloj.mockRestore()
 })
-test('tablet: el reloj es solo de la pantalla final; quien lee el aviso con sus datos puestos no los pierde', async () => {
+// El formulario en la tablet: 660 sacó un reloj que borraba a quien leía el aviso (R2), redibujaba el formulario vacío por el campo
+// de Turnstile (R3) y se comía el error de un envío fallido (R4). Este pregunta antes, mira solo los campos de la persona y no corre al enviar.
+async function formulario(ruta = '/alta?tablet=1') {
   const real = Date.now; let mas = 0
   vi.spyOn(Date, 'now').mockImplementation(() => real() + mas)
-  const pasa = () => { mas += 10 * TABLET_BORRAR_MS; document.dispatchEvent(new Event('visibilitychange')) }
-  await alta('/alta?tablet=1'); await hay('.guardar-qr'); boton(t.alta_otra).click()
-  const form = await hay('form'); const nombre = document.getElementById('a-nombre') as HTMLInputElement
-  nombre.value = 'Luis'
-  pasa(); pasa()
-  expect(document.querySelector('form')).toBe(form)
-  expect((document.getElementById('a-nombre') as HTMLInputElement).value).toBe('Luis')
+  await montar(ruta); const form = await hay('#app form'); await new Promise(r => setTimeout(r, 0))
+  const campo = (id: string) => document.getElementById(id) as HTMLInputElement
+  const pregunta = () => document.querySelector('.pregunta')
+  /** pasan los segundos, de a uno por vez como el reloj de verdad */
+  const pasan = (s: number) => { for (let i = 0; i < s; i++) { mas += 1000; document.dispatchEvent(new Event('visibilitychange')) } }
+  const tocar = (e: Element = document.body, k = 'pointerdown') => e.dispatchEvent(new Event(k, { bubbles: true }))
+  const llenar = () => { campo('a-nombre').value = 'Luis Prueba'; campo('a-wa').value = '80000021'; for (const i of ['a-ok', 'a-mayor']) campo(i).checked = true; tocar(campo('a-nombre'), 'input') }
+  return { form, campo, pregunta, pasan, tocar, llenar, saltar: (ms: number) => { mas += ms } }
+}
+test('tablet, a medio llenar y sin tocar: pregunta a los 2 minutos y a los 3 se vacía, con las casillas', async () => {
+  const f = await formulario(); f.llenar()
+  f.pasan(FORM_AVISAR_MS / 1000 - 2)
+  expect(f.pregunta()).toBeNull()
+  f.pasan(3)
+  expect(f.pregunta()!.textContent).toContain(t.tablet_sigue)
+  expect(f.campo('a-nombre').value).toBe('Luis Prueba')
+  f.pasan(60)
+  expect(document.querySelector('form')).not.toBe(f.form)
+  expect(['a-nombre', 'a-wa'].map(i => f.campo(i).value)).toEqual(['', ''])
+  expect(['a-ok', 'a-mayor', 'a-cpermiso'].map(i => f.campo(i).checked)).toEqual([false, false, false])
+  expect(f.pregunta()).toBeNull()
+  expect([FORM_AVISAR_MS, FORM_BORRAR_MS]).toEqual([120_000, 180_000])   // lo que promete `tablet_sigue`
+})
+test('tablet: a quien escribe o lee no se le borra nada; tocar, escribir o «Sigo aquí» lo ponen en cero; «Empezar de nuevo» lo vacía', async () => {
+  const f = await formulario(); f.llenar()
+  for (let i = 0; i < 6; i++) { f.pasan(100); f.tocar(f.campo('a-wa'), 'input') }   // 10 minutos escribiendo de a poco
+  expect(f.pregunta()).toBeNull()
+  f.pasan(150); expect(f.pregunta()).toBeTruthy(); f.tocar(); expect(f.pregunta()).toBeNull()   // toca en cualquier lado
+  f.pasan(150)
+  f.tocar(boton(t.tablet_sigo)); expect(f.pregunta()).toBeTruthy()   // el toque no se lleva el botón antes del clic
+  boton(t.tablet_sigo).click(); expect(f.pregunta()).toBeNull()
+  f.pasan(100); expect(f.pregunta()).toBeNull()
+  expect(document.querySelector('form')).toBe(f.form)
+  f.tocar()
+  for (const señal of [() => boton(t.tablet_sigo).click(), () => f.tocar(f.campo('a-wa'), 'keydown'), () => f.tocar(f.campo('a-wa'), 'focusin')]) {
+    f.pasan(150); expect(f.pregunta()).toBeTruthy(); señal()   // el lector de pantalla hace clic o mueve el foco sin tocar
+    f.pasan(100); expect(f.pregunta()).toBeNull(); expect(f.campo('a-nombre').value).toBe('Luis Prueba'); f.tocar()
+  }
+  f.pasan(130); f.tocar(boton(t.tablet_nuevo)); boton(t.tablet_nuevo).click()
+  expect(f.campo('a-nombre').value).toBe('')
+})
+test('tablet: el formulario vacío no se redibuja, aunque la verificación agregue su campo; dormida, el primer toque la vacía', async () => {
+  const f = await formulario()
+  f.form.append(Object.assign(document.createElement('input'), { type: 'hidden', name: 'cf-turnstile-response', value: 'x' }))
+  f.pasan(1000)
+  expect(document.querySelector('form')).toBe(f.form); expect(f.pregunta()).toBeNull()
+  f.llenar(); f.saltar(FORM_BORRAR_MS); f.tocar()
+  expect(f.campo('a-nombre').value).toBe('')
+})
+test('tablet: con solo una casilla marcada también se vacía', async () => {
+  const f = await formulario(); f.campo('a-ok').checked = true; f.pasan(185)
+  expect(f.campo('a-ok').checked).toBe(false)
+})
+test('tablet: mientras se envía no corre; si el envío falla, los datos y el error quedan y el reloj empieza de nuevo', async () => {
+  let soltar = () => {}
+  const f = await formulario(); f.llenar(); f.pasan(110)
+  const normal = globalThis.fetch
+  globalThis.fetch = vi.fn((u: string, i?: RequestInit) => (String(u).endsWith('/api/alta') ? new Promise((_ok, mal) => { soltar = () => mal(new TypeError('red')) }) : normal(u, i))) as never
+  f.form.dispatchEvent(new Event('submit', { cancelable: true })); f.pasan(300)
+  expect(f.pregunta()).toBeNull()
+  soltar(); expect((await hay('.aviso.err')).textContent).toBe(t.alta_sin_senal)
+  f.pasan(100)
+  expect(f.pregunta()).toBeNull(); expect(document.querySelector('.aviso.err')).toBeTruthy()
+  expect(f.campo('a-nombre').value).toBe('Luis Prueba')
+})
+test('en el teléfono (sin `?tablet=1`) el formulario no tiene reloj', async () => {
+  const f = await formulario('/alta'); f.llenar(); f.pasan(1200)
+  expect(f.pregunta()).toBeNull(); expect(f.campo('a-nombre').value).toBe('Luis Prueba')
 })
 test('tablet: recargar no trae a la persona anterior y no queda nada guardado', async () => {
   await alta('/alta?tablet=1'); await hay('.guardar-qr')

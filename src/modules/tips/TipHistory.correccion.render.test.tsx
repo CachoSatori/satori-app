@@ -164,6 +164,23 @@ it('después de una respuesta perdida, si los turnos nuevos llegan con el detall
   await waitFor(() => expect(document.body.textContent).toMatch(/Pool total: ₡65\.000/))
 })
 
+it('después de un choque con otro aparato, al volver a abrir se ve lo que hay ahora', async () => {
+  H.corregir.mockRejectedValueOnce(new ErrorCorreccion('cambiaron en otro aparato', { cambio: true }))
+  await abrir(); await screen.findByTestId('correccion-cerrada')
+  fireEvent.change(screen.getByRole('textbox', { name: /Motivo/ }), { target: { value: 'x' } })
+  fireEvent.click(guardar()); await screen.findByTestId('error-edicion')
+  H.entradas = [ent('a', 32000, 31000), ent('b', 10000, 31000)]
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' })); fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+  await waitFor(() => expect(document.body.textContent).toMatch(/31\.000/))
+})
+it('borrar la barra electrónica baja lo que corresponde: 44.000 pagados → 40.000, diferencia −4.000', async () => {
+  const ses = { ...SES, pool_barra_electronico_crc: 4000 } as unknown as TipSession
+  H.previa.mockImplementation(async () => previaDe(ses, ENTRADAS, { caso: 'dia_cerrado', pagos: 1, pago: { id: 'p', monto: 44000, dia: '2026-12-20' }, vigente: 44000 }))
+  await abrir(); const caja = await screen.findByTestId('correccion-cerrada')
+  fireEvent.change(screen.getByTitle(/^Barra electrónico/), { target: { value: '' } })
+  expect(digitos(caja.querySelector('p')!.textContent)).toBe('₡44000₡40000−₡4000')
+})
+
 describe('qué se manda', () => {
   it('la cobertura, y la barra electrónica borrada va en 0', async () => {
     const ses = { ...SES, pool_barra_electronico_crc: 4000, pool_barra_crc: 0 } as unknown as TipSession

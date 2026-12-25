@@ -18,9 +18,11 @@ import {
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
+import { detalleSinLeer, NO_SE_LEYO, usePropinasPorPagar } from './usePropinasPorPagar'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
-import { getActiveEmployees, getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
+import { getActiveEmployees, type TipPayoutSummary } from '../../shared/api/tips'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import { uploadFacturaPhoto, movementAttachments } from '../../shared/api/facturas'
 import { listLinkedDocs } from '../../shared/api/documents'
@@ -300,21 +302,12 @@ export default function CashTurno({
   // Cerrar Propinas ya NO crea el egreso solo. Acá se listan las sesiones de propinas
   // CERRADAS cuyo payout aún no se registró en Caja, desde 30 días atrás de la fecha del
   // turno → una propina impaga de un día anterior NO se pierde, reaparece hasta pagarla.
-  const [propinasPagables, setPropinasPagables] = useState<TipPayoutSummary[]>([])
   const [payingProp, setPayingProp] = useState<string | null>(null)   // session_id en curso (anti doble-click)
-  useEffect(() => {
-    if (!openSession) return   // la sección sólo se muestra con turno abierto
-    let cancelled = false
-    const since = new Date(openSession.session_date + 'T12:00:00')
-    since.setDate(since.getDate() - 30)
-    getTipPayoutsSince(since.toISOString().slice(0, 10))
-      .then(r => { if (!cancelled) setPropinasPagables(r) })
-      .catch(() => { if (!cancelled) setPropinasPagables([]) })
-    return () => { cancelled = true }
-  }, [openSession])
+  // Solo con turno abierto; se relee cuando Caja refresca el turno. Si no se pudo leer se dice: no es «no hay».
+  const propinas = usePropinasPorPagar(openSession?.session_date ?? null, openSession)
   // Turnos aún sin registrar — criterio COMPARTIDO con el Cierre del Día (propinaPago:
   // un movimiento con esa description, pagado o pendiente, lo salda). Misma vía, dos puertas.
-  const propinasPorPagar = propinasPorPagarDe(propinasPagables, allMovements)
+  const propinasPorPagar = propinasPorPagarDe(propinas.lista ?? [], allMovements)
   // Sección plegable (default: cerrada). Solo UI — el estado vive en memoria, sin storage.
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
@@ -1272,6 +1265,14 @@ export default function CashTurno({
 
       {/* Propinas por pagar (Bug C) — plegada por defecto: el encabezado ya dice cuántas y cuánto,
           y el turno no necesita verlas abiertas todo el día. Estado en memoria (sin storage). */}
+      {openSession && propinas.estado === 'fallo' && (
+        <ErrorLectura titulo={NO_SE_LEYO} onReintentar={propinas.reintentar}>
+          {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
+        </ErrorLectura>
+      )}
+      {openSession && propinas.estado === 'cargando' && !propinas.lista && (
+        <div role="status" style={{ fontSize: '0.78rem', color: 'var(--c-gris)', padding: '0.5rem' }}>Leyendo las propinas por pagar…</div>
+      )}
       {propinasPorPagar.length > 0 && (
         <div className="cd-section">
           <button type="button" className="cd-section-head" aria-expanded={propinasOpen}

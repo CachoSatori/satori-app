@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+// Propinas por pagar: un fallo de lectura no es «no hay». En la Caja Diaria y en el Cierre del día. Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import type { CashSession } from '../../shared/types/database'
+
+const H = vi.hoisted(() => ({ leer: vi.fn(), rol: 'manager', cerrar: vi.fn(async () => ({ cierre_id: 'c1', idempotente: false })), parcial: vi.fn(async () => ({})), cierres: [] as unknown[], sesiones: [] as unknown[] }))
+vi.mock('../../shared/api/cash', async orig => {
+  const real = await orig<Record<string, unknown>>()
+  const nada = Object.fromEntries(Object.entries(real).filter(([, v]) => typeof v === 'function').map(([k]) => [k, vi.fn(async () => [])]))
+  return { ...real, ...nada, getPreviousCierre: vi.fn(async () => null), getCierresDia: vi.fn(async () => H.cierres), getCashSessions: vi.fn(async () => H.sesiones), saveCierreParcial: H.parcial, cerrarDiaCompleto: H.cerrar }
+})
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/api/tips', () => ({ getActiveEmployees: vi.fn(async () => []), getTipPayoutsSince: H.leer }))
+vi.mock('../../shared/api/exchangeRate', () => ({ getCurrentRate: vi.fn(async () => 600) }))
+vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: H.rol, full_name: 'Persona Ficticia' } }) }))
+vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
+vi.mock('./deletionNote', () => ({ useDeletionNote: () => vi.fn(async () => 'nota') }))
+import CashCierre from './CashCierre'
+import CashTurno from './CashTurno'
+import { todayStr } from './cashUtils'
+import { NO_SE_LEYO, TOPE_PROPINAS, usePropinasPorPagar } from './usePropinasPorPagar'
+
+const HOY = todayStr()
+const deuda = (crc: number, mas = {}) => [{ session_id: 't1', session_date: HOY, shift_type: 'AM', total_payout_crc: crc, total_electronico_crc: crc, ...mas }]
+const SES = (id = 's1') => ({ id, cajero_name: 'Caja', shift_type: 'Día', session_date: HOY, status: 'open', initial_suppliers_crc: 100000, initial_cash_usd: 0 }) as unknown as CashSession
+const turno = (s = SES()) => <CashTurno openSession={s} suppliers={[]} sessions={[]} sessionMovements={[]} allMovements={[]} onSessionOpen={vi.fn()} onSessionClose={vi.fn()} onMovAdded={vi.fn()} onError={vi.fn()} onRefresh={vi.fn()} />
+const cierre = () => <CashCierre onRefresh={() => {}} openSession={null} />
+const PANTALLAS = [['Caja Diaria', () => turno()], ['Cierre del día', cierre]] as const
+const texto = () => document.body.textContent!.replace(/\s/g, ' ')
+const reintentar = () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+const colgada = () => new Promise(() => {})
+let pregunta: ReturnType<typeof vi.fn<(t: string) => boolean>>
+beforeEach(() => {
+  vi.clearAllMocks(); H.leer.mockReset(); H.rol = 'manager'; H.cierres = []; H.sesiones = []; TOPE_PROPINAS.ms = 12_000
+  pregunta = vi.fn<(t: string) => boolean>(() => false); Object.defineProperty(window, 'confirm', { value: pregunta, configurable: true, writable: true })
+})
+afterEach(() => { cleanup() })
+
+describe.each(PANTALLAS)('%s', (_n, pantalla) => {
+  it.each(['manager', 'cajero'])('error (%s): lo dice, sin «✓» ni 0; «Reintentar» que entra muestra lo que hay', async rol => {
+    H.rol = rol
+    H.leer.mockRejectedValueOnce(new Error('sin red')).mockResolvedValueOnce(deuda(45000))
+    render(pantalla())
+    await screen.findByText(NO_SE_LEYO)
+    expect(texto()).not.toMatch(/Sin propinas por pagar|(Propinas del día|Propinas por pagar) · 0/)
+    reintentar()
+    await waitFor(() => expect(texto()).toMatch(/(Propinas del día|Propinas por pagar) · 1 · ₡ ?45\.000/))
+    expect(screen.queryByText(NO_SE_LEYO)).toBeNull()
+  })
+  it('colgada: mientras lee no dice que no hay; pasado el tope, que no se pudo', async () => {
+    TOPE_PROPINAS.ms = 150
+    H.leer.mockImplementation(colgada)
+    render(pantalla())
+    await waitFor(() => expect(texto()).toMatch(/[Ll]eyendo/))
+    expect(texto()).not.toMatch(/Sin propinas por pagar|(Propinas del día|Propinas por pagar) · 0/)
+    expect(screen.queryByText(NO_SE_LEYO)).toBeNull()
+    await screen.findByText(NO_SE_LEYO)
+  })
+  it('una respuesta vieja que llega después de la nueva no la pisa', async () => {
+    TOPE_PROPINAS.ms = 60
+    let vieja = (() => {}) as (v: unknown) => void
+    H.leer.mockImplementationOnce(() => new Promise(r => { vieja = r })).mockResolvedValueOnce(deuda(45000))
+    render(pantalla())
+    await screen.findByText(NO_SE_LEYO); reintentar()
+    await waitFor(() => expect(texto()).toMatch(/45\.000/))
+    await act(async () => { vieja(deuda(11000)) })
+    expect(texto()).toMatch(/45\.000/); expect(texto()).not.toMatch(/11\.000/)
+  })
+})
+
+it('Caja Diaria: una relectura que falla deja a la vista lo que ya se veía, y lo dice; la vieja que falla tarde no molesta', async () => {
+  let fallaVieja = (() => {}) as (e: unknown) => void
+  H.leer.mockResolvedValueOnce(deuda(45000)).mockRejectedValueOnce(new Error('sin red')).mockImplementationOnce(() => new Promise((_, no) => { fallaVieja = no })).mockResolvedValueOnce(deuda(46000))
+  const r = render(turno())
+  await waitFor(() => expect(texto()).toMatch(/45\.000/))
+  r.rerender(turno(SES()))   // Caja refrescó: mismo turno, otro objeto
+  await screen.findByText(NO_SE_LEYO)
+  expect(texto()).toMatch(/· 1 · ₡ ?45\.000/); expect(texto()).toContain('última vez que se pudieron leer')
+  r.rerender(turno(SES())); r.rerender(turno(SES()))
+  await waitFor(() => expect(texto()).toMatch(/46\.000/))
+  await act(async () => { fallaVieja(new Error('tarde')) })
+  expect(screen.queryByText(NO_SE_LEYO)).toBeNull()
+})
+
+it.each(['llega', 'falla'])('una lectura reemplazada que %s tarde no toca nada: sigue «leído» con lo nuevo', async como => {
+  let vieja: { ok: (v: unknown) => void; no: (e: unknown) => void } | null = null
+  H.leer.mockImplementationOnce(() => new Promise((ok, no) => { vieja = { ok, no } })).mockResolvedValueOnce(deuda(46000))
+  const h = renderHook(({ v }) => usePropinasPorPagar(HOY, v), { initialProps: { v: 1 } })
+  h.rerender({ v: 2 })
+  await waitFor(() => expect(h.result.current.estado).toBe('leido'))
+  await act(async () => { if (como === 'llega') vieja!.ok(deuda(11000)); else vieja!.no(new Error('tarde')) })
+  expect(h.result.current).toMatchObject({ estado: 'leido', lista: [{ total_electronico_crc: 46000 }] })
+})
+it('Cierre del día: con la sección abierta y sin haber leído, no dice «✓ Sin propinas»', async () => {
+  H.leer.mockRejectedValue(new Error('x'))
+  render(cierre())
+  fireEvent.click(await screen.findByText(/Propinas del día · sin leer/))
+  expect(await screen.findByText('No se sabe si hay propinas por pagar.')).toBeTruthy()
+  expect(texto()).not.toContain('✓ Sin propinas')
+})
+
+describe('Cierre del día · sellar sin haber leído', () => {
+  const sellarMediodia = async () => {
+    await screen.findByText(/sellar Fase 1/)
+    fireEvent.change(document.querySelectorAll('.cierre-monto input')[0], { target: { value: '300000' } })
+    fireEvent.click(screen.getByText(/sellar Fase 1/).closest('button')!)
+  }
+  it.each([['falló', () => Promise.reject(new Error('x'))], ['todavía leyendo', colgada]])('Mediodía, %s: pregunta; con «no» no sella, con «sí» sella', async (_n, leer) => {
+    H.leer.mockImplementation(leer)
+    render(cierre()); await sellarMediodia()
+    await waitFor(() => expect(pregunta).toHaveBeenCalledTimes(1))
+    expect(pregunta.mock.calls[0][0]).toContain('puede haber propinas sin pagar')
+    expect(H.parcial).not.toHaveBeenCalled()
+    pregunta.mockReturnValue(true)
+    fireEvent.click(screen.getByText(/sellar Fase 1/).closest('button')!)
+    await waitFor(() => expect(H.parcial).toHaveBeenCalledTimes(1))
+  })
+  it('leídas (aunque no haya): sella sin preguntar', async () => {
+    H.leer.mockResolvedValue([])
+    render(cierre()); await screen.findByText(/Propinas del día · 0/); await sellarMediodia()
+    await waitFor(() => expect(H.parcial).toHaveBeenCalledTimes(1))
+    expect(pregunta).not.toHaveBeenCalled()
+  })
+  it('Noche: pregunta antes de cerrar el día', async () => {
+    H.cierres = [{ id: 'c1', session_date: HOY, tipo: 'parcial_mediodia', manager: 'x', vm_crc: 0, vm_usd: 0, ef_real_m_crc: 0, propinas_m_crc: 0, tipo_cambio: 600 }]
+    H.sesiones = [{ id: 's', session_date: HOY, status: 'closed', shift_type: 'Día', cajero_name: 'x' }]
+    H.leer.mockRejectedValue(new Error('x'))
+    render(cierre()); await screen.findByText(/Revisar resumen y cerrar el día/)
+    const montos = () => [...document.querySelectorAll<HTMLInputElement>('.cierre-monto input')]
+    fireEvent.change(montos()[0], { target: { value: '100000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sin novedades' }))
+    fireEvent.change(montos()[7], { target: { value: '100000' } })
+    fireEvent.click(screen.getByText(/Revisar resumen y cerrar el día/))
+    fireEvent.click(await screen.findByText(/CONFIRMAR CIERRE DEL DÍA/))
+    await waitFor(() => expect(pregunta).toHaveBeenCalled())
+    expect(H.cerrar).not.toHaveBeenCalled()
+    pregunta.mockReturnValue(true)
+    fireEvent.click(screen.getByText(/Revisar resumen y cerrar el día/)); fireEvent.click(await screen.findByText(/CONFIRMAR CIERRE DEL DÍA/))
+    await waitFor(() => expect(H.cerrar).toHaveBeenCalledTimes(1))
+  })
+})
+it.each(PANTALLAS)('%s: dice «ya se ajustaron» en un turno con ajustes', async (_n, pantalla) => {
+  H.leer.mockResolvedValue(deuda(40000, { ajustado_crc: 5000 }))
+  render(pantalla())
+  fireEvent.click(await screen.findByText(/(Propinas del día|Propinas por pagar) · 1/))
+  expect(await screen.findByText(/ya se ajustaron ₡\s?5\.000 aparte/)).toBeTruthy()
+})

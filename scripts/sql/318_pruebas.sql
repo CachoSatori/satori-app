@@ -343,6 +343,36 @@ select pg_temp.r('V04 el aviso dice de qué local es cada una', (select count(di
   and pg_temp.porver('OW') @> jsonb_build_array(jsonb_build_object('id', pg_temp.k('otroy'), 'local', 'p318y')) and pg_temp.ven('MB') = 0);
 select pg_temp.r('V05 el encargado del otro local lee la suya y no las de este', (pg_temp.como(pg_temp.k('MB'), '(select jsonb_agg(distinct location_id) from public.propina_correcciones)')) = '["p318y"]');
 
+-- ── N · casos que faltaban ──
+select pg_temp.arma('n1', 'cerrado');
+create function pg_temp.de_otro(p text) returns text language plpgsql as $f$ declare h text := pg_temp.previa('OW', p)->>'huella'; begin
+  perform pg_temp.corr(p, 'a', 35000, 'efectivo_hoy', p_huella => h);
+  return pg_temp.err(pg_temp.corr(p, 'a', 35000, 'efectivo_hoy', p_huella => h, p_quien => 'OW')); end $f$;
+select pg_temp.r('N01 el mismo pedido desde otra persona no se toma como repetido', pg_temp.de_otro('n1') = 'PC007');
+select pg_temp.arma('n2', 'cerrado');
+create function pg_temp.en_las_dos(p text) returns text language sql as $f$ select pg_temp.cruda(p, '[' || pg_temp.pj('A', '8', '35000', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000') || ']', format('array[%L]::uuid[]', pg_temp.k('A'))) $f$;
+select pg_temp.r('N02 una persona en la lista y a la vez en «quitar»: no', pg_temp.en_las_dos('n2') = '22023' and pg_temp.elec('n2') = 40000);
+insert into public.cash_sessions (id, opened_by, session_date, status, location_id) values (pg_temp.k('nab'), pg_temp.k('CA'), pg_temp.dia('n2'), 'open', 'p318z');
+create function pg_temp.caja() returns jsonb language sql set work_mem = '4MB' as $f$ select public._propina_correccion_caja('p318z') $f$;
+select pg_temp.r('N03 una caja abierta de un día ya cerrado no recibe la plata: va a hoy', pg_temp.caja()->>'session_id' is null and pg_temp.caja()->>'dia' = pg_temp.hoy()::text);
+-- el reloj a las 23:30 CR del 30-dic-1999 (05:30 UTC del 31)
+create function pg_temp.caja_de_noche() returns text language plpgsql as $f$ declare d text := pg_get_functiondef('public._propina_correccion_caja(text)'::regprocedure); v text; begin
+  if position('now()' in d) = 0 then return 'sin now()'; end if;
+  execute replace(d, 'now()', 'timestamptz ''1999-12-31 05:30+00'''); v := pg_temp.caja()->>'dia'; raise exception 'noche:%', v;
+exception when others then return split_part(sqlerrm, 'noche:', 2); end $f$;
+select pg_temp.r('N04 a las 23:30 de Costa Rica, «hoy» es hoy y no mañana', pg_temp.caja_de_noche() = '1999-12-30', pg_temp.caja_de_noche());
+-- un dueño que dejara de ver un local: ni le avisa ni lo puede marcar
+create function pg_temp.sin_local_y(p_que text) returns text language plpgsql as $f$ declare v text; begin
+  create or replace function public.puede_ver_local(p_local text) returns boolean language sql stable security definer set search_path to 'public', 'pg_temp' as $x$ select p_local <> 'p318y' $x$;
+  v := case p_que when 'aviso' then (pg_temp.porver('OW') @> jsonb_build_array(jsonb_build_object('id', pg_temp.k('otroy'))))::text
+       else pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public.propina_correccion_vista(%L)', pg_temp.k('otroy')))) end;
+  raise exception 'tapado:%', v;
+exception when others then return split_part(sqlerrm, 'tapado:', 2); end $f$;
+select pg_temp.r('N05 el aviso y «Visto» respetan el local', pg_temp.avisa('OW', 'otroy') and pg_temp.sin_local_y('aviso') = 'false' and pg_temp.sin_local_y('visto') = '42501');
+create function pg_temp.desde(p_dia date, p text) returns boolean language sql set work_mem = '4MB' as $f$ select pg_temp.como(pg_temp.k('CA'), format('public.propina_ajustes_desde(%L)', p_dia)) ? pg_temp.k(p)::text $f$;
+select pg_temp.r('N06 lo ajustado del mismo día del corte entra; el de un día antes no', pg_temp.desde(pg_temp.dia('g1'), 'g1') and not pg_temp.desde(pg_temp.dia('g1') + 1, 'g1'));
+
+-- (la caja abierta de N03 queda: es de un día cerrado y no se usa)
 -- ── X · mutaciones: cada una deshace un arreglo y su caso tiene que caer ──
 create temp table _m318 (mut text, cae boolean, det text) on commit drop;
 create function pg_temp.mutar(p_mut text, p_fn text, p_de text, p_a text, p_caso text) returns void language plpgsql as $f$
@@ -359,7 +389,7 @@ end $f$;
 create function pg_temp.fc() returns text language sql as $$ select 'public.propina_turno_corregir(uuid,uuid,text,jsonb,uuid[],jsonb,text,text,boolean)' $$;
 create function pg_temp.fa() returns text language sql as $$ select 'public._propina_ajustes(uuid)' $$;
 create function pg_temp.fe() returns text language sql as $$ select 'public._propina_correccion_estado(uuid)' $$;
-do $x$ declare i int; begin for i in 1..34 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
+do $x$ declare i int; begin for i in 1..41 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
 create function pg_temp.mixto_arma(p text) returns boolean language plpgsql as $f$ begin
   update public.tip_sessions set shift_type = 'AM' where id = pg_temp.k(p);
   update public.cash_movements set description = 'Propinas turno ' || pg_temp.dia(p) || ' Mediodía' where id = pg_temp.k(p || '/p');
@@ -419,6 +449,14 @@ select pg_temp.mutar('X32 el pago de otro local cuenta', pg_temp.fe(), $$select 
    where m.subcategory = 'Propinas por turno' and m.description = v_clave$$, $$pg_temp.previa('MA', 'm4')->>'caso' = 'sin_pago'$$);
 select pg_temp.mutar('X33 el día del pago sale en UTC', pg_temp.fe(), $$(p.created_at at time zone 'America/Costa_Rica')::date$$, $$(p.created_at at time zone 'UTC')::date$$, $$pg_temp.previa('MA', 'm5')#>>'{pago,dia}' = pg_temp.dia('m5')::text$$);
 select pg_temp.mutar('X34 lo ajustado de otro local se ve', 'public.propina_ajustes_desde(date)', 'and public.puede_ver_local(c.location_id)', '', $$pg_temp.resta('MB', 'd1') is null and pg_temp.resta('MB', 'j3') is null$$);
+select pg_temp.mutar('X35 el pedido repetido no mira quién', pg_temp.fc(), 'or v_ya.hecho_por <> v_uid', '', $$pg_temp.de_otro('x35') = 'PC007'$$);
+select pg_temp.mutar('X36 deja a alguien en las dos listas', pg_temp.fc(), $$where employee_id = any (coalesce(p_quitar, '{}'))) then$$, 'where false) then', $$pg_temp.en_las_dos('x36') = '22023'$$);
+select pg_temp.mutar('X37 usa una caja abierta de un día cerrado', 'public._propina_correccion_caja(text)', $$and not exists (select 1 from public.cash_cierres_dia c where c.session_date = s.session_date and c.location_id = p_local and c.tipo = 'completo')
+     order by$$, 'order by', $$pg_temp.caja()->>'session_id' is null$$);
+select pg_temp.mutar('X38 hoy en UTC', 'public._propina_correccion_caja(text)', 'America/Costa_Rica', 'UTC', $$pg_temp.caja_de_noche() = '1999-12-30'$$);
+select pg_temp.mutar('X39 avisa de un local que no ve', 'public.propina_correcciones_por_ver()', 'and public.puede_ver_local(c.location_id)', '', $$pg_temp.sin_local_y('aviso') = 'false'$$);
+select pg_temp.mutar('X40 marca lo de un local que no ve', 'public.propina_correccion_vista(uuid)', 'and public.puede_ver_local(c.location_id)', '', $$pg_temp.sin_local_y('visto') = '42501'$$);
+select pg_temp.mutar('X41 el corte deja afuera su propio día', 'public.propina_ajustes_desde(date)', 'c.turno_fecha >= p_desde', 'c.turno_fecha > p_desde', $$pg_temp.desde(pg_temp.dia('g1'), 'g1')$$);
 insert into _r318 (caso, ok, detalle) select 'MUT ' || mut || ' → cae', cae, det from _m318;
 
 -- ── vuelta atrás ──

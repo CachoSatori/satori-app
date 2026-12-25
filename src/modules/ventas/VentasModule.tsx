@@ -80,7 +80,7 @@ export default function VentasModule() {
   const vParam   = searchParams.get('v')
   const tab = resolverDireccion(role, tabParam, vParam).vista
   // Cambiar de pestaña agrega una entrada al historial: «Atrás» vuelve a la pestaña anterior.
-  // Los demás parámetros (la barra: local, período, comparación) se conservan; si no estaban escritos, se completan.
+  // Los demás parámetros (la barra: local, período, comparación) se conservan.
   const quien = profile?.id ?? role
   const setTab = (t: Tab) => {
     const next = new URLSearchParams(searchParams)
@@ -88,9 +88,9 @@ export default function VentasModule() {
     next.set('tab', d.tab)
     if (d.v) next.set('v', d.v)
     else next.delete('v')
-    setSearchParams(completarBarra(t, next, quien, todayCR()) ?? next)
+    setSearchParams(next)
   }
-  // El menú lateral y la barra inferior traen la pestaña sin el período (`/ventas?tab=…`): se completa con el que se
+  // Una dirección sin el período (el menú lateral y la barra inferior: `/ventas?tab=…`) se completa con el que se
   // estaba mirando, sin sumar un paso al «Atrás». Solo al navegar adentro de la app (PUSH): una carga nueva o el «Atrás»
   // abren exactamente lo que dice la dirección.
   const navegacion = useNavigationType()

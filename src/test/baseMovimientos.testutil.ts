@@ -27,7 +27,9 @@ export function crearBase() {
   const sinRed = { data: null, error: { message: 'TypeError: Failed to fetch' }, status: 0 }
   const from = (tabla: string) => {
     const filtros: [string, unknown][] = []
-    let ids: string[] = []
+    let ids: string[] | null = null
+    const pruebas: ((x: Record<string, unknown>) => boolean)[] = []   // gte, lte, lt y like (solo prefijo)
+    const cond = (f: (x: never, v: never) => boolean) => (k: string, v: unknown) => { pruebas.push(x => f(x[k] as never, v as never)); return q }
     let cambios: Record<string, unknown> | null = null
     const escribir = () => {
       const f = [...B.db.values()].find(x => filtros.every(([k, v]) => x[k] === v))
@@ -38,8 +40,8 @@ export function crearBase() {
     const correr = async (): Promise<unknown> => {
       if (!cambios) {
         if (!navigator.onLine || B.leer === 'nunca' || (B.leer === 'solo_antes' && B.escrituras.length)) return sinRed
-        const filas = tabla === 'credit_applications' ? B.creditos.filter(c => ids.includes(c.applied_to_movement_id as string))
-          : ids.flatMap(id => B.db.get(id) ?? []).map(f => ({ ...f }))
+        const filas = tabla === 'credit_applications' ? B.creditos.filter(c => ids?.includes(c.applied_to_movement_id as string))
+          : [...B.db.values()].filter(f => (!ids || ids.includes(f.id)) && pruebas.every(p => p(f))).map(f => ({ ...f }))
         return { data: filas, error: null, status: 200 }
       }
       B.escrituras.push(String(cambios.status))
@@ -52,7 +54,9 @@ export function crearBase() {
     }
     const q: Record<string, unknown> = {
       update: (c: Record<string, unknown>) => { cambios = c; return q },
-      select: () => q, abortSignal: () => q,
+      select: () => q, abortSignal: () => q, order: () => q,
+      gte: cond((x, v) => x >= v), lte: cond((x, v) => x <= v), lt: cond((x, v) => x < v),
+      like: cond((x: string, v: string) => x.startsWith(v.replace('%', ''))),
       eq: (k: string, v: unknown) => { filtros.push([k, v]); return q },
       in: (_k: string, v: string[]) => { ids = v; return q },
       then: (ok: (v: unknown) => unknown, no: (e: unknown) => unknown) => correr().then(ok, no),

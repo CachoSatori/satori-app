@@ -24,6 +24,7 @@ import { normalizeInvoiceImage } from '../../shared/utils/imageNormalize'
 import { avisoClaveFE, avisoLectura, msgSinLectura } from '../../shared/utils/lecturaFactura'
 
 import { ROLE_LABELS } from '../../shared/constants'
+import { buscarPagosParecidos, esElMismoPago, type PagoParecido } from '../../shared/api/pagosParecidos'
 import AvisoNotasFe from './AvisoNotasFe'
 const N = (v: unknown): number => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 const esFacturaTipo = (t?: string | null) => t === 'factura' || t === 'proforma'
@@ -365,8 +366,10 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   // ESTA tarjeta ya marcó; si después falla el enlace, reintentar solo enlaza: nunca paga otro ni crea uno nuevo.
   const [noEntro, setNoEntro] = useState<{ pago: (typeof pendientes)[number]; res: NoCambio } | null>(null)
   const marcado = useRef<string | null>(null)
+  // Comprobante sin pendiente: pagos iguales que ya están en Caja. Antes se registraba otro egreso sin preguntar (y se duplicaba).
+  const [hallados, setHallados] = useState<{ de: string; pagos: PagoParecido[] } | null>(null)
   // Si algo cambió en la base, al cerrar se relee: con la lista vieja se volvería a proponer el mismo pendiente.
-  const cerrar = () => { if (saving) return; if (noEntro || marcado.current) onDone(); else onClose() }
+  const cerrar = () => { if (saving) return; if (noEntro || hallados || marcado.current) onDone(); else onClose() }
 
   // Factura EN GRANDE (signedUrl del image_path) para verificar lo que leyó la IA.
   const [imgUrl, setImgUrl] = useState<string | null>(null)
@@ -410,14 +413,12 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   // Candidato a conciliar (solo comprobante): proveedor parecido + total ±2% + fecha ±7d
   const candidato = useMemo(() => {
     if (tipo !== 'comprobante_pago' || !total) return null
-    const t = amountCRC, pn = (prov || '').toLowerCase()
-    return pendientes.find(m => {
-      const okTotal = Math.abs(N(m.amount_crc) - t) <= t * 0.02
-      const okProv  = pn && (m.supplier_name || '').toLowerCase().includes(pn.slice(0, 4))
-      const okFecha = !fecha || Math.abs(daysBetween(m.created_at.slice(0, 10), fecha)) <= 7
-      return okTotal && (okProv || !pn) && okFecha
-    }) ?? null
+    return pendientes.find(m => esElMismoPago(m, { crc: amountCRC, proveedor: prov || '', fecha })) ?? null
   }, [tipo, total, prov, fecha, pendientes, amountCRC])
+
+  // Valen para lo que se buscó: si cambian el tipo, el monto, el proveedor o la fecha, se vuelve a buscar.
+  const busqueda = [tipo, amountCRC, prov, fecha].join('|')
+  const parecidos = hallados?.de === busqueda ? hallados.pagos : []
 
   const yaPagado = noEntro?.res.estado === 'ya_resuelto' && noEntro.res.quedo === 'aprobado'
   // Con la lista vieja no se puede seguir: volver a confirmar propondría lo mismo. Sin señal o sin leer, sí se reintenta acá.
@@ -429,18 +430,18 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
       await withTimeout(setDocEstado(doc.id, 'procesado', pagoId))
       onDone()
     } catch (e) {
-      setErr(`El pago ya figura pagado, pero la foto no quedó enlazada (${e instanceof Error ? e.message : 'sin respuesta'}). No cierres: volvé a tocar el botón. Solo enlaza, no paga de nuevo.`)
+      setErr(`El pago ya quedó registrado, pero la foto no quedó enlazada (${e instanceof Error ? e.message : 'sin respuesta'}). No cierres: volvé a tocar el botón. Solo enlaza, no paga de nuevo.`)
       setSaving(false)
     }
   }
 
-  const confirmar = async () => {
+  const confirmar = async (esOtroPago = false) => {
     if (marcado.current) return enlazar(marcado.current)
     if (!total) { setErr('Ingresá el monto'); return }
     if (tipo === 'otro') { setErr('Elegí un tipo (factura / comprobante / propinas) o descartá el documento.'); return }
     if (revisar && !validado) { setErr('Revisá los montos contra la factura y marcá "Validé los datos" antes de confirmar.'); return }
     if (dudaFecha && tipo !== 'propinas') { setErr('Elegí la fecha de la factura antes de confirmar.'); return }   // (14-nov)
-    setSaving(true); setErr(null); setNoEntro(null)
+    setSaving(true); setErr(null); setNoEntro(null); setHallados(null)
     try {
       // created_at de las altas nivel-día = día de REGISTRO (no se pasa `fecha` → now()),
       // así el pago cae en la Caja Diaria del día en que se registra. La fecha de la
@@ -470,7 +471,14 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
         marcado.current = candidato.id
         return await enlazar(candidato.id)
       } else if (tipo === 'comprobante_pago') {
-        // Comprobante sin pendiente que matchee → egreso ya pagado (desde Banco).
+        // Comprobante sin pendiente que matchee → egreso ya pagado (desde Banco), si no está ya en Caja: pudo pagarse, o
+        // rechazarse, desde que se cargó la lista o antes de subir la foto. Si no se puede revisar, no se registra.
+        if (!esOtroPago) {
+          let iguales: PagoParecido[]
+          try { iguales = await buscarPagosParecidos({ crc: amountCRC, proveedor: prov || '', fecha }) }
+          catch { setErr('No se pudo revisar si ese pago ya está en Caja: no se registró nada. Volvé a intentarlo.'); setSaving(false); return }
+          if (iguales.length) { setHallados({ de: busqueda, pagos: iguales }); setSaving(false); return }
+        }
         movementId = await withTimeout(insertInboxMovement({
           created_by: createdBy, movement_type: 'egreso_mercaderia', amount_crc: amountCRC, amount_usd: amountUSD,
           description: descripcion, subcategory: prov || '', supplier_id: supplierId, supplier_name: prov || '',
@@ -512,8 +520,8 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
           ...MERCADERIA_CLASS,
         }))
       }
-      await withTimeout(setDocEstado(doc.id, 'procesado', movementId))
-      onDone()
+      marcado.current = movementId   // ya existe: si falla el enlace, reintentar no crea otro
+      await enlazar(movementId)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Error al confirmar')
       setSaving(false)
@@ -675,11 +683,11 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
               </div>
             )}
 
-            {tipo === 'comprobante_pago' && !hayQueReleer && (
+            {tipo === 'comprobante_pago' && !hayQueReleer && !parecidos.length && (
               <div style={{ marginTop: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: 4, background: candidato ? 'rgba(74,154,106,.1)' : 'rgba(200,160,48,.08)', border: `1px solid ${candidato ? '#4a9a6a' : '#c8a030'}`, fontSize: '0.8rem' }}>
                 {candidato
                   ? <>✓ Concilia con pendiente: <strong>{candidato.supplier_name}</strong> · {fi(N(candidato.amount_crc))} ({candidato.created_at.slice(0, 10)}). Al confirmar se marca <strong>pagado</strong>.</>
-                  : <>No encontré un pendiente que matchee. Al confirmar se registra el pago como egreso directo.</>}
+                  : <>No encontré un pendiente que calce. Al confirmar, la app revisa si ese pago ya está en Caja; si no está, lo registra como egreso directo.</>}
               </div>
             )}
           </div>
@@ -693,7 +701,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
               <Aviso tipo={t} titulo={`${titulo}.`}>
                 {p.supplier_name} · {fi(N(p.amount_crc))}. {texto}
                 {yaPagado && <div style={{ marginTop: '0.5rem' }}>
-                  <div>Si este comprobante es de ese pago, enlazalo: solo guarda la foto. Si es de otro, cerrá y abrí el documento de nuevo: la app busca otro pendiente.</div>
+                  <div>Si este comprobante es de ese pago, enlazalo: solo guarda la foto. Si es de otro, cerrá y abrí el documento de nuevo.</div>
                   <Boton onClick={() => { void enlazar(p.id) }} disabled={saving}>Enlazar a ese pago</Boton>
                 </div>}
                 {hayQueReleer && !yaPagado && <div>Cerrá y abrí el documento de nuevo para ver los pendientes de ahora.</div>}
@@ -702,6 +710,28 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
           )
         })()}
 
+        {parecidos.length > 0 && (
+          <div className="est" style={{ marginTop: '0.75rem' }}>
+            <Aviso tipo="atencion" titulo="Puede que ese pago ya esté en Caja.">
+              No se registró nada. Fijate si es el mismo:
+              <ul className="cd-pago-problemas">
+                {parecidos.map(p => (
+                  <li key={p.id} data-parecido={p.status}>
+                    <strong>{[p.supplier_name || p.description, fi(N(p.amount_crc)), dateCR(p.created_at)].filter(Boolean).join(' · ')}</strong>
+                    {p.status === 'aprobado' ? <Boton onClick={() => { void enlazar(p.id) }} disabled={saving}>Enlazar a ese pago</Boton>
+                      : p.status === 'rechazado' ? 'Figura rechazado. Si es este y sí se pagó, volvelo a «Pendiente» en Caja → Movimientos y después abrí de nuevo este documento.'
+                      : 'Sigue pendiente. Si es este, cerrá y abrí el documento de nuevo para marcarlo pagado.'}
+                  </li>
+                ))}
+              </ul>
+              «Enlazar» solo guarda la foto: no paga de nuevo.
+              <div style={{ marginTop: '0.5rem' }}>
+                <Boton onClick={() => { void confirmar(true) }} disabled={saving}>Es otro pago: registrarlo aparte</Boton>
+              </div>
+            </Aviso>
+          </div>
+        )}
+
         {dudaFecha && tipo !== 'propinas' && (
           <div data-testid="falta-fecha" style={{ fontSize: '0.72rem', color: '#a07030', marginTop: '0.75rem', fontWeight: 600, textAlign: 'right' }}>
             Elegí la fecha de la factura.
@@ -709,8 +739,8 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
         )}
         <div className="cd-modal-actions" style={{ marginTop: '1rem' }}>
           <button className="tips-btn-ghost" style={{ color: '#c0392b', borderColor: '#f0b0b0' }} onClick={onDiscard} disabled={saving}>Descartar</button>
-          <button className="tips-btn-ghost" onClick={cerrar} disabled={saving}>{noEntro ? 'Cerrar' : 'Cancelar'}</button>
-          <button className="cd-btn-green" onClick={confirmar} disabled={saving || hayQueReleer || !total || tipo === 'otro' || (revisar && !validado) || (!!dudaFecha && tipo !== 'propinas')}>
+          <button className="tips-btn-ghost" onClick={cerrar} disabled={saving}>{noEntro || parecidos.length ? 'Cerrar' : 'Cancelar'}</button>
+          <button className="cd-btn-green" onClick={() => { void confirmar() }} disabled={saving || hayQueReleer || parecidos.length > 0 || !total || tipo === 'otro' || (revisar && !validado) || (!!dudaFecha && tipo !== 'propinas')}>
             {saving ? 'Guardando…' : '✓ Confirmar'}
           </button>
         </div>
@@ -732,4 +762,3 @@ function Field({ label, children, full }: { label: string; children: React.React
   return <div className="tips-field" style={full ? { gridColumn: '1 / -1' } : undefined}><div className="tips-field-label">{label}</div>{children}</div>
 }
 function N2(v: number | ''): number { return Number(v) || 0 }
-function daysBetween(a: string, b: string): number { return Math.round((new Date(b).getTime() - new Date(a).getTime()) / 86400000) }

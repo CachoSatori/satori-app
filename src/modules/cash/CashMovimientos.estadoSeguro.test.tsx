@@ -141,6 +141,14 @@ describe('Otro aparato lo cambió desde que se cargó la lista', () => {
     await waitFor(() => expect(H.B.estado('m1')).toBe('aprobado'))
   })
 
+  it('con saldo a favor aplicado sí se puede volver a «Pendiente»: ese freno es solo para pagar', async () => {
+    const r = montar(mov('aprobado'))
+    H.B.creditos = [{ credit_id: 'c1', applied_to_movement_id: 'm1', amount_applied: 2000, reversed: false }]
+    elegir('Pendiente')
+    await sinAviso(r)
+    expect(H.B.estado('m1')).toBe('pendiente')
+  })
+
   it('lo borraron: lo dice', async () => {
     montar(mov('pendiente'))
     H.B.db.clear()

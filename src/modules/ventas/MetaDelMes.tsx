@@ -131,7 +131,7 @@ export default function MetaDelMes({
       </div>
       <div className="vt-barra-meta" role="img" aria-label={`${avance} de la meta${cerrado ? '' : `; a la fecha tocaban ${tocaba}`}`}>
         <span style={{ width: ancho(p.avancePct ?? 0) }} />
-        {!cerrado && <em style={{ left: ancho(p.parteDelMes * 100) }}>tocaba</em>}
+        {!cerrado && <em style={{ left: ancho(p.parteDelMes * 100) }} />}
       </div>
       {!cerrado && (
         <div className="vt-tres">

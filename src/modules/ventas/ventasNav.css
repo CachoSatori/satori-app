@@ -100,14 +100,14 @@ button.vt-subnav-tab.active { font-weight: 600; }
 .est .vt-tarjeta .est-cifra-nota { margin-top: 2px; line-height: 1.35; }
 .est .vt-tarjeta .est-cifra.principal .est-cifra-val { font-size: 34px; }
 .est .vt-tarjeta .est-cifra.principal .est-cifra-nota { font-size: 14px; }
+.est .vt-tarjeta .est-error-lectura { padding: 0; }
+.vt-tarjeta .est-aviso { margin-top: 6px; margin-bottom: 10px; }
 .vt-gris { color: var(--c-gris); }
-.vt-barra-meta { position: relative; height: 10px; margin: 10px 0 20px; background: var(--c-panel); border-radius: 5px; }
+.vt-barra-meta { position: relative; height: 10px; margin: 10px 0 24px; background: var(--c-panel); border-radius: 5px; }
 .vt-barra-meta span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c-oro); border-radius: 5px; }
-.vt-barra-meta em {
-  position: absolute; top: -4px; width: 2px; height: 18px; background: var(--c-tinta);
-  font: 500 12px/1 var(--font-sans); color: var(--c-gris); text-indent: -42px; white-space: nowrap; padding-top: 0;
-}
-.vt-tres { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--e-3); border-top: 1px solid var(--c-linea); padding-top: 10px; }
+.vt-barra-meta em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--c-tinta); }
+.vt-barra-meta em::after { content: 'tocaba'; position: absolute; top: 18px; right: -20px; font: 500 12px/1 var(--font-sans); color: var(--c-gris); }
+.vt-tres { display: grid; grid-template-columns: 0.85fr 1.1fr 1fr; gap: var(--e-3); border-top: 1px solid var(--c-linea); padding-top: 10px; }
 .vt-tres > div { min-width: 0; }
 .vt-calc summary {
   display: inline-flex; align-items: center; min-height: 44px; list-style: none; cursor: pointer;

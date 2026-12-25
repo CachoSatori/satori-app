@@ -3,7 +3,7 @@
 // la cena, en cualquier Satori. La base decide; la caja muestra en ROJO qué comida ya usó y desde cuándo lo vuelve a tener,
 // sin beneficio ni cortesía. Textos con datos ficticios.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { QueAplicar } from '../../shared/api/club'
 
 const api = vi.hoisted(() => ({
@@ -32,8 +32,9 @@ async function visitaDeSocio(res: QueAplicar) {
   const r = render(<Escanear />)
   fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'ABCDEFGHJ' } })
   fireEvent.click(screen.getByText('Ver'))
-  fireEvent.click(await screen.findByText(/Salonero Ficticio/))
-  fireEvent.click(screen.getByText('Registrar visita y ver qué aplicar'))
+  fireEvent.click(await screen.findByLabelText(/^Mesa 5,/))
+  await waitFor(() => expect((screen.getByText('Confirmar') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Confirmar'))
   await screen.findByText('Qué aplicar', { exact: false })
   return r
 }

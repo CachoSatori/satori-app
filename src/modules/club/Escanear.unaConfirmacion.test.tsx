@@ -42,7 +42,7 @@ async function escanear(codigo: string) {
   fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: codigo } })
   fireEvent.click(screen.getByText('Ver'))
 }
-const elegir = async (n: string) => fireEvent.click(await screen.findByText(`Salonero ${n}`))
+const elegir = async (n: string) => fireEvent.click(await screen.findByLabelText(new RegExp(`^Mesa ${n},`)))
 
 beforeEach(() => {
   db.tope = 12; db.rol = 'cajero'; db.config = null; estadoCupon = {}; estadoFicha = {}; sessionStorage.clear()
@@ -65,7 +65,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(screen.queryByText('Continuar')).toBeNull()
     expect(screen.getByText('Aplicá el 10 % en el PoS')).toBeTruthy()          // antes de confirmar
     expect(screen.getByText('Se registra: +2 personas a Persona Prueba')).toBeTruthy()
-    expect(screen.queryByText('Salonero 2')).toBeNull()                        // queda solo el pedido elegido
+    expect(screen.queryByLabelText(/^Mesa \d+,/)).toBeNull()                    // queda solo la mesa elegida
     expect(enviados('club_pedidos_abiertos')).toHaveLength(1)                  // elegir no vuelve a pedir la lista
     await listo(); fireEvent.click(boton())
     expect(await screen.findByText('+2 personas a Persona Prueba')).toBeTruthy()
@@ -123,7 +123,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(personas().value).toBe('1')
     fireEvent.change(personas(), { target: { value: '5' } })
     expect(screen.getByText('Máximo 2: las personas que tiene el pedido en el PoS.')).toBeTruthy()
-    fireEvent.click(screen.getByText('Cambiar el pedido'))
+    fireEvent.click(screen.getByText('Me equivoqué de mesa'))
     await elegir('4')
     expect(personas().value).toBe('14')
   })
@@ -162,7 +162,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(screen.getByText('No sabemos si quedó registrado')).toBeTruthy()
     expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
     expect(personas().disabled).toBe(true)
-    expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByText('Me equivoqué de mesa') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByText('+2 personas a Persona Prueba')).toBeNull()
     cortada = false
     await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
@@ -187,7 +187,7 @@ describe('Caja · una sola confirmación (E14)', () => {
   it('puente caído: la factura cobrada sigue sirviendo y pide las personas (no trae pax)', async () => {
     pedidos = async () => ({ data: null, error: { message: 'Puente sin datos: elegí la factura' } })
     await escanear('PRBACDEFGH')
-    expect(await screen.findByText(/Puente sin datos/)).toBeTruthy()
+    expect(await screen.findByText(/El PoS está atrasado: no se sabe qué mesas están abiertas ahora/)).toBeTruthy()
     fireEvent.click(await screen.findByText(/Mesa 7/))
     expect(screen.getByText('La factura no trae las personas: contalas y cargalas.')).toBeTruthy()
     fireEvent.change(personas(), { target: { value: '3' } })
@@ -206,7 +206,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(await screen.findByText(texto)).toBeTruthy()
     expect(screen.queryByText('Confirmar')).toBeNull()
     expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
-    expect(screen.queryByText('Salonero 1')).toBeNull()
+    expect(screen.queryByLabelText(/^Mesa \d+,/)).toBeNull()
   })
 
   it.each(['El cupón ya se usó o fue anulado: no suma personas; seguí con la cuenta normal',
@@ -244,9 +244,9 @@ describe('Caja · una sola confirmación (E14)', () => {
     fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'ABCDEFGH' } })
     fireEvent.click(screen.getByText('Ver'))
     expect(await screen.findByText(/Esta tarjeta tiene un registro sin confirmar/)).toBeTruthy()
-    expect(await screen.findByText('Salonero 6')).toBeTruthy()                            // el pedido de aquel envío
-    expect(screen.queryByText('Salonero 7')).toBeNull()
-    expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+    expect(await screen.findByText('Mesa 6')).toBeTruthy()                                // la mesa de aquel envío
+    expect(screen.queryByLabelText(/^Mesa 7,/)).toBeNull()
+    expect((screen.getByText('Me equivoqué de mesa') as HTMLButtonElement).disabled).toBe(true)
     await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
     await screen.findByText('Tarjeta vieja: +4 personas a Persona Prueba')
     expect(total()).toBe(4)
@@ -254,7 +254,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(b).toEqual(a)
     expect(sessionStorage.length).toBe(0)
     // la mesa siguiente es un registro nuevo, y el éxito anterior ya no está
-    fireEvent.click(await screen.findByText('Salonero 7'))
+    await elegir('7')
     expect(screen.queryByText('Tarjeta vieja: +4 personas a Persona Prueba')).toBeNull()
     await listo(); fireEvent.click(boton())
     await screen.findByText('Tarjeta vieja: +4 personas a Persona Prueba')
@@ -335,11 +335,11 @@ describe('Caja · una sola confirmación (E14)', () => {
     await screen.findByText('No sabemos si quedó registrado')
     fireEvent.click(boton('Reintentar'))
     expect(await screen.findByText(/No se pudo comprobar: JWT expired/)).toBeTruthy()
-    expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByText('Me equivoqué de mesa') as HTMLButtonElement).disabled).toBe(true)
     expect(sessionStorage.length).toBe(1)
     await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
     await screen.findByText('No quedó registrado')
-    fireEvent.click(screen.getByText('Cambiar el pedido')); await elegir('4')
+    fireEvent.click(screen.getByText('Me equivoqué de mesa')); await elegir('4')
     await listo(); fireEvent.click(boton())
     await screen.findByText('Tarjeta vieja: +12 personas a Persona Prueba')
     const op = enviados('club_tarjeta_manual').map(e => (e as { p_op: string }).p_op)
@@ -364,13 +364,13 @@ describe('Caja · una sola confirmación (E14)', () => {
     pedidos = async () => ({ error: null, data: [
       { ...ped('9', 3), clave: 'pedido:20261130:9', salonero: 'Salonero viejo' }, { ...ped('9', 2), clave, salonero: 'Salonero nuevo' }] })
     await escanear('PRBACDEFGH')
-    fireEvent.click(await screen.findByText('Salonero nuevo'))
-    expect(screen.queryByText('Salonero viejo')).toBeNull()
+    fireEvent.click(await screen.findByLabelText(/Salonero nuevo/))
+    expect(screen.queryByLabelText(/Salonero viejo/)).toBeNull()
     expect(screen.queryByText(/del 30\/11/)).toBeNull()
-    fireEvent.click(screen.getByText('Cambiar el pedido'))
-    expect(screen.getByText(/del 30\/11/)).toBeTruthy()
-    fireEvent.click(screen.getByText('Salonero viejo'))
-    expect(screen.queryByText('Salonero nuevo')).toBeNull()
+    fireEvent.click(screen.getByText('Me equivoqué de mesa'))
+    expect(await screen.findByText(/del 30\/11/)).toBeTruthy()
+    fireEvent.click(screen.getByLabelText(/Salonero viejo/))
+    expect(screen.queryByLabelText(/Salonero nuevo/)).toBeNull()
     await listo(); fireEvent.click(boton())
     await screen.findByText('+3 personas a Persona Prueba')
     expect(enviados('club_cupon_usar')[0]).toMatchObject({ p_pos: { modo: 'pedido', pedido: '9', clave: 'pedido:20261130:9' } })
@@ -382,9 +382,9 @@ describe('Caja · una sola confirmación (E14)', () => {
     pedidos = async () => ({ data: [ped('2', 0)], error: null })
     fireEvent.click(screen.getByText('Canje sin celular'))
     fireEvent.click(screen.getByText('Tarjeta vieja'))
-    expect(screen.getByText(/Pedido 1 · Mesa 1/)).toBeTruthy()
+    expect(screen.getByText('Mesa 1')).toBeTruthy()
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
-    expect(screen.getByText(/Pedido 1 · Mesa 1/)).toBeTruthy()
+    expect(screen.getByText('Mesa 1')).toBeTruthy()
     expect(personas().value).toBe('2')
   })
 
@@ -433,7 +433,7 @@ describe('Caja · una sola confirmación (E14)', () => {
       expect(screen.queryByText('No quedó registrado')).toBeNull()
       expect(screen.queryByText('Cobrá la cuenta normal')).toBeNull()
       expect(personas().disabled).toBe(true)
-      expect((screen.getByText('Cambiar el pedido') as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByText('Me equivoqué de mesa') as HTMLButtonElement).disabled).toBe(true)
       await listo('Reintentar'); fireEvent.click(boton('Reintentar'))
       await screen.findByText(exito)
       expect([...entro.values()]).toEqual([2])
@@ -487,7 +487,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(total()).toBe(2)
     // resuelto, la ficha vuelve a lo de siempre: sin formulario
     await waitFor(() => expect(screen.queryByText('Reintentar')).toBeNull())
-    expect(screen.queryByText('Salonero 1')).toBeNull()
+    expect(screen.queryByLabelText(/^Mesa \d+,/)).toBeNull()
   })
 
   it('anfitrión de baja con un registro sin confirmar: también se abre desde la búsqueda; sin registro, no', async () => {
@@ -515,7 +515,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     borrarSinConfirmar('u1', 'tarjeta', 'm1')
     expect(leerSinConfirmar('otro', 'tarjeta', 'm1')).toEqual(r)
     await escanear('ABCDEFGH')                       // entra «u1»
-    await screen.findByText('Salonero 1')
+    await screen.findByLabelText(/^Mesa 1,/)
     expect(screen.queryByText(/registro sin confirmar/)).toBeNull()
     expect(screen.queryByText('Reintentar')).toBeNull()
   })

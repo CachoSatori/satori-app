@@ -1,15 +1,18 @@
 /**
- * E14 · La única confirmación de la caja con un cupón o una tarjeta vieja: de quién es, el pedido, las personas (ya
+ * E14 · La única confirmación de la caja con un cupón o una tarjeta vieja: de quién es, la mesa, las personas (ya
  * puestas según el pax, con − y +), qué descuento va en el PoS y qué se va a registrar. Un toque en «Confirmar» registra.
+ * `ConfirmarVisita` es la misma para el socio del Local Club: sin personas, y sin adelantar el % (lo dice la base al registrar).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ClubError } from '../../shared/api/club'
 import { Btn } from './ui'
 import { C, inputStyle, labelStyle } from './estilos'
 import { esRechazoFinal, SIN_COMPROBAR } from './registroSinConfirmar'
+import { pideFactura } from './mesas'
+import type { Decile } from './decile'
 import { textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
 
-/** Lo que tarda «Confirmar» en habilitarse al aparecer: el segundo toque de un doble toque en el pedido no confirma (R54). */
+/** Lo que tarda «Confirmar» en habilitarse al aparecer: el segundo toque de un doble toque en la mesa no confirma (R54). */
 export const ESPERA_CONFIRMAR_MS = 400
 
 /** En el teléfono la barra de abajo tapa el final de la pantalla: la confirmación se acomoda arriba de ella. */
@@ -34,9 +37,37 @@ function EnVezDelDescuento({ titulo, detalle }: { titulo: string; detalle: strin
   )
 }
 
+/** La frase para el cliente, lista para leer en voz alta. */
+export function DecileCliente({ d }: { d: Decile }) {
+  return (
+    <div style={{ borderLeft: `4px solid ${C.gold}`, background: C.paper, color: C.ink, borderRadius: '0 8px 8px 0', padding: '0.6rem 0.8rem', marginTop: 10 }}>
+      <span style={labelStyle}>Decile</span>
+      {d.en && <div lang="en" style={{ fontSize: '1.05rem', fontWeight: 600 }}>«{d.en}»</div>}
+      <div style={d.en ? { fontSize: '0.88rem', fontWeight: 500, marginTop: 4 } : { fontSize: '1.05rem', fontWeight: 600 }}>«{d.es}»</div>
+    </div>
+  )
+}
+
+/** Recién aparecido no se deja tocar: el segundo toque de un doble toque caería en lo que quedó debajo del dedo. */
+function useRecien(activo: boolean): CSSProperties {
+  const [pasado, setPasado] = useState(false)
+  useEffect(() => {
+    if (!activo) return
+    const id = setTimeout(() => setPasado(true), ESPERA_CONFIRMAR_MS)
+    return () => { clearTimeout(id); setPasado(false) }
+  }, [activo])
+  return activo && !pasado ? { pointerEvents: 'none' } : {}
+}
+export function SinDobleToque({ children }: { children: ReactNode }) {
+  return <div style={useRecien(true)}>{children}</div>
+}
+
+const marco = (elegido: boolean): CSSProperties => ({ display: 'flex', flexDirection: 'column', gap: 10,
+  ...(elegido ? { border: `2px solid ${C.ink}`, borderRadius: 10, padding: '0.8rem', background: C.paper, scrollMarginBottom: ALTO_BARRA } : {}) })
+
 export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, personas, setPersonas, personasOk, limite, registra, enviando, err, previo, onConfirmar, onRevisar }: {
   beneficio: BeneficioCaja
-  /** El selector del pedido: con uno elegido queda solo ese, con «Cambiar». */
+  /** El selector de la mesa: con una elegida queda solo esa, con «Me equivoqué de mesa». */
   selector: ReactNode; elegido: boolean
   /** Por qué hay que pedir las personas (el pedido o la factura no las trae); null si ya vinieron. */
   sinPax: string | null
@@ -49,6 +80,7 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
   onRevisar: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const recien = useRecien(elegido)
   // También con un error: que «Reintentar» no quede tapado por la barra de abajo.
   useEffect(() => { if (elegido) ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [elegido, err])
   // Sin respuesta de la red no se sabe si quedó: se reintenta lo mismo (misma operación), sin cambiar nada.
@@ -61,7 +93,7 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
   const pasado = n > limite.max && !sinRespuesta
   // El selector va siempre en el mismo lugar del árbol: si se desmontara al elegir, volvería a pedir la lista a la base.
   return (
-    <div ref={ref} style={{ display: 'flex', flexDirection: 'column', gap: 10, ...(elegido ? { border: `2px solid ${C.ink}`, borderRadius: 10, padding: '0.8rem', background: C.paper, scrollMarginBottom: ALTO_BARRA } : {}) }}>
+    <div ref={ref} style={{ ...marco(elegido), ...recien }}>
       {selector}
       {elegido && (
         <div>
@@ -89,13 +121,53 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
           {enviando ? 'Guardando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}
         </BotonConfirmar>
       )}
-      {elegido && rechazo && !final && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}
+      {elegido && rechazo && !final && !pideFactura(err.message) && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}
     </div>
   )
 }
 
-function BotonConfirmar({ disabled, onClick, children }: { disabled: boolean; onClick: () => void; children: ReactNode }) {
+/** El socio: mesa → confirmar. Qué aplicar lo dice la base al registrar (el %, si ya lo usó hoy, si va como invitado). */
+export function ConfirmarVisita({ selector, elegido, registra, nota, falta, enviando, err, onConfirmar, onRevisar }: {
+  selector: ReactNode; elegido: boolean; registra: string; nota: string | null
+  /** Qué falta para poder confirmar (la edad, en un alta vieja). */
+  falta: string | null
+  enviando: boolean; err: ClubError | null; onConfirmar: () => void; onRevisar: () => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const recien = useRecien(elegido)
+  useEffect(() => { if (elegido) ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [elegido, err])
+  const sinRespuesta = !!err?.esRed
+  const rechazo = !!err && !sinRespuesta
+  const final = rechazo && esRechazoFinal(err.message)
+  return (
+    <div ref={ref} style={{ ...marco(elegido), ...recien }}>
+      {selector}
+      {elegido && (!err ? (
+        <div style={{ background: '#fff', border: `2px solid ${C.ink}`, borderRadius: 8, padding: '0.7rem 0.8rem', textAlign: 'center' }}>
+          <div style={{ fontSize: '1.15rem', fontWeight: 800, lineHeight: 1.25 }}>Al confirmar te decimos qué aplicar</div>
+          <div style={{ fontSize: '0.88rem', marginTop: 2 }}>Todavía no apliques ningún descuento.</div>
+        </div>
+      ) : sinRespuesta ? (
+        <EnVezDelDescuento titulo="No sabemos si quedó registrado"
+          detalle={`${err.codigo === SIN_COMPROBAR ? `No se pudo comprobar: ${err.message}. ` : 'Se cortó la conexión. '}Tocá «Reintentar»: no se duplica y no se guarda para después.`} />
+      ) : final ? <EnVezDelDescuento titulo="Cobrá la cuenta normal" detalle={err.message} />
+        : <EnVezDelDescuento titulo="No quedó registrado" detalle={`Todavía no apliques el descuento. ${err.message}`} />)}
+      {elegido && !rechazo && <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{sinRespuesta ? 'Registro' : 'Se registra'}: {registra}</div>}
+      {elegido && !rechazo && nota && <div style={{ fontWeight: 700 }}>{nota}</div>}
+      {elegido && !rechazo && falta && <div style={{ fontWeight: 600, color: C.red, fontSize: '0.88rem' }}>{falta}</div>}
+      {elegido && !rechazo && (
+        <BotonConfirmar disabled={enviando || falta !== null} onClick={onConfirmar}>
+          {enviando ? 'Registrando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}
+        </BotonConfirmar>
+      )}
+      {elegido && rechazo && !final && !pideFactura(err.message) && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}
+    </div>
+  )
+}
+
+/** El botón que registra: tarda un instante en habilitarse al aparecer (`ESPERA_CONFIRMAR_MS`). */
+export function BotonConfirmar({ disabled, onClick, children, big = true, style }: { disabled: boolean; onClick: () => void; children: ReactNode; big?: boolean; style?: CSSProperties }) {
   const [listo, setListo] = useState(false)
   useEffect(() => { const id = setTimeout(() => setListo(true), ESPERA_CONFIRMAR_MS); return () => clearTimeout(id) }, [])
-  return <Btn big disabled={disabled || !listo} onClick={onClick}>{children}</Btn>
+  return <Btn big={big} disabled={disabled || !listo} onClick={onClick} style={style}>{children}</Btn>
 }

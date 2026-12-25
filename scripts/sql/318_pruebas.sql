@@ -1,0 +1,313 @@
+-- 318_pruebas · Corregir una propina de un día cerrado. UNA transacción descartada, sobre una base con la 307: aplica la 318, corre
+-- los casos y las mutaciones, aplica el rollback y termina en un error que descarta todo. Nunca prod. Se arma con 318_pruebas.py.
+-- Resultado: «318-OK …» o «318-FALLAN …». Todo ficticio: local propio y días de 1999.
+-- Turno base: TC 500 · efectivo ₡20.000 · barra electrónica ₡10.000 · A (salón) ₡30.000 electrónico · B (barra).
+--   electrónico = 30.000 + 10.000 = ₡40.000 (lo que paga Caja) · pozo = 20.000 + 10.000 + 30.000 = ₡60.000.
+begin;
+create temp table _antes318 on commit drop as
+  select p.oid::regprocedure::text as f, md5(p.prosrc) as h, p.proacl::text as acl from pg_proc p where p.pronamespace = 'public'::regnamespace;
+-- @@318@@
+create temp table _r318 (n serial, caso text, ok boolean, detalle text) on commit drop;
+create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$
+  insert into _r318 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
+create temp table _k318 (k text primary key, id uuid not null default gen_random_uuid()) on commit drop;
+create function pg_temp.k(p_k text) returns uuid language plpgsql as $f$
+declare v uuid; begin
+  select id into v from _k318 where k = p_k;
+  if v is null then insert into _k318 (k) values (p_k) returning id into v; end if; return v; end $f$;
+create temp table _t318 (t text primary key, n serial, dia date) on commit drop;
+
+select pg_temp.k(x) from unnest(array['OW', 'O2', 'CO', 'MA', 'MB', 'CA', 'SA', 'IN']) x;
+insert into public.locations (id, name) values ('p318z', 'Local Ficticio 318 Z'), ('p318y', 'Local Ficticio 318 Y');
+insert into auth.users (id, raw_user_meta_data) select id, json_build_object('full_name', 'Ficticio 318 ' || k)::jsonb from _k318;
+update public.profiles p set role = x.rol::public.user_role, is_active = x.activa
+  from (values ('OW', 'owner', true), ('O2', 'owner', true), ('CO', 'contador', true), ('MA', 'manager', true), ('MB', 'manager', true),
+               ('CA', 'cajero', true), ('SA', 'salonero', true), ('IN', 'owner', false)) x(k, rol, activa) where p.id = pg_temp.k(x.k);
+delete from public.profile_locations where profile_id in (select id from _k318);
+insert into public.profile_locations (profile_id, location_id, principal) values (pg_temp.k('MA'), 'p318z', true), (pg_temp.k('MB'), 'p318y', true),
+  (pg_temp.k('CA'), 'p318z', true), (pg_temp.k('SA'), 'p318z', true);
+insert into public.employees (id, full_name, role, is_active, location_id) values (pg_temp.k('A'), 'Ana Ficticia', 'salonero', true, 'p318z'),
+  (pg_temp.k('B'), 'Beto Ficticio', 'barman', true, 'p318z'), (pg_temp.k('C'), 'Caro Ficticia', 'salonero', true, 'p318z');
+
+-- arma un turno propio en su propio día. p_pago: nada · pendiente · rechazado · abierto (pagado, día sin cierre) · cerrado (pagado, cierre completo)
+create function pg_temp.arma(p text, p_pago text) returns void language plpgsql as $f$
+declare d date; begin
+  insert into _t318 (t) values (p); update _t318 set dia = date '1999-01-01' + n where t = p returning dia into d;
+  insert into public.tip_sessions (id, session_date, shift_type, exchange_rate, status, opened_by, pool_efectivo_crc, pool_barra_electronico_crc, pool_total_crc, location_id)
+    values (pg_temp.k(p), d, 'PM', 500, 'closed', pg_temp.k('OW'), 20000, 10000, 60000, 'p318z');
+  insert into public.tip_entries (session_id, employee_id, hours_worked, tip_amount_crc, points, payout_crc)
+    values (pg_temp.k(p), pg_temp.k('A'), 8, 30000, 80, 40000), (pg_temp.k(p), pg_temp.k('B'), 8, 0, 20, 20000);
+  if p_pago = 'nada' then return; end if;
+  insert into public.cash_sessions (id, opened_by, session_date, status, location_id) values (pg_temp.k(p || '/s'), pg_temp.k('CA'), d, 'closed', 'p318z');
+  insert into public.cash_movements (id, session_id, created_by, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id)
+    values (pg_temp.k(p || '/p'), pg_temp.k(p || '/s'), pg_temp.k('CA'), 'egreso_personal', 40000, 'Propinas turno ' || d || ' Noche', 'Propinas por turno', 'Efectivo', 'Registradora',
+            case p_pago when 'pendiente' then 'pendiente' when 'rechazado' then 'rechazado' else 'aprobado' end, 'p318z');
+  if p_pago = 'cerrado' then insert into public.cash_cierres_dia (session_date, tipo, manager, location_id) values (d, 'completo', 'Ficticio', 'p318z'); end if;
+end $f$;
+-- como X (null = anon); un error vuelve como {"error": "<sqlstate>:<mensaje>"}
+create function pg_temp.como(p_uid uuid, p_sql text) returns jsonb language plpgsql as $f$
+declare r jsonb; begin
+  if p_uid is null then perform set_config('request.jwt.claims', '{"role":"anon"}', true); set local role anon;
+  else perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true); set local role authenticated; end if;
+  execute 'select to_jsonb((' || p_sql || '))' into r;
+  reset role; perform set_config('request.jwt.claims', '', true); return r;
+exception when others then
+  reset role; perform set_config('request.jwt.claims', '', true);
+  return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
+end $f$;
+-- 'ACEPTÓ' y no null: un null en un bool_and da verde (PR #671)
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
+create function pg_temp.previa(p_quien text, p text) returns jsonb language sql set work_mem = '4MB' as $f$ select pg_temp.como(pg_temp.k(p_quien), format('public.propina_correccion_previa(%L)', pg_temp.k(p))) $f$;
+-- corrige: A pasa a tener p_a de electrónico. p = turno, p_id = pedido
+create function pg_temp.corr(p text, p_id text, p_a numeric, p_elige text default null, p_motivo text default 'se cargó mal', p_conf boolean default false,
+  p_quien text default 'MA', p_huella text default null, p_total numeric default null) returns jsonb language sql as $f$
+  select pg_temp.como(case when p_quien = 'anon' then null else pg_temp.k(p_quien) end, format('public.propina_turno_corregir(%L, %L, %L, %L::jsonb, null, %L::jsonb, %L, %L, %L)', pg_temp.k(p || p_id), pg_temp.k(p),
+    coalesce(p_huella, pg_temp.previa('OW', p)->>'huella', 'x'),
+    jsonb_build_array(jsonb_build_object('employee_id', pg_temp.k('A'), 'hours_worked', 8, 'tip_amount_crc', p_a, 'tip_amount_usd', 0, 'covered_role', null, 'points', 80, 'payout_crc', p_a + 10000),
+                      jsonb_build_object('employee_id', pg_temp.k('B'), 'hours_worked', 8, 'tip_amount_crc', 0, 'tip_amount_usd', 0, 'covered_role', null, 'points', 20, 'payout_crc', 20000)),
+    jsonb_build_object('pool_efectivo_crc', 20000, 'pool_efectivo_usd', 0, 'pool_barra_crc', 0, 'pool_barra_electronico_crc', 10000, 'pool_total_crc', coalesce(p_total, p_a + 30000)),
+    p_motivo, p_elige, p_conf)) $f$;
+-- Las lecturas llevan un `set` para que Postgres no las meta en la consulta de afuera: así ven lo que se acaba de escribir.
+-- la regla de pozo.ts (contribucionPozo) para este local: caja física, efectivo, ni pendiente ni rechazado
+create function pg_temp.pozo() returns numeric language sql set work_mem = '4MB' as $f$
+  select coalesce(sum(case when movement_type = 'ingreso' then amount_crc when movement_type like 'egreso%' then -amount_crc else 0 end), 0) from public.cash_movements
+   where location_id = 'p318z' and caja_origen in ('Caja Fuerte', 'Caja Proveedores', 'Registradora') and coalesce(method, '') in ('', 'Efectivo') and status = 'aprobado' $f$;
+-- propinasPagadasEnFecha (propinaPago.ts) del día del turno y de hoy
+create function pg_temp.pagadas(p_dia date) returns numeric language sql set work_mem = '4MB' as $f$
+  select coalesce(sum(m.amount_crc), 0) from public.cash_movements m left join public.cash_sessions s on s.id = m.session_id
+   where m.location_id = 'p318z' and m.subcategory = 'Propinas por turno' and m.status = 'aprobado' and m.method <> 'Transferencia'
+     and coalesce(s.session_date, (m.created_at at time zone 'America/Costa_Rica')::date) = p_dia $f$;
+create function pg_temp.hoy() returns date language sql as $f$ select (now() at time zone 'America/Costa_Rica')::date $f$;
+create function pg_temp.pago(p text) returns numeric language sql set work_mem = '4MB' as $f$ select amount_crc from public.cash_movements where id = pg_temp.k(p || '/p') $f$;
+create function pg_temp.elec(p text) returns numeric language sql set work_mem = '4MB' as $f$ select (public._propina_correccion_estado(pg_temp.k(p))->>'electronico')::numeric $f$;
+create function pg_temp.vig(p text) returns numeric language sql set work_mem = '4MB' as $f$ select (public._propina_correccion_estado(pg_temp.k(p))->>'vigente')::numeric $f$;
+create function pg_temp.aj(p text, p_id text) returns public.cash_movements language sql set work_mem = '4MB' as $f$ select m from public.cash_movements m where client_op_id = pg_temp.k(p || p_id) $f$;
+create function pg_temp.dia(p text) returns date language sql as $f$ select dia from _t318 where t = p $f$;
+create temp table _p318 (k text primary key, v numeric) on commit drop;
+create function pg_temp.marca(p text) returns void language sql set work_mem = '4MB' as $f$ insert into _p318 values (p, pg_temp.pozo()) $f$;
+create function pg_temp.mueve(p text) returns numeric language sql set work_mem = '4MB' as $f$ select pg_temp.pozo() - v from _p318 where k = p $f$;
+
+-- ── T · cada fila de la tabla ──
+select pg_temp.arma('t1', 'nada'); select pg_temp.marca('t1');
+select pg_temp.r('T01 sin pago: se corrige y Caja no cambia', x @> '{"estado": "listo", "caso": "sin_pago"}' and pg_temp.elec('t1') = 45000 and pg_temp.mueve('t1') = 0, x::text)
+  from (select pg_temp.corr('t1', 'a', 35000, null, null) x) q;
+select pg_temp.r('T01b sin pago y con elección: no se guarda', pg_temp.err(pg_temp.corr('t1', 'b', 36000, 'efectivo_hoy')) = 'PC001' and pg_temp.elec('t1') = 45000);
+select pg_temp.arma('t2', 'rechazado'); select pg_temp.marca('t2');
+select pg_temp.r('T02 pago rechazado: se corrige y el rechazado queda como estaba', x @> '{"caso": "sin_pago"}' and pg_temp.pago('t2') = 40000 and pg_temp.mueve('t2') = 0, x::text)
+  from (select pg_temp.corr('t2', 'a', 35000, null, null) x) q;
+select pg_temp.arma('t3', 'pendiente'); select pg_temp.marca('t3');
+select pg_temp.r('T03 pendiente: cambia su monto a 45.000, el pozo no se mueve', x @> '{"caso": "pendiente"}' and pg_temp.pago('t3') = 45000 and pg_temp.mueve('t3') = 0
+  and (select status from public.cash_movements where id = pg_temp.k('t3/p')) = 'pendiente', x::text) from (select pg_temp.corr('t3', 'a', 35000, null, null) x) q;
+select pg_temp.arma('t4', 'abierto'); select pg_temp.marca('t4');
+select pg_temp.r('T04 pagado, día abierto: cambia el monto (40.000 → 45.000) y el pozo baja 5.000', x @> '{"caso": "dia_abierto"}' and pg_temp.pago('t4') = 45000 and pg_temp.mueve('t4') = -5000
+  and pg_temp.pagadas(pg_temp.dia('t4')) = 45000, x::text) from (select pg_temp.corr('t4', 'a', 35000, null, null) x) q;
+select pg_temp.arma('t5', 'cerrado'); select pg_temp.marca('t5');
+select pg_temp.r('T05 día cerrado sin motivo: no', pg_temp.err(pg_temp.corr('t5', 'x', 30000, null, '  ')) = 'PC004');
+select pg_temp.r('T06 día cerrado, el electrónico no cambia: con motivo, sin elección y sin Caja', x @> '{"caso": "dia_cerrado", "diferencia": 0}' and pg_temp.mueve('t5') = 0 and pg_temp.pago('t5') = 40000, x::text)
+  from (select pg_temp.corr('t5', 'a', 30000) x) q;
+select pg_temp.r('T06b sin diferencia no se acepta una elección', pg_temp.err(pg_temp.corr('t5', 'b', 30000, 'efectivo_hoy')) = 'PC001');
+
+-- ── S · sube 5.000 con el día cerrado ──
+select pg_temp.arma('s1', 'cerrado'); select pg_temp.marca('s1');
+select pg_temp.r('S01 sube sin elegir, o con una elección de baja: no, y no quedó NADA (propinas, Caja ni rastro)',
+  pg_temp.err(pg_temp.corr('s1', 'x', 35000)) = 'PC002' and pg_temp.err(pg_temp.corr('s1', 'x', 35000, 'devuelto_efectivo')) = 'PC002' and pg_temp.err(pg_temp.corr('s1', 'x', 35000, 'cualquiera')) = 'PC002'
+  and pg_temp.elec('s1') = 40000 and pg_temp.mueve('s1') = 0 and not exists (select 1 from public.propina_correcciones where tip_session_id = pg_temp.k('s1')));
+select pg_temp.r('S02 efectivo hoy: pozo −5.000, pago viejo intacto, movimiento de HOY', x @> '{"diferencia": 5000}' and pg_temp.mueve('s1') = -5000 and pg_temp.pago('s1') = 40000 and pg_temp.elec('s1') = 45000
+  and (pg_temp.aj('s1', 'a')).movement_type = 'egreso_personal' and (pg_temp.aj('s1', 'a')).amount_crc = 5000 and (pg_temp.aj('s1', 'a')).session_id is null
+  and ((pg_temp.aj('s1', 'a')).created_at at time zone 'America/Costa_Rica')::date = pg_temp.hoy() and (pg_temp.aj('s1', 'a')).location_id = 'p318z', x::text)
+  from (select pg_temp.corr('s1', 'a', 35000, 'efectivo_hoy') x) q;
+select pg_temp.r('S03 el ajuste no es «Propinas por turno», no suma en lo pagado del día viejo ni de hoy, y dice «propina»', pg_temp.pagadas(pg_temp.dia('s1')) = 40000 and pg_temp.pagadas(pg_temp.hoy()) = 0
+  and (pg_temp.aj('s1', 'a')).subcategory = 'Ajuste de propinas' and (pg_temp.aj('s1', 'a')).description !~ '^Propinas turno' and (pg_temp.aj('s1', 'a')).account_id is null);
+create function pg_temp.dos(p text) returns jsonb language plpgsql as $f$
+declare h text := pg_temp.previa('OW', p)->>'huella'; a jsonb; b jsonb; c jsonb; begin
+  a := pg_temp.corr(p, 'a', 35000, 'efectivo_hoy', p_huella => h); b := pg_temp.corr(p, 'a', 35000, 'efectivo_hoy', p_huella => h);
+  c := pg_temp.corr(p, 'a', 36000, 'efectivo_hoy', p_huella => h);
+  return jsonb_build_object('a', a, 'b', b, 'c', c, 'd', pg_temp.corr(p, 'z', 35000, 'efectivo_hoy', p_huella => h)); end $f$;
+select pg_temp.arma('s2', 'cerrado'); select pg_temp.marca('s2');
+select pg_temp.r('S04 el mismo pedido otra vez no duplica; con otros datos o con lo que se vio antes, no guarda', x->'a' @> '{"repetido": false}' and x->'b' @> '{"repetido": true, "diferencia": 5000}'
+  and x#>>'{a,movimiento_id}' = x#>>'{b,movimiento_id}' and pg_temp.err(x->'c') = 'PC007' and pg_temp.err(x->'d') = 'PC001' and pg_temp.mueve('s2') = -5000 and pg_temp.elec('s2') = 45000, x::text) from (select pg_temp.dos('s2') x) q;
+select pg_temp.arma('s3', 'cerrado'); select pg_temp.marca('s3');
+select pg_temp.r('S05 transferencia: pendiente, desde Banco, el pozo no se mueve', x @> '{"diferencia": 5000}' and pg_temp.mueve('s3') = 0 and (pg_temp.aj('s3', 'a')).method = 'Transferencia'
+  and (pg_temp.aj('s3', 'a')).caja_origen = 'Banco' and (pg_temp.aj('s3', 'a')).status = 'pendiente' and pg_temp.vig('s3') = 45000, x::text) from (select pg_temp.corr('s3', 'a', 35000, 'transferencia') x) q;
+update public.cash_movements set status = 'rechazado' where client_op_id = pg_temp.k('s3a');
+select pg_temp.r('S06 si rechazan esa transferencia, vuelve a deberse: guardar igual pide elegir de nuevo', pg_temp.vig('s3') = 40000 and pg_temp.err(pg_temp.corr('s3', 'b', 35000)) = 'PC002'
+  and pg_temp.corr('s3', 'c', 35000, 'efectivo_hoy') @> '{"diferencia": 5000}' and pg_temp.mueve('s3') = -5000);
+select pg_temp.arma('s4', 'cerrado'); select pg_temp.marca('s4');
+select pg_temp.r('S07 ya estaba pagado: solo el rastro', x @> '{"diferencia": 5000, "movimiento_id": null}' and pg_temp.mueve('s4') = 0 and pg_temp.aj('s4', 'a') is null and pg_temp.vig('s4') = 45000, x::text)
+  from (select pg_temp.corr('s4', 'a', 35000, 'ya_pagado') x) q;
+select pg_temp.arma('s5', 'cerrado'); select pg_temp.marca('s5');
+select pg_temp.r('S08 diferencia mayor que lo pagado: pide confirmar (y confirmada entra)', pg_temp.err(pg_temp.corr('s5', 'x', 330000, 'efectivo_hoy')) = 'PC003' and pg_temp.elec('s5') = 40000 and pg_temp.mueve('s5') = 0
+  and pg_temp.corr('s5', 'a', 80000, 'efectivo_hoy', p_conf => true) @> '{"diferencia": 50000}' and pg_temp.mueve('s5') = -50000);
+
+-- ── B · baja 5.000 ──
+select pg_temp.arma('b1', 'cerrado'); select pg_temp.marca('b1');
+select pg_temp.r('B01 baja sin elegir o con una de subida: no', pg_temp.err(pg_temp.corr('b1', 'x', 25000)) = 'PC002' and pg_temp.err(pg_temp.corr('b1', 'x', 25000, 'ya_pagado')) = 'PC002');
+select pg_temp.r('B02 lo devolvieron en efectivo: ingreso de hoy, pozo +5.000, y no suma como propina pagada', x @> '{"diferencia": -5000}' and pg_temp.mueve('b1') = 5000 and pg_temp.pago('b1') = 40000
+  and (pg_temp.aj('b1', 'a')).movement_type = 'ingreso' and (pg_temp.aj('b1', 'a')).caja_origen = 'Registradora' and pg_temp.pagadas(pg_temp.hoy()) = 0 and pg_temp.vig('b1') = 35000, x::text)
+  from (select pg_temp.corr('b1', 'a', 25000, 'devuelto_efectivo') x) q;
+select pg_temp.arma('b2', 'cerrado'); select pg_temp.marca('b2');
+select pg_temp.r('B03 no se recupera: solo el rastro', x @> '{"diferencia": -5000}' and pg_temp.mueve('b2') = 0 and pg_temp.vig('b2') = 35000 and pg_temp.elec('b2') = 35000, x::text) from (select pg_temp.corr('b2', 'a', 25000, 'no_se_recupera') x) q;
+
+-- ── D · dos seguidas, ida y vuelta ──
+select pg_temp.arma('d1', 'cerrado'); select pg_temp.marca('d1');
+select pg_temp.r('D01 40 → 45 → 52 (mil): paga 5.000 y después 7.000, no 12.000', pg_temp.corr('d1', 'a', 35000, 'efectivo_hoy') @> '{"diferencia": 5000}' and pg_temp.corr('d1', 'b', 42000, 'efectivo_hoy') @> '{"diferencia": 7000}'
+  and pg_temp.mueve('d1') = -12000 and pg_temp.vig('d1') = 52000 and pg_temp.pago('d1') = 40000);
+select pg_temp.r('D02 volver al valor original pide decir si la plata volvió; si volvió, el pozo queda como al principio', pg_temp.err(pg_temp.corr('d1', 'c', 30000)) = 'PC002'
+  and pg_temp.corr('d1', 'd', 30000, 'devuelto_efectivo') @> '{"diferencia": -12000}' and pg_temp.mueve('d1') = 0 and pg_temp.vig('d1') = 40000);
+select pg_temp.arma('d2', 'cerrado'); select pg_temp.marca('d2');
+select pg_temp.r('D03 «ya estaba pagado» +5.000 y después baja a 40.000: la diferencia es −5.000', pg_temp.corr('d2', 'a', 35000, 'ya_pagado') @> '{"diferencia": 5000}'
+  and pg_temp.corr('d2', 'b', 30000, 'no_se_recupera') @> '{"diferencia": -5000}' and pg_temp.mueve('d2') = 0 and pg_temp.vig('d2') = 40000);
+select pg_temp.arma('d3', 'cerrado'); select pg_temp.marca('d3');
+select pg_temp.corr('d3', 'a', 35000, 'efectivo_hoy'); delete from public.cash_cierres_dia where session_date = pg_temp.dia('d3');
+select pg_temp.r('D04 deshacen el cierre y corrigen a 47.000: el pago viejo queda en 42.000 (47 − 5 ya ajustados): el equipo recibe 47.000 en total',
+  pg_temp.corr('d3', 'b', 37000, null, null) @> '{"caso": "dia_abierto", "diferencia": 2000}' and pg_temp.pago('d3') = 42000 and pg_temp.mueve('d3') = -7000 and pg_temp.vig('d3') = 47000);
+
+-- ── C · otro aparato cambió algo después de que se vio ──
+create function pg_temp.pisado(p text, p_sql text, p_elige text default 'efectivo_hoy') returns text language plpgsql as $f$
+declare h text := pg_temp.previa('MA', p)->>'huella'; begin execute p_sql; return pg_temp.err(pg_temp.corr(p, 'q' || md5(p_sql), 35000, p_elige, p_huella => h)); end $f$;
+select pg_temp.arma('c1', 'cerrado'); select pg_temp.marca('c1');
+select pg_temp.r('C01 cambió una propina, las horas, el pozo, el pago, el estado del pago o el cierre: no guarda y lo dice', bool_and(ok), string_agg(ok::text, ',')) from (
+  select pg_temp.pisado('c1', q) = 'PC001' as ok from unnest(array[
+    format('update public.tip_entries set tip_amount_crc = 31000 where session_id = %L and employee_id = %L', pg_temp.k('c1'), pg_temp.k('A')),
+    format('update public.tip_entries set hours_worked = 7 where session_id = %L and employee_id = %L', pg_temp.k('c1'), pg_temp.k('B')),
+    format('update public.tip_sessions set pool_efectivo_crc = 21000 where id = %L', pg_temp.k('c1')),
+    format('update public.cash_movements set amount_crc = 41000 where id = %L', pg_temp.k('c1/p')),
+    format('update public.cash_movements set status = %L where id = %L', 'pendiente', pg_temp.k('c1/p')),
+    format('update public.cash_movements set status = %L where id = %L', 'aprobado', pg_temp.k('c1/p')),
+    format('delete from public.cash_cierres_dia where session_date = %L', pg_temp.dia('c1'))]) q) z;
+select pg_temp.r('C02 nada de eso dejó algo escrito', not exists (select 1 from public.propina_correcciones where tip_session_id = pg_temp.k('c1')));
+
+-- ── E · datos que no cierran ──
+select pg_temp.arma('e1', 'cerrado'); select pg_temp.marca('e1');
+select pg_temp.r('E01 el total del pozo no es la suma de sus partes: no', pg_temp.err(pg_temp.corr('e1', 'x', 35000, 'efectivo_hoy', p_total => 99000)) = '22023');
+create function pg_temp.cruda(p text, p_per text, p_quitar text default 'null', p_poz text default null) returns text language sql as $f$
+  select pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('public.propina_turno_corregir(gen_random_uuid(), %L, %L, %L::jsonb, %s, %L::jsonb, %L, %L)', pg_temp.k(p), pg_temp.previa('MA', p)->>'huella', p_per, p_quitar,
+    coalesce(p_poz, '{"pool_efectivo_crc": 20000, "pool_efectivo_usd": 0, "pool_barra_crc": 0, "pool_barra_electronico_crc": 10000, "pool_total_crc": 65000}'), 'motivo', 'efectivo_hoy'))) $f$;
+create function pg_temp.pj(p text, p_h text, p_crc text, p_pago text) returns text language sql as $f$
+  select format('{"employee_id": "%s", "hours_worked": %s, "tip_amount_crc": %s, "tip_amount_usd": 0, "points": 1, "payout_crc": %s}', pg_temp.k(p), p_h, p_crc, p_pago) $f$;
+select pg_temp.r('E02 falta una persona que estaba, repetida, sin horas, en negativo, NaN o que no suma: no', bool_and(ok), string_agg(ok::text, ',')) from (
+  select pg_temp.cruda('e1', '[' || q || ']') = '22023' as ok from unnest(array[pg_temp.pj('A', '8', '35000', '65000'),
+    pg_temp.pj('A', '8', '35000', '45000') || ',' || pg_temp.pj('A', '8', '35000', '20000'), pg_temp.pj('A', '0', '35000', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000'),
+    pg_temp.pj('A', '8', '-1', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000'), pg_temp.pj('A', '8', '"NaN"', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000'),
+    pg_temp.pj('A', '8', '35000', 'null') || ',' || pg_temp.pj('B', '8', '0', '20000'), pg_temp.pj('A', '8', '35000', '35000') || ',' || pg_temp.pj('B', '8', '0', '20000'), '']) q) z;
+select pg_temp.r('E03 un pozo negativo o vacío: no', pg_temp.cruda('e1', '[' || pg_temp.pj('A', '8', '35000', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000') || ']', 'null', '{"pool_efectivo_crc": -1}') = '22023');
+select pg_temp.r('E04 nada quedó escrito en e1', pg_temp.elec('e1') = 40000 and pg_temp.mueve('e1') = 0 and not exists (select 1 from public.propina_correcciones where tip_session_id = pg_temp.k('e1')));
+select pg_temp.r('E05 sacar a una persona a propósito y sumar otra sí', pg_temp.cruda('e1', '[' || pg_temp.pj('C', '8', '35000', '45000') || ',' || pg_temp.pj('B', '8', '0', '20000') || ']', format('array[%L]::uuid[]', pg_temp.k('A'))) = 'ACEPTÓ');
+select pg_temp.r('E05b quedan dos, sin la que se sacó, y el rastro la recuerda', (select count(*) from public.tip_entries where session_id = pg_temp.k('e1')) = 2 and not exists (select 1 from public.tip_entries where session_id = pg_temp.k('e1') and employee_id = pg_temp.k('A'))
+  and (select antes->'entradas' @> jsonb_build_array(jsonb_build_object('employee_id', pg_temp.k('A'))) from public.propina_correcciones where tip_session_id = pg_temp.k('e1')));
+select pg_temp.arma('e2', 'cerrado');
+insert into public.cash_movements (created_by, session_id, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id)
+  select created_by, session_id, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id from public.cash_movements where id = pg_temp.k('e2/p');
+select pg_temp.r('E06 el turno tiene dos pagos en Caja: con diferencia no se adivina; sin diferencia se corrige', pg_temp.err(pg_temp.corr('e2', 'x', 35000, 'efectivo_hoy')) = 'PC005' and pg_temp.corr('e2', 'a', 30000) @> '{"diferencia": 0}');
+select pg_temp.arma('e3', 'cerrado');
+insert into public.tip_sessions (session_date, shift_type, status, opened_by, location_id) values (pg_temp.dia('e3'), 'PM', 'closed', pg_temp.k('OW'), 'p318z');
+select pg_temp.r('E07 el turno está repetido en Propinas: con diferencia no se adivina', pg_temp.err(pg_temp.corr('e3', 'x', 35000, 'efectivo_hoy')) = 'PC005');
+select pg_temp.arma('e4', 'nada'); update public.tip_sessions set status = 'open' where id = pg_temp.k('e4');
+select pg_temp.r('E08 un turno abierto no se corrige por acá', pg_temp.err(pg_temp.corr('e4', 'x', 35000)) = '22023');
+select pg_temp.arma('e5', 'cerrado'); update public.cash_cierres_dia set location_id = 'p318y' where session_date = pg_temp.dia('e5');
+select pg_temp.r('E09 el cierre completo de OTRO local no cierra este día', pg_temp.previa('MA', 'e5')->>'caso' = 'dia_abierto');
+select pg_temp.arma('e6', 'cerrado'); update public.cash_cierres_dia set tipo = 'parcial_mediodia' where session_date = pg_temp.dia('e6');
+select pg_temp.r('E10 con solo el mediodía sellado, el día sigue abierto', pg_temp.previa('MA', 'e6')->>'caso' = 'dia_abierto');
+
+-- ── P · permisos ──
+select pg_temp.arma('p1', 'cerrado'); select pg_temp.marca('p1');
+select pg_temp.r('P01 cajero, contador, salonero, dueño inactivo, encargado de otro local y anon: ni leen la previa ni corrigen', bool_and(ok), string_agg(ok::text, ',')) from (
+  select pg_temp.err(pg_temp.corr('p1', 'x' || q, 35000, 'efectivo_hoy', p_quien => q)) = '42501' and pg_temp.err(pg_temp.previa(q, 'p1')) = '42501' as ok from unnest(array['CA', 'CO', 'SA', 'IN', 'MB']) q
+  union all select pg_temp.err(pg_temp.corr('p1', 'xan', 35000, 'efectivo_hoy', p_quien => 'anon')) = '42501' and pg_temp.err(pg_temp.como(null, format('public.propina_correccion_previa(%L)', pg_temp.k('p1')))) = '42501') z;
+select pg_temp.r('P02 dueño y encargado del local sí', pg_temp.corr('p1', 'a', 35000, 'efectivo_hoy', p_quien => 'OW') @> '{"estado": "listo"}' and pg_temp.corr('p1', 'b', 36000, 'efectivo_hoy', p_quien => 'MA') @> '{"diferencia": 1000}');
+create function pg_temp.ven(p_quien text) returns int language sql set work_mem = '4MB' as $f$ select (pg_temp.como(pg_temp.k(p_quien), '(select count(*) from public.propina_correcciones where location_id = ''p318z'')')->>0)::int $f$;
+select pg_temp.r('P03 el rastro lo leen dueño, encargado del local y contador; los demás, nada', pg_temp.ven('OW') > 5 and pg_temp.ven('MA') = pg_temp.ven('OW') and pg_temp.ven('CO') = pg_temp.ven('OW')
+  and pg_temp.ven('CA') = 0 and pg_temp.ven('SA') = 0 and pg_temp.ven('MB') = 0 and pg_temp.ven('IN') = 0);
+select pg_temp.r('P04 nadie escribe el rastro por la API, ni corre las funciones internas', (select bool_and(not has_table_privilege(r, t, a)) from unnest(array['anon', 'authenticated']) r,
+    unnest(array['public.propina_correcciones', 'public.propina_correcciones_vistas']) t, unnest(array['insert', 'update', 'delete', 'truncate']) a)
+  and not has_table_privilege('anon', 'public.propina_correcciones', 'select') and not has_table_privilege('authenticated', 'public.propina_correcciones_vistas', 'select')
+  and (select bool_and(not has_function_privilege(r, p.oid, 'execute')) and count(*) = 8 from pg_proc p, unnest(array['anon', 'authenticated']) r where p.pronamespace = 'public'::regnamespace and p.proname like '\_propina\_correcci%'));
+create function pg_temp.rompe(p_sql text) returns text language plpgsql as $f$ begin execute p_sql; return 'ACEPTÓ'; exception when others then return sqlstate; end $f$;
+select pg_temp.r('P05 ni la base lo edita ni lo borra', pg_temp.rompe('update public.propina_correcciones set motivo = ''x''') = '42501' and pg_temp.rompe('delete from public.propina_correcciones') = '42501'
+  and pg_temp.rompe('truncate public.propina_correcciones cascade') = '42501');
+select pg_temp.r('P06 search_path fijo en todas las funciones nuevas', (select bool_and(coalesce(array_to_string(proconfig, ',') like '%search_path=public, pg_temp%', false)) from pg_proc
+  where pronamespace = 'public'::regnamespace and proname ~ 'propina_(correccion|turno_corregir)'));
+
+-- ── H · a qué día va la plata ──
+select pg_temp.arma('h1', 'cerrado'); select pg_temp.arma('h2', 'cerrado'); select pg_temp.arma('h3', 'cerrado');
+insert into public.cash_sessions (id, opened_by, session_date, shift_type, status, location_id) values (pg_temp.k('ayer'), pg_temp.k('CA'), pg_temp.hoy() - 1, 'Noche', 'closed', 'p318z');
+select pg_temp.marca('h1');
+select pg_temp.r('H01 ayer quedó sin cierre: efectivo no (ese conteo no cuadraría); transferencia y «ya pagado» sí', pg_temp.err(pg_temp.corr('h1', 'x', 35000, 'efectivo_hoy')) = 'PC006' and pg_temp.elec('h1') = 40000
+  and pg_temp.err(pg_temp.corr('h1', 'y', 25000, 'devuelto_efectivo')) = 'PC006' and pg_temp.corr('h1', 'a', 35000, 'transferencia') @> '{"estado": "listo"}' and pg_temp.mueve('h1') = 0
+  and pg_temp.previa('MA', 'h1')#>>'{caja,sin_cerrar}' = (pg_temp.hoy() - 1)::text);
+update public.cash_sessions set status = 'open' where id = pg_temp.k('ayer');
+select pg_temp.r('H02 pasada la medianoche, con la caja de ayer todavía abierta: va a ESA caja (su día y su cuadre)', pg_temp.corr('h2', 'a', 35000, 'efectivo_hoy') @> '{"estado": "listo"}'
+  and (pg_temp.aj('h2', 'a')).session_id = pg_temp.k('ayer') and (pg_temp.aj('h2', 'a')).shift = 'Noche');
+select pg_temp.r('H03 una devolución entra a esa caja como ingreso y no como pago a proveedor', pg_temp.corr('h3', 'a', 25000, 'devuelto_efectivo') @> '{"estado": "listo"}'
+  and (pg_temp.aj('h3', 'a')).session_id = pg_temp.k('ayer') and (pg_temp.aj('h3', 'a')).caja_origen <> 'Caja Proveedores');
+delete from public.cash_sessions where id = pg_temp.k('ayer');
+select pg_temp.r('H04 si borran ese ajuste de Caja, la diferencia vuelve a deberse', pg_temp.vig('h2') = 40000 and pg_temp.vig('h3') = 40000);
+
+-- ── V · aviso al dueño ──
+create function pg_temp.porver(p_quien text) returns jsonb language sql set work_mem = '4MB' as $f$ select pg_temp.como(pg_temp.k(p_quien), 'public.propina_correcciones_por_ver()') $f$;
+create function pg_temp.avisa(p_quien text, p text) returns boolean language sql as $f$ select pg_temp.porver(p_quien) @> jsonb_build_array(jsonb_build_object('id', pg_temp.k(p))) $f$;
+select pg_temp.r('V01 el dueño ve las de día cerrado de otros; no las suyas ni las de día abierto', pg_temp.avisa('OW', 's1a') and pg_temp.avisa('OW', 'p1b') and not pg_temp.avisa('OW', 'p1a') and pg_temp.avisa('O2', 'p1a')
+  and not pg_temp.avisa('OW', 't4a') and not pg_temp.avisa('OW', 't1a'));
+select pg_temp.r('V02 «Visto» la saca solo para ese dueño, y repetirlo no falla', pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public.propina_correccion_vista(%L)', pg_temp.k('s1a')))) = 'ACEPTÓ'
+  and pg_temp.err(pg_temp.como(pg_temp.k('OW'), format('public.propina_correccion_vista(%L)', pg_temp.k('s1a')))) = 'ACEPTÓ' and not pg_temp.avisa('OW', 's1a') and pg_temp.avisa('O2', 's1a'));
+select pg_temp.r('V03 encargado, cajero, contador y anon no', (select bool_and(pg_temp.err(pg_temp.porver(q)) = '42501' and pg_temp.err(pg_temp.como(pg_temp.k(q), format('public.propina_correccion_vista(%L)', pg_temp.k('s2a')))) = '42501')
+  from unnest(array['MA', 'CA', 'CO', 'SA', 'IN']) q) and pg_temp.err(pg_temp.como(null, 'public.propina_correcciones_por_ver()')) = '42501');
+
+-- ── X · mutaciones: cada una deshace un arreglo y su caso tiene que caer ──
+create temp table _m318 (mut text, cae boolean, det text) on commit drop;
+create function pg_temp.mutar(p_mut text, p_fn text, p_de text, p_a text, p_caso text) returns void language plpgsql as $f$
+declare d text; v boolean; begin
+  d := pg_get_functiondef(p_fn::regprocedure);
+  if (length(d) - length(replace(d, p_de, ''))) / length(p_de) <> 1 then insert into _m318 values (p_mut, false, 'ancla repetida o ausente'); return; end if;
+  begin
+    execute replace(d, p_de, p_a); execute 'select ' || p_caso into v;
+    raise exception 'mut318:%', coalesce(v, false);
+  exception when others then
+    insert into _m318 values (p_mut, sqlerrm = 'mut318:f' or sqlerrm = 'mut318:false', sqlerrm);
+  end;
+end $f$;
+create function pg_temp.fc() returns text language sql as $$ select 'public.propina_turno_corregir(uuid,uuid,text,jsonb,uuid[],jsonb,text,text,boolean)' $$;
+create function pg_temp.fe() returns text language sql as $$ select 'public._propina_correccion_estado(uuid)' $$;
+do $x$ declare i int; begin for i in 1..20 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
+create function pg_temp.ida(p text) returns boolean language sql as $f$ select pg_temp.corr(p, 'a', 35000, 'efectivo_hoy') @> '{"diferencia": 5000}' and pg_temp.corr(p, 'b', 42000, 'efectivo_hoy') @> '{"diferencia": 7000}' $f$;
+select pg_temp.mutar('X01 mide contra el pago original (cobraría dos veces)', pg_temp.fe(), 'p.amount_crc + v_ajustes end', 'p.amount_crc end', $$pg_temp.ida('x1')$$);
+select pg_temp.mutar('X02 no compara lo que se vio', pg_temp.fc(), $$md5(v_antes::text) <> p_huella$$, 'false', $$pg_temp.pisado('x2', format('update public.cash_movements set amount_crc = 41000 where id = %L', pg_temp.k('x2/p'))) = 'PC001'$$);
+select pg_temp.mutar('X03 sin el freno del pedido repetido', pg_temp.fc(), 'if found then', 'if false then', $$pg_temp.dos('x3')->'b' @> '{"repetido": true}'$$);
+select pg_temp.mutar('X04 no pide el motivo', pg_temp.fc(), 'if v_motivo is null then', 'if false then', $$pg_temp.err(pg_temp.corr('x4', 'a', 30000, null, ' ')) = 'PC004'$$);
+select pg_temp.mutar('X05 no pide elegir', pg_temp.fc(), $$in ('efectivo_hoy', 'transferencia', 'ya_pagado')) is not true$$, $$in ('efectivo_hoy', 'transferencia', 'ya_pagado')) is false$$, $$pg_temp.err(pg_temp.corr('x5', 'a', 35000)) = 'PC002'$$);
+select pg_temp.mutar('X06 no pide confirmar el monto', pg_temp.fc(), 'v_dif > v_vig and', 'false and', $$pg_temp.err(pg_temp.corr('x6', 'a', 330000, 'efectivo_hoy')) = 'PC003'$$);
+select pg_temp.mutar('X07 el ajuste como «Propinas por turno»', pg_temp.fc(), $$'Ajuste de propinas'$$, $$'Propinas por turno'$$, $$pg_temp.corr('x7', 'a', 35000, 'efectivo_hoy') is not null and pg_temp.pagadas(pg_temp.hoy()) = 0$$);
+select pg_temp.mutar('X08 la transferencia sale de la caja', pg_temp.fc(), $$then 'Banco' else$$, $$then 'Registradora' else$$, $$pg_temp.corr('x8', 'a', 35000, 'transferencia') is not null and (pg_temp.aj('x8', 'a')).caja_origen = 'Banco'$$);
+select pg_temp.mutar('X09 la devolución sale en vez de entrar', pg_temp.fc(), $$'egreso_personal' else 'ingreso'$$, $$'egreso_personal' else 'egreso_personal'$$, $$pg_temp.corr('x9', 'a', 25000, 'devuelto_efectivo') is not null and (pg_temp.aj('x9', 'a')).movement_type = 'ingreso'$$);
+select pg_temp.mutar('X10 el cierre de otro local cuenta', pg_temp.fe(), 'c.location_id = p.location_id and', '', $$pg_temp.previa('MA', 'e5')->>'caso' = 'dia_abierto'$$);
+select pg_temp.mutar('X11 el mediodía sellado cuenta como día cerrado', pg_temp.fe(), $$and c.tipo = 'completo'$$, '', $$pg_temp.previa('MA', 'e6')->>'caso' = 'dia_abierto'$$);
+select pg_temp.mutar('X12 un ajuste rechazado sigue contando', pg_temp.fe(), $$when m.id is null or m.status = 'rechazado' then 0$$, 'when m.id is null then 0',
+  $$pg_temp.corr('x12', 'a', 35000, 'transferencia') is not null and pg_temp.rompe(format('update public.cash_movements set status = ''rechazado'' where client_op_id = %L', pg_temp.k('x12a'))) = 'ACEPTÓ' and pg_temp.vig('x12') = 40000$$);
+select pg_temp.mutar('X13 el día abierto pisa lo ya ajustado', pg_temp.fc(), $$v_elec - (v_antes->>'ajustes')::numeric$$, 'v_elec',
+  $$pg_temp.corr('x14', 'a', 35000, 'efectivo_hoy') is not null and pg_temp.rompe(format('delete from public.cash_cierres_dia where session_date = %L', pg_temp.dia('x14'))) = 'ACEPTÓ' and pg_temp.corr('x14', 'b', 37000, null) is not null and pg_temp.pago('x14') = 42000$$);
+select pg_temp.mutar('X14 dos pagos: adivina', pg_temp.fc(), $$(v_antes->>'pagos')::int > 1 or$$, '', $$pg_temp.err(pg_temp.corr('e2', 'm', 35000, 'efectivo_hoy')) = 'PC005'$$);
+select pg_temp.mutar('X15 el cajero corrige', 'public._propina_correccion_permiso(uuid)', $$('owner', 'manager')$$, $$('owner', 'manager', 'cajero')$$, $$pg_temp.err(pg_temp.corr('x15', 'a', 35000, 'efectivo_hoy', p_quien => 'CA')) = '42501'$$);
+select pg_temp.mutar('X16 un encargado corrige otro local', 'public._propina_correccion_permiso(uuid)', 'or not public.puede_ver_local(v_local)', '', $$pg_temp.err(pg_temp.corr('x16', 'a', 35000, 'efectivo_hoy', p_quien => 'MB')) = '42501'$$);
+select pg_temp.mutar('X17 se pierde una persona', pg_temp.fc(), 'and not (e.employee_id = any (coalesce(p_quitar, ''{}'')))', 'and false', $$pg_temp.cruda('x17', '[' || pg_temp.pj('A', '8', '35000', '65000') || ']') = '22023'$$);
+select pg_temp.mutar('X18 un reparto que no suma', pg_temp.fc(), 'abs(v_total - v_pagado) > v_n + 1', 'false', $$pg_temp.cruda('x18', '[' || pg_temp.pj('A', '8', '35000', '1') || ',' || pg_temp.pj('B', '8', '0', '1') || ']') = '22023'$$);
+insert into public.cash_sessions (id, opened_by, session_date, status, location_id) values (pg_temp.k('ayer2'), pg_temp.k('CA'), pg_temp.hoy() - 1, 'closed', 'p318z');
+select pg_temp.mutar('X19 efectivo con un día anterior sin cerrar', pg_temp.fc(), $$v_caja->>'sin_cerrar' is not null$$, 'false', $$pg_temp.err(pg_temp.corr('x19', 'a', 35000, 'efectivo_hoy')) = 'PC006'$$);
+update public.cash_sessions set status = 'open' where id = pg_temp.k('ayer2');
+select pg_temp.mutar('X20 no va a la caja abierta', pg_temp.fc(), $$(v_caja->>'session_id')::uuid$$, 'null', $$pg_temp.corr('x20', 'a', 35000, 'efectivo_hoy') is not null and (pg_temp.aj('x20', 'a')).session_id = pg_temp.k('ayer2')$$);
+insert into _r318 (caso, ok, detalle) select 'MUT ' || mut || ' → cae', cae, det from _m318;
+
+-- ── vuelta atrás ──
+-- @@318R@@
+select pg_temp.r('R01 no queda ninguna función de más ni distinta (salvo el candado del rastro)', not exists (
+  (select f, h, acl from _antes318 except select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace)
+  union all (select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname <> '_propina_correcciones_inmutable' except select f, h, acl from _antes318)));
+select pg_temp.r('R02 el rastro con filas queda, sin acceso, y los ajustes siguen en Caja', exists (select 1 from public.propina_correcciones) and not has_table_privilege('authenticated', 'public.propina_correcciones', 'select') and (pg_temp.aj('s1', 'a')).amount_crc = 5000);
+
+do $fin$
+declare v_mal text; v_n int; v_m int;
+begin
+  select count(*), count(*) filter (where caso like 'MUT %'), string_agg(caso || coalesce(' [' || left(detalle, 500) || ']', ''), E'\n') filter (where ok is not true) into v_n, v_m, v_mal from _r318;
+  if v_mal is null then raise exception '318-OK % casos (% mutaciones caen)', v_n, v_m;
+  else raise exception E'318-FALLAN de %:\n%', v_n, v_mal; end if;
+end $fin$;
+rollback;

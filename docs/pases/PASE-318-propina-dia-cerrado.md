@@ -29,7 +29,7 @@ propinas · los turnos sin ajustes se pagan por lo mismo que antes.
 ## Guardas
 La 318 se para sin tocar nada si ya está aplicada (entera o a medias), si falta `get_my_role`, `mis_locales` o `puede_ver_local`, o si a las cuatro
 tablas que usa les falta una columna.
-sha256 del `.sql` (el guion no es parte de la huella): `5e0992-00095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a23311`
+sha256 del `.sql`: `5e099200095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a23311`
 
 | Función | `md5(prosrc)` después (el guion no es parte de la huella) |
 |---|---|
@@ -37,7 +37,7 @@ sha256 del `.sql` (el guion no es parte de la huella): `5e0992-00095a8b578e46f65
 | `_propina_correccion_caja` | `4b95-fdefac1d98b6a4b955c241c93b6d` |
 | `_propina_correccion_estado` | `a07b-03499f404f9f8104982fd3a4adde` |
 | `_propina_correccion_permiso` | `26cd-9c5c9f0181091034cd09386cdc69` |
-| `_propina_correcciones_inmutable` | `4008-2027a6fa3183775016acdfa9f6b8` |
+| `_propina_correcciones_inmutable` | `400-82027a6fa3183775016acdfa9f6b8` |
 | `propina_ajustes_desde` | `699c-ba7dfa4c31b4fa492d9ceeddb71e` |
 | `propina_correccion_previa` | `42f2-f7dbce3cb308d89456136c1bed12` |
 | `propina_correccion_vista` | `5598-0dca5d0aaba2ffa3f581dd1bced6` |

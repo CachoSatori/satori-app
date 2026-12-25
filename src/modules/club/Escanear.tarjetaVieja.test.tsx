@@ -48,8 +48,8 @@ async function abrirVieja() {
 async function cargarTarjeta() {
   fireEvent.click(await screen.findByLabelText(/^Mesa 4,/))
   // E14: las 2 personas del pedido ya vienen puestas y hay una sola confirmación
-  await waitFor(() => expect((screen.getByText('Confirmar') as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByText('Confirmar'))
+  await waitFor(() => expect((screen.getByText('Confirmar · 2 personas').closest('button') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Confirmar · 2 personas'))
 }
 
 describe('Escanear · «Tarjeta vieja»', () => {

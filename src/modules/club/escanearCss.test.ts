@@ -8,5 +8,6 @@ it('«Confirmar» queda pegado arriba de la barra del teléfono, en las dos conf
   const css = readFileSync(join(__dirname, 'escanear.css'), 'utf8')
   expect(css).toMatch(/\.club-confirma-pie \{ position: sticky;/)
   expect(css).toMatch(/max-width: 1023px\) \{\s*\.shell-contenido \.club-confirma-pie \{ bottom: calc\(var\(--shell-barra-alto\)/)
+  expect(css).toMatch(/\.club-confirma-texto \{ white-space: nowrap;[^}]*font-size: min\(1em, 7\.8cqw\)/)
   expect(readFileSync(join(__dirname, 'ConfirmarRegistro.tsx'), 'utf8').match(/className="club-confirma-pie"><BotonConfirmar/g)).toHaveLength(2)
 })

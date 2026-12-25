@@ -36,19 +36,20 @@ let resp: Record<string, (a: Record<string, unknown>) => R | Promise<R>>
 const enviados = (fn: string) => db.rpc.mock.calls.filter(c => c[0] === fn).map(c => c[1] as Record<string, unknown>)
 const REGISTROS = ['club_socio_visita', 'club_cupon_usar', 'club_tarjeta_manual', 'club_canje', 'club_canje_aprobado']
 const registros = () => REGISTROS.flatMap(enviados)
-const boton = (t = 'Confirmar') => screen.getByText(t) as HTMLButtonElement
-const listo = (t = 'Confirmar') => waitFor(() => expect(boton(t).disabled).toBe(false))
+const CONFIRMAR = /^Confirmar( · \d+ personas?)?$/
+const boton = (t: string | RegExp = CONFIRMAR) => screen.getByText(t).closest('button') as HTMLButtonElement
+const listo = (t: string | RegExp = CONFIRMAR) => waitFor(() => expect(boton(t).disabled).toBe(false))
 const mesas = () => screen.queryAllByLabelText(/^(Mesa|Pedido) \S+, /)
 
 async function leer(codigo: string) {
   render(<Escanear />)
-  await screen.findByText('cámara abierta')
+  await waitFor(() => expect(lector.leer).toBeTruthy())   // el efecto del lector corre después de pintarse
   act(() => lector.leer!(codigo))
 }
 const tocar = async (nombre: RegExp) => fireEvent.click(await screen.findByLabelText(nombre))
 
 beforeEach(() => {
-  sessionStorage.clear(); lector.montados = 0; elegirLocal('santa-teresa')
+  sessionStorage.clear(); lector.montados = 0; lector.leer = null; lector.falla = null; elegirLocal('santa-teresa')
   resp = {
     club_resolver: a => ({ error: null, data: a.p_texto === 'SQCK2K7MA' ? { tipo: 'socio', datos: { id: 's1', nombre: 'Ana Ejemplo', persona_estado: 'activo', estado: 'activo', desde: '2026-01-01T12:00:00Z', alta_por: 'auto', provisional_hasta: null, es_anfitrion: false } }
       : a.p_texto === 'PRBACDEFGH' ? { tipo: 'cupon', datos: { codigo: 'PRBACDEFGH', estado: 'vigente', vence_en: '2026-12-30T06:00:00Z', usado_en: null, referente_id: 'm1', referente: 'Lucía Ejemplo', referente_estado: 'activo' } }
@@ -90,6 +91,20 @@ describe('La mesa es el botón', () => {
   it.each([['socio', 'SQCK2K7MA'], ['tarjeta vieja', 'ABCDEFGH']])('%s · «Listo» dice el pedido si la mesa tenía dos', async (_n, codigo) => {
     await leer(codigo); await tocar(/^Mesa 7, Salón, pedido 19,/); await listo(); fireEvent.click(boton())
     await screen.findByText('Listo · Mesa 7 · Salón · pedido 19')
+  })
+
+  it('el botón dice cuántas personas se acreditan, en cupón y tarjeta; el socio, como siempre', async () => {
+    for (const codigo of ['PRBACDEFGH', 'ABCDEFGH']) {
+      await leer(codigo); await tocar(/^Mesa 2,/)                      // 2 personas en el PoS
+      expect(screen.getByText('Confirmar · 2 personas')).toBeTruthy()
+      fireEvent.click(screen.getByLabelText('Una persona menos'))
+      expect(screen.getByText('Confirmar · 1 persona')).toBeTruthy()
+      fireEvent.change(screen.getByLabelText('Personas'), { target: { value: '' } })
+      expect(boton().textContent).toBe('Confirmar')                    // sin número todavía no se puede
+      cleanup()
+    }
+    await leer('SQCK2K7MA'); await tocar(/^Mesa 2,/)
+    expect(boton().textContent).toBe('Confirmar')
   })
 
   it('la misma mesa en dos áreas: la confirmación dice cuál es', async () => {
@@ -161,7 +176,7 @@ describe('La mesa es el botón', () => {
       await leer(codigo); await tocar(/^Mesa 5,/)
       fireEvent.click(screen.getByText('Me equivoqué de mesa'))
       await screen.findByLabelText(/^Mesa 5,/)
-      expect(screen.queryByText('Confirmar')).toBeNull()
+      expect(screen.queryByText(CONFIRMAR)).toBeNull()
       expect(registros()).toEqual([])
       await tocar(/^Mesa 6,/); await listo(); fireEvent.click(boton())
       await screen.findByText('Listo · Mesa 6 · Salón')
@@ -190,7 +205,7 @@ describe('La mesa es el botón', () => {
     await leer(codigo); await tocar(/^Mesa 5,/); await listo(); fireEvent.click(boton())
     expect(await screen.findByText('No quedó registrado')).toBeTruthy()
     expect(screen.getByText(/ya no está abierto/)).toBeTruthy()
-    expect(screen.queryByText('Confirmar')).toBeNull(); expect(screen.queryByText('Revisar y volver a confirmar')).toBeNull()
+    expect(screen.queryByText(CONFIRMAR)).toBeNull(); expect(screen.queryByText('Revisar y volver a confirmar')).toBeNull()
     resp.club_socio_visita = bien.club_socio_visita; resp.club_cupon_usar = bien.club_cupon_usar
     fireEvent.click(screen.getByText('Elegir la factura'))
     fireEvent.click(await screen.findByText(/₡1\.000 · Mesa 7/))
@@ -233,7 +248,7 @@ describe('La mesa es el botón', () => {
     resp.club_socio_visita = () => ({ data: null, error: { code: 'P0001', message: 'No es socio activo: seguí con la cuenta normal, sin beneficio' } })
     await leer('SQCK2K7MA'); await tocar(/^Mesa 5,/); await listo(); fireEvent.click(boton())
     expect(await screen.findByText('Cobrá la cuenta normal')).toBeTruthy()
-    expect(screen.queryByText('Confirmar')).toBeNull()
+    expect(screen.queryByText(CONFIRMAR)).toBeNull()
     expect(boton('Me equivoqué de mesa').disabled).toBe(true)
   })
 })
@@ -326,6 +341,7 @@ describe('La cámara', () => {
   })
   it('sin permiso: lo dice y quedan el código a mano y la búsqueda', async () => {
     render(<Escanear />); await screen.findByText('cámara abierta')
+    await waitFor(() => expect(lector.falla).toBeTruthy())
     act(() => lector.falla!('No se pudo abrir la cámara: revisá el permiso.'))
     expect(screen.getByText(/revisá el permiso\. Escribí el código o buscá por nombre/)).toBeTruthy()
     expect(screen.getByLabelText(/Código a mano/)).toBeTruthy(); expect(screen.getByLabelText(/Buscar referente/)).toBeTruthy()

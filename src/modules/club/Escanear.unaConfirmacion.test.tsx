@@ -32,9 +32,10 @@ let estadoCupon: Record<string, unknown> = {}
 let estadoFicha: Record<string, unknown> = {}
 let pedidos: () => Promise<{ data: unknown; error: unknown }>
 const enviados = (fn: string) => db.rpc.mock.calls.filter(c => c[0] === fn).map(c => c[1])
-const boton = (t = 'Confirmar') => screen.getByText(t) as HTMLButtonElement
+const CONFIRMAR = /^Confirmar( · \d+ personas?)?$/
+const boton = (t: string | RegExp = CONFIRMAR) => screen.getByText(t).closest('button') as HTMLButtonElement
 const personas = () => screen.getByLabelText('Personas') as HTMLInputElement
-const listo = (t = 'Confirmar') => waitFor(() => expect(boton(t).disabled).toBe(false))
+const listo = (t: string | RegExp = CONFIRMAR) => waitFor(() => expect(boton(t).disabled).toBe(false))
 
 async function escanear(codigo: string) {
   render(<Escanear />)
@@ -70,7 +71,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     await listo(); fireEvent.click(boton())
     expect(await screen.findByText('+2 personas a Persona Prueba')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toMatch(/Aplicá el 10 % en el PoS/)
-    expect(screen.queryByText('Confirmar')).toBeNull()
+    expect(screen.queryByText(CONFIRMAR)).toBeNull()
     // lo mismo que viajaba antes: ni el pax ni la mesa ni el total
     expect(enviados('club_cupon_usar')).toEqual([{ p_codigo: 'PRBACDEFGH', p_personas: 2, p_factura: null, p_op: expect.stringMatching(/^[0-9a-f-]{36}$/),
       p_pos: { modo: 'pedido', pedido: '1', clave: 'pedido:20261222:1' } }])
@@ -177,7 +178,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     expect(await screen.findByText(/ya registradas 1/)).toBeTruthy()
     expect(screen.getByText('No quedó registrado')).toBeTruthy()
     expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
-    expect(screen.queryByText('Confirmar')).toBeNull()
+    expect(screen.queryByText(CONFIRMAR)).toBeNull()
     fireEvent.click(screen.getByLabelText('Una persona menos'))
     expect(personas().value).toBe('1')
     await listo()
@@ -204,7 +205,7 @@ describe('Caja · una sola confirmación (E14)', () => {
     estadoCupon = estado
     await escanear('PRBACDEFGH')
     expect(await screen.findByText(texto)).toBeTruthy()
-    expect(screen.queryByText('Confirmar')).toBeNull()
+    expect(screen.queryByText(CONFIRMAR)).toBeNull()
     expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
     expect(screen.queryByLabelText(/^Mesa \d+,/)).toBeNull()
   })
@@ -216,7 +217,7 @@ describe('Caja · una sola confirmación (E14)', () => {
       await escanear('PRBACDEFGH'); await elegir('1'); await listo(); fireEvent.click(boton())
       expect(await screen.findByText('Cobrá la cuenta normal')).toBeTruthy()
       expect(screen.queryByText('Aplicá el 10 % en el PoS')).toBeNull()
-      expect(screen.queryByText('Confirmar')).toBeNull()
+      expect(screen.queryByText(CONFIRMAR)).toBeNull()
       expect(screen.queryByText(/volver a confirmar/)).toBeNull()
       expect(personas().disabled).toBe(true)
     })

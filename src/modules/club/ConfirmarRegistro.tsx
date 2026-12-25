@@ -11,7 +11,7 @@ import { C, inputStyle, labelStyle } from './estilos'
 import { esRechazoFinal, SIN_COMPROBAR } from './registroSinConfirmar'
 import { pideFactura } from './mesas'
 import type { Decile } from './decile'
-import { textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
+import { nPersonasTxt, textoAplicar, type BeneficioCaja, type LimitePersonas } from './beneficioCaja'
 
 /** Lo que tarda «Confirmar» en habilitarse al aparecer: el segundo toque de un doble toque en la mesa no confirma (R54). */
 export const ESPERA_CONFIRMAR_MS = 400
@@ -130,8 +130,10 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
         : <EnVezDelDescuento titulo="No quedó registrado" detalle={`Todavía no apliques el descuento. ${err.message}`} />)}
       {elegido && (personasOk || sinRespuesta) && !rechazo && <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{sinRespuesta ? 'Registro' : 'Se registra'}: {registra}</div>}
       {elegido && !rechazo && (
-        <div className="club-confirma-pie"><BotonConfirmar disabled={(!personasOk && !sinRespuesta) || enviando} onClick={onConfirmar}>
-          {enviando ? 'Guardando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}
+        <div className="club-confirma-pie"><BotonConfirmar disabled={(!personasOk && !sinRespuesta) || enviando} onClick={onConfirmar} style={{ paddingLeft: '0.3rem', paddingRight: '0.3rem' }}>
+          {enviando ? 'Guardando…' : sinRespuesta ? 'Reintentar'
+            // Con letra grande el cuadro de personas queda debajo del botón: el número va acá, que es lo que se acredita.
+            : personasOk ? <span className="club-confirma-texto">Confirmar · {nPersonasTxt(n)}</span> : 'Confirmar'}
         </BotonConfirmar></div>
       )}
       {elegido && rechazo && !final && !pideFactura(err.message) && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}

@@ -62,7 +62,7 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;
@@ -224,13 +224,12 @@ select pg_temp.sumar(c.manager_a, 7, true, true, 'prueba236a') r,
 grant select on _k236 to anon, authenticated;
 create temp table _k236b on commit drop as
 select (pg_temp.socio(7)).provisional_hasta is not null as provisional_antes,
-       coalesce(to_jsonb(pg_temp.err_como(c.manager_a2, format('public.club_socio_confirmar(%L::uuid, %L)', pg_temp.mid(7), 'nota ficticia'))),
-                'true'::jsonb) otro
+       pg_temp.err_como(c.manager_a2, format('public.club_socio_confirmar(%L::uuid, %L)', pg_temp.mid(7), 'nota ficticia')) otro
   from _c236 c;
 insert into _r236 (caso, ok, detalle)
 select '08 quien la cargó no la confirma («La cargaste vos»), el cajero tampoco (42501); otro manager sí',
        (k.r->>'estado') = 'activo' and k.mismo like 'P0001:La cargaste vos%' and k.cajero like '42501:Sin permiso%' and b.provisional_antes
-       and b.otro = 'true'::jsonb and (pg_temp.socio(7)).provisional_hasta is null and (pg_temp.socio(7)).confirmado_por = c.manager_a2,
+       and b.otro = 'ACEPTÓ' and (pg_temp.socio(7)).provisional_hasta is null and (pg_temp.socio(7)).confirmado_por = c.manager_a2,
        concat_ws(' | ', k.mismo, k.cajero, b.otro)
   from _k236 k, _k236b b, _c236 c;
 
@@ -267,7 +266,7 @@ insert into _r236 (caso, ok, detalle)
 select '11 owner suma a R2 (de B) y el manager de A a E8 (equipo); otros roles y ficha iguales; set constraints sin error',
        (a->>'estado') = 'activo' and (b->>'estado') = 'activo' and (pg_temp.socio(2)).estado = 'activo' and (pg_temp.socio(8)).estado = 'activo'
        and (f2.f->'otros_roles') = (pg_temp.foto(2)->'otros_roles') and (f8.f - 'saldo') = (pg_temp.foto(8) - 'saldo')
-       and pg_temp.error_de('set constraints all immediate') is null,
+       and pg_temp.error_de('set constraints all immediate') = 'ACEPTÓ',
        concat_ws(' | ', a, b)
   from _x11 x,
        _f236 f2, _f236 f8 where f2.n = 2 and f8.n = 8;

@@ -41,7 +41,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 create function pg_temp.md5f(p_fn text) returns text language sql stable as $f$
   select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure(p_fn) $f$;
 

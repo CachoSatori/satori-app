@@ -149,8 +149,8 @@ def armar(local: bool, mutar: str | None = None) -> str:
 
 _COLA = re.compile(r"\nselect n, case when ok[\s\S]*\nrollback;\n?$")
 _FIN = ("\ndo $fin228$ begin raise exception '228-RESULTADO %', (select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),"
-        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where not ok), '[]'::jsonb),"
-        " 'detalle', coalesce(jsonb_agg(jsonb_build_object('caso', split_part(caso, ' ', 1), 'detalle', left(detalle, 300))) filter (where not ok), '[]'::jsonb))"
+        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where ok is not true), '[]'::jsonb),"
+        " 'detalle', coalesce(jsonb_agg(jsonb_build_object('caso', split_part(caso, ' ', 1), 'detalle', left(detalle, 300))) filter (where ok is not true), '[]'::jsonb))"
         " from _r228)::text; end $fin228$;\n")
 
 

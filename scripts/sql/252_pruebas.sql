@@ -78,7 +78,7 @@ exception when others then
   return sqlstate;
 end
 $f$;
-create function pg_temp.err(j jsonb) returns text language sql immutable as $f$ select left(j->>'error', 5) $f$;
+create function pg_temp.err(j jsonb) returns text language sql immutable as $f$ select coalesce(left(j->>'error', 5), 'ACEPTÓ') $f$;
 
 -- ── Datos del oráculo ───────────────────────────────────────────────────────────────────────────────────────────
 create temp table _rango252 on commit drop as

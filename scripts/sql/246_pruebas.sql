@@ -24,7 +24,7 @@ create function pg_temp.g(p_k text, p jsonb) returns void language sql as $f$
 create function pg_temp.j(p_k text) returns jsonb language sql stable as $f$ select txt::jsonb from _k246 where k = p_k $f$;
 create function pg_temp.exec(p_sql text) returns integer language plpgsql as $f$
 declare n integer; begin execute p_sql; get diagnostics n = row_count; return n; end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 
 insert into _k246 (k, id) values
   ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),
@@ -228,8 +228,8 @@ select pg_temp.r('14 contador: lee todo (borradores incluidos); escribe solo con
   and case when to_regclass('public.inv_receta_retiros') is null
            then pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246a', '{}', '[["I1", null, 1, "g"]]')) = '42501'
                 and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) = '42501'
-           else pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246b', '{}', '[["I1", null, 1, "g"]]')) is null
-                and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) is null end);
+           else pg_temp.err(pg_temp.guardar('CO', 'R1', 'p246b', '{}', '[["I1", null, 1, "g"]]')) = 'ACEPTÓ'
+                and pg_temp.err(pg_temp.receta('CO', 'Ficticio 246 contador', 'cocina', 'plato')) = 'ACEPTÓ' end);
 select pg_temp.r('15 salonero, cocina SIN local y proveedor: no ven nada en ninguna tabla',
   bool_and((pg_temp.n(u, 'public.' || t) #>> '{}') = '0'), string_agg(u || '.' || t || '=' || pg_temp.n(u, 'public.' || t)::text, ' ; '))
   from unnest(array['SA', 'K0', 'PV']) u,

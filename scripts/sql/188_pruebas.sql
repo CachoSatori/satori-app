@@ -57,7 +57,7 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;

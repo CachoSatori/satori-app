@@ -76,7 +76,7 @@ begin
   if v_loc is null or v_own is null or v_man is null or v_caj is null then return; end if;
 
   -- 0a. funciones nuevas: definer, search_path; internas cerradas; el ranking solo authenticated
-  select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']
+  select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']
                   and not has_function_privilege('anon', p.oid, 'EXECUTE')
                   and has_function_privilege('authenticated', p.oid, 'EXECUTE') = (p.proname = 'club_reporte_equipo')), count(*)
     into v_ok, v_n

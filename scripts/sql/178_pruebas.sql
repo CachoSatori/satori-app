@@ -160,7 +160,7 @@ select '07b tras abortar no cambió nada', count(*) filter (where col = 'cash_se
 \pset format aligned
 select n, caso, ok, detalle from _r178 order by n;
 -- el resultado de la parte A sobrevive al rollback en variables de psql
-select count(*) as a_total, coalesce(string_agg(caso, ' | ' order by n) filter (where not ok), '') as a_fallan from _r178 \gset
+select count(*) as a_total, coalesce(string_agg(caso, ' | ' order by n) filter (where ok is not true), '') as a_fallan from _r178 \gset
 rollback;
 
 -- ═════════════════════════════════════════ PARTE B ═════════════════════════════════════════
@@ -220,7 +220,7 @@ select '10 base como prod: sin reescritura ni cambios',
        'relfilenode y columnas comparados';
 
 select n, caso, ok, detalle from _r178 order by n;
-select count(*) as b_total, coalesce(string_agg(caso, ' | ' order by n) filter (where not ok), '') as b_fallan from _r178 \gset
+select count(*) as b_total, coalesce(string_agg(caso, ' | ' order by n) filter (where ok is not true), '') as b_fallan from _r178 \gset
 rollback;
 
 -- veredicto: 9 casos en A (00–07b) + 3 en B (08–10) = 12 (más los de «la 178 falló», que ya son falla)

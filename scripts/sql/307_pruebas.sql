@@ -63,7 +63,7 @@ exception when others then
   reset role; perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm, 'detalle', v_det);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- un envío desde el aparato: lugar, {producto: cantidad}, «no está», ¿confirma los raros?
 create function pg_temp.env(p text, p_id text, p_lugar text, p_tipo text, p_lin jsonb, p_no text[] default null, p_conf boolean default true) returns jsonb language sql as $f$
   select pg_temp.como(null, format('public.inv_aparato_enviar(%L, %L::jsonb)', pg_temp.cred(p), jsonb_build_object('id', pg_temp.k(p || p_id), 'empleado_id', pg_temp.k(p || 'NO'),
@@ -237,7 +237,7 @@ select pg_temp.r('A02 la tabla no se lee ni se escribe directo', (select bool_an
 select pg_temp.r('A03 quién ejecuta qué (anon: solo lo del aparato y el permiso del correo)', (select string_agg(p.proname || ':' || concat(case when has_function_privilege('anon', p.oid, 'execute') then 'a' end, case when has_function_privilege('authenticated', p.oid, 'execute') then 'u' end,
      case when has_function_privilege('service_role', p.oid, 'execute') then 's' end), ' ' order by p.proname collate "C") from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'cierre' and p.proname ~ '^_?inv_')
   = '_inv_cierre_abierto: _inv_cierre_aparato: _inv_cierre_contable: _inv_cierre_envio_nuevo: _inv_cierre_fechas: _inv_cierre_jefes: _inv_cierre_json: _inv_cierre_resumen: _inv_cierre_ultimo: _inv_cierre_vencido: inv_aparato_cierre_cerrar:au inv_aparato_cierre_ver:au inv_cierre_correo_permiso:au inv_cierre_correo_resultado:s inv_cierre_correo_tomar:s inv_conteo_cierre_estado:u inv_conteo_cierre_reabrir:u inv_conteo_cierres_pendientes:u');
-select pg_temp.r('A04 security definer con search_path, todas', (select bool_and(p.proconfig::text like '%search_path=public, pg_temp%' and (p.prosecdef or p.proname = '_inv_cierre_vencido')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'cierre' and p.proname ~ '^_?inv_'));
+select pg_temp.r('A04 security definer con search_path, todas', (select bool_and(coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%' and (p.prosecdef or p.proname = '_inv_cierre_vencido')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'cierre' and p.proname ~ '^_?inv_'));
 select pg_temp.r('A05 aparato revocado o de otra área: 42501', pg_temp.err(pg_temp.como(null, format('public.inv_aparato_cierre_ver(%L, %L)', repeat('q', 40), 'cocina'))) = '42501' and pg_temp.err(pg_temp.como(null, format('public.inv_aparato_cierre_ver(%L, %L)', pg_temp.cred('m1'), 'barra'))) = '42501');
 select pg_temp.r('A06 el resumen no trae costo, proveedor ni stock', pg_temp.ver('m1')::text !~* 'costo|proveedor|stock');
 update public.inv_jefes_area set vigente = false, baja_por = pg_temp.k('OW'), baja_en = now() where employee_id = pg_temp.k('f3JE');

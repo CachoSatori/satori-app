@@ -356,7 +356,7 @@ create function pg_temp.esperado_ant() returns jsonb language sql immutable as $
   select '{"ganadas": 2, "usados": 2, "deshechos": 0, "personas": 8, "creditos": 8, "usos_sin_factura": 1,
            "facturas": 1, "venta_respaldada_crc": 40000, "facturas_ya_en_club": 1, "venta_ya_en_club_crc": 40000}'::jsonb $f$;
 create function pg_temp.coincide(x jsonb, e jsonb default pg_temp.esperado()) returns boolean language sql immutable as $f$
-  select x is not null and not (x ? 'error') and (select bool_and(x->k = v) from jsonb_each(e) e(k, v)) $f$;
+  select x is not null and not (x ? 'error') and (select bool_and(x->k is not distinct from v) from jsonb_each(e) e(k, v)) $f$;
 create function pg_temp.ver_ant(p_uid uuid) returns jsonb language sql as $f$
   select pg_temp.como(p_uid, format('public.club_invitaciones_grupales_mes(%L::date, %L)', (pg_temp.mes() - interval '1 month')::date, 'p290a')) $f$;
 -- cumpleaños: preparar NO marca; con la marca puesta, preparar da «Ya se le mandó». Deshace lo que hace.

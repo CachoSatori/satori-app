@@ -57,7 +57,7 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;
@@ -216,7 +216,7 @@ select '09 permisos: lista interna sin EXECUTE para la API; las dos públicas SE
        and not has_function_privilege('anon', 'public.club_cumple_enviados_lista(text,date)', 'execute')
        and has_function_privilege('authenticated', 'public.club_cumple_enviados(text)', 'execute')
        and has_function_privilege('authenticated', 'public.club_cumple_deshacer_envio(uuid,text,text)', 'execute')
-       and (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) from pg_proc p
+       and (select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']) from pg_proc p
              where p.oid in ('public.club_cumple_enviados(text)'::regprocedure, 'public.club_cumple_deshacer_envio(uuid,text,text)'::regprocedure)),
        null;
 

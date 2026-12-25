@@ -233,7 +233,7 @@ select pg_temp.r('E3 funciones internas sin permiso; las nuevas, solo con sesió
   select 1 from pg_proc p, unnest(array['anon','authenticated','service_role']) u where p.pronamespace = 'public'::regnamespace
      and p.proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','_club_aviso_que_vale','club_socio_buscar_caja','club_socio_asignar_factura')
      and has_function_privilege(u, p.oid, 'execute') is distinct from (u = 'authenticated' and p.proname not like '\_%')));
-select pg_temp.r('E4 todas con search_path y definer', (select bool_and(prosecdef and proconfig::text like '%search_path%') from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','club_socio_buscar_caja','club_socio_asignar_factura','club_socio_provisional','club_socio_validar__nucleo','club_socios_mantenimiento','pos_descuentos_cruce')));
+select pg_temp.r('E4 todas con search_path y definer', (select bool_and(prosecdef and coalesce(proconfig::text, '') like '%search_path%') from pg_proc where pronamespace = 'public'::regnamespace and proname in ('_club_socio_activar_uso','_pos_descuentos_cruce_nucleo','club_socio_buscar_caja','club_socio_asignar_factura','club_socio_provisional','club_socio_validar__nucleo','club_socios_mantenimiento','pos_descuentos_cruce')));
 update public.club_config set buscar_tope_minuto = 5 where location_id = 'p306a';
 select pg_temp.r('E5 tope por minuto y rastro sin el texto buscado', pg_temp.busca('CA', 'zor')->>'error' like 'P0001:Demasiadas%' and (select bool_and(despues::text !~* 'zor') from public.club_auditoria where accion = 'buscar' and actor = pg_temp.k('CA')));
 

@@ -632,7 +632,7 @@ select pg_temp.ok('f11 ninguna función de la 229 escribe cash_movements',
   (select bool_and(p.prosrc !~* 'cash_movements') from pg_proc p
     where p.proname in ('inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer', '_inv_freno_baja_articulo', 'inv_producto_reasignar', 'inv_producto_activo')));
 select pg_temp.ok('f12 las funciones nuevas: security definer con search_path fijo; sin grant para anon',
-  (select bool_and(p.prosecdef and array_to_string(p.proconfig, ',') like '%search_path=public, pg_temp%'
+  (select bool_and(p.prosecdef and coalesce(array_to_string(p.proconfig, ','), '') like '%search_path=public, pg_temp%'
                    and not has_function_privilege('anon', p.oid, 'EXECUTE'))
      from pg_proc p where p.proname in ('inv_producto_editar', 'inv_lote_aceptar', 'inv_lote_deshacer')));
 

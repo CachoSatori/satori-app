@@ -91,7 +91,7 @@ create function pg_temp.cupon(p_cod text) returns jsonb language sql as $f$ sele
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ' ' || sqlerrm;
 end $f$;

@@ -244,7 +244,7 @@ def tabla_textos(mig: str, rb: str) -> str:
 
 def armar(local: bool, mutar: str | None = None) -> str:
     mig, rb = textos(mutar)
-    final = ("select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 600) end as detalle from _r222 order by n;\n"
+    final = ("select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when ok is not true then left(detalle, 600) end as detalle from _r222 order by n;\n"
              "select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end from _r222;\n"
              "rollback;\n")
     return 'begin;\n' + preludio(local) + '\n' + tabla_textos(mig, rb) + cuerpo() + '\n' + final
@@ -283,8 +283,8 @@ begin
         update _txt222 set t = v_rb where k = 'rb';
         execute v_casos;
         select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),
-                                  'caen', coalesce(jsonb_agg(split_part(caso, ' ', 1) order by n) filter (where not ok), '[]'),
-                                  'fallas', coalesce(jsonb_agg(jsonb_build_object('caso', caso, 'detalle', left(detalle, 200)) order by n) filter (where not ok), '[]'))
+                                  'caen', coalesce(jsonb_agg(split_part(caso, ' ', 1) order by n) filter (where ok is not true), '[]'),
+                                  'fallas', coalesce(jsonb_agg(jsonb_build_object('caso', caso, 'detalle', left(detalle, 200)) order by n) filter (where ok is not true), '[]'))
           into v_res from _r222;
         raise exception using errcode = 'P0222', message = 'deshacer';
       exception when sqlstate 'P0222' then null;

@@ -106,7 +106,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- (16-dic, menor de #554) corre UNA sentencia (lectura o escritura) con ese rol y devuelve su sqlstate ('00000' = pasó).
 -- Lo que haya escrito se deshace siempre (subtransacción).
 create function pg_temp.estado_como(p_uid uuid, p_sql text) returns text language plpgsql as $f$

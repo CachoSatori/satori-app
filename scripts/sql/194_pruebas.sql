@@ -295,7 +295,7 @@ select set_config('t194.tag', '', true);
 
 select json_object_agg(tag, r order by tag) from (
   select tag, json_build_object('total', count(*), 'ok', count(*) filter (where ok),
-           'fallan', coalesce(json_agg(case when tag = 'sin mutar' then json_build_object('caso', caso, 'detalle', detalle) else to_json(caso) end order by n) filter (where not ok), '[]'::json),
+           'fallan', coalesce(json_agg(case when tag = 'sin mutar' then json_build_object('caso', caso, 'detalle', detalle) else to_json(caso) end order by n) filter (where ok is not true), '[]'::json),
            'paridad', (select detalle::json from _r194 x where x.tag = t.tag and x.caso = 'paridad: salida' limit 1)) as r
   from _r194 t group by tag) x;
 rollback;

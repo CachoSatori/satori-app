@@ -67,7 +67,7 @@ select '00 hay un owner activo (y la base trae la 158)', owner_id is not null
 -- 0. catálogo
 insert into _r167 (caso, ok, detalle)
 select '0 catálogo: 4 definer con search_path · portal y marca con anon · internas cerradas · portal envuelve a datos · defaults 5/90',
-       (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) from pg_proc p
+       (select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']) from pg_proc p
          where p.oid in ('public.club_portal(text)'::regprocedure, 'public.club_portal_datos(text)'::regprocedure,
                          'public.club_portal_resena(text,text)'::regprocedure, 'public.club_resena_socio_toca(uuid)'::regprocedure))
        and has_function_privilege('anon', 'public.club_portal(text)', 'EXECUTE')

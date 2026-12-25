@@ -144,8 +144,8 @@ exception when others then
   perform set_config('request.headers', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select left(p->>'error', 5) $f$;
-create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select substr(p->>'error', 7) $f$;
+create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
+create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select coalesce(substr(p->>'error', 7), 'ACEPTÓ') $f$;
 create function pg_temp.ficha(u uuid, n uuid) returns jsonb language sql as $f$
   select pg_temp.como(u, format('public.club_negocio_encargado_ficha(%L)', n)) $f$;
 create function pg_temp.asignar(u uuid, n uuid, m uuid) returns jsonb language sql as $f$
@@ -599,7 +599,7 @@ begin
   execute $rb283$
 -- @@283R@@   (aquí va el cuerpo del rollback sin begin/commit)
 $rb283$;
-  return null;
+  return 'sin error';
 exception when others then
   return sqlerrm;
 end $f$;

@@ -133,7 +133,7 @@ end $f$;
 create function pg_temp.cr(p_quien text, p_local text, p_area text, p_desde date default null, p_hasta date default null)
 returns jsonb language sql as $f$
   select pg_temp.como(pg_temp.k(p_quien), format('public.inv_consumo_real(%L, %L, %L::date, %L::date)', p_local, p_area, p_desde, p_hasta)) $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 create function pg_temp.fila(p jsonb, p_prod text) returns jsonb language sql as $f$
   select e from jsonb_array_elements(p->'productos') e where e->>'producto_id' = pg_temp.k(p_prod)::text $f$;
 create function pg_temp.n(p jsonb, p_prod text, p_campo text) returns numeric language sql as $f$

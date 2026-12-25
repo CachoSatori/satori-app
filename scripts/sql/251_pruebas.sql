@@ -76,7 +76,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- un toque: inv_ubicar(local, área, producto, acción, de, a) como X
 create function pg_temp.u(p_uid text, p_area text, p_prod text, p_acc text, p_de text, p_a text, p_local text default 'p251a')
 returns jsonb language sql as $f$

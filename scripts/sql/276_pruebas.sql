@@ -449,7 +449,7 @@ declare n integer; l text;
 begin
   begin
     perform pg_temp.instalar(mf, mviejo, mnuevo);
-    select count(*) filter (where not x.ok), string_agg(left(x.caso, 3), ',') filter (where not x.ok) into n, l from pg_temp.casos() x;
+    select count(*) filter (where x.ok is not true), string_agg(left(x.caso, 3), ',') filter (where x.ok is not true) into n, l from pg_temp.casos() x;
     raise exception using message = 'MUT|' || n || '|' || coalesce(l, '');
   exception when others then
     if sqlerrm like 'MUT|%' then
@@ -554,7 +554,7 @@ $p2$;
 do $fin$
 declare v_n integer; v_m integer; v_t text;
 begin
-  select count(*), count(*) filter (where not ok) into v_n, v_m from _r276;
+  select count(*), count(*) filter (where ok is not true) into v_n, v_m from _r276;
   select string_agg(case when ok then '✓ ' else '✗ ' end || caso || coalesce(' — ' || detalle, ''), E'\n' order by n) into v_t from _r276;
   raise exception '%', case when v_m = 0 then '276-OK ' else '276-FALLAN ' || v_m || ' de ' end || v_n || E'\n' || v_t;
 end

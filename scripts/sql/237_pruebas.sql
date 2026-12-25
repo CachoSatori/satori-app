@@ -62,7 +62,7 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;
@@ -224,7 +224,7 @@ select '08 R1: 7 personas, rol referente activo, negocio null; S3: rol socio act
 -- 09. forma
 insert into _r237 (caso, ok, detalle)
 select '09 las dos: SECURITY DEFINER, search_path fijo; lista VOLATILE (rastro), solicitudes STABLE; EXECUTE solo authenticated',
-       bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']
+       bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']
                 and has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
                 and not has_function_privilege('public', p.oid, 'execute'))
        and bool_and(p.provolatile = case when p.proname = 'club_caja_miembros' then 'v' else 's' end) and count(*) = 2,

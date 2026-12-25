@@ -331,7 +331,7 @@ select 'A2 sin reglas, la cola de fotos es la misma que antes (mismas fotos, mis
        (select jsonb_array_length(c -> 'fotos') from _antes262)::text;
 insert into _r262 (caso, ok, detalle)
 select 'A3 funciones SECURITY DEFINER con search_path fijo; anon sin EXECUTE; las internas sin EXECUTE para authenticated',
-       (select bool_and(p.prosecdef and p.proconfig::text like '%search_path=public, pg_temp%' and not has_function_privilege('anon', p.oid, 'EXECUTE'))
+       (select bool_and(p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%' and not has_function_privilege('anon', p.oid, 'EXECUTE'))
           from pg_proc p where p.pronamespace = 'public'::regnamespace
            and p.proname in ('inv_foto_regla_crear', 'inv_foto_regla_quitar', 'inv_foto_reglas_aplicar', '_inv_foto_regla_aplicar',
                              '_inv_proveedor_final', '_inv_foto_regla_union', 'inv_cola'))

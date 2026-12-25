@@ -89,7 +89,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- agregar como anon (el aparato no tiene sesión)
 create function pg_temp.ag(p_ap text, p_lugar text, p_prod text, p_emp text default 'E1') returns jsonb language sql as $f$
   select pg_temp.como(null, format('public.inv_aparato_agregar(%L, %L::uuid, %L::uuid, %L::uuid)',

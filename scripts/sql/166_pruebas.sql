@@ -130,7 +130,7 @@ select a.miembro_id, a.grupo, a.sorteo from public.club_campana_asignaciones a, 
 -- 0. catálogo
 insert into _r166 (caso, ok, detalle)
 select '0 catálogo: definer · search_path fijo · anon sin EXECUTE · authenticated solo en las 6 de pantalla · tablas sin grants',
-       bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp'] and not has_function_privilege('anon', p.oid, 'EXECUTE'))
+       bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp'] and not has_function_privilege('anon', p.oid, 'EXECUTE'))
        and bool_and(has_function_privilege('authenticated', p.oid, 'EXECUTE') = (p.proname in
              ('club_campana_crear', 'club_campana_sumar_nuevos', 'club_campana_cerrar', 'club_campanas_listar', 'club_campana_lista',
               'club_campana_reporte')))
@@ -514,7 +514,7 @@ select jsonb_agg(jsonb_build_object('caso', caso, 'ok', ok, 'detalle', detalle) 
 do $$
 declare v text;
 begin
-  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r166 where not ok;
+  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r166 where ok is not true;
   if v is not null then raise exception '166-FALLAN: %', v; end if;
   if (select count(*) from _r166) < 51 then raise exception '166-FALLAN: faltan casos (NO PROBADO)'; end if;
 end $$;

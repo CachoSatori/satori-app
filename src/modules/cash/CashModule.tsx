@@ -158,7 +158,7 @@ export default function CashModule() {
   const pagoEnPantalla = useState(SIN_PAGO)   // (E11 r2) acá y no en Pendientes: cambiar de pestaña no pierde la espera ni el resultado
   // (mig 317) Por qué no se cambió un pago y qué hacer. Aparte de `error`: loadAll lo borra, y el spinner desmonta la pestaña.
   const [avisoPago, setAvisoPago] = useState<AvisoDePago | null>(null)
-  const mostrarAvisoPago = useCallback((texto: string, sobra?: string) => setAvisoPago({ texto, sobra }), [])
+  const mostrarAvisoPago = (texto: string, sobra?: string) => setAvisoPago({ texto, sobra })
   const avisoEstado = useState<AvisoEstado | null>(null)   // lo mismo para el selector de estado de Movimientos
   const silenciosos = useRef(0)
   const [refrescando, setRefrescando] = useState(false)

@@ -10,7 +10,7 @@ export const aparatoMermaHoy = (credencial: string, area: Area): Promise<Resulta
 
 /** Un error de la base → qué hace la cola. Tablet sin habilitar (o sin esta área): espera, y sale al habilitarla. Base sin la 316 todavía: espera. */
 function fallo(x: Extract<ResultadoCierre<unknown>, { ok: false }>): Fallo {
-  if (x.red || x.falta) return { tipo: 'red' }
+  if (x.red || x.falta || x.sinCodigo) return { tipo: 'red' }      // sin código contestó la puerta, no la base: pudo guardarla. Se reintenta con el mismo id
   return { tipo: 'rechazo', motivo: x.error, credencial: /aparato no está habilitado/i.test(x.error) }
 }
 export const aparatoMermaAnotar = async (credencial: string, x: ItemMerma, reloj: Date): ReturnType<MandarMermas['anotar']> => {

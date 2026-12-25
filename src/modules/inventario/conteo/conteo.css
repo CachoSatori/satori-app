@@ -371,7 +371,12 @@
 .mer-chip { overflow-wrap: anywhere; }
 .mer-lugar { border-style: dashed; }
 .mer-volver { flex: 0 0 auto; min-width: 48px; }
-.mer-producto { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.mer-producto { flex: 1 1 0; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.mer-producto small { display: block; font-size: 0.95rem; }
+/* con un producto elegido, el nombre va junto al teclado; en el celular no se repite arriba */
+.mer.con-producto .mer-cab .cnt-quien { display: none; }
+.mer-panel > .mer-fila { flex-wrap: nowrap; }
+.mer-panel > .mer-fila .cnt-link { flex: none; min-height: 44px; padding: 0 0.5rem; }
 .mer .cnt-pantallita { flex: 1; text-align: left; white-space: nowrap; }
 .mer-unidades { display: flex; gap: 0.35rem; }
 .mer-unidades .cnt-tecla { min-width: 56px; }

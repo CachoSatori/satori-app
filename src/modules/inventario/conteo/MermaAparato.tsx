@@ -23,6 +23,8 @@ const CADA_MS = 60_000
 const TECLAS: readonly Tecla[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', 'borrar']
 const SIN_SENAL = 'Sin señal: quedó guardada en esta tablet y sale sola cuando vuelva.'
 
+/** Sin tocar la pantalla este rato, el nombre se vuelve a preguntar: la tablet es de todos y cada uno anota con el suyo. */
+export const OLVIDA_MS = 120_000
 const SIN_HABILITAR = 'Esta tablet no está habilitada: sale sola cuando el gerente la habilite de nuevo.'
 const cuantas = (n: number, una: string, varias: string) => (n === 1 ? `Una merma ${una}` : `${n} mermas ${varias}`)
 
@@ -37,7 +39,7 @@ export function BotonesMerma({ areas, mermas, onAbrir }: { areas: readonly Area[
       {conBoton.map(a => <button key={a} type="button" className="cnt-accion enc-boton" onClick={() => onAbrir(a)}>Anotar merma{areas.length > 1 ? ` de ${NOMBRE_AREA[a]}` : ''}</button>)}
       {s.noGuardadas > 0 && <Aviso tipo="error" titulo={`${cuantas(s.noGuardadas, 'no se guardó', 'no se guardaron')}.`}>Entrá a «Anotar merma» para ver por qué.</Aviso>}
       {s.noDeshechas > 0 && <Aviso tipo="error" titulo={`${cuantas(s.noDeshechas, 'quedó anotada y no se pudo deshacer', 'quedaron anotadas y no se pudieron deshacer')}.`}>Entrá a «Anotar merma» para ver qué hacer.</Aviso>}
-      {s.porHabilitar > 0 && <Aviso tipo="atencion" titulo={`${cuantas(s.porHabilitar, 'falta', 'faltan')} mandar.`}>Esta tablet no está habilitada: salen solas cuando el gerente la habilite de nuevo.</Aviso>}
+      {s.porHabilitar > 0 && <Aviso tipo="atencion" titulo={`${cuantas(s.porHabilitar, 'espera', 'esperan')} que habiliten esta tablet.`}>Se resuelve solo con un código nuevo del gerente.</Aviso>}
       {pendientes && <Aviso tipo="atencion" titulo={`${pendientes}.`}>Se resuelve solo cuando haya señal, con esta app abierta.</Aviso>}
     </div>
   )
@@ -93,11 +95,33 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
   const [pregunta, setPregunta] = useState<{ p: Pregunta; motivo: Motivo; nota: string | null } | null>(null)
   const [contestadas, setContestadas] = useState<ReadonlySet<Pregunta['que']>>(new Set())
   const [hecho, setHecho] = useState<{ id: string; texto: string } | null>(null)
-  const [aviso, setAviso] = useState<{ tipo: 'hecho' | 'atencion' | 'error'; texto: string } | null>(null)
+  const [aviso, setAviso] = useState<{ tipo: 'hecho' | 'atencion' | 'error'; texto: string; /** la que se está deshaciendo: el texto cambia cuando se resuelve */ deshaciendo?: string } | null>(null)
   const [anulando, setAnulando] = useState<string | null>(null)
   const [mandando, setMandando] = useState(false)
   const [verHoy, setVerHoy] = useState(false)
   useEffect(() => { if (!hecho) return; const t = window.setTimeout(() => setHecho(null), ESPERA_MS); return () => window.clearTimeout(t) }, [hecho])
+
+  // el nombre no queda puesto para la próxima persona. La hora del último toque se mira con un reloj, al volver a ver la pantalla y en cada toque:
+  // con la tablet dormida el reloj no corre, y el primer toque puede ser justo el motivo
+  const ultimo = useRef(0)
+  const reloj = useRef<number | undefined>(undefined)
+  const vencido = () => Math.abs(relojMs() - ultimo.current) >= OLVIDA_MS
+  const olvidar = () => { ultimo.current = -OLVIDA_MS; window.clearTimeout(reloj.current); setEmpleado(null); setHecho(null); setAviso(null); setAnulando(null) }
+  const tocada = () => { ultimo.current = relojMs(); window.clearTimeout(reloj.current); reloj.current = window.setTimeout(olvidar, OLVIDA_MS) }
+  const elegirNombre = (id: string) => { tocada(); setEmpleado(id) }
+  useEffect(() => {
+    if (!empleado) return
+    const toque = () => { if (vencido()) olvidar(); else tocada() }
+    const volver = () => { if (document.visibilityState !== 'hidden' && vencido()) olvidar() }
+    const TOQUES = ['pointerdown', 'keydown', 'input'] as const
+    for (const e of TOQUES) document.addEventListener(e, toque, true)
+    document.addEventListener('visibilitychange', volver); window.addEventListener('focus', volver); window.addEventListener('pageshow', volver)
+    return () => {
+      window.clearTimeout(reloj.current)
+      for (const e of TOQUES) document.removeEventListener(e, toque, true)
+      document.removeEventListener('visibilitychange', volver); window.removeEventListener('focus', volver); window.removeEventListener('pageshow', volver)
+    }
+  }, [empleado]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const nombre = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
   const { toques } = useFrenoToques({ revisando: false, producto: elegido?.p.id ?? null,
@@ -119,7 +143,7 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
     if (!p || !elegidoId) return
     const { top } = p.getBoundingClientRect()
     if (top < 0 || top > window.innerHeight / 3) p.scrollIntoView({ block: 'start' })
-  }, [elegidoId])
+  }, [elegidoId, nombre])
 
   const limpiar = () => { setElegido(null); setNota(null); setPregunta(null); setContestadas(new Set()) }
   const elegir = (p: ProductoConteo) => { limpiar(); setAviso(null); setAnulando(null); setElegido({ p, t: alAbrir(p, undefined), kilos: false, id: uuid() }) }
@@ -128,6 +152,7 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
   /** Pregunta lo que haya que preguntar y, si no queda nada, la guarda. El id nació al elegir el producto: guardar dos veces es la misma. */
   function guardar(motivo: Motivo, conNota: string | null, ya: ReadonlySet<Pregunta['que']>, e = elegido, v = valor) {
     if (!e || !empleado || v <= 0) return
+    if (vencido()) { olvidar(); return }
     const ahora = relojMs()
     const recientes = [...mermas.cola.filter(x => x.producto === e.p.id && !x.deshecha).map(x => ({ cantidad: x.cantidad, min: (ahora - Date.parse(x.anotada_en)) / 60_000 })),
       ...deHoy.filter(f => f.producto_id === e.p.id && !f.anulada).map(f => ({ cantidad: f.cantidad, min: Math.max(0, (ahora + (hoy?.desfase ?? 0) - Date.parse(f.momento)) / 60_000) }))]
@@ -149,16 +174,23 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
     const r = mermas.deshacer(id)
     setHecho(null)
     setAviso(r === 'tarde' ? { tipo: 'atencion', texto: 'Ya salió: anulala abajo, en «Anotado hoy».' } : r === 'sacada' ? { tipo: 'hecho', texto: 'Listo: no queda anotada.' }
-      : { tipo: 'atencion', texto: 'Se había intentado mandar y no se sabe si llegó. Queda «falta deshacer»: se resuelve sola con señal.' })
+      : { tipo: 'atencion', texto: 'Se había intentado mandar y no se sabe si llegó. Queda «falta deshacer»: se resuelve sola con señal.', deshaciendo: id })
     if (r === 'tarde') setVerHoy(true)
   }
   const anular = async (id: string, motivo: MotivoAnular) => {
     if (!empleado || mandando) return
+    if (vencido()) { olvidar(); return }
     setMandando(true)
     const r = await mermas.anular(area, empleado, id, motivo)
     setMandando(false); setAnulando(null)
-    setAviso(r.tipo === 'ok' ? { tipo: 'hecho', texto: 'Anulada. Queda a la vista, tachada.' } : { tipo: 'error', texto: r.tipo === 'red' ? 'Sin señal: para anular una que ya salió hace falta señal.' : r.tipo === 'no_esta' ? 'Esa merma ya no está en la lista de esta área.' : r.motivo })
+    setAviso(r.tipo === 'ok' ? { tipo: 'hecho', texto: 'Anulada. Queda a la vista, tachada.' } : { tipo: 'error', texto: r.tipo === 'red' ? 'No hubo respuesta. Fijate si hay señal y probá de nuevo: anularla dos veces no hace nada.' : r.tipo === 'no_esta' ? 'Esa merma ya no está en la lista de esta área.' : r.motivo })
   }
+
+  // «falta deshacer» deja de decirse apenas se resuelve; si quedó anotada, lo dice su propio aviso
+  const enCola = aviso?.deshaciendo ? cola.find(x => x.id === aviso.deshaciendo) : undefined
+  const avisoVisto = !aviso?.deshaciendo ? aviso : enCola ? (enCola.rechazo ? null : aviso)
+    : { tipo: 'hecho' as const, texto: deHoy.some(f => f.id === aviso.deshaciendo && f.anulada) ? 'Listo: había llegado y quedó anulada.' : 'Listo: ya no queda anotada.' }
+  const cambiar = <button type="button" className="cnt-link" onClick={olvidar}>cambiar</button>
 
   const salir = <button type="button" className="cnt-accion" onClick={onSalir}>Volver al inicio</button>
   if (!catalogo) return (
@@ -173,8 +205,9 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
     <section className="cnt est cnt-paso mer" data-testid="merma" {...toques}>
       {titulo}
       <h3 className="cnt-subtitulo">¿Quién anota?</h3>
+      {elegido && <p className="cnt-nota" data-testid="merma-a-medias">Sin anotar todavía: {valor > 0 && `${cantidadTexto(valor, elegido.p.unidad, elegido.kilos ? valor : null)} de `}{elegido.p.nombre}. Tocá tu nombre y seguís donde estaba.</p>}
       <div className="cnt-opciones nombres">
-        {catalogo.empleados.map(e => <button key={e.id} type="button" className="cnt-opcion" onClick={() => setEmpleado(e.id)}>{e.nombre}</button>)}
+        {catalogo.empleados.map(e => <button key={e.id} type="button" className="cnt-opcion" onClick={() => elegirNombre(e.id)}>{e.nombre}</button>)}
       </div>
       <div className="cnt-pie">{salir}</div>
     </section>
@@ -183,14 +216,14 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
   const encontrados = buscado.trim() ? productos.filter(p => coincide(p.nombre, buscado)).slice(0, 30) : null
   const chip = (p: ProductoConteo) => <button key={p.id} type="button" className={`cnt-opcion mer-chip${elegido?.p.id === p.id ? ' activa' : ''}`} onClick={() => elegir(p)}>{p.nombre}</button>
   return (
-    <section className={`cnt est cnt-paso mer${elegido ? ' con-producto' : ''}${hecho || aviso ? ' con-aviso' : ''}`} data-testid="merma" {...toques}>
+    <section className={`cnt est cnt-paso mer${elegido ? ' con-producto' : ''}${hecho || avisoVisto ? ' con-aviso' : ''}`} data-testid="merma" {...toques}>
       <header className="mer-cab">
         {titulo}
-        <p className="cnt-quien">Anota: <strong>{nombre}</strong>{' '}<button type="button" className="cnt-link" onClick={() => { limpiar(); setHecho(null); setAviso(null); setAnulando(null); setEmpleado(null) }}>cambiar</button></p>
+        <p className="cnt-quien">Anota: <strong>{nombre}</strong>{' '}{cambiar}</p>
       </header>
       <div className="mer-aviso" aria-live="polite">
         {hecho && <div className="ubi-deshacer" data-testid="merma-hecho"><span>{hecho.texto}{mermas.sinSenal ? ` ${SIN_SENAL}` : ''}</span><button type="button" className="cnt-accion" onClick={() => deshacer(hecho.id)}>Deshacer</button></div>}
-        {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
+        {avisoVisto && <Aviso tipo={avisoVisto.tipo} titulo={avisoVisto.texto} />}
         {!hecho && mermas.sinSenal && vivas.length > 0 && <Aviso tipo="atencion" titulo={SIN_SENAL} />}
       </div>
       {cola.filter(x => x.rechazo).map(x => <Rechazada key={x.id} x={x} onReintentar={() => mermas.reintentar(x.id)} onDescartar={() => mermas.descartar(x.id)} />)}
@@ -211,7 +244,7 @@ export function MermaAparato({ local, area, mermas, pedirLista, onSalir }: {
         </div>
         <div className="mer-panel" data-testid="merma-panel" ref={panel}>
           {!elegido ? <p className="cnt-nota">Tocá qué se tiró y poné cuánto.</p> : <>
-            <div className="mer-fila"><button type="button" className="cnt-accion mer-volver mer-solo-celular" aria-label="Volver a la lista" onClick={limpiar}>‹</button><p className="mer-producto"><strong>{elegido.p.nombre}</strong> · {comoSeCuenta(elegido.p)}</p></div>
+            <div className="mer-fila"><button type="button" className="cnt-accion mer-volver mer-solo-celular" aria-label="Volver a la lista" onClick={limpiar}>‹</button><p className="mer-producto"><strong>{elegido.p.nombre}</strong> · {comoSeCuenta(elegido.p)}<small data-testid="merma-nombre">Anota: <strong>{nombre}</strong></small></p>{cambiar}</div>
             {pregunta ? (
               <div className="cnt-pregunta" role="group" aria-label="Revisar antes de anotar" data-testid="merma-pregunta">
                 <p><strong>{textoPregunta(pregunta.p, { producto: elegido.p, valor, enKilos: elegido.kilos })}</strong></p>

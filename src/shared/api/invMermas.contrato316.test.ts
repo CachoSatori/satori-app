@@ -51,6 +51,12 @@ describe('contrato 316', () => {
     H.rpc.mockResolvedValue({ data: null, error: textos.find(t => /no es de este local y área/.test(t.message)) }); expect(await aparatoMermaAnular('c', 'cocina', 'e', 'm', 'deshecha')).toEqual({ tipo: 'no_esta' })
     H.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'es de ayer: solo la anula el jefe de Cocina' } }); expect(await aparatoMermaAnular('c', 'cocina', 'e', 'm', 'deshecha')).toMatchObject({ tipo: 'rechazo' })
   })
+  it('502, 504 o 522: contestó la puerta, no la base. No se sabe si se guardó: se reintenta, no se dice que no', async () => {
+    for (const message of ['<html><h1>502 Bad Gateway</h1></html>', 'upstream request error', 'error code: 522']) {
+      H.rpc.mockResolvedValue({ data: null, error: { message } }); expect(await aparatoMermaAnotar('c', x, RELOJ)).toEqual({ tipo: 'red' }); expect(await aparatoMermaAnular('c', 'cocina', 'e', 'm', 'no_era')).toEqual({ tipo: 'red' })
+    }
+    H.rpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'x' } }); expect(await aparatoMermaAnotar('c', x, RELOJ)).toMatchObject({ tipo: 'rechazo' })      // la base sí contestó, y deshizo
+  })
   it('la tablet copia solo lo permitido, aunque la base mandara más', async () => {
     H.rpc.mockResolvedValue({ data: { disponible: true, hoy: '2026-12-09', ahora: 'A', siempre: ['p'], proveedor: 'X', mermas: [{ id: 'm', producto_id: 'p', nombre: 'P', cantidad: 2, unidad: 'ud', motivo: 'se_cayo', momento: 'M', dia: '2026-12-09', anulada: false, costo: 999, quien: 'Nombre', empleado_id: 'e' }] }, error: null })
     const r = await aparatoMermaHoy('c', 'cocina')

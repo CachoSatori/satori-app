@@ -13,6 +13,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
 import { escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import { fechasCortas } from './periodos'
 import { cifrasDelRango, type CifrasRango } from './resumenV2'
@@ -62,8 +63,13 @@ export default function VentasRegalias() {
   }, [clave, local, periodo])
 
   // Sin «Comparar con»: «Regalías» todavía no compara (llega con la 3.4).
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso} sinComparar
-    onCambio={e => setSp(escribirBarra(sp, e))} />
+  const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
+  const barra = (
+    <>
+      <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} sinComparar onCambio={cambiar} />
+    </>
+  )
 
   if (periodo.tipo === 'hoy') {
     return (

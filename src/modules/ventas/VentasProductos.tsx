@@ -15,6 +15,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getVentasProductos, type VentasProductosRpc } from '../../shared/api/posNdf'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
 import { baseConFechas, basesALeer, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import { fechasCortas, type BaseId } from './periodos'
 import { getLocalesVentas, type LocalVentas } from './resumenV2Datos'
@@ -96,8 +97,13 @@ export default function VentasProductos() {
     setSp(n)
   }
 
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso}
-    onCambio={e => setSp(escribirBarra(sp, e))} />
+  const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
+  const barra = (
+    <>
+      <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+    </>
+  )
 
   if (periodo.tipo === 'hoy') {
     return (

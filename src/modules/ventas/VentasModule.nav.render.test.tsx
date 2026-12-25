@@ -42,6 +42,7 @@ vi.mock('./VentasMesasInternas',  () => vista('internas'))
 vi.mock('./VentasRegalias',       () => vista('regalias'))
 
 import VentasModule from './VentasModule'
+import { olvidarBarra } from './memoriaBarra'
 import { TABS, ENTRADAS, CLAVE_V, entradasVisibles, labelDe, type Tab } from './ventasTabs'
 
 const ultima = { url: '', tipo: '' }
@@ -79,7 +80,7 @@ const REDIRECCION: Record<string, string> = {
   metas: '/ventas?tab=ajustes', config: '/ventas?tab=ajustes&v=catalogo', internas: '/ventas?tab=ajustes&v=internas',
 }
 
-beforeEach(() => { cleanup(); role = 'owner'; ultima.url = ''; ultima.tipo = '' })
+beforeEach(() => { cleanup(); olvidarBarra(); role = 'owner'; ultima.url = ''; ultima.tipo = '' })
 
 describe('VentasModule · 3.5.1 menú y arranque', () => {
   it.each(['owner', 'manager', 'contador'])('%s sin ?tab= abre «Resumen» y no escribe nada en la URL', async r => {
@@ -104,7 +105,8 @@ describe('VentasModule · 3.5.1 menú y arranque', () => {
     expect(screen.queryByRole('tablist', { name: 'Vistas de Resumen' })).toBeNull()
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Tiempos' }))
     await vi.waitFor(() => expect(screen.getByTestId('vista').textContent).toBe('tiempos'))
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos'))
+    // PR 2: «Tiempos» abre solo en «Mes»; viniendo de otra pestaña sigue el período que se miraba.
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos&p=ayer'))
     expect(screen.queryByRole('tablist', { name: 'Vistas de Tiempos' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Calendario' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Análisis' })).toBeNull()

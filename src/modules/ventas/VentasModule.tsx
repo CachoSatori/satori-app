@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Suspense, lazy, type KeyboardEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getProductMap, getMetas, getComps } from '../../shared/api/ventas'
 import { fusionarProductMap } from './ventasUtils'
@@ -9,6 +9,8 @@ import type { DiasMap, HistMap, ProductMap, Meta, Comp } from '../../shared/type
 import { cargarDeFondo, cargarDiasEager, cargarHistEager, type EstadoPos } from './ventasFuente'
 import AvisoFuentePos from './AvisoFuentePos'
 import type { EstadoMetas } from './MetaDelMes'
+import { completarBarra, recordarBarra } from './memoriaBarra'
+import { todayCR } from '../../shared/utils'
 import './ventasNav.css'
 import {
   type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, labelDe, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
@@ -78,15 +80,26 @@ export default function VentasModule() {
   const vParam   = searchParams.get('v')
   const tab = resolverDireccion(role, tabParam, vParam).vista
   // Cambiar de pestaña agrega una entrada al historial: «Atrás» vuelve a la pestaña anterior.
-  // Los demás parámetros (la barra: local, período, comparación) se conservan.
+  // Los demás parámetros (la barra: local, período, comparación) se conservan; si no estaban escritos, se completan.
+  const quien = profile?.id ?? role
   const setTab = (t: Tab) => {
     const next = new URLSearchParams(searchParams)
     const d = direccionDe(t)
     next.set('tab', d.tab)
     if (d.v) next.set('v', d.v)
     else next.delete('v')
-    setSearchParams(next)
+    setSearchParams(completarBarra(t, next, quien, todayCR()) ?? next)
   }
+  // El menú lateral y la barra inferior traen la pestaña sin el período (`/ventas?tab=…`): se completa con el que se
+  // estaba mirando, sin sumar un paso al «Atrás». Solo al navegar adentro de la app (PUSH): una carga nueva o el «Atrás»
+  // abren exactamente lo que dice la dirección.
+  const navegacion = useNavigationType()
+  const porCompletar = role && navegacion === 'PUSH' ? completarBarra(tab, searchParams, quien, todayCR()) : null
+  const completar = porCompletar?.toString() ?? null
+  useEffect(() => {
+    if (completar !== null) { setSearchParams(new URLSearchParams(completar), { replace: true }); return }
+    if (role) recordarBarra(tab, searchParams, quien, todayCR())
+  }, [completar, role, tab, searchParams, quien, setSearchParams])
   // Redirección: la dirección vieja o inválida se corrige sin entrada nueva en el historial.
   // Se espera a tener el rol, para no tocar un `tab` válido mientras carga el perfil.
   useEffect(() => {
@@ -332,7 +345,7 @@ export default function VentasModule() {
         const allDias = Object.keys(diasFull).length > 0 ? diasFull : dias
         return (
           <Suspense fallback={<TabLoader />}>
-            {usaDias && !eagerListo ? <TabLoader /> : (
+            {completar !== null || (usaDias && !eagerListo) ? <TabLoader /> : (
             <div
               className="vt-content"
               role="tabpanel"

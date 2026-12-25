@@ -19,6 +19,7 @@ import type { Meta } from '../../shared/types/ventas'
 import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
 import { baseConFechas, basesDe, escribirBarra, leerBarra, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import {
   armarEquipo, doceSemanas, evaluarEquipo, icpPorNombre, normNombreIcp, ordenarEquipo, ventana12Semanas, vppPorSalonero,
@@ -117,8 +118,13 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     return () => { vivo = false }
   }, [clave, local, periodo])
 
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso}
-    onCambio={e => setSp(escribirBarra(sp, e))} />
+  const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
+  const barra = (
+    <>
+      <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+    </>
+  )
 
   if (periodo.tipo === 'hoy') {
     return (

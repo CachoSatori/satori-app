@@ -34,6 +34,7 @@ vi.mock('./resumenV2Datos', () => ({
 }))
 
 import VentasResumen from './VentasResumen'
+import { abrirCajon, compararCon, cerrarCajon, opcionesDePeriodo } from './barraVentas.testutil'
 import { armarDiasMap } from './ventasDiasDesdePos'
 import { fi, getContabilidadDays, totalesContabilidad } from './ventasUtils'
 
@@ -72,8 +73,11 @@ describe('VentasResumen', () => {
     // 3.5.2: + Prom/PAX del período (salón ÷ PAX cargado), el mismo número que la fila TOTAL de la vieja «Ventas».
     expect(celdas).toEqual(['TOTAL', '', fi(tot.ventaBruta), fi(tot.iva), fi(tot.serv), fi(tot.ventaNeta),
       fi(tot.salon), fi(tot.delivery), String(tot.pax), fi(tot.promPax)])
-    // Barra en palabras y la bajada con datos.
-    expect(document.body.textContent).toContain('1 al 31 de octubre (31 días) contra el mes anterior (1–30 sep)')
+    // La barra: las fechas exactas y contra qué; la frase larga queda en el cajón. Y la bajada con datos.
+    expect(screen.getByRole('group', { name: 'Período y comparación' }).textContent).toContain('1–31 oct vs 1–30 sep y ')
+    abrirCajon()
+    expect(document.querySelector('[data-nota="en-palabras"]')!.textContent).toContain('1 al 31 de octubre (31 días) contra el mes anterior (1–30 sep)')
+    cerrarCajon()
     expect(document.body.textContent).toMatch(/Vas \d+ % (arriba|abajo) del mes anterior \(1–30 sep\)/)
     // Las tarjetas nombran la base con sus fechas (pedido del dueño del 18-nov), no «período anterior».
     expect(document.querySelector('[data-cifra="ventaNeta"]')!.textContent).toContain('vs mes anterior (1–30 sep): ₡')
@@ -107,10 +111,10 @@ describe('VentasResumen', () => {
     abrir('/ventas?tab=resumen&p=hoy')
     fireEvent.click(await screen.findByRole('button', { name: /Ir a En vivo/ }))
     expect(cargar).not.toHaveBeenCalled()
-    expect([...(screen.getByLabelText('Período') as HTMLSelectElement).options].map(o => o.textContent))
-      .toEqual(['Hoy', 'Ayer', 'Semana', 'Quincena', 'Mes', 'Año a la fecha', 'Temporada', 'Rango'])
-    expect(screen.queryByLabelText('Comparar con')).toBeNull()
     await vi.waitFor(() => expect(ultima.url).toContain('tab=envivo'))
+    fireEvent.click(screen.getByRole('button', { name: /^Más/ }))
+    expect(opcionesDePeriodo()).toEqual(['Ayer', 'Semana', 'Quincena', 'Mes', 'Año', 'Temporada', 'Rango', 'Hoy → En vivo'])
+    expect(screen.queryByRole('group', { name: 'Comparar con' })).toBeNull()
   })
 
   it('períodos repuestos: «Año a la fecha» y «Temporada» leen su período', async () => {
@@ -127,10 +131,10 @@ describe('VentasResumen', () => {
     abrir('/ventas?tab=resumen&p=mesALaFecha')
     await screen.findByRole('table', { name: 'Detalle por día' })
     const llamadas = cargar.mock.calls.length
-    fireEvent.change(screen.getByLabelText('Comparar con'), { target: { value: 'anioFechas' } })
+    compararCon('Año pasado, mismas fechas')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anioFechas'))
     expect(document.querySelectorAll('[data-cifra="ventaNeta"] .vt2-delta')).toHaveLength(1)
-    expect(document.body.textContent).toContain('contra el año pasado, mismas fechas (1–17 nov 2025)')
+    expect(document.body.textContent).toContain('1–17 nov · hasta ayer vs 1–17 nov 2025')
     expect(cargar.mock.calls.length).toBe(llamadas)
   })
 
@@ -139,11 +143,11 @@ describe('VentasResumen', () => {
     await screen.findByRole('table', { name: 'Detalle por día' })
     expect(document.querySelectorAll('[data-cifra="ventaNeta"] .vt2-delta')).toHaveLength(2)
     const llamadas = cargar.mock.calls.length
-    fireEvent.change(screen.getByLabelText('Comparar con'), { target: { value: 'anterior' } })
+    compararCon('Mes anterior a la misma fecha')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anterior'))
     expect(document.querySelectorAll('[data-cifra="ventaNeta"] .vt2-delta')).toHaveLength(1)
     expect(document.querySelector('[data-cifra="ventaNeta"] .vt2-delta')!.textContent).toContain('vs mes anterior a la misma fecha (1–17 oct)')
-    expect(document.body.textContent).not.toContain('contra el año pasado')
+    expect(document.body.textContent).not.toContain('2025')
     expect(screen.queryByLabelText('Base B')).toBeNull()
     expect(cargar.mock.calls.length).toBe(llamadas)
   })

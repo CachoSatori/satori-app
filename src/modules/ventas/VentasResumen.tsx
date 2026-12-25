@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { dayOfWeek, dowLabel, fi } from './ventasUtils'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
 import { baseConFechas, basesDe, escribirBarra, fechasDeBase, leerBarra, nombreBase, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import { BASES, fechasCortas, sumarDias, type BaseId } from './periodos'
 import type { DiasMap, HistMap, Meta, ProductMap } from '../../shared/types/ventas'
@@ -111,13 +112,16 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
   // El manager puede ser de otro local: hasta saber cuál es el suyo, la entrada no lee nada.
   const esperando = role === 'manager' && !localesListos
   const entrada = (
+    <>
+    <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
     <div className="est vt-entrada">
       <MetaDelMes local={local} N={periodo.N} metas={metas} estadoMetas={estadoMetas} onReintentarMetas={onReintentarMetas}
         esperando={esperando} puedeCargar={role !== 'contador'} onCargarMeta={() => irA('ajustes')} />
       <ResumenHoy local={local} nombreLocal={nombreLocal} N={periodo.N} esperando={esperando} onVerEnVivo={() => irA('envivo')} />
     </div>
+    </>
   )
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso} onCambio={cambiar} />
+  const barra = <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
 
   if (periodo.tipo === 'hoy') {
     return (

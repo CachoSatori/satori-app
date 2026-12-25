@@ -4,7 +4,8 @@
 // que se conserve al pasar de una pestaña a otra y sobreviva a un «recargar». Las fechas las arma
 // SIEMPRE `periodos.ts` (`calcularPeriodo`): acá solo se lee y se escribe la URL.
 
-import { BASES_POR_DEFECTO, calcularPeriodo, fechasCortas, periodoAnterior, periodoSiguiente,
+import { etiquetaTramo, rangoDeTramo } from './temporadas'
+import { BASES_POR_DEFECTO, calcularPeriodo, diaSemana, fechasCortas, periodoAnterior, periodoSiguiente,
   type BaseId, type PeriodoV2, type TipoPeriodoV2 } from './periodos'
 
 /** Todos los tipos que entiende la URL (los links viejos no rompen: lo que no se ofrece cae al defecto). */
@@ -204,6 +205,41 @@ export function cambiarTipo(e: EstadoBarra, p: PeriodoV2, tipo: TipoPeriodoV2): 
   if (tipo === 'rango') return { ...e, tipo, dia: undefined, desde: e.desde ?? p.desde, hasta: e.hasta ?? p.hasta }
   if (tipo === 'hoy') return { ...e, tipo, dia: undefined, desde: undefined, hasta: undefined }
   return { ...e, tipo, dia: p.hasta, desde: undefined, hasta: undefined }
+}
+
+/**
+ * Tocar un botón de período (rediseño dic-2026). «Ayer» es siempre ayer, y volver a tocar el que ya está puesto vuelve al
+ * actual (de «Mes» en octubre, al mes en curso). El resto, como siempre (`cambiarTipo`).
+ */
+export function tocarPeriodo(e: EstadoBarra, p: PeriodoV2, tipo: TipoPeriodoV2): EstadoBarra {
+  const puesto = (e.tipo === 'mesALaFecha' ? 'mes' : e.tipo) === tipo
+  if (tipo === 'ayer' || (puesto && tipo !== 'rango')) {
+    return { ...e, tipo: tipo === 'mes' ? 'mesALaFecha' : tipo, dia: undefined, desde: undefined, hasta: undefined }
+  }
+  return cambiarTipo(e, p, tipo)
+}
+
+const DIAS_CORTOS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'] as const
+/** «jue 24 dic» si es un solo día; si no, «1–24 nov». */
+function fechasConDia(r: { desde: string; hasta: string }, anioRef: number): string {
+  const f = fechasCortas(r, anioRef)
+  return r.desde === r.hasta ? `${DIAS_CORTOS[diaSemana(r.desde)]} ${f}` : f
+}
+
+/** Las fechas exactas del período, en corto: «Jue 24 dic» · «1–24 dic · hasta ayer» · «Alta 2026 · 15 dic 2025 – 30 abr». */
+export function fechasDelPeriodo(p: PeriodoV2): string {
+  if (p.tipo === 'hoy') return 'Hoy, en curso'
+  const fechas = `${mayus(fechasConDia(p, Number(p.ancla.slice(0, 4))))}${p.enCurso ? ' · hasta ayer' : ''}`
+  return p.tramo ? `${etiquetaTramo(rangoDeTramo(p.tramo.id, p.tramo.anio)).split(':')[0]} · ${fechas}` : fechas
+}
+
+/** Contra qué fechas se compara, en corto: «vs 1–24 nov y vs 2–25 dic 2025». Si una base no existe, lo dice. */
+export function comparacionCorta(p: PeriodoV2, bases: readonly BaseId[]): string {
+  return bases.map(id => {
+    const b = p.bases[id]
+    if (b) return `vs ${fechasConDia(b, Number(p.ancla.slice(0, 4)))}`
+    return id === BASE_ANTERIOR ? 'sin período anterior' : 'sin datos del año pasado'
+  }).join(' y ')
 }
 
 /** El período en palabras, sin comparación (pantallas que todavía no comparan, como «Regalías»). */

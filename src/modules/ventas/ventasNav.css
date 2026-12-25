@@ -46,13 +46,9 @@ button.vt-subnav-tab.active { font-weight: 600; }
 }
 
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */
-.vt2-barra { display: flex; flex-direction: column; gap: 0.4rem; margin-bottom: 1rem; }
 .vt2-barra-fila { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
 .vt2-campo { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.7rem; color: var(--c-gris); }
 .vt2-campo select, .vt2-campo input { min-height: 44px; }
-.vt2-flechas { display: flex; gap: 0.25rem; }
-.vt2-flechas button { min-width: 44px; min-height: 44px; }
-.vt2-barra-palabras { font-size: 0.8rem; color: var(--c-gris); }
 .vt2-aviso { font-size: 0.8rem; color: var(--c-laca); margin: 0.5rem 0; }
 .vt2-cargando, .vt2-hoy { padding: 1.5rem 0; color: var(--c-gris); }
 .vt2-bajada { font-family: var(--font-serif); font-size: 1.05rem; margin: 0.25rem 0 1rem; }
@@ -127,3 +123,61 @@ button.vt-subnav-tab.active { font-weight: 600; }
 @keyframes vt-esq { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .vt-pulso, .vt-esq { animation: none; } }
 @media (min-width: 900px) { .est.vt-entrada { grid-template-columns: 1.25fr 1fr; } }
+
+/* El filtro de período (rediseño de usabilidad, dic-2026, PR 2): el mismo en las cinco pestañas, fijo arriba al bajar.
+   52px = la cabecera de Ventas (.vt-module-header), que también queda fija. */
+.est.vt-periodo {
+  position: sticky; top: 52px; z-index: 90; background: var(--c-papel);
+  margin: 0 -1rem var(--e-4); padding: var(--e-2) 1rem; border-bottom: 1px solid var(--c-linea);
+}
+.vt-periodo-botones { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); overflow: hidden; }
+.vt-preset { min-height: 44px; padding: 0 2px; border: 0; border-right: 1px solid var(--c-linea); background: none; font: 500 14px var(--font-sans); color: var(--c-gris); white-space: nowrap; cursor: pointer; }
+.vt-preset:last-child { border-right: 0; }
+.vt-preset[aria-pressed='true'], .vt-opcion[aria-pressed='true'] { background: var(--c-tinta); color: var(--c-crema); }
+.vt-rango { display: flex; align-items: center; gap: var(--e-1); margin-top: 6px; }
+.vt-flecha { flex: none; width: 44px; height: 44px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font-size: 18px; line-height: 1; color: var(--c-tinta); cursor: pointer; }
+.vt-flecha:disabled { opacity: 0.35; cursor: default; }
+.vt-rango-txt { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; border: 0; background: none; font: 400 15px/1.25 var(--font-sans); color: var(--c-tinta); text-align: center; cursor: pointer; }
+.vt-rango-txt strong { display: block; font-weight: 600; }
+.vt-rango-txt small { display: block; font-size: 13px; color: var(--c-gris); }
+.vt-rango-txt u { color: var(--c-oro-texto); text-underline-offset: 3px; }
+.vt-periodo .est-aviso { margin: var(--e-2) 0 0; }
+.vt-periodo :is(.vt-preset, .vt-flecha, .vt-rango-txt):focus-visible, .vt-hoja :is(.vt-opcion, .vt-radio):focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
+@media (min-width: 900px) {
+  .est.vt-periodo { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--e-4); margin: 0 0 var(--e-4); padding: 10px 0; }
+  .vt-periodo-botones { flex: none; width: 440px; }
+  .vt-rango { flex: 1; max-width: 520px; margin: 0; }
+  .vt-periodo .est-aviso { flex-basis: 100%; }
+}
+
+/* El local: una píldora, la misma en todas las pestañas. */
+.est.vt-local { display: flex; justify-content: flex-end; margin: -8px 0 var(--e-2); background: transparent; }
+.est.vt-local select {
+  appearance: none; -webkit-appearance: none; max-width: 100%; min-height: 44px; padding: 0 34px 0 16px;
+  border: 1px solid var(--c-linea); border-radius: 999px; font: 500 14px var(--font-sans); color: var(--c-tinta); cursor: pointer;
+  background: var(--c-papel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%231f2120' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 14px center;
+}
+
+/* Cajón: desde abajo en el celular, al centro en la compu. Por encima de la barra inferior (900) y de «Más» (950). */
+.est.vt-velo { position: fixed; inset: 0; z-index: 960; display: flex; align-items: flex-end; justify-content: center; background: rgba(31, 33, 32, 0.45); }
+.vt-hoja {
+  width: 100%; max-height: 88vh; overflow: auto; background: var(--c-crema); border-radius: 14px 14px 0 0;
+  padding: var(--e-4) var(--e-4) 0; font-family: var(--font-sans);
+}
+.vt-hoja:focus { outline: none; }
+.vt-hoja .est-titulo-bloque { margin-bottom: var(--e-3); }
+.vt-hoja .est-nota { margin-top: var(--e-2); }
+.vt-hoja-pie { position: sticky; bottom: 0; padding: var(--e-3) 0 calc(var(--e-4) + env(safe-area-inset-bottom, 0px)); background: var(--c-crema); }
+.vt-opciones { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--e-2); }
+.vt-opcion { min-height: 48px; padding: 4px 6px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font: 500 14px var(--font-sans); color: var(--c-tinta); cursor: pointer; }
+.vt-desde-hasta { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-3); margin-top: var(--e-3); }
+.est .vt-desde-hasta input { display: block; width: 100%; min-width: 0; min-height: 48px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--c-linea); border-radius: var(--radio); font: 400 16px var(--font-sans); }
+.vt-comparar { margin-top: var(--e-4); }
+.vt-radio { display: flex; align-items: center; gap: var(--e-3); width: 100%; min-height: 52px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--c-linea); background: none; font: 400 15px/1.3 var(--font-sans); color: var(--c-tinta); text-align: left; cursor: pointer; }
+.vt-radio i { flex: none; width: 20px; height: 20px; border: 1.5px solid var(--c-gris-medio); border-radius: 50%; }
+.vt-radio[aria-pressed='true'] i { border: 6px solid var(--c-tinta); }
+.vt-radio small { display: block; font-size: 13px; color: var(--c-gris); }
+@media (min-width: 900px) {
+  .est.vt-velo { align-items: center; }
+  .vt-hoja { width: 520px; border-radius: 8px; }
+}

@@ -9,10 +9,13 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[2]
 MIG, RB = R / 'supabase/migrations/317_pago_ya_resuelto.sql', R / 'scripts/sql/317_rollback.sql'
 FRENO_A, FRENO_R = "if v_movement.status <> 'pendiente' then", "if v_viejo.status = 'rechazado' or (v_viejo.method = 'Transferencia' and v_viejo.status <> 'pendiente') then"
+# el freno de editar y el de terminar comparten el texto: cada uno se ancla con su línea de antes
+FRENO_E = "  -- pagar dos veces. Un pago en efectivo (nace pagado) se corrige como siempre.\n  " + FRENO_R
+FRENO_T = "  -- efectivo nace pagado: se termina como siempre. Va con 22023 (y SA317 en el detalle): la app anterior ya suelta el cambio con 22023.\n  " + FRENO_R
 ACT = "   set status = case when (v_saldo_residual - p_amount) <= 0 then 'aprobado' else status end\n   where id = p_movement_id;"
 # nombre → (archivo, [(texto, reemplazo)], prefijos de los casos que tienen que caer)
 MUT = {
-    'sin_317': ('m', None, 'A1 A2 A3 A6 R1 R2 R3 R8 G1'),
+    'sin_317': ('m', None, 'A1 A2 A3 A6 R1 R2 R3 R8 T1 T2 T3 G1'),
     'saldo_sin_freno': ('m', [(FRENO_A, 'if false then')], 'A1 A2 A6'),
     'saldo_solo_pagado': ('m', [(FRENO_A, "if v_movement.status = 'aprobado' then")], 'A1 A2'),
     'saldo_solo_rechazado': ('m', [(FRENO_A, "if v_movement.status = 'rechazado' then")], 'A1 A2 A6'),
@@ -21,13 +24,20 @@ MUT = {
     'parcial_lo_paga': ('m', [(ACT, "   set status = 'aprobado'\n   where id = p_movement_id;")], 'A3 A4 A5 A6'),
     'freno_antes_del_reintento': ('m', [("  -- Idempotencia (fast-path)", "  if (select status from public.cash_movements where id = p_movement_id) <> 'pendiente' then raise exception 'x' using errcode = 'SA317'; end if;\n  -- Idempotencia (fast-path)")], 'A2 A5'),
     'freno_antes_del_rol': ('m', [("  -- Auth: aplicar crédito es acción", "  if (select status from public.cash_movements where id = p_movement_id) <> 'pendiente' then raise exception 'x' using errcode = 'SA317'; end if;\n  -- Auth: aplicar crédito es acción")], 'A2 A5 A7'),
-    'cambio_sin_freno': ('m', [(FRENO_R, 'if false then')], 'R1 R2 R3 R8'),
-    'cambio_sin_rechazado': ('m', [(FRENO_R, "if v_viejo.method = 'Transferencia' and v_viejo.status = 'aprobado' then")], 'R1'),
-    'cambio_frena_efectivo': ('m', [(FRENO_R, "if v_viejo.status <> 'pendiente' then")], 'R6'),
-    'cambio_solo_si_sigue_transferencia': ('m', [(FRENO_R, FRENO_R.replace("(v_viejo.method", "(v_metodo = 'Transferencia' and v_viejo.method"))], 'R3'),
+    'cambio_sin_freno': ('m', [(FRENO_E, FRENO_E.replace(FRENO_R, 'if false then'))], 'R1 R2 R3 R8'),
+    'cambio_sin_rechazado': ('m', [(FRENO_E, FRENO_E.replace(FRENO_R, "if v_viejo.method = 'Transferencia' and v_viejo.status = 'aprobado' then"))], 'R1'),
+    'cambio_frena_efectivo': ('m', [(FRENO_E, FRENO_E.replace(FRENO_R, "if v_viejo.status <> 'pendiente' then"))], 'R6'),
+    'cambio_solo_si_sigue_transferencia': ('m', [(FRENO_E, FRENO_E.replace("(v_viejo.method", "(v_metodo = 'Transferencia' and v_viejo.method"))], 'R3'),
     'cambio_frena_antes_del_local': ('m', [("  -- ── D. Local: el de quien llama", "  if v_viejo.status = 'aprobado' then raise exception 'x' using errcode = 'SA317'; end if;\n  -- ── D. Local: el de quien llama")], 'R2 R6 R7'),
+    'terminar_sin_freno': ('m', [(FRENO_T, FRENO_T.replace(FRENO_R, 'if false then'))], 'T1 T2 T3'),
+    'terminar_sin_rechazado': ('m', [(FRENO_T, FRENO_T.replace(FRENO_R, "if v_viejo.method = 'Transferencia' and v_viejo.status = 'aprobado' then"))], 'T1'),
+    'terminar_frena_efectivo': ('m', [(FRENO_T, FRENO_T.replace(FRENO_R, "if v_viejo.status <> 'pendiente' then"))], 'T4'),
+    'terminar_frena_todo': ('m', [(FRENO_T, FRENO_T.replace(FRENO_R, 'if true then'))], 'T3 T4 T5 T6'),
+    'terminar_frena_si_pagaron_el_nuevo': ('m', [("    return jsonb_build_object('estado', 'sin_viejo',", "    if (select status from public.cash_movements where id = p_nuevo) = 'aprobado' then raise exception 'x' using errcode = '22023'; end if;\n    return jsonb_build_object('estado', 'sin_viejo',")], 'T5'),
+    'terminar_sin_detalle': ('m', [("errcode = '22023', detail = 'SA317'", "errcode = '22023'")], 'T1'),
+    'terminar_frena_antes_del_par': ('m', [("  -- El nuevo tiene que ser EL reemplazo de este viejo", "  if v_viejo.status = 'aprobado' and v_viejo.method = 'Transferencia' then raise exception 'x' using errcode = '22023', detail = 'SA317'; end if;\n  -- El nuevo tiene que ser EL reemplazo de este viejo")], 'T2 T7'),
     'anon_ejecuta': ('m', [("\ncommit;", "\ngrant execute on function public.apply_supplier_credit(uuid, uuid, numeric, uuid) to anon;\ncommit;")], 'C1 V1'),
-    'sin_search_path': ('m', [('set search_path = public, pg_temp as', 'as')], 'C1'),
+    'sin_search_path': ('m', [('set search_path = public, pg_temp as $function$\ndeclare\n  c_nota    ', 'as $function$\ndeclare\n  c_nota    ')], 'C1'),
     'guarda_floja': ('m', [('  if v_a is distinct from', '  if false and v_a is distinct from')], 'G2'),
     'guarda_no_ve_aplicada': ('m', [("  if v_a = '", "  if false and v_a = '")], 'G1'),
     'vuelta_incompleta': ('rb', [("  if (v_saldo_residual - p_amount) <= 0 then", "  if (v_saldo_residual - p_amount) < 0 then")], 'V1 V2 V3'),
@@ -67,7 +77,7 @@ if __name__ == '__main__':
     s = correr(a[1]); print(s); mal = not s.startswith('317-OK')
     for m in ([] if mal else MUT):
         s = correr(a[1], m)
-        caen = set(re.findall(r'(?:^|: |\n)([ACGRV]\d) ', s)) if s.startswith('317-FALLAN') else set()
+        caen = set(re.findall(r'(?:^|: |\n)([ACGRTV]\d) ', s)) if s.startswith('317-FALLAN') else set()
         esperados = set(MUT[m][2].split())
         if not esperados & {'G1', 'V1'}:   # romper un cuerpo cambia su huella: la guarda y la vuelta atrás caen siempre, no cuentan
             caen -= {'G1', 'V1', 'V2', 'V3'}

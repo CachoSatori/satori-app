@@ -6,6 +6,8 @@ export function crearBase() {
   const B = {
     db: new Map<string, FilaMov>(),
     creditos: [] as Record<string, unknown>[],
+    documentos: [] as Record<string, unknown>[],   // facturas enlazadas
+    sinDocumentos: false,                    // no se pudieron leer
     aparato: new Map<string, string>(),      // qué tiene la cola de ESTE aparato por fila
     escrituras: [] as string[],
     funciones: [] as string[],               // Edge o RPC que se llamaron (correo)
@@ -20,7 +22,7 @@ export function crearBase() {
     cambiar(id: string, c: Record<string, unknown>) { Object.assign(B.db.get(id)!, c, { updated_at: `v${++B.reloj}` }) },
     estado: (id: string) => B.db.get(id)?.status,
     reiniciar() {
-      B.db.clear(); B.creditos = []; B.aparato.clear(); B.escrituras = []; B.funciones = []; B.cola = []
+      B.db.clear(); B.creditos = []; B.documentos = []; B.sinDocumentos = false; B.aparato.clear(); B.escrituras = []; B.funciones = []; B.cola = []
       B.red = 'ok'; B.leer = 'ok'; B.antesDeEscribir = null
     },
   }
@@ -40,6 +42,7 @@ export function crearBase() {
     const correr = async (): Promise<unknown> => {
       if (!cambios) {
         if (!navigator.onLine || B.leer === 'nunca' || (B.leer === 'solo_antes' && B.escrituras.length)) return sinRed
+        if (tabla === 'documents') return B.sinDocumentos ? sinRed : { data: B.documentos.filter(d => ids?.includes(d.linked_movement_id as string)), error: null, status: 200 }
         const filas = tabla === 'credit_applications' ? B.creditos.filter(c => ids?.includes(c.applied_to_movement_id as string))
           : [...B.db.values()].filter(f => (!ids || ids.includes(f.id)) && pruebas.every(p => p(f))).map(f => ({ ...f }))
         return { data: filas, error: null, status: 200 }
@@ -54,7 +57,9 @@ export function crearBase() {
     }
     const q: Record<string, unknown> = {
       update: (c: Record<string, unknown>) => { cambios = c; return q },
-      select: () => q, abortSignal: () => q, order: () => q,
+      select: () => q, abortSignal: () => q, order: () => q, limit: () => q,
+      // or('and(a.gte.1,a.lte.2),and(b.gte.3,b.lte.4)')
+      or: (t: string) => { pruebas.push(x => [...t.matchAll(/and\((\w+)\.gte\.([\d.]+),\w+\.lte\.([\d.]+)\)/g)].some(([, k, a, b]) => Number(x[k]) >= Number(a) && Number(x[k]) <= Number(b))); return q },
       gte: cond((x, v) => x >= v), lte: cond((x, v) => x <= v), lt: cond((x, v) => x < v),
       like: cond((x: string, v: string) => x.startsWith(v.replace('%', ''))),
       eq: (k: string, v: unknown) => { filtros.push([k, v]); return q },

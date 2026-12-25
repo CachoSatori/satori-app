@@ -1278,7 +1278,7 @@
       "nombre": "pago_ya_resuelto",
       "bloque": "operacion4",
       "rama": "claude/estado-pago-en-la-base",
-      "destino": "PLATA (verificación del #669): apply_supplier_credit (069) y reemplazar_pago_caja (238) bloquean el pago pero no miran su estado: un rechazado pasaba a aprobado, uno pagado consumía saldo a favor y editar una transferencia pagada la dejaba pendiente. Las dos rechazan con SA317; un saldo parcial también cambia el updated_at del pago. Parte de la definición viva, con guarda md5. Escribe cash_movements (I5, excepción por firmar): las mismas dos escrituras. Sin tablas ni datos, sin sagrados ni cierres; sin pg_net. Va después del #669. Los números 308 a 316 son de otros PR abiertos. PR en borrador con firma."
+      "destino": "PLATA (verificación del #669): apply_supplier_credit (069), reemplazar_pago_caja (238) y terminar_reemplazo_pago (241) bloquean el pago pero no miran su estado: un rechazado pasaba a aprobado, uno pagado consumía saldo a favor, editar una transferencia pagada la dejaba pendiente y «Terminar el cambio» borraba el pagado. Las tres rechazan (SA317); un saldo parcial también cambia el updated_at del pago. Parte de la definición viva, con guarda md5. Escribe cash_movements (I5, excepción por firmar): las mismas dos escrituras. Sin tablas ni datos, sin sagrados ni cierres; sin pg_net. Va después del #669. Los números 308 a 316 son de otros PR abiertos. PR en borrador con firma."
     }
   },
   "omitidas": {

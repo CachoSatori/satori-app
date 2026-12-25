@@ -256,6 +256,7 @@ export function AplicarCreditoModal({ supplier, credits, applications, pendiente
     return (
       <div className="cd-modal-overlay" onClick={onClose}><div className="cd-modal" onClick={e => e.stopPropagation()}>
         <div className="cd-modal-title">Aplicar crédito · {supplier.name}</div>
+        {error && <div className="tips-error" role="alert"><span>{error}</span></div>}{/* al releer puede no quedar ninguna: el motivo sigue */}
         <p style={{ color: 'var(--c-gris)', fontSize: '0.85rem' }}>
           {!misCreditos.length ? 'Este proveedor no tiene saldo a favor disponible.' : 'No hay facturas pendientes para aplicar.'}
         </p>

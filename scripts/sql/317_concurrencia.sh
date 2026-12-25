@@ -24,6 +24,16 @@ for e in aprobado rechazado; do
   M=$(pago); a_la_vez "$(poner "$M" $e)" "$(cambiar "$M")"
   bien "2 lo dejan $e mientras otro lo edita en Caja Diaria" "$(q "select status from public.cash_movements where id = '$M'") $(grep -c 'ya figura' "$T/b")" "$e 1"
 done
+# «Terminar el cambio» contra pagar, en los dos órdenes. El nuevo ya está; el viejo sigue pendiente.
+reemplazo() { q "insert into public.cash_movements (id, client_op_id, session_id, created_by, movement_type, amount_crc, description, supplier_id, method, caja_origen, status, location_id, created_at) select i, i, '$S', '$U', 'egreso_mercaderia', 1500, 'Ficticio', '$P', 'Transferencia', 'Banco', 'pendiente', 'p317c', clock_timestamp() from (select gen_random_uuid() i) x returning id"; }
+terminar() { echo "select public.terminar_reemplazo_pago('$1', '$2');"; }
+como_esta() { q "select coalesce((select status from public.cash_movements where id = '$1'), 'borrado')"; }
+for e in aprobado rechazado; do
+  M=$(pago); N=$(reemplazo); a_la_vez "$(poner "$M" $e)" "$(terminar "$M" "$N")"
+  bien "5 lo dejan $e y en ese momento otro termina el cambio" "$(como_esta "$M") $(como_esta "$N") $(grep -c 'no se borró nada' "$T/b")" "$e pendiente 1"
+  M=$(pago); N=$(reemplazo); a_la_vez "$(terminar "$M" "$N")" "with p as ($(poner "$M" $e | tr -d ';') returning 1) select 'cambió ' || count(*) from p;"
+  bien "6 terminan el cambio y en ese momento otro lo deja $e" "$(como_esta "$M") $(como_esta "$N") $(tail -1 "$T/b")" 'borrado pendiente cambió 0'
+done
 # La app paga atada a la versión que leyó: un saldo PARCIAL en el medio tiene que cambiarla.
 M=$(pago); C=$(saldo); V=$(q "select updated_at from public.cash_movements where id = '$M'")
 a_la_vez "$(aplicar "$C" "$M" 400)" "update public.cash_movements set status = 'aprobado' where id = '$M' and status = 'pendiente' and updated_at = '$V';"

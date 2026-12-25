@@ -2,14 +2,15 @@
 -- ║ 317 · La base no reabre ni descuenta un pago que ya se resolvió                        ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ PLATA: lleva la firma del dueño antes del merge, y la excepción I5 (redefine dos funciones que ya escribían cash_movements).
+-- ⛔ PLATA: lleva la firma del dueño antes del merge, y la excepción I5 (redefine funciones que ya escribían cash_movements).
 --
--- Causa (verificación del #669): dos funciones bloquean el pago pero no miran cómo está.
+-- Causa (verificación del #669): tres funciones bloquean el pago pero no miran cómo está.
 --   · apply_supplier_credit: un pago RECHAZADO pasaba a aprobado, y uno ya PAGADO consumía el saldo a favor.
 --   · reemplazar_pago_caja: editar en Caja Diaria una transferencia ya PAGADA la dejaba otra vez pendiente, sin el sello del correo.
+--   · terminar_reemplazo_pago («Terminar el cambio»): si al viejo lo pagaban en el medio, BORRABA el pagado y dejaba el nuevo pendiente.
 -- Qué cambia, sobre la definición viva (la huella se comprueba) y nada más:
---   · las dos rechazan (SA317, con el motivo) si el pago ya no está pendiente. En la segunda, solo transferencias y rechazados: un
---     pago en efectivo nace pagado y se corrige como siempre;
+--   · las tres rechazan (SA317, con el motivo) si el pago ya no está pendiente. Al editar y al terminar, solo transferencias y
+--     rechazados: un pago en efectivo nace pagado y se corrige como siempre;
 --   · un saldo a favor PARCIAL también toca la fila del pago (mismo estado), para que cambie su updated_at.
 -- Qué NO cambia: roles, permisos, firmas, montos, el reintento de la misma operación ni el borrado. Sin tablas ni datos. Sin pg_net.
 -- Vuelta atrás: scripts/sql/317_rollback.sql. Pruebas: scripts/sql/317_pruebas.py y 317_concurrencia.sh.
@@ -20,12 +21,14 @@ do $guarda317$
 declare
   v_a text := (select md5(prosrc) from pg_proc where oid = to_regprocedure('public.apply_supplier_credit(uuid,uuid,numeric,uuid)'));
   v_r text := (select md5(prosrc) from pg_proc where oid = to_regprocedure('public.reemplazar_pago_caja(uuid,jsonb,text,text)'));
+  v_t text := (select md5(prosrc) from pg_proc where oid = to_regprocedure('public.terminar_reemplazo_pago(uuid,uuid,text,text)'));
 begin
-  if v_a = '45e7' || 'ffed0a822dbb30fda14ee0807912' and v_r = '253f' || '53893e6caee3d090e4ab8fb0d297' then
+  if v_a = '45e7' || 'ffed0a822dbb30fda14ee0807912' and v_r = '253f' || '53893e6caee3d090e4ab8fb0d297' and v_t = '22c3' || '51f63f23ebfaa0528b804144ebc8' then
     raise exception '317: ya está aplicada: se para sin tocar nada';
   end if;
-  if v_a is distinct from '4ffd' || '10ab7f8f162ebb219cc10ec8bc88' or v_r is distinct from '605f' || '6ccf4500e8f13370fc22d90577ea' then
-    raise exception '317: las funciones no son las esperadas (apply_supplier_credit %, reemplazar_pago_caja %): se para sin tocar nada', v_a, v_r;
+  if v_a is distinct from '4ffd' || '10ab7f8f162ebb219cc10ec8bc88' or v_r is distinct from '605f' || '6ccf4500e8f13370fc22d90577ea'
+     or v_t is distinct from '57e2' || '7d0327e385566da787375b7f67e9' then
+    raise exception '317: las funciones no son las esperadas (apply_supplier_credit %, reemplazar_pago_caja %, terminar_reemplazo_pago %): se para sin tocar nada', v_a, v_r, v_t;
   end if;
 end $guarda317$;
 
@@ -276,6 +279,80 @@ begin
     raise exception 'No se pudo borrar el pago anterior' using errcode = 'P0001';
   end if;
   return jsonb_build_object('estado', 'listo', 'repetido', false, 'nuevo', to_jsonb(v_ya));
+end
+$function$;
+
+create or replace function public.terminar_reemplazo_pago(p_viejo uuid, p_nuevo uuid, p_manager_email text default null, p_manager_password text default null)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $function$
+declare
+  c_nota  constant text := 'Reemplazo por edición de pago a proveedor';   -- = NOTA_REEMPLAZO del aparato (y de la 238)
+  v_rol   public.user_role := public.get_my_role();
+  v_viejo public.cash_movements%rowtype;
+  v_nuevo public.cash_movements%rowtype;
+  v_fotos integer;
+begin
+  if auth.uid() is null or v_rol is null or v_rol not in ('owner', 'manager', 'cajero') then
+    raise exception 'No autorizado para cambiar pagos' using errcode = '42501';
+  end if;
+  if p_viejo is null or p_nuevo is null or p_viejo = p_nuevo then
+    raise exception 'Faltan datos del cambio' using errcode = '22023';
+  end if;
+
+  -- El viejo, bloqueado (dos aparatos no terminan el mismo cambio a la vez). Si ya no está, no hay nada que hacer
+  -- (= la cascada: idempotente); se dice si el nuevo está, para que el aparato suelte el aviso.
+  select * into v_viejo from public.cash_movements where id = p_viejo for update;
+  if not found then
+    return jsonb_build_object('estado', 'sin_viejo',
+      'nuevo_esta', exists (select 1 from public.cash_movements m where m.id = p_nuevo and public.puede_ver_local(m.location_id)));
+  end if;
+  if not public.puede_ver_local(v_viejo.location_id) then
+    raise exception 'No autorizado para cambiar pagos de ese local' using errcode = '42501';
+  end if;
+
+  -- El nuevo tiene que ser EL reemplazo de este viejo: si no está, el viejo NO se borra (el pago no puede desaparecer).
+  select * into v_nuevo from public.cash_movements where id = p_nuevo for share;
+  if not found then
+    raise exception 'El pago nuevo no está en la base. No se borró el anterior.' using errcode = 'P0002';
+  end if;
+  -- Par legítimo (ver arriba). Sin hora de created_at: es del reloj del aparato.
+  if v_viejo.movement_type <> 'egreso_mercaderia' or v_nuevo.movement_type <> 'egreso_mercaderia'
+     or v_nuevo.location_id is distinct from v_viejo.location_id
+     or v_nuevo.supplier_id is distinct from v_viejo.supplier_id
+     or v_nuevo.client_op_id is distinct from v_nuevo.id
+     or (v_viejo.session_id is not null and v_nuevo.session_id is distinct from v_viejo.session_id)
+     or (v_viejo.session_id is null and not exists (
+           select 1 from public.cash_sessions s
+            where s.id = v_nuevo.session_id and s.location_id = v_viejo.location_id
+              and s.session_date = (v_viejo.created_at at time zone 'America/Costa_Rica')::date)) then
+    raise exception 'Ese pago nuevo no es el reemplazo de este pago (otro proveedor, otro local u otro turno). No se borró nada.'
+      using errcode = '22023';
+  end if;
+  -- El nuevo ya reemplazó a otro pago: por esta función (par anotado) o por reemplazar_pago_caja en la transacción en que
+  -- nació (el rastro del borrado por reemplazo lleva la misma hora de transacción que su alta).
+  if exists (select 1 from public.cash_reemplazo_pares rp where rp.nuevo_id = p_nuevo)
+     or exists (select 1 from public.movement_deletions d
+                 where d.note = c_nota and d.deleted_at = v_nuevo.created_at
+                   and d.movement_snapshot->>'location_id' = v_nuevo.location_id) then
+    raise exception 'Ese pago nuevo ya reemplazó a otro pago. No se borró nada.' using errcode = '22023';
+  end if;
+  -- 317: si al viejo ya lo pagaron o lo rechazaron, borrarlo perdía un pago hecho y dejaba el nuevo para pagar otra vez. Un pago en
+  -- efectivo nace pagado: se termina como siempre. Va con 22023 (y SA317 en el detalle): la app anterior ya suelta el cambio con 22023.
+  if v_viejo.status = 'rechazado' or (v_viejo.method = 'Transferencia' and v_viejo.status <> 'pendiente') then
+    raise exception 'El pago anterior ya figura %: no se terminó el cambio y no se borró nada.',
+      case v_viejo.status when 'aprobado' then 'pagado' else v_viejo.status end using errcode = '22023', detail = 'SA317';
+  end if;
+  insert into public.cash_reemplazo_pares (nuevo_id, viejo_id, location_id, por) values (p_nuevo, p_viejo, v_viejo.location_id, auth.uid());
+
+  -- = F0 de la 238: todas las fotos del viejo pasan al nuevo ANTES de borrar (si la cascada falla, se deshace junto).
+  update public.documents set linked_movement_id = v_nuevo.id where linked_movement_id = p_viejo;
+  get diagnostics v_fotos = row_count;
+
+  -- El borrado de siempre: misma nota, misma autorización (cajero con clave de gerencia), FASE 2b (saldo a favor vivo).
+  perform public.delete_movement_cascade(p_viejo, c_nota, p_manager_email, p_manager_password);
+  if exists (select 1 from public.cash_movements where id = p_viejo) then
+    raise exception 'No se pudo borrar el pago anterior' using errcode = 'P0001';
+  end if;
+  return jsonb_build_object('estado', 'listo', 'fotos', v_fotos);
 end
 $function$;
 

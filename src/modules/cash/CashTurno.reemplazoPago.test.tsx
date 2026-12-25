@@ -206,7 +206,7 @@ describe('CashTurno · editar un pago guardado no lo pierde si falla la red (hal
     expect(localStorage.getItem(claveReemplazos('s-252'))).toContain('mov-viejo')
     h.terminarSpy.mockRejectedValueOnce(Object.assign(new Error('Ese pago nuevo no es el reemplazo de este pago'), { code: '22023' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminar el cambio' })) })
-    expect(onError).toHaveBeenLastCalledWith(MSG_PAR_INVALIDO)
+    expect(onError.mock.lastCall).toEqual([MSG_PAR_INVALIDO, undefined])   // sin «pago que sobra»: no se sabe cuál es
     expect(localStorage.getItem(claveReemplazos('s-252'))).toBeNull()   // salida: ya no queda trabado
     expect(h.db).toHaveLength(2)                                         // nada se borró: los dos a la vista
   })
@@ -539,6 +539,32 @@ describe('CashTurno · editar un pago que ya se resolvió', () => {
     await editarA('20000')
     expect(onError).toHaveBeenCalledWith(expect.stringContaining(`Ese pago ya figura ${st === 'aprobado' ? 'pagado' : 'rechazado'}: no se cambió nada.`))
     expect(h.createCashMovementSpy).not.toHaveBeenCalled(); intacto(st)
+  })
+
+  const suelto = Object.assign(new Error('El pago anterior ya figura pagado: no se terminó el cambio y no se borró nada.'), { code: '22023', detalle: 'SA317' })
+  const QUE_HACER = /ya figura pagado: no se terminó el cambio y no se borró nada\. .*hay que rechazarlo, o se paga dos veces/
+
+  it('la pagan justo antes de borrar el viejo: lo dice de una vez, sin dejar «Terminar el cambio», y se ven los dos', async () => {
+    transf('pendiente')
+    h.terminarSpy.mockImplementationOnce(async () => { h.db[0].status = 'aprobado'; throw suelto })
+    const { onError } = montar()
+    await editarA('20000')
+    expect(onError).toHaveBeenLastCalledWith(expect.stringMatching(QUE_HACER), h.db[1].id)   // con el pago que sobra, para poder rechazarlo ahí
+    expect(localStorage.getItem(claveReemplazos('s-252'))).toBeNull()
+    expect(screen.queryByText('Cambio de pago sin terminar.')).toBeNull(); expect(screen.queryByRole('button', { name: '✓ Guardar cambios' })).toBeNull()
+    expect(h.db).toHaveLength(2); expect(screen.getAllByTitle('Eliminar')).toHaveLength(2)
+  })
+
+  it('la pagan entre el cambio a medias y «Terminar el cambio»: lo dice y suelta el cambio', async () => {
+    transf('pendiente')
+    h.terminarSpy.mockRejectedValueOnce(new Error('Failed to fetch')).mockRejectedValueOnce(suelto)
+    const { onError } = montar()
+    await editarA('20000')
+    h.db[0].status = 'aprobado'
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Terminar el cambio' })) })
+    expect(onError).toHaveBeenLastCalledWith(expect.stringMatching(QUE_HACER), h.db[1].id)   // con el pago que sobra, para poder rechazarlo ahí
+    expect(localStorage.getItem(claveReemplazos('s-252'))).toBeNull()
+    expect(screen.queryByText('Cambio de pago sin terminar.')).toBeNull(); expect(h.db).toHaveLength(2)
   })
 
   it('por ese camino, si no se pudo leer cómo está, sigue como siempre', async () => {

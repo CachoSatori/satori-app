@@ -38,7 +38,7 @@ import {
   ETIQUETA_MOTIVO, PLACEHOLDER_MOTIVO, MOTIVO_MAX, PLACEHOLDER_RESUMEN, AVISO_RESUMEN_IGUAL_MOTIVO, resumenIgualMotivo,
 } from './resumenDia'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
-import { MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, esParInvalido, NOTA_REEMPLAZO, mensajeNoTerminable, reemplazosDelDia, revisarCambioEnBase, soltarReemplazo, type ReemplazoPendiente } from './reemplazoPago'
+import { MSG_FASE2_CON_REEMPLAZO, mensajeCambioSuelto, pagoQueSobra, esParInvalido, NOTA_REEMPLAZO, mensajeNoTerminable, reemplazosDelDia, revisarCambioEnBase, soltarReemplazo, type ReemplazoPendiente } from './reemplazoPago'
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
@@ -48,6 +48,8 @@ const fi2 = (n: number | undefined) => fi(n ?? 0)
 
 interface Props {
   onRefresh: () => void
+  /** (mig 317) Un aviso que tiene que sobrevivir a onRefresh, que desmonta esta pantalla. Sin él, el error de siempre. */
+  onAvisoFijo?: (msg: string, sobra?: string) => void
   openSession?: CashSession | null
   fechaInicial?: string
   /** (28-nov) Día más viejo sin cierre completo del local; null = ninguno; undefined = todavía no se sabe. */
@@ -141,7 +143,7 @@ export default function CashCierre(props: Props) {
   return <CierreDelDia {...props} />
 }
 
-function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, onFechaCambia, confirmadas, onConfirmarFecha, onTrabajo }: Props) {
+function CierreDelDia({ onRefresh, onAvisoFijo, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, onFechaCambia, confirmadas, onConfirmarFecha, onTrabajo }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
   const today       = todayStr()
@@ -620,7 +622,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
       await loadCierres(); onRefresh()
     } catch (e) {
       // (mig 241 · ronda 2) La base dice que no es un par legítimo: reintentar no sirve. Se suelta el cambio (salida).
-      if (esParInvalido(e)) { soltarReemplazo(r.viejo); setError(MSG_PAR_INVALIDO); await loadCierres(); onRefresh() }
+      if (esParInvalido(e)) { soltarReemplazo(r.viejo); if (onAvisoFijo) onAvisoFijo(mensajeCambioSuelto(e), pagoQueSobra(e, r.nuevo)); else setError(mensajeCambioSuelto(e)); await loadCierres(); onRefresh() }
       else setError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`)
     } finally { setCambioEnCurso(false) }
   }

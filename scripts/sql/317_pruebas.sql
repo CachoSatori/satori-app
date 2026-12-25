@@ -50,12 +50,13 @@ create function pg_temp.usado(p text) returns numeric language sql as $f$ select
 
 -- como X; un error vuelve como {"error": "<sqlstate>:<mensaje>"}
 create function pg_temp.como(p_quien text, p_sql text) returns jsonb language plpgsql as $f$
-declare r jsonb; begin
+declare r jsonb; v_det text; begin
   perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.k(p_quien), 'role', 'authenticated')::text, true); set local role authenticated;
   execute 'select to_jsonb((' || p_sql || '))' into r;
   reset role; perform set_config('request.jwt.claims', '', true); return jsonb_build_object('dio', r);
 exception when others then
-  reset role; perform set_config('request.jwt.claims', '', true); return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
+  get stacked diagnostics v_det = pg_exception_detail;
+  reset role; perform set_config('request.jwt.claims', '', true); return jsonb_build_object('error', sqlstate || ':' || sqlerrm, 'detalle', v_det);
 end $f$;
 -- lo que la base ACEPTA da «paso», nunca null: con null, un rechazo esperado que no llega se perdería en un «and» (M1 del #668)
 create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'paso') $f$;
@@ -143,11 +144,49 @@ do $r$ declare q text; j jsonb; j2 jsonb; antes text; x record; begin
   perform pg_temp.r('R8 el nuevo ya estaba y al viejo lo pagaron en el medio: no borra el pagado', pg_temp.err(j) = 'SA317' and pg_temp.est('v8') = 'aprobado', j::text);
 end $r$;
 
+-- ── T · terminar_reemplazo_pago («Terminar el cambio») ──
+create function pg_temp.par(p text, p_status text, p_metodo text default 'Transferencia') returns void language sql as $f$
+  select pg_temp.mov(p, p_status, p_metodo); select pg_temp.mov(p || 'n', 'pendiente');
+  insert into public.documents (id, image_path, sha256, tipo, estado, linked_movement_id) values (pg_temp.k('d' || p), 'x', 'p317' || p, 'factura', 'procesado', pg_temp.k(p)) $f$;
+create function pg_temp.foto(p text) returns uuid language sql as $f$ select linked_movement_id from public.documents where id = pg_temp.k('d' || p) $f$;
+create function pg_temp.terminar(p_quien text, p text, p_aut text default null, p_nuevo text default null) returns jsonb language sql as $f$
+  select pg_temp.como(p_quien, format('public.terminar_reemplazo_pago(%L, %L, %L, %L)', pg_temp.k(p), pg_temp.k(coalesce(p_nuevo, p || 'n')), 'ficticio-' || lower(p_aut) || '@p317.test', 'ficticia-' || p_aut)) $f$;
+do $t$ declare q text; j jsonb; j2 jsonb; antes text; x record; begin
+  for x in select * from (values ('OW', 'aprobado', 'Transferencia', null), ('MA', 'aprobado', 'Transferencia', null), ('CA', 'aprobado', 'Transferencia', 'MA'),
+      ('MA', 'rechazado', 'Transferencia', null), ('MA', 'rechazado', 'Efectivo', null)) t(q, e, m, aut) loop
+    q := 't1' || x.q || x.e || x.m; perform pg_temp.par(q, x.e, x.m); antes := pg_temp.fila(q) || pg_temp.fila(q || 'n');
+    j := pg_temp.terminar(x.q, q, x.aut);
+    perform pg_temp.r(format('T1 %s termina el cambio de uno %s por %s: no borra ni cambia nada, ni mueve la foto', x.q, x.e, x.m),
+      pg_temp.err(j) = '22023' and j->>'detalle' = 'SA317' and pg_temp.fila(q) || pg_temp.fila(q || 'n') = antes and pg_temp.foto(q) = pg_temp.k(q)
+      and not exists (select 1 from public.cash_reemplazo_pares where nuevo_id = pg_temp.k(q || 'n')), j::text);
+  end loop;
+  perform pg_temp.r('T2 el mensaje dice cómo está', pg_temp.terminar('OW', 't1OWaprobadoTransferencia')->>'error' = '22023:El pago anterior ya figura pagado: no se terminó el cambio y no se borró nada.');
+  update public.cash_movements set status = 'pendiente' where id = pg_temp.k('t1OWaprobadoTransferencia');
+  perform pg_temp.r('T3 si lo vuelven a «Pendiente», se puede terminar', pg_temp.terminar('OW', 't1OWaprobadoTransferencia')->'dio'->>'estado' = 'listo' and pg_temp.est('t1OWaprobadoTransferencia') = 'no está');
+  for x in select * from (values ('OW', 'pendiente', 'Transferencia', null), ('CA', 'pendiente', 'Transferencia', 'MA'), ('MA', 'aprobado', 'Efectivo', null), ('MA', 'aprobado', 'SINPE', null)) t(q, e, m, aut) loop
+    q := 't4' || x.q || x.m; perform pg_temp.par(q, x.e, x.m); j := pg_temp.terminar(x.q, q, x.aut);
+    perform pg_temp.r(format('T4 %s termina el de uno %s por %s como siempre: queda el nuevo, con la foto', x.q, x.e, x.m),
+      j->'dio' = '{"estado": "listo", "fotos": 1}' and pg_temp.est(q) = 'no está' and pg_temp.est(q || 'n') = 'pendiente' and pg_temp.foto(q) = pg_temp.k(q || 'n'), j::text);
+  end loop;
+  update public.cash_movements set status = 'aprobado' where id = pg_temp.k('t4OWTransferencian');
+  j := pg_temp.terminar('OW', 't4OWTransferencia');
+  perform pg_temp.r('T5 repetir un cambio ya terminado, aun con el nuevo pagado: contesta lo mismo que hoy', j->'dio' = '{"estado": "sin_viejo", "nuevo_esta": true}' and pg_temp.est('t4OWTransferencian') = 'aprobado', j::text);
+  perform pg_temp.par('t6', 'aprobado'); perform pg_temp.par('t6p', 'pendiente'); antes := pg_temp.fila('t6') || pg_temp.fila('t6p');
+  foreach q in array array['CO', 'SA', 'IN', 'MB'] loop
+    j := pg_temp.terminar(q, 't6'); j2 := pg_temp.terminar(q, 't6p');
+    perform pg_temp.r('T6 ' || q || ' sigue sin poder, y no se le dice cómo está', pg_temp.err(j) = '42501' and j2 = j and pg_temp.fila('t6') || pg_temp.fila('t6p') = antes, j::text);
+  end loop;
+  perform pg_temp.r('T6 CA sin la contraseña: tampoco', pg_temp.terminar('CA', 't6p')->>'error' ~ 'No autorizado' and pg_temp.fila('t6') || pg_temp.fila('t6p') = antes);
+  update public.cash_movements set supplier_id = pg_temp.k('P2') where id = pg_temp.k('t6n');
+  j := pg_temp.terminar('OW', 't6'); j2 := pg_temp.terminar('OW', 't6', null, 'no-existe');
+  perform pg_temp.r('T7 si no es el reemplazo, o no está: el mismo rechazo que hoy', j->>'error' like '22023:Ese pago nuevo no es el reemplazo%' and coalesce(j->>'detalle', '') = '' and pg_temp.err(j2) = 'P0002', j::text || j2::text);
+end $t$;
+
 -- ── C · catálogo, guarda y vuelta atrás ──
 create function pg_temp.distintas(p_cuerpos boolean) returns text language sql as $f$
   select string_agg(coalesce(a.f, p.oid::regprocedure::text), ', ') from _antes317 a full join (select * from pg_proc where pronamespace = 'public'::regnamespace) p on p.oid::regprocedure::text = a.f
    where a.f is null or p.oid is null or a.acl is distinct from p.proacl::text or a.d <> p.prosecdef or a.c is distinct from p.proconfig::text or a.o <> p.proowner
-      or (md5(p.prosrc) <> a.h and (p_cuerpos or p.proname not in ('apply_supplier_credit', 'reemplazar_pago_caja'))) $f$;
+      or (md5(p.prosrc) <> a.h and (p_cuerpos or p.proname not in ('apply_supplier_credit', 'reemplazar_pago_caja', 'terminar_reemplazo_pago'))) $f$;
 do $c$ declare v text; begin
   v := pg_temp.distintas(false);
   perform pg_temp.r('C1 permisos, dueño y search_path iguales; ninguna otra función cambió', v is null, v);
@@ -163,7 +202,7 @@ end $c$;
 
 do $$ declare v text; n int; m int; begin
   select count(*), count(*) filter (where not ok), string_agg(caso || coalesce(' → ' || left(detalle, 160), ''), E'\n' order by _r317.n) filter (where not ok) into n, m, v from _r317;
-  if m > 0 or n <> 45 then raise exception '317-FALLAN % de %: %', m, n, v; end if;
+  if m > 0 or n <> 63 then raise exception '317-FALLAN % de %: %', m, n, v; end if;
   raise exception '317-OK % casos (descartado)', n;
 end $$;
 rollback;

@@ -33,7 +33,7 @@ import { pagosIguales, horaCR, confirmarPagoRepetido, mismoMonto } from './pagoR
 import { errorDeCuadros, marcaIlegible } from './cuadrosMonto'
 import {
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, anotarEnAparato, leerReemplazos, guardarReemplazos,
-  coincidePago, motivoYaResuelto, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, MSG_PAR_INVALIDO, esParInvalido, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
+  coincidePago, motivoYaResuelto, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, mensajeCambioSuelto, pagoQueSobra, esParInvalido, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
 } from './reemplazoPago'
 import type { Employee } from '../../shared/types/database'
 
@@ -47,6 +47,8 @@ interface Props {
   onSessionClose:     () => void
   onMovAdded:         (m: CashMovement) => void
   onError:            (msg: string) => void
+  /** Un aviso que tiene que sobrevivir al refresco (onError se borra al releer). Sin él, onError. */
+  onAvisoFijo?:       (msg: string, sobra?: string) => void
   onRefresh:          () => void
   /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
   diaPendiente?:      string | null
@@ -95,7 +97,7 @@ interface PagoRow {
 
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
-  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
+  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh, onAvisoFijo = onError,
   diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
 }: Props) {
   const { profile } = useAuth()
@@ -535,7 +537,7 @@ export default function CashTurno({
     // (ronda 3) El nuevo o el viejo de un cambio abierto no se editan: reemplazarlo rompería el par y contaría doble.
     if (enCambioAbierto(p.persistedId, cambiosAbiertos)) { onError(MSG_PAGO_EN_CAMBIO); return }
     const resuelto = motivoYaResuelto(p)   // (mig 317) una transferencia ya pagada volvía a quedar pendiente
-    if (resuelto) { onError(resuelto); return }
+    if (resuelto) { onAvisoFijo(resuelto); return }
     setEditId(p.id); setDraftSup(p.supplier_id); setDraftCRC(p.amount_crc); setDraftUSD(p.amount_usd)
     setDraftMethod(p.method); setDraftRef(p.reference)
     setSupSearch(suppliers.find(s => s.id === p.supplier_id)?.name ?? ''); setSupOpen(false)
@@ -630,7 +632,7 @@ export default function CashTurno({
     if (r.estado === 'sin_cambios' && r.yaResuelto) {
       // (mig 317) Lo pagaron o lo rechazaron desde que se cargó la lista. Nada cambió; el mensaje dice cómo corregirlo.
       altaCambioRef.current = null
-      onError(r.error)
+      onAvisoFijo(r.error)
       onRefresh()
       setPagoModal(false)
       return
@@ -662,13 +664,14 @@ export default function CashTurno({
     }
     if (r.nuevo) onMovAdded(r.nuevo)
     if (r.nuevo && okIds && okIds.length > 0) void confirmarPagoRepetido(r.nuevo.id, okIds, 'Confirmado al cambiar el pago')
-    if (r.estado === 'falta_borrar') {
+    if (r.estado === 'falta_borrar' && r.suelto) onAvisoFijo(r.suelto, r.sobra)
+    else if (r.estado === 'falta_borrar') {
       anotarReemplazos(prev => [...prev.filter(x => x.viejo !== r.reemplazo.viejo), r.reemplazo])
       onError(r.error
         ? `El pago nuevo quedó guardado, pero el anterior no se pudo borrar (${r.error}). No se cuenta dos veces: tocá «Terminar el cambio» en el aviso rojo.`
         : 'El cambio quedó guardado en el aparato (sin señal). Cuando se sincronice, tocá «Terminar el cambio» en el aviso rojo.')
     }
-    if (r.estado === 'listo' || !r.nuevo) onRefresh()
+    if (r.estado === 'listo' || r.suelto || !r.nuevo) onRefresh()
     setPagoModal(false)
   }
 
@@ -700,7 +703,7 @@ export default function CashTurno({
       onRefresh()
     } catch (e) {
       // (mig 241 · ronda 2) La base dice que no es un par legítimo: reintentar no sirve. Se suelta el cambio (salida).
-      if (esParInvalido(e)) { anotarReemplazos(prev => prev.filter(x => x.viejo !== r.viejo)); onError(MSG_PAR_INVALIDO); onRefresh() }
+      if (esParInvalido(e)) { anotarReemplazos(prev => prev.filter(x => x.viejo !== r.viejo)); onAvisoFijo(mensajeCambioSuelto(e), pagoQueSobra(e, r.nuevo)); onRefresh() }
       else onError(`No se pudo borrar el pago anterior: ${e instanceof Error ? e.message : 'reintentá'}. Sigue sin contarse dos veces.`)
     }
     finally { setTerminando(false) }

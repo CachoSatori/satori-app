@@ -58,8 +58,9 @@ export type ResultadoReemplazo =
   | { estado: 'listo'; nuevo: CashMovement | null }
   /** El alta falló: no se tocó nada. El viejo sigue y cuenta. Reintentar con el MISMO id. */
   | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean; yaResuelto?: boolean }
-  /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal. */
-  | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null }
+  /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal.
+   *  `suelto` (mig 317) = no hay cambio que terminar: al viejo ya lo pagaron o lo rechazaron. Se dice eso y no se anota. */
+  | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null; suelto?: string; sobra?: string }
   /**
    * El alta rebotó por duplicado y la fila que ya está con ese id NO tiene lo tecleado ahora (un intento anterior
    * entró con otros datos), o no se pudo releer (`guardado` null). El viejo NO se borra; el par queda anotado.
@@ -168,7 +169,7 @@ export async function reemplazarPago(viejoId: string, nuevoId: string, deps: Dep
     await deps.borrarViejo()
     return { estado: 'listo', nuevo }
   } catch (e) {
-    return { estado: 'falta_borrar', nuevo, reemplazo: reemplazo(), error: mensaje(e) }
+    return { estado: 'falta_borrar', nuevo, reemplazo: reemplazo(), error: mensaje(e), ...(viejoResuelto(e) ? { suelto: mensajeCambioSuelto(e), sobra: pagoQueSobra(e, nuevoId) } : {}) }
   }
 }
 
@@ -392,6 +393,21 @@ export const esParInvalido = (e: unknown): boolean =>
 
 export const MSG_PAR_INVALIDO =
   'No se terminó el cambio: el pago nuevo no corresponde al anterior (otro proveedor u otro turno). No se borró nada. Ahora se ven los dos pagos: revisalos y borrá con «Borrar» el que sobra.'
+
+/** Mig 317: «Terminar el cambio» encontró al pago anterior ya pagado o rechazado. No borró nada. */
+const viejoResuelto = (e: unknown): boolean => esParInvalido(e) && (e as { detalle?: unknown }).detalle === 'SA317'
+
+/** El pago nuevo que sobra: solo si al anterior ya lo pagaron (si lo rechazaron, puede que el nuevo sí se pague). */
+export const pagoQueSobra = (e: unknown, nuevo: string): string | undefined =>
+  viejoResuelto(e) && /ya figura pagado/.test(mensaje(e)) ? nuevo : undefined
+
+/** Lo que se dice al soltar un cambio que la base no deja terminar: por qué, y qué hacer con el pago que quedó a medias. */
+export function mensajeCambioSuelto(e: unknown): string {
+  if (!viejoResuelto(e)) return MSG_PAR_INVALIDO
+  return /ya figura rechazado/.test(mensaje(e))
+    ? 'El pago anterior ya figura rechazado: no se terminó el cambio y no se borró nada. Quedó cargado aparte el pago nuevo: si tampoco hay que pagarlo, rechazalo en Caja → Pendientes.'
+    : 'El pago anterior ya figura pagado: no se terminó el cambio y no se borró nada. Quedó cargado aparte el pago nuevo: hay que rechazarlo, o se paga dos veces. Se hace acá o en Caja → Pendientes; si no sale ahí, borralo con «×» en Movimientos. Si el dato correcto era el nuevo, después volvé el pagado a «Pendiente» y corregilo.'
+}
 
 /** Mn2 #373: el id chocó con un pago de otro local. Nada cambió y el próximo «Guardar cambios» va con otro id. */
 export const MSG_ID_DE_OTRO_LOCAL =

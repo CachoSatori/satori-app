@@ -12,7 +12,8 @@ vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/club', async orig => ({ ...(await orig<typeof import('../../shared/api/club')>()), ...api }))
 
-import Escanear, { MSG_FACTURA_USADA } from './Escanear'
+import Escanear from './Escanear'
+import { MSG_FACTURA_USADA } from './mesas'
 
 const ficha: ResolverReferente = {
   tipo: 'referente',
@@ -74,11 +75,11 @@ describe('Escanear · plan B con facturas del día y búsqueda por tiquete (mig 
     const usada = (await screen.findByText(MSG_FACTURA_USADA)).closest('button') as HTMLButtonElement
     expect(usada.disabled).toBe(true)
     fireEvent.click(usada)
-    expect(usada.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByText('Me equivoqué de factura')).toBeNull()
     const libre = screen.getByText(/19:03/).closest('button') as HTMLButtonElement
     expect(libre.disabled).toBe(false)
     fireEvent.click(libre)
-    await waitFor(() => expect(libre.getAttribute('aria-pressed')).toBe('true'))
+    expect(await screen.findByText('Me equivoqué de factura')).toBeTruthy()
   })
 
   it('buscar por tiquete: menos de 4 dígitos no busca; con 5 trae la de ayer, con la fecha', async () => {

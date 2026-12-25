@@ -1,0 +1,8 @@
+/* La confirmación de la caja: el botón que registra queda siempre a la vista, arriba de la barra del teléfono, aunque con
+   letra grande la tarjeta sea más alta que la pantalla. */
+.club-confirma-pie { position: sticky; bottom: 0; z-index: 2; background: var(--t-paper, #f5f0e8); padding: 6px 0; display: grid; container-type: inline-size; }
+/* «Confirmar · 30 personas» en una línea: la letra se achica solo si no entra en el ancho del botón. */
+.club-confirma-texto { white-space: nowrap; font-size: min(1em, 4.2vw); font-size: min(1em, 7.8cqw); }
+@media (max-width: 1023px) {
+  .shell-contenido .club-confirma-pie { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); }
+}

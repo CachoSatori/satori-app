@@ -11,7 +11,7 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: { rpc, from: vi.fn(() =>
 import Escanear from './Escanear'
 
 const VISITA = { visita_id: 'v1', socio: 'Socia Ficticia', estado: 'aplica', porcentaje: 15, cortesias: [], texto: '15 % LC', avisos: [], repetida: false, promo: 'LC', primera_vez: true }
-type R = { data: unknown; error: { message: string } | null }
+type R = { data: unknown; error: { code?: string; message: string } | null }
 let resp: Record<string, (a: Record<string, unknown>) => R>
 const llamadas = (fn: string) => rpc.mock.calls.filter(c => c[0] === fn).map(c => c[1] as Record<string, unknown>)
 
@@ -30,8 +30,8 @@ async function hastaElPedido() {
   render(<Escanear />)
   fireEvent.change(screen.getByPlaceholderText('Cupón, canje, socio o pase'), { target: { value: 'ABCDEFGHJ' } })
   fireEvent.click(screen.getByText('Ver'))
-  fireEvent.click(await screen.findByText(/Salonero Ficticio/))
-  return screen.getByText('Registrar visita y ver qué aplicar').closest('button') as HTMLButtonElement
+  fireEvent.click(await screen.findByLabelText(/^Mesa 5,/))
+  return screen.getByText('Confirmar') as HTMLButtonElement
 }
 
 describe('Escanear · primera visita de un alta pendiente (306)', () => {
@@ -54,6 +54,7 @@ describe('Escanear · primera visita de un alta pendiente (306)', () => {
     await screen.findByText(/Es mayor de 18 años/)
     expect(boton.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox'))
+    await waitFor(() => expect(boton.disabled).toBe(false))
     fireEvent.click(boton)
     await screen.findByText('15 % LC')
     expect(llamadas('club_socio_validar_v2')[0]).toMatchObject({ p_miembro: 'm1', p_mayor_edad: true })
@@ -74,7 +75,7 @@ describe('Escanear · primera visita de un alta pendiente (306)', () => {
   })
 
   it('otro error de la visita no valida nada', async () => {
-    resp.club_socio_visita = () => ({ data: null, error: { message: 'Esa factura no está en el PoS' } })
+    resp.club_socio_visita = () => ({ data: null, error: { code: 'P0001', message: 'Esa factura no está en el PoS' } })
     const boton = await hastaElPedido()
     await waitFor(() => expect(boton.disabled).toBe(false))
     fireEvent.click(boton)

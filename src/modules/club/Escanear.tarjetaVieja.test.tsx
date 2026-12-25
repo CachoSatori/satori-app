@@ -46,10 +46,10 @@ async function abrirVieja() {
 }
 
 async function cargarTarjeta() {
-  fireEvent.click(await screen.findByText(/Pedido pedido:2026-11-16:12/))
+  fireEvent.click(await screen.findByLabelText(/^Mesa 4,/))
   // E14: las 2 personas del pedido ya vienen puestas y hay una sola confirmación
-  await waitFor(() => expect((screen.getByText('Confirmar') as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(screen.getByText('Confirmar'))
+  await waitFor(() => expect((screen.getByText('Confirmar · 2 personas').closest('button') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByText('Confirmar · 2 personas'))
 }
 
 describe('Escanear · «Tarjeta vieja»', () => {
@@ -139,9 +139,10 @@ describe('Escanear · «Tarjeta vieja»', () => {
     fireEvent.click(await screen.findByText('Canje sin celular'))
     fireEvent.change(screen.getByPlaceholderText('Ej.: no tiene el celular; lo conozco'), { target: { value: 'Sin celular hoy' } })
     fireEvent.click(screen.getByLabelText(/^1 crédito/))
-    fireEvent.click(await screen.findByText(/Pedido pedido:2026-11-16:12/))
+    fireEvent.click(await screen.findByLabelText(/^Mesa 4,/))
     fireEvent.click(screen.getByText('Continuar'))
-    fireEvent.click(await screen.findByText('Confirmar'))
+    await waitFor(() => expect((screen.getByText('Confirmar') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByText('Confirmar'))
     await waitFor(() => expect(api.canjeAprobado).toHaveBeenCalledTimes(1))
     expect(await screen.findByText(/Canje sin celular de 1 crédito/)).toBeTruthy()
     await waitFor(() => expect(api.resolverMiembro).toHaveBeenCalledTimes(2))

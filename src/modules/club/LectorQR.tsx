@@ -12,12 +12,19 @@ interface DetectorLike { detect(src: CanvasImageSource): Promise<Array<{ rawValu
 type DetectorCtor = new (opts: { formats: string[] }) => DetectorLike
 type JsQR = (data: Uint8ClampedArray, w: number, h: number, o?: { inversionAttempts?: 'dontInvert' | 'onlyInvert' | 'attemptBoth' | 'invertFirst' }) => { data: string } | null
 
-export default function LectorQR({ onDetectar, onCerrar }: { onDetectar: (texto: string) => void; onCerrar: () => void }) {
+export default function LectorQR({ onDetectar, onCerrar, onFalla, bajo = false }: {
+  onDetectar: (texto: string) => void; onCerrar: () => void
+  /** Si no se pudo abrir (permiso, aparato sin cámara), avisa el motivo y quien la usa decide qué mostrar. Sin esto, el cartel rojo de acá. */
+  onFalla?: (motivo: string) => void
+  /** Cuadro 4:3 en vez de cuadrado: en la caja, lo de abajo se ve sin bajar. */
+  bajo?: boolean
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [motor, setMotor] = useState<string>('')
   const cbRef = useRef(onDetectar)
-  useEffect(() => { cbRef.current = onDetectar }, [onDetectar])
+  const fallaRef = useRef(onFalla)
+  useEffect(() => { cbRef.current = onDetectar; fallaRef.current = onFalla }, [onDetectar, onFalla])
 
   useEffect(() => {
     let cancelado = false
@@ -28,13 +35,16 @@ export default function LectorQR({ onDetectar, onCerrar }: { onDetectar: (texto:
 
     async function arrancar() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError('Este navegador no permite usar la cámara. Ingresá el código a mano.')
+        if (fallaRef.current) fallaRef.current('Este navegador no permite usar la cámara.')
+        else setError('Este navegador no permite usar la cámara. Ingresá el código a mano.')
         return
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
       } catch {
-        if (!cancelado) setError('No se pudo abrir la cámara. Revisá el permiso o ingresá el código a mano.')
+        if (cancelado) return
+        if (fallaRef.current) fallaRef.current('No se pudo abrir la cámara: revisá el permiso.')
+        else setError('No se pudo abrir la cámara. Revisá el permiso o ingresá el código a mano.')
         return
       }
       if (cancelado) { stream.getTracks().forEach(t => t.stop()); return }
@@ -96,9 +106,9 @@ export default function LectorQR({ onDetectar, onCerrar }: { onDetectar: (texto:
       {error ? (
         <div style={{ color: C.red, fontWeight: 600, padding: '1rem', border: `1px solid ${C.red}`, borderRadius: 8 }}>{error}</div>
       ) : (
-        <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', background: '#000', aspectRatio: '1 / 1' }}>
+        <div style={{ position: 'relative', borderRadius: 12, overflow: 'hidden', background: '#000', aspectRatio: bajo ? '4 / 3' : '1 / 1' }}>
           <video ref={videoRef} muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-          <div style={{ position: 'absolute', inset: '18%', border: '3px solid rgba(200,169,110,0.9)', borderRadius: 12, pointerEvents: 'none' }} />
+          <div style={{ position: 'absolute', ...(bajo ? { top: '12%', bottom: '12%', left: '21.5%', right: '21.5%' } : { inset: '18%' }), border: '3px solid rgba(200,169,110,0.9)', borderRadius: 12, pointerEvents: 'none' }} />
           <div style={{ position: 'absolute', bottom: 8, left: 0, right: 0, textAlign: 'center', color: '#fff', fontSize: '0.8rem', textShadow: '0 1px 3px #000' }}>
             Apuntá al QR del cupón o del pase{motor ? '' : ' · abriendo cámara…'}
           </div>

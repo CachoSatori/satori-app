@@ -2,7 +2,7 @@
 // Mig 284 · el QR propio del empleado (SATORI-EMP:…) en el escáner de caja: abre «Descuento de empleado», pide el pedido
 // y registra con el token (quién lo recibió) y ese pedido. Un QR revocado muestra el error de la base y no registra.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 
 const club = vi.hoisted(() => ({ resolverQR: vi.fn(), getPedidosAbiertos: vi.fn(), getFacturasRecientes: vi.fn(), buscarFacturas: vi.fn() }))
 const desc = vi.hoisted(() => ({ leerQrEmpleado: vi.fn(), registrarDescuentoEmpleado: vi.fn() }))
@@ -33,11 +33,13 @@ describe('Escanear · QR del empleado (mig 284)', () => {
     tipear(`SATORI-EMP:${TOK}`)
     expect(await screen.findByText('Descuento de empleado (30 %)')).toBeTruthy()
     expect(club.resolverQR).not.toHaveBeenCalled()
-    const boton = screen.getByText('Registrar descuento de empleado').closest('button') as HTMLButtonElement
-    expect(boton.disabled).toBe(true)   // sin pedido no
-    fireEvent.click(await screen.findByText(/Pedido 14/))
-    fireEvent.click(boton)
-    await waitFor(() => expect(desc.registrarDescuentoEmpleado).toHaveBeenCalled())
+    expect(screen.queryByText('Registrar descuento de empleado')).toBeNull()   // sin mesa no
+    fireEvent.click(await screen.findByLabelText(/^Mesa 9, Área S, pedido 14/))
+    const boton = screen.getByText('Registrar descuento de empleado') as HTMLButtonElement
+    expect(boton.disabled).toBe(true)   // el segundo toque de un doble toque en la mesa no registra
+    await waitFor(() => expect(boton.disabled).toBe(false))
+    act(() => { boton.click(); boton.click() })
+    await waitFor(() => expect(desc.registrarDescuentoEmpleado).toHaveBeenCalledTimes(1))
     expect(desc.registrarDescuentoEmpleado.mock.calls[0][0]).toMatchObject({ token: TOK, pos: { modo: 'pedido', pedido: '14' } })
     expect(await screen.findByText('Descuento de empleado registrado: Empleado Ficticio')).toBeTruthy()
   })

@@ -20,7 +20,7 @@ describe('cómo se dice', () => {
   it('cómo se cuenta', () => { expect([p('g'), PAQ, p('botella'), p('ud')].map(comoSeCuenta)).toEqual(['se cuenta en gramos', 'se cuenta por unidad de 5 kg', 'se cuenta por botella', 'se cuenta por unidad']) })
 })
 describe('kilos', () => {
-  it('en gramos, o por unidad con el peso cargado; nunca se inventa', () => { expect([p('g'), PAQ, p('ud'), p('ud', { unidad_base: 'ml', contenido_base: 750 }), p('botella', { unidad_base: 'g', contenido_base: 500 }), p('ud', { unidad_base: 'ud', contenido_base: 1 })].map(admiteKilos)).toEqual([true, true, false, false, false, false]) })
+  it('en gramos, o por unidad con el peso cargado; nunca se inventa', () => { expect([p('g'), PAQ, p('ud'), p('ud', { unidad_base: 'ml', contenido_base: 750 }), p('botella', { unidad_base: 'g', contenido_base: 500 }), p('ud', { unidad_base: 'ud', contenido_base: 1 }), p('ud', { unidad_base: 'g', contenido_base: null })].map(admiteKilos)).toEqual([true, true, false, false, false, false, false]) })
   it('la cuenta', () => { expect([deKilos(1.2, p('g')), deKilos(1, PAQ), deKilos(0.35, PAQ)]).toEqual([1200, 0.2, 0.07]) })
 })
 describe('lo que se pregunta', () => {

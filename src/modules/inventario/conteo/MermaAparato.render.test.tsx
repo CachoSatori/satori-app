@@ -131,6 +131,11 @@ describe('sin señal', () => {
     await abrir(); expect(cola()).toHaveLength(1); await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre B.' })); expect(screen.getByTestId('merma-hoy').textContent).toContain('ves solo lo que anotó esta tablet')
     await senal(true); await pasar(100); expect(BD.filas.size).toBe(1); expect(cola()).toEqual([]); await pasar(60_000); expect(BD.intentos).toHaveLength(1)
   })
+  it('sin red ni se intenta: «Deshacer», minutos después, la saca y nunca llega a la base', async () => {
+    const { aparatoMermaAnotar } = await import('../../../shared/api/invMermas'); vi.mocked(aparatoMermaAnotar).mockClear()
+    await entrar(); await senal(false); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(120_000); expect(aparatoMermaAnotar).not.toHaveBeenCalled()
+    await tocar('Deshacer'); expect(merma().getByText('Listo: no queda anotada.')).toBeTruthy(); await senal(true); await pasar(60_000); expect(aparatoMermaAnotar).not.toHaveBeenCalled(); expect(BD.filas.size).toBe(0)
+  })
   it('se perdió la respuesta: reintenta el mismo id y queda una', async () => {
     const { aparatoMermaAnotar } = await import('../../../shared/api/invMermas'); const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!
     vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { await real(...x); return { tipo: 'red' } })

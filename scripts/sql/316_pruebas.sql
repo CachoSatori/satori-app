@@ -160,7 +160,7 @@ select pg_temp.r('A24 área sin habilitar: no hay botón ni se anota', pg_temp.l
 update public.inv_conteo_areas set activo = true where location_id = 's1' and area = 'cocina';
 
 -- ── L · lo que ve la tablet ──
-select pg_temp.r('L01 lista blanca de claves', (select string_agg(k, ' ' order by k) from jsonb_object_keys(pg_temp.lista('s1')) k) = 'disponible hoy mermas siempre'
+select pg_temp.r('L01 lista blanca de claves', (select string_agg(k, ' ' order by k) from jsonb_object_keys(pg_temp.lista('s1')) k) = 'ahora disponible hoy mermas siempre'
   and pg_temp.claves(pg_temp.lista('s1')->'mermas') = 'anulada cantidad dia id momento motivo nombre nota producto_id tecleado tecleado_unidad unidad', pg_temp.claves(pg_temp.lista('s1')->'mermas'));
 select pg_temp.r('L02 ni quién anotó, ni plata, ni proveedor, ni aparato', pg_temp.lista('s1')::text !~* 'cost|crc|₡|proveed|emplead|ficticio|tablet|quien|stock' and position(pg_temp.k('s1NO')::text in pg_temp.lista('s1')::text) = 0 and position(pg_temp.k('s1D')::text in pg_temp.lista('s1')::text) = 0);
 select pg_temp.r('L03 solo su área y su local', jsonb_array_length(pg_temp.lista('s1')->'mermas') = 10 and jsonb_array_length(pg_temp.lista('s1', 'barra')->'mermas') = 1 and jsonb_array_length(pg_temp.lista('s2')->'mermas') = 0, pg_temp.lista('s1')::text);

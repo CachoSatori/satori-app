@@ -95,9 +95,9 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare d public.inv_dispositivos := public._inv_cierre_aparato(p_credencial, p_area); v_hoy date := public._inv_hoy_cr();
 begin
   if not exists (select 1 from public.inv_conteo_areas a where a.location_id = d.location_id and a.area = p_area and a.activo) then
-    return jsonb_build_object('disponible', false, 'hoy', v_hoy, 'siempre', '[]'::jsonb, 'mermas', '[]'::jsonb);
+    return jsonb_build_object('disponible', false, 'hoy', v_hoy, 'ahora', now(), 'siempre', '[]'::jsonb, 'mermas', '[]'::jsonb);
   end if;
-  return jsonb_build_object('disponible', true, 'hoy', v_hoy,
+  return jsonb_build_object('disponible', true, 'hoy', v_hoy, 'ahora', now(),
     'siempre', coalesce((select jsonb_agg(s.producto_id order by s.n desc, s.ultima desc, s.producto_id) from (
         select m.producto_id, count(*) as n, max(m.momento) as ultima
           from public.inv_mermas m join public._inv_productos_del_area(d.location_id, p_area) p on p.id = m.producto_id

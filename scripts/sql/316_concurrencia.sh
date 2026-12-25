@@ -30,17 +30,23 @@ I2=$(q "select gen_random_uuid()"); q "$(anota 1 "$I2" 1 | sed "s/'2026-12-01T12
 ( psql -XqAt -d "$B" -c "begin; select 1 from inv_conteo_areas where location_id = 'p316k' for update; select 1 from inv_lugares where location_id = 'p316k' order by id for update; select pg_sleep(3); commit" > /dev/null ) & sleep 0.4; t=$(ms)
 q "$(anota 2 "$(q 'select gen_random_uuid()')" 2)" > /dev/null; q "select public.inv_aparato_merma_hoy('$(cred 2)', 'cocina')" > /dev/null; t=$(( $(ms) - t )); wait
 [ "$t" -lt 1500 ] && echo "OK 3: con un cierre en curso, anotar y mirar tardan $t ms (sin esperarlo)" || { echo "FALLA 3 ($t ms)"; exit 1; }
-# 4) carga: 1 y 2 anotan (y reintentan lo mismo a la vez), 3 anula, 4 mira, 5 y 6 cuentan, 7 cierra; y la gerencia reabre
-antes=$(q "select coalesce(sum(deadlocks), 0) from pg_stat_database where datname = current_database()"); fin=$(( $(date +%s) + SEG ))
-bucle() { local n=0; while [ "$(date +%s)" -lt $fin ]; do n=$((n + 1)); eval "$1" >> "$T/s$2" 2>> "$T/e$2" || true; done; echo $n > "$T/n$2"; }
-bucle 'q "$(anota 1 "$(q "select md5('"'"'x$n'"'"')::uuid")" $((n % 30 + 1)))"' 1 &
-bucle 'q "$(anota 2 "$(q "select md5('"'"'x$n'"'"')::uuid")" $((n % 30 + 1)))"' 2 &
-bucle 'q "select public.inv_aparato_merma_anular('"'"'$(cred 3)'"'"', '"'"'cocina'"'"', '"'"'$JE'"'"', m.id, '"'"'no_era'"'"') from (select id from inv_mermas where anulada_en is null order by random() limit 1) m"' 3 &
-bucle 'q "select public.inv_aparato_merma_hoy('"'"'$(cred 4)'"'"', '"'"'cocina'"'"')"' 4 &
-for c in 5 6; do bucle 'q "select public.inv_aparato_enviar('"'"'$(cred '$c')'"'"', jsonb_build_object('"'"'id'"'"', gen_random_uuid(), '"'"'empleado_id'"'"', '"'"'$JE'"'"', '"'"'lugar_id'"'"', l.id, '"'"'tipo'"'"', '"'"'parcial'"'"', '"'"'enviado_en'"'"', now(), '"'"'reloj_aparato'"'"', now(), '"'"'lineas'"'"', (select jsonb_agg(jsonb_build_object('"'"'producto_id'"'"', producto_id, '"'"'cantidad'"'"', 1 + (random() * 9)::int, '"'"'fuera_confirmado'"'"', true)) from inv_producto_lugar where lugar_id = l.id))) from (select id from inv_lugares where location_id = '"'"'p316k'"'"' order by random() limit 1) l"' $c & done
-bucle 'H=$(q "select public.inv_aparato_cierre_ver('"'"'$(cred 7)'"'"', '"'"'cocina'"'"')->>'"'"'huella'"'"'"); q "select public.inv_aparato_cierre_cerrar('"'"'$(cred 7)'"'"', '"'"'cocina'"'"', '"'"'$JE'"'"', gen_random_uuid(), '"'"'$H'"'"', true) ? '"'"'cierre'"'"'"; q "update inv_conteo_cierres set reabierto_en = now(), reabierto_por = '"'"'$OW'"'"', reabierto_motivo = '"'"'x'"'"' where location_id = '"'"'p316k'"'"' and reabierto_en is null"' 7 &
-wait; sleep 1
-des=$(q "select coalesce(sum(deadlocks), 0) from pg_stat_database where datname = current_database()"); dl=$(cat "$T"/e* 2>/dev/null | grep -ciE 'deadlock|interbloqueo' || true)
-echo "   vueltas: anotar $(cat "$T/n1")+$(cat "$T/n2") · anular $(cat "$T/n3") · mirar $(cat "$T/n4") · contar $(cat "$T/n5")+$(cat "$T/n6") · cerrar $(cat "$T/n7") · mermas $(q "select count(*) from inv_mermas where location_id = 'p316k'") · cierres $(q "select count(*) from inv_conteo_cierres where location_id = 'p316k'")"
-[ "$des" = "$antes" ] && [ "$dl" = 0 ] && [ "$(q "select count(*) from inv_conteo_cierres where location_id = 'p316k'")" -gt 1 ] && echo "OK 4: $SEG s de carga con siete aparatos, 0 trabas" || { echo "FALLA 4: trabas $antes → $des ($dl)"; cat "$T"/e* | sort | uniq -c | sort -rn | head; exit 1; }
-cat "$T"/e* | grep ERROR | sort | uniq -c | sort -rn | head -5
+# 4) carga: 1 y 2 anotan los MISMOS ids a la vez, 3 anula, 4 mira, 5 y 6 cuentan, 7 cierra y se reabre. Una conexión por aparato, sin pausa
+antes=$(q "select deadlocks from pg_stat_database where datname = current_database()"); HOY=$(q "select now()")
+q "create or replace function public.carga316_reabrir() returns void language plpgsql as \$f\$ begin
+  perform 1 from inv_conteo_areas where location_id = 'p316k' for update; perform 1 from inv_lugares where location_id = 'p316k' order by id for update;   -- el orden de la 307
+  update inv_conteo_cierres set reabierto_en = now(), reabierto_por = '$OW', reabierto_motivo = 'x' where location_id = 'p316k' and reabierto_en is null;
+  update inv_conteo_envios set aprobado_por = null, aprobado_en = null, cierre_id = null where location_id = 'p316k' and estado = 'vigente' and aprobado_en is not null;   -- se vuelve a contar
+  end \$f\$"
+sql() { case $1 in
+  1|2) anota "$1" "$(printf '00000000-0000-4000-9000-%012d' "$2")" $(($2 % 30 + 1)) | sed "s/2026-12-01T12:00:00Z/$HOY/"; echo '; select 1 where pg_sleep(0.1) is null' ;;
+  3) echo "select public.inv_aparato_merma_anular('$C', 'cocina', '$JE', (select id from inv_mermas where anulada_en is null and momento > now() - interval '1 hour' order by random() limit 1), 'no_era')" ;;
+  4) echo "select length(public.inv_aparato_merma_hoy('$C', 'cocina')::text)" ;;
+  7) echo "do \$x\$ begin perform public.carga316_reabrir(); end \$x\$; select 1 where pg_sleep(0.3) is null; select public.inv_aparato_cierre_cerrar('$C', 'cocina', '$JE', gen_random_uuid(), public.inv_aparato_cierre_ver('$C', 'cocina')->>'huella', true) ? 'cierre'" ;;
+  *) local L=$((RANDOM % 6 + 1)); echo "select public.inv_aparato_enviar('$C', jsonb_build_object('id', gen_random_uuid(), 'empleado_id', '$JE', 'lugar_id', md5('kl' || $L)::uuid, 'tipo', 'parcial', 'enviado_en', now(), 'reloj_aparato', now(), 'lineas', (select jsonb_agg(jsonb_build_object('producto_id', producto_id, 'cantidad', 1 + (random() * 9)::int, 'fuera_confirmado', true)) from inv_producto_lugar pl join inv_productos p on p.id = pl.producto_id where pl.activo and lugar_id = md5('kl' || $L)::uuid)))"; [ $((RANDOM % 3)) = 0 ] && echo '; select 1 where pg_sleep(0.2) is null' ;;
+esac; }
+for a in 1 2 3 4 5 6 7; do C=$(cred $a); n=$([ $a -le 2 ] && echo 190 || echo 6000); for k in $(seq 1 $n); do sql $a $k; echo ';'; done > "$T/c$a.sql" || true; done
+for a in 1 2 3 4 5 6 7; do ( timeout "$SEG" psql -XqAt -d "$B" -f "$T/c$a.sql" > "$T/s$a" 2> "$T/e$a" || true ) & done; wait; sleep 1
+des=$(q "select deadlocks from pg_stat_database where datname = current_database()"); hechos() { grep -c . "$T/s$1" || true; }
+echo "   respuestas: anotar $(hechos 1)+$(hechos 2) · anular $(hechos 3) · mirar $(hechos 4) · contar $(hechos 5)+$(hechos 6) · cerrar $(hechos 7) · mermas $(q "select count(*) from inv_mermas where id::text like '00000000-0000-4000-9%'") · cierres $(q "select count(*) from inv_conteo_cierres where location_id = 'p316k'")"
+grep -h ERROR "$T"/e* | sed 's/^psql:[^ ]* //' | sort | uniq -c | sort -rn | head -4 || true
+[ "$des" = "$antes" ] && [ "$(q "select count(*) from inv_mermas where id::text like '00000000-0000-4000-9%'")" = 190 ] && [ "$(q "select count(*) from inv_conteo_cierres where location_id = 'p316k'")" -gt 20 ] && echo "OK 4: $SEG s con siete aparatos a la vez: 0 trabas y 190 ids, 190 mermas" || { echo "FALLA 4: trabas $antes → $des"; exit 1; }

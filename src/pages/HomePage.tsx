@@ -35,6 +35,7 @@ import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
 import { CambiosProveedoresInicio } from './CambiosProveedoresInicio'
 import { FacturasSueltasInicio } from './FacturasSueltasInicio'
+import { PropinasCorregidasInicio } from './PropinasCorregidasInicio'
 import { RecetasParaPublicarInicio } from './RecetasParaPublicarInicio'
 
 // La lista de módulos vive en `shared/layout/modulos.ts`: es la misma fuente del menú global (B3).
@@ -245,7 +246,7 @@ const ROLE_LANDING: Partial<Record<UserRole, string>> = {
 
 // ── Main component ─────────────────────────────────────────────
 /** Las tarjetas de abajo de «Para hacer hoy», con quién ve cada una. */
-type Tarjeta = 'proveedores' | 'sueltas' | 'recetas' | 'club' | 'cumples'
+type Tarjeta = 'propinas' | 'proveedores' | 'sueltas' | 'recetas' | 'club' | 'cumples'
 /** Los números de hoy que todavía no tienen datos (y se leyeron bien): esos muestran el último día que los tiene. */
 function sinDatosHoy(s: HomeStatus): Cifra[] {
   const vacia: Record<Cifra, boolean> = { venta: !(s.ventaNeta > 0 || s.ventaPax > 0), propinasDia: !hayPropinas(s.propinas), cajaDia: !hayCaja(s.caja) }
@@ -369,7 +370,7 @@ function Inicio() {
   const [avisaron, setAvisaron] = useState<Partial<Record<Tarjeta, ResumenTarjeta>>>({})
   const avisar = useMemo(() => {
     const de = (t: Tarjeta): AvisarTarjeta => (estado, texto, rojas, detalle) => setAvisaron(a => ({ ...a, [t]: { estado, texto, rojas, detalle } }))
-    return { proveedores: de('proveedores'), sueltas: de('sueltas'), recetas: de('recetas'), cumples: de('cumples') }
+    return { propinas: de('propinas'), proveedores: de('proveedores'), sueltas: de('sueltas'), recetas: de('recetas'), cumples: de('cumples') }
   }, [])
   const horaClub = cuentaClub && cuentaClub !== 'fallo' && cuentaClub.en !== null ? horaCR(cuentaClub.en) : null
   // Una sola fila «Club»: los avisos de hoy más las excepciones abiertas (sin contar dos veces los canjes).
@@ -389,6 +390,7 @@ function Inicio() {
     setVueltas(v => ({ ...v, [t]: (v[t] ?? 0) + 1 }))
   }
   const tarjetas: Tarjeta[] = [
+    ...(role === 'owner' ? ['propinas' as const] : []),
     ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(veSueltas(role) ? ['sueltas' as const] : []),
     ...(vePublicar(role) ? ['recetas' as const] : []), ...(gestionaClub ? ['club' as const, 'cumples' as const] : []),
   ]
@@ -485,6 +487,12 @@ function Inicio() {
 
           {/* E5: una fila pareja por tarjeta, desde el arranque (FilaInicio): al llegar el dato no se corre nada. */}
           {tarjetas.length > 0 && <div className="inicio-filas">
+            {/* Mig 318: turnos de propinas corregidos con la caja de ese día ya cerrada (solo el dueño) */}
+            {role === 'owner' && (
+              <FilaInicio id="propinas" titulo="Propinas corregidas" resumen={resumenDe('propinas')} onReintentar={reintentar('propinas')}>
+                <PropinasCorregidasInicio key={vueltas.propinas} onEstado={avisar.propinas} />
+              </FilaInicio>
+            )}
             {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador) */}
             {veCambiosProveedores(role) && (
               <FilaInicio id="proveedores" titulo="Cambios en proveedores" resumen={resumenDe('proveedores')} onReintentar={reintentar('proveedores')}>

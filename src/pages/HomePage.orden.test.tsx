@@ -56,6 +56,7 @@ vi.mock('../shared/api/feSueltas', () => ({
 vi.mock('../shared/api/cambiosProveedores', () => ({
   leerVistoRemoto: async () => null, marcarVistoRemoto: async () => {}, leerCambiosProveedores: () => leer('proveedores', { filas: [], nombres: {}, hayMas: false, siguienteEn: null }),
 }))
+vi.mock('../shared/api/propinaCorreccion', () => ({ correccionesPorVer: () => leer('propinas', []) }))
 vi.mock('../shared/api/recetarioPublicar', () => ({
   misLocales: async () => ['local-a'], leerPropuestas: async () => ({ ok: true, dato: { propuestas: [] } }),
 }))
@@ -120,7 +121,7 @@ describe('Inicio · un fallo o algo sin leer nunca dice «Todo en orden» (E5)',
     expect(screen.getAllByText('sin comprobar').length).toBeGreaterThan(0)
   })
   // Lo que contesta después del tope de 45 s se ignora: la fila sigue en «sin comprobar», nunca pasa a «nada».
-  it.each([['enviados', 'cumples'], ['cumples', 'cumples'], ['proveedores', 'proveedores'], ['sueltas', 'sueltas'], ['alertasClub', 'club'], ['excepciones', 'club']])(
+  it.each([['enviados', 'cumples'], ['cumples', 'cumples'], ['proveedores', 'proveedores'], ['sueltas', 'sueltas'], ['alertasClub', 'club'], ['excepciones', 'club'], ['propinas', 'propinas']])(
     'si %s contesta después del tope, sigue «sin comprobar»', async (que, donde) => {
       vi.useRealTimers(); vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-17T21:00:00Z'))
       const pasar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
@@ -144,7 +145,7 @@ describe('Inicio · un fallo o algo sin leer nunca dice «Todo en orden» (E5)',
 describe('Inicio · una fila pareja por tarjeta (E5)', () => {
   const SUELTAS = (viejas: number) => ({ ok: true, data: { total: 12, sin_foto: 12, emisor: 0, viejas, locales: [] } })
   it.each([
-    ['owner', ['proveedores', 'sueltas', 'recetas', 'club', 'cumples']], ['contador', ['proveedores', 'sueltas', 'recetas']],
+    ['owner', ['propinas', 'proveedores', 'sueltas', 'recetas', 'club', 'cumples']], ['contador', ['proveedores', 'sueltas', 'recetas']],
     ['manager', ['sueltas', 'club', 'cumples']], ['barman', []],
   ])('%s: las mismas filas desde el arranque; «revisando…» y después «nada»', async (rol, esperadas) => {
     H.rol = rol

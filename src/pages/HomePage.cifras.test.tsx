@@ -45,6 +45,7 @@ vi.mock('../shared/api/club', () => ({
   getExcepcionesAbiertas: async () => { if (H.excepciones instanceof Error) throw H.excepciones; return H.excepciones },
   getAlertasInicio: async () => { if (H.alertas instanceof Error) throw H.alertas; return H.alertas },
 }))
+vi.mock('./PropinasCorregidasInicio', async () => ({ PropinasCorregidasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 vi.mock('./CambiosProveedoresInicio', async () => ({ CambiosProveedoresInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))

@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useEffect } from 'react'
 import type { CashMovement, CashSession, MovementType } from '../../shared/types/database'
 import { updateCashMovement, deleteCashMovement, getCierresDia, createDayMovement } from '../../shared/api/cash'
 import { aprobacionPropinaFields } from './propinaPago'
+import { avisoQuitarAjuste } from './ajustePropina'
 import { leerMonto, validarMovimiento, valorDelCuadro } from './validarMovimiento'
 import type { CashCierreDia } from '../../shared/types/database'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
@@ -311,7 +312,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   }, [handleFieldChange, onRefresh])
 
   const handleDelete = useCallback(async (id: string) => {
-    if (!window.confirm('¿Eliminar este movimiento? Esta acción no se puede deshacer.')) return
+    if (!window.confirm('¿Eliminar este movimiento? Esta acción no se puede deshacer.' + avisoQuitarAjuste(movements.filter(m => m.id === id)))) return
     const auth = await requireManager()
     if (!auth.ok) return
     // Motivo obligatorio: borra también el inventario ligado y queda en la auditoría (mig 039).
@@ -326,12 +327,12 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
     } finally {
       setSaving(null)
     }
-  }, [onRefresh, requireManager, askNote])
+  }, [onRefresh, requireManager, askNote, movements])
 
   const handleBulkDelete = async () => {
     const ids = [...selected]
     if (ids.length === 0) return
-    if (!window.confirm(`¿Eliminar ${ids.length} movimiento(s) seleccionado(s)? No se puede deshacer.`)) return
+    if (!window.confirm(`¿Eliminar ${ids.length} movimiento(s) seleccionado(s)? No se puede deshacer.` + avisoQuitarAjuste(movements.filter(m => selected.has(m.id))))) return
     const auth = await requireManager()
     if (!auth.ok) return
     // Una sola nota cubre todo el lote (queda en la auditoría de cada borrado).

@@ -19,7 +19,7 @@ import { useManagerOverride } from '../../shared/ManagerOverride'
 import type { CashCierreDia, CashSession, CashMovement } from '../../shared/types/database'
 import { getCierresDia, getAllCashMovements, getCashSessions, getCashMovementById, terminarReemplazoPago, saveCierreParcial, cerrarDiaCompleto, deshacerCierreDia, discardDiaCompleto, previewDiaCompleto, createDayMovement, sendCierreEmail } from '../../shared/api/cash'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
-import { getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
+import type { TipPayoutSummary } from '../../shared/api/tips'
 import { fi, fd, todayStr, formatDate, saldoCajaFuerte } from './cashUtils'
 import { ajusteTipoPorSigno } from './ajusteTipo'
 import { estadoFases, ETIQUETA_MEDIODIA, ETIQUETA_NOCHE, textoDiferencia, resumenDiferencia, COLOR_TONO, CLASE_TONO, lineasAjuste, montoConSigno, tituloAjuste } from './textoDiferencia'
@@ -42,6 +42,11 @@ import { MSG_FASE2_CON_REEMPLAZO, MSG_PAR_INVALIDO, esParInvalido, NOTA_REEMPLAZ
 import { Aviso } from '../../shared/ui/estandar'
 import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
+import PropinaCorregidaCierre from './PropinaCorregidaCierre'
+import { notaAjustado } from './ajustePropina'
+import { REGISTRANDO, registrarPropina } from './registrarPropina'
+import { CONFIRMAR_SIN_LEER, detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { claveConfirmacion, fechaCorta, fechaInicialCierre, pideConfirmarFecha, type EstadoPendiente } from './fechaPendiente'
 
 const fi2 = (n: number | undefined) => fi(n ?? 0)
@@ -257,18 +262,12 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // Los turnos de propinas pendientes se PAGAN desde acá (misma vía que Caja Diaria:
   // propinaEgresoFields → egreso real que salda el pendiente). La matemática del cierre
   // resta SOLO lo efectivamente pagado (movimientos del libro), nunca un número tipeado.
-  const [propinasPagables, setPropinasPagables] = useState<TipPayoutSummary[]>([])
+  const propinas = usePropinasPorPagar(fecha)
   const [payingProp,       setPayingProp]       = useState<string | null>(null)   // anti doble-click
-  useEffect(() => {
-    let cancelled = false
-    const since = new Date(fecha + 'T12:00:00')
-    since.setDate(since.getDate() - 30)   // mismo corte que CashTurno: una impaga vieja reaparece
-    getTipPayoutsSince(since.toISOString().slice(0, 10))
-      .then(r => { if (!cancelled) setPropinasPagables(r) })
-      .catch(() => { if (!cancelled) setPropinasPagables([]) })
-    return () => { cancelled = true }
-  }, [fecha])
-  const propinasPorPagar = propinasPorPagarDe(propinasPagables, movs)
+  const registrando = useRef(false)   // lo mismo, al instante: el estado recién se ve en el próximo dibujo
+  const propinasPorPagar = propinasPorPagarDe(propinas.lista ?? [], movs)
+  // Sin haber leído las propinas el cierre no se bloquea (la cuenta usa lo ya pagado), pero se dice y se confirma.
+  const sigueSinLeerPropinas = () => propinas.estado === 'leido' || window.confirm(CONFIRMAR_SIN_LEER)
   // Sección plegable (default: cerrada) — solo UI, estado en memoria y sin storage.
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
@@ -442,6 +441,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // y la Fase 1 solo sella las ventas de ese tramo (no toca conteo físico ni Caja Fuerte).
   // El bloqueo por turno abierto vive donde importa: la Fase 2 (ver handleConfirmCompleto).
   const handleConfirmParcial = async () => {
+    if (registrando.current) { setError(REGISTRANDO); return }
     if (!navigator.onLine) { setError('El cierre requiere conexión — esperá a que vuelva la señal y reintentá.'); return }
     { const errCuadro = cuadrosIlegibles(CUADROS_FASE1); if (errCuadro) { setError(errCuadro); return } }
     if (ventasMVacias) { setError('Ingresá las ventas de mediodía'); return }
@@ -462,6 +462,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
         `(${fi2(propinasPagadasDia)}). Acá va la venta BRUTA, sin restarle las propinas — ellas ya ` +
         'restan solas. Corregí el monto, o marcá la casilla si de verdad fue así.'); return
     }
+    if (!sigueSinLeerPropinas()) return
     setSaving(true); setError(null); setAvisoResuelto(null)
     try {
       await saveCierreParcial({
@@ -492,6 +493,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
 
   // ── Confirmar cierre completo (Fase 2) ───────────────────────
   const handleConfirmCompleto = async () => {
+    if (registrando.current) { setError(REGISTRANDO); return }
     if (!navigator.onLine) { setError('El cierre requiere conexión — esperá a que vuelva la señal y reintentá.'); return }
     { const errCuadro = cuadrosIlegibles(CUADROS_FASE2); if (errCuadro) { setError(errCuadro); return } }
     if (turnoAbierto) { setError('Cerrá el turno abierto en Caja Diaria antes del cierre del día'); return }
@@ -528,6 +530,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
     // Orden de fases: la noche NO se puede cerrar sin el Mediodía confirmado (Fase 1).
     // Sin `parcial`, las ventas de mediodía se perderían y el cierre quedaría a medias.
     if (!parcial) { setError('Cerrá primero el Mediodía (Fase 1) antes de cerrar la noche.'); return }
+    if (!sigueSinLeerPropinas()) return
     setSaving(true); setError(null); setAvisoResuelto(null)
     try {
       // ATÓMICO (mig 071): fila del cierre + ventas + retiro + ajuste en UNA transacción de la base
@@ -682,18 +685,27 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // a nivel día y con la FECHA DEL CIERRE: la plata sale HOY del físico aunque el turno de
   // propinas sea de un día anterior (así la resta cae en el día correcto). El movimiento salda
   // el pendiente (description = propKey) y la matemática se recalcula sola al refrescar.
+  // Relee propinas Y movimientos: solo las propinas dejaría a la vista, como impaga, una que ya se pagó.
+  const releerPropinas = () => { propinas.reintentar(); return loadCierres() }
   const pagarPropinaCierre = async (p: TipPayoutSummary) => {
-    if (!profile || payingProp || saving) return
+    if (!profile || payingProp || registrando.current || saving || !propinas.puedePagar()) return
     if (!window.confirm(`¿PAGAR ahora las propinas de ${shiftLabel(p.shift_type)} del ${formatDate(p.session_date)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.) Se registra el egreso real y se descuenta del cierre.`)) return
+    if (!propinas.puedePagar()) { setError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
+    registrando.current = true
     setPayingProp(p.session_id)
     setError(null)
     try {
-      await createDayMovement({ created_by: profile.id, ...propinaEgresoFields(p), status: 'aprobado', fecha })
+      const no = await registrarPropina(p, () => createDayMovement({ created_by: profile.id, ...propinaEgresoFields(p), status: 'aprobado', fecha }))
+      if (no) {
+        if (no.releer) await releerPropinas()
+        setError(no.aviso)
+        return
+      }
       await loadCierres()   // refresca el libro → lista y matemática se actualizan
       onRefresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo registrar el pago de propinas')
-    } finally { setPayingProp(null) }
+    } finally { registrando.current = false; setPayingProp(null) }
   }
 
   // Diferencia US$ del día YA cerrado — derivada del movimiento de Ajuste de cierre (no hay
@@ -712,33 +724,41 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // Plegada por defecto y ubicada DEBAJO de los campos de venta de la fase en curso (Fase 1
   // si el mediodía no está sellado, Fase 2 si ya lo está): las ventas primero, las propinas
   // después. Se renderiza en un solo lugar por vez — las dos ramas son excluyentes.
-  const propinasDelDia = (
+  const propinasDelDia = (<>
+    {propinas.estado === 'fallo' && (
+      <ErrorLectura titulo={NO_SE_LEYO} onReintentar={() => { void releerPropinas() }}>
+        {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
+      </ErrorLectura>
+    )}
     <CollapsibleSection
-      title={`Propinas del día · ${propinasPorPagar.length} · ${fi2(propinasPorPagarTotal)}`}
+      title={propinas.lista ? `Propinas del día · ${propinasPorPagar.length} · ${fi2(propinasPorPagarTotal)}` : `Propinas del día · ${propinas.estado === 'fallo' ? 'sin leer' : 'leyendo…'}`}
       icon="💁" color="#8a5aa8" open={propinasOpen} onToggle={() => setPropinasOpen(o => !o)}>
       <div style={{ fontSize:'0.74rem', color:'var(--c-gris)', marginBottom:'0.6rem' }}>
         Pagadas hoy (movimientos reales): <strong style={{ color:'#8a5aa8' }}>{fi2(propinasPagadasDia)}</strong>.
         Lo que pagués acá crea el egreso real y se descuenta del cierre; lo pendiente <strong>no resta</strong> (la plata sigue en la caja).
       </div>
       {propinasPorPagar.length === 0 ? (
-        <div style={{ fontSize:'0.76rem', color:'var(--c-gris)' }}>✓ Sin propinas por pagar.</div>
+        <div style={{ fontSize:'0.76rem', color:'var(--c-gris)' }}>
+          {propinas.estado === 'leido' ? '✓ Sin propinas por pagar.' : propinas.estado === 'cargando' ? 'Leyendo…'
+            : propinas.lista ? 'La última vez que se leyeron no había.' : 'No se sabe si hay propinas por pagar.'}
+        </div>
       ) : propinasPorPagar.map(p => (
         <div key={p.session_id} style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'0.5rem', padding:'0.45rem 0.25rem', borderBottom:'1px solid var(--c-linea)' }}>
           <div>
             <div style={{ fontSize:'0.8rem', fontWeight:600 }}>Propinas {shiftLabel(p.shift_type)} · {formatDate(p.session_date)}</div>
-            <div style={{ fontSize:'0.68rem', color:'var(--c-gris)' }}>pendiente de pago</div>
+            <div style={{ fontSize:'0.68rem', color:'var(--c-gris)' }}>pendiente de pago{p.ajustado_crc ? ` · ${notaAjustado(p)}` : ''}</div>
           </div>
           <div style={{ display:'flex', alignItems:'center', gap:'0.6rem' }}>
             <span style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight:700 }}>{fi2(p.total_electronico_crc)}</span>
-            <button onClick={() => pagarPropinaCierre(p)} disabled={payingProp !== null || saving}
-              className="cierre-btn gold" style={{ padding:'5px 12px', fontSize:'0.74rem', width:'auto' }}>
-              {payingProp === p.session_id ? 'Pagando…' : '💵 Pagar ahora'}
+            <button onClick={() => pagarPropinaCierre(p)} disabled={payingProp !== null || saving || propinas.estado !== 'leido'}
+              className="cierre-btn gold" style={{ padding:'5px 12px', fontSize:'0.74rem', width:'auto', minWidth:'8rem' }}>
+              {payingProp === p.session_id ? 'Pagando…' : propinas.estado === 'cargando' ? 'Leyendo…' : '💵 Pagar ahora'}
             </button>
           </div>
         </div>
       ))}
     </CollapsibleSection>
-  )
+  </>)
 
   return (
     // (#390 ronda 5) Cualquier campo o botón tocado acá cuenta como trabajo en esta fecha (solo avisa; no cambia nada).
@@ -899,6 +919,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
               📝 {completo.notas}
             </div>
           )}
+          <PropinaCorregidaCierre fecha={fecha} local={(completo as { location_id?: string }).location_id} />
         </div>
       )}
 
@@ -950,7 +971,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
               {/* Sin `turnoAbierto` en el disabled: la Fase 1 se sella con la caja operando. */}
               <button
                 onClick={() => conFechaConfirmada(() => { void handleConfirmParcial() })}
-                disabled={saving || (ventasMCeroReal && !confirmVentasCeroM)
+                disabled={saving || payingProp !== null || (ventasMCeroReal && !confirmVentasCeroM)
                   || (postCorte && ventaSospechosaDeSerNeta(N(vmCRC), propinasPagadasDia) && !confirmVentaBrutaM)}
                 className="cierre-btn gold" style={{ marginTop:'0.75rem' }}>
                 💾 Confirmar cierre mediodía → sellar Fase 1
@@ -1434,7 +1455,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
 
             <div className="cd-modal-actions">
               <button className="tips-btn-ghost" onClick={() => setShowResumen(false)}>Volver a editar</button>
-              <button className="cd-btn-green" disabled={saving || faltaResumen || resumenRepiteMotivo}
+              <button className="cd-btn-green" disabled={saving || payingProp !== null || faltaResumen || resumenRepiteMotivo}
                 onClick={() => { setShowResumen(false); handleConfirmCompleto() }}>
                 {saving ? 'Cerrando…' : '✓ CONFIRMAR CIERRE DEL DÍA'}
               </button>

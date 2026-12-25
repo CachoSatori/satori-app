@@ -1,7 +1,10 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import type { TipSession, Employee, RoleTipPoints, UserRole } from '../../shared/types/database'
-import { getTipEntriesBySession, upsertTipEntry, deleteTipEntry, updateSessionPools, savePayouts, totalElectronicoCrc } from '../../shared/api/tips'
-import { reconcilePropinaEgreso } from '../../shared/api/cash'
+import { getTipEntriesBySession } from '../../shared/api/tips'
+import { corregirTurno, ErrorCorreccion, leerPrevia, type Eleccion, type Previa } from '../../shared/api/propinaCorreccion'
+import CorreccionCerrada from './CorreccionCerrada'
+import { electronicoDe, revisar, textoGuardado } from './correccionTurno'
+import { fechaCorta } from '../cash/fechaPendiente'
 import { calcTurno, formatCRC, formatNum, ROL_LABELS, ROL_ORDER, NO_PROPINA_ROLES, type HistoryCalc, type HistoryRow, type DraftLine } from '../../shared/utils/tipCalculations'
 import { copiaDe } from '../../shared/offline/cache'
 import { ErrorLectura } from '../../shared/ui/estandar'
@@ -80,10 +83,31 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const [ePoolBarra, setEPoolBarra] = useState<number | ''>('')           // barra EFECTIVO
   const [ePoolBarraElec, setEPoolBarraElec] = useState<number | ''>('')   // barra ELECTRÓNICO
   const [eRows,     setERows]     = useState<EditRow[]>([])
+  // Corrección (mig 318): lo que la base tenía al tocar «✏ Editar» (`previa`) y un id por edición: reintentar no duplica.
+  const [abriendo,  setAbriendo]  = useState(false)
+  const [previa,    setPrevia]    = useState<Previa | null>(null)
+  const [pedidoId,  setPedidoId]  = useState('')
+  const [motivo,    setMotivo]    = useState('')
+  const [eleccion,  setEleccion]  = useState<Eleccion | null>(null)
+  const [montoOk,   setMontoOk]   = useState<number | null>(null)
+  const [guardado,  setGuardado]  = useState<string | null>(null)
+  const modalActual = useRef<string | null>(null)
+  // Un guardado sin respuesta (o que chocó) deja la copia de la pantalla en duda: al salir se vuelve a leer todo.
+  const enDuda = useRef<string | null>(null)
+  const releer = useRef<string | null>(null)
 
   const ptsMap = useMemo(() => new Map(rolePoints.map(r => [r.role, r.points])), [rolePoints])
 
-  const closeModal = useCallback(() => { setModalId(null); setEditMode(false); setEditErr(null) }, [])
+  useLayoutEffect(() => { modalActual.current = modalId }, [modalId])
+  const closeModal = useCallback(() => {
+    setModalId(null); setEditMode(false); setEditErr(null)
+    const sid = enDuda.current
+    if (!sid) return
+    enDuda.current = null
+    setCalcCache(prev => { const n = { ...prev }; delete n[sid]; return n })
+    releer.current = sid   // y otra vez cuando lleguen los turnos nuevos (el efecto de abajo): el pozo sale de ahí
+    void Promise.resolve(onSaved?.()).catch(() => {})
+  }, [onSaved])
 
   const [filterEmp,   setFilterEmp]   = useState<string>('all')
   const [filterMonth, setFilterMonth] = useState<string>('all')
@@ -102,8 +126,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   )
 
   // ── Cargar el cálculo de una sesión (entradas → reparto) ──
-  const loadCalc = useCallback(async (s: TipSession): Promise<HistoryCalc | null> => {
-    if (calcCache[s.id]) return calcCache[s.id]
+  const loadCalc = useCallback(async (s: TipSession, aunqueEste = false): Promise<HistoryCalc | null> => {
+    if (calcCache[s.id] && !aunqueEste) return calcCache[s.id]
     setLoadingId(s.id); setFalloId(null)
     try {
       const entries = await getTipEntriesBySession(s.id)
@@ -121,12 +145,21 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     }
   }, [calcCache, employees, rolePoints, onCalcReady])
 
+  // Llegaron los turnos después de un guardado en duda: el detalle que se abrió en el medio usó el pozo viejo.
+  const cargar = useRef(loadCalc)
+  useLayoutEffect(() => { cargar.current = loadCalc })
+  useEffect(() => {
+    const s = sessions.find(x => x.id === releer.current)
+    releer.current = null
+    if (s) void cargar.current(s, true)
+  }, [sessions])
+
   const handleExpand = (s: TipSession) => {
     if (expandedId === s.id) { setExpandedId(null); return }
     setExpandedId(s.id)
     loadCalc(s)
   }
-  const openModal = (s: TipSession) => { setModalId(s.id); setEditMode(false); loadCalc(s) }
+  const openModal = (s: TipSession) => { setModalId(s.id); setEditMode(false); setEditErr(null); setGuardado(null); loadCalc(s) }
 
   // Cerrar modal con Escape (no cierra si está guardando)
   useEffect(() => {
@@ -136,8 +169,27 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     return () => window.removeEventListener('keydown', onKey)
   }, [modalId, saving, closeModal])
 
-  // ── Entrar en modo edición: arma el mini-formulario con los datos actuales ──
-  const startEdit = (session: TipSession, calc: HistoryCalc | null) => {
+  // ── Entrar en modo edición: se lee de la base cómo está el turno AHORA y se arma el mini-formulario con eso ──
+  // (nunca con la copia de la pantalla: lo que se ve es lo que la base compara al guardar).
+  const abrirEdicion = async (session: TipSession) => {
+    if (abriendo) return
+    setAbriendo(true); setEditErr(null)
+    try {
+      const p = await leerPrevia(session.id)
+      if (modalActual.current !== session.id) return   // cerró o abrió otro turno mientras se leía
+      const calc = repartoPagado(p.turno, p.entradas as Parameters<typeof repartoPagado>[1], employees, rolePoints)
+      setCalcCache(prev => ({ ...prev, [session.id]: calc }))
+      if (incompleto(calc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
+      setPrevia(p); setPedidoId(crypto.randomUUID()); setMotivo(''); setEleccion(null); setMontoOk(null)
+      startEdit(p.turno, calc)
+    } catch (e) {
+      if (modalActual.current === session.id) setEditErr(e instanceof Error ? e.message : 'No se pudo leer: volvé a intentar.')
+    } finally {
+      setAbriendo(false)
+    }
+  }
+
+  const startEdit = (session: Previa['turno'], calc: HistoryCalc | null) => {
     const existing = new Map((calc?.rows ?? []).map(r => [r.employeeId, r]))
     const empById  = new Map(employees.map(e => [e.id, e]))
     const ids = new Set<string>([
@@ -175,11 +227,11 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const setRow = (id: string, patch: Partial<EditRow>) =>
     setERows(rows => rows.map(r => r.employeeId === id ? { ...r, ...patch } : r))
 
-  // ── Guardar cambios (replica exacta del cierre de turno) ──
+  // ── Guardar cambios: UNA operación en la base (mig 318): propinas, Caja y rastro, todo o nada ──
   const handleSaveEdit = async (session: TipSession, prevCalc: HistoryCalc | null) => {
     // Defensa: con personas ocultas el recálculo las dejaría afuera y pisaría lo pagado («✏ Editar» ya está gris).
-    if (incompleto(prevCalc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
-    const rate  = session.exchange_rate
+    if (!previa || incompleto(prevCalc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
+    const rate  = previa.turno.exchange_rate
     const draft = eRows.map(r => {
       const eff = (r.coveredRole || r.role) as UserRole  // rol efectivo: puntos + pool barra
       return {
@@ -206,52 +258,46 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     const sinHoras = validarHorasEdicion(eRows.map(r => ({ nombre: r.employeeName, activa: r.active, hours: r.hours })))
     if (sinHoras) { setEditErr(sinHoras); return }
 
+    const electronico = electronicoDe(eRows, rate, ePoolBarraElec)
+    const rev = revisar(previa, electronico, { motivo, eleccion, montoConfirmado: montoOk }, formatCRC, fechaCorta)
+    if (rev.falta) { setEditErr(rev.falta); return }
+
     setSaving(true); setEditErr(null)
+    const sid = session.id
+    const soltarCopia = () => setCalcCache(prev => { const n = { ...prev }; delete n[sid]; return n })
     try {
-      const sid = session.id
-      const prevIds = new Set((prevCalc?.rows ?? []).map(r => r.employeeId))
-      for (const r of eRows) {
-        if (r.active) {
-          await upsertTipEntry({
-            session_id: sid, employee_id: r.employeeId,
-            hours_worked: Number(r.hours) || 0,
-            tip_amount_crc: Number(r.propina_crc) || 0,
-            tip_amount_usd: Number(r.propina_usd) || 0,
-            covered_role: r.coveredRole || null,
-          })
-        } else if (prevIds.has(r.employeeId)) {
-          await deleteTipEntry(sid, r.employeeId)
-        }
-      }
-      await updateSessionPools(sid, {
-        pool_efectivo_crc: Number(ePoolCRC) || 0,
-        pool_efectivo_usd: Number(ePoolUSD) || 0,
-        pool_barra_crc:    Number(ePoolBarra) || 0,
-        pool_barra_electronico_crc: Number(ePoolBarraElec) || 0,
-        pool_total_crc:    totals.totalPool,
+      const trabajo = new Map(updatedLines.filter(l => l.active).map(l => [l.employeeId, l]))
+      const res = await corregirTurno({
+        id: pedidoId, sesion: sid, huella: previa.huella,
+        personas: eRows.filter(r => r.active).map(r => ({
+          employee_id: r.employeeId,
+          hours_worked: Number(r.hours) || 0,
+          tip_amount_crc: Number(r.propina_crc) || 0,
+          tip_amount_usd: Number(r.propina_usd) || 0,
+          covered_role: r.coveredRole || null,
+          points: trabajo.get(r.employeeId)?.pts_val ?? 0,
+          payout_crc: Math.round(trabajo.get(r.employeeId)?.take_home ?? 0),
+        })),
+        quitar: previa.entradas.map(e => e.employee_id).filter(id => !trabajo.has(id)),
+        pozos: {
+          pool_efectivo_crc: Number(ePoolCRC) || 0,
+          pool_efectivo_usd: Number(ePoolUSD) || 0,
+          pool_barra_crc:    Number(ePoolBarra) || 0,
+          pool_barra_electronico_crc: Number(ePoolBarraElec) || 0,
+          pool_total_crc:    totals.totalPool,
+        },
+        motivo: rev.cerrado ? motivo.trim() : null,
+        eleccion: rev.eleccion,
+        confirmaMonto: rev.pideMonto,
       })
-      // Releer entradas para obtener ids y guardar payouts
-      const fresh = await getTipEntriesBySession(sid)
-      const idMap = new Map(fresh.map(e => [e.employee_id, e.id]))
-      const payouts = updatedLines
-        .filter(l => l.active)
-        .map(l => { const id = idMap.get(l.employeeId); return id ? { id, points: l.pts_val, payout_crc: Math.round(l.take_home) } : null })
-        .filter((p): p is { id: string; points: number; payout_crc: number } => p !== null)
-      await savePayouts(payouts)
-
-      // Reconciliar el egreso de caja con el nuevo ELECTRÓNICO (el egreso es la porción
-      // electrónica, no el reparto completo — el efectivo ya está en mano del equipo).
-      const newElectronico = totalElectronicoCrc(fresh, rate, Number(ePoolBarraElec) || 0)
-      await reconcilePropinaEgreso(
-        `Propinas turno ${session.session_date} ${shiftLabel(session.shift_type)}`,
-        newElectronico,
-      ).catch(() => {})
-
-      // Refrescar: limpiar cache de cálculo y recargar datos del padre
-      setCalcCache(prev => { const n = { ...prev }; delete n[sid]; return n })
-      await onSaved?.()
+      // Ya quedó guardado: si la recarga falla, eso no es un error de la corrección.
+      enDuda.current = null
+      soltarCopia()
+      setGuardado(textoGuardado(res, formatCRC))
       closeModal()
+      await Promise.resolve(onSaved?.()).catch(() => {})
     } catch (e) {
+      if (e instanceof ErrorCorreccion && (e.cambio || e.incierto)) enDuda.current = sid   // al salir se lee de nuevo
       setEditErr(e instanceof Error ? e.message : 'Error guardando los cambios')
     } finally {
       setSaving(false)
@@ -289,6 +335,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
 
   return (
     <div className="tips-history">
+      {guardado && <div role="status" data-testid="correccion-guardada" style={{ padding: '0.55rem 0.75rem', marginBottom: '0.5rem', background: 'var(--c-teal-fondo)', borderLeft: `3px solid ${TEAL}`, fontSize: '0.82rem' }}>{guardado}</div>}
       {/* ── Filtros ── */}
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', padding: '0.75rem 0', marginBottom: '0.5rem', borderBottom: `1px solid ${BORDER}` }}>
         <select className={`date-filter ${filterMonth !== 'all' ? 'active' : ''}`} value={filterMonth} onChange={e => setFilterMonth(e.target.value)}>
@@ -400,16 +447,20 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
             pts_rol: ptsMap.get(eff) ?? 0, pts_val: 0, take_home: 0,
           }
         }) as DraftLine[] : null
-        const previewArgs = [Number(ePoolCRC) || 0, Number(ePoolUSD) || 0, (Number(ePoolBarra) || 0) + (Number(ePoolBarraElec) || 0), modalSession.exchange_rate] as const
+        const rateEdit = previa?.turno.exchange_rate ?? modalSession.exchange_rate
+        const previewArgs = [Number(ePoolCRC) || 0, Number(ePoolUSD) || 0, (Number(ePoolBarra) || 0) + (Number(ePoolBarraElec) || 0), rateEdit] as const
         const preview = previewDraft ? calcTurno(previewDraft, ...previewArgs) : null
         // Guardas H1/H2: con pozo que nadie cobra, «Guardar cambios» queda deshabilitado con aviso.
         const avisosEdit = previewDraft ? avisosCierrePropinas(previewDraft, ...previewArgs) : []
         // Nada negativo (decisión del dueño 20-nov): con un problema, solo se muestra ese aviso y no se guarda.
         const problemaEdit = editMode ? validarTurno({
           lineas: eRows.map(r => ({ nombre: r.employeeName, activa: r.active, hours: r.hours, propina_crc: r.propina_crc, propina_usd: r.propina_usd })),
-          efectivoCRC: ePoolCRC, efectivoUSD: ePoolUSD, barraCRC: ePoolBarra, barraElecCRC: ePoolBarraElec, exchangeRate: modalSession.exchange_rate,
+          efectivoCRC: ePoolCRC, efectivoUSD: ePoolUSD, barraCRC: ePoolBarra, barraElecCRC: ePoolBarraElec, exchangeRate: rateEdit,
         }) : null
-        const bloqueaEdit = !!problemaEdit || avisosEdit.length > 0
+        // Con los montos bien escritos: qué pasa en Caja y, si el día ya cerró, motivo y elección (mig 318).
+        const rev = editMode && previa && !problemaEdit
+          ? revisar(previa, electronicoDe(eRows, rateEdit, ePoolBarraElec), { motivo, eleccion, montoConfirmado: montoOk }, formatCRC, fechaCorta) : null
+        const bloqueaEdit = !!problemaEdit || avisosEdit.length > 0 || !!rev?.falta
         // Aviso de plata sin repartir (decisión del dueño 20-nov): sobre la salida del reparto. Solo avisa.
         const sinRepartir = preview ? sinRepartirTurno(preview) : null
         const payoutMap = new Map(preview?.updatedLines.map(l => [l.employeeId, Math.round(l.take_home)]) ?? [])
@@ -578,9 +629,13 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       )
                     })}
                   </div>
-                  {editErr && <div style={{ marginTop: '0.6rem', color: RED, fontSize: '0.78rem' }}>{editErr}</div>}
+                  {rev && (
+                    <CorreccionCerrada r={rev} motivo={motivo} onMotivo={setMotivo} onElegir={setEleccion} deshabilitado={saving}
+                      confirmado={montoOk === rev.corresponde} onConfirmar={si => setMontoOk(si ? rev.corresponde : null)} />
+                  )}
                 </>
               )}
+              {editErr && <div role="alert" data-testid="error-edicion" style={{ marginTop: '0.6rem', color: RED, fontSize: '0.8rem' }}>{editErr}</div>}
               {!editMode && modalSession.notes && (
                 <div style={{ marginTop: '0.75rem', padding: '0.5rem 0.75rem', background: 'var(--c-panel)', borderRadius: 2, fontSize: '0.78rem', color: MUTED, borderLeft: `2px solid ${GOLD}` }}>📝 {modalSession.notes}</div>
               )}
@@ -600,11 +655,14 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       {avisosEdit.map(a => <div key={a.tipo}>⚠ {sinRepartir ? a.detalle : a.texto}</div>)}
                     </div>
                   )}
+                  {rev?.falta && !avisosEdit.length && !sinRepartir && (
+                    <div data-testid="falta-correccion" style={{ flexBasis: '100%', fontSize: '0.8rem', color: MUTED }}>{rev.falta}</div>
+                  )}
                   <button onClick={() => handleSaveEdit(modalSession, modalCalc)} disabled={saving || bloqueaEdit}
                     style={{ padding: '7px 16px', borderRadius: 4, border: `1px solid ${TEAL}`, background: TEAL, color: 'var(--c-fondo)', fontWeight: 700, fontSize: '0.82rem', cursor: (saving || bloqueaEdit) ? 'default' : 'pointer', opacity: (saving || bloqueaEdit) ? 0.6 : 1 }}>
                     {saving ? 'Guardando…' : '💾 Guardar cambios'}
                   </button>
-                  <button onClick={() => { setEditMode(false); setEditErr(null) }} disabled={saving}
+                  <button onClick={() => { if (enDuda.current) { closeModal(); return } setEditMode(false); setEditErr(null) }} disabled={saving}
                     style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${BORDER}`, background: 'transparent', color: MUTED, fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}>
                     Cancelar
                   </button>
@@ -612,10 +670,10 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
               ) : (
                 <>
                   {isManager && (
-                    <button onClick={() => startEdit(modalSession, modalCalc)} disabled={!modalCalc || incompleto(modalCalc)}
+                    <button onClick={() => { void abrirEdicion(modalSession) }} disabled={!modalCalc || incompleto(modalCalc) || abriendo}
                       title={incompleto(modalCalc) ? 'No se puede editar desde esta vista: faltan personas inactivas y el recálculo pisaría lo que se les pagó.' : undefined}
                       style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${TEAL}`, background: 'var(--c-teal-fondo)', color: TEAL, fontWeight: 700, fontSize: '0.8rem', cursor: modalCalc && !incompleto(modalCalc) ? 'pointer' : 'default', opacity: modalCalc && !incompleto(modalCalc) ? 1 : 0.5 }}>
-                      ✏ Editar
+                      {abriendo ? 'Leyendo…' : '✏ Editar'}
                     </button>
                   )}
                   {isManager && onDeleteSession && (

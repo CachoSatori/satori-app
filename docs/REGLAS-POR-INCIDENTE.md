@@ -36,6 +36,7 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 | R54 | Pantalla táctil que desmonta o corre botones mientras espera la red, o que pone una pregunta donde había otro botón | Lo que está bajo el dedo no se mueve mientras se espera (ocupado, no desmontado); un toque que empezó antes del cambio no contesta ni abre nada; se prueba con red de 300 ms o más y toques por coordenada | `ConteoTecladoFijo.render.test.tsx` |
 | R55 | Callback de `onAuthStateChange` (o cualquier código que auth-js espera con su candado tomado) | Síncrono: nunca `async` ni devolver una promesa; la consulta sale con `void` y `loading` baja cuando el perfil llegó | `src/shared/hooks/useAuth.candado.test.tsx` (cliente real, candado exclusivo, y guarda de todos los callbacks) |
 | R56 | Dos aparatos editan la misma fila, o un choque manda algo a «rechazadas» | Se compara y se pregunta por CUADRO; el campo que da sentido a los otros (rol cubierto) va siempre en el filtro; lo resuelve quien carga; elegir uno no toca los demás | `TipsModule.choques.render.test.tsx`, `tipsTurno.test.ts` |
+| R62 | Corregir algo que ya tiene un pago hecho en Caja | Un pago de un día con cierre completo no se pisa: la diferencia va en un movimiento aparte con la fecha en que se movió la plata, con motivo y rastro; todo en una transacción de la base (318), sin tragar errores |
 
 ## A criterio (sin guarda automática)
 

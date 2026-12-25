@@ -17,9 +17,13 @@ import {
 } from '../../shared/api/cash'
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
+import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
+import { REGISTRANDO, registrarPropina } from './registrarPropina'
+import { detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
-import { getActiveEmployees, getTipPayoutsSince, type TipPayoutSummary } from '../../shared/api/tips'
+import { getActiveEmployees, type TipPayoutSummary } from '../../shared/api/tips'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import { uploadFacturaPhoto, movementAttachments } from '../../shared/api/facturas'
 import { listLinkedDocs } from '../../shared/api/documents'
@@ -48,6 +52,8 @@ interface Props {
   onMovAdded:         (m: CashMovement) => void
   onError:            (msg: string) => void
   onRefresh:          () => void
+  /** Lo mismo sin tapar la pantalla (no pierde lo que se estaba escribiendo). Sin ella se usa `onRefresh`. */
+  onRefrescar?:       () => void
   /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
   diaPendiente?:      string | null
   /** (#390 I2) Todavía no se sabe si queda un día sin cerrar: la apertura espera («Cargando…») para no abrir sin aviso. */
@@ -95,7 +101,7 @@ interface PagoRow {
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
   onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
-  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
+  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho, onRefrescar,
 }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
@@ -299,41 +305,38 @@ export default function CashTurno({
   // Cerrar Propinas ya NO crea el egreso solo. Acá se listan las sesiones de propinas
   // CERRADAS cuyo payout aún no se registró en Caja, desde 30 días atrás de la fecha del
   // turno → una propina impaga de un día anterior NO se pierde, reaparece hasta pagarla.
-  const [propinasPagables, setPropinasPagables] = useState<TipPayoutSummary[]>([])
   const [payingProp, setPayingProp] = useState<string | null>(null)   // session_id en curso (anti doble-click)
-  useEffect(() => {
-    if (!openSession) return   // la sección sólo se muestra con turno abierto
-    let cancelled = false
-    const since = new Date(openSession.session_date + 'T12:00:00')
-    since.setDate(since.getDate() - 30)
-    getTipPayoutsSince(since.toISOString().slice(0, 10))
-      .then(r => { if (!cancelled) setPropinasPagables(r) })
-      .catch(() => { if (!cancelled) setPropinasPagables([]) })
-    return () => { cancelled = true }
-  }, [openSession])
+  // Solo con turno abierto; se relee cuando Caja refresca el turno. Si no se pudo leer se dice: no es «no hay».
+  const propinas = usePropinasPorPagar(openSession?.session_date ?? null, openSession)
   // Turnos aún sin registrar — criterio COMPARTIDO con el Cierre del Día (propinaPago:
   // un movimiento con esa description, pagado o pendiente, lo salda). Misma vía, dos puertas.
-  const propinasPorPagar = propinasPorPagarDe(propinasPagables, allMovements)
+  const propinasPorPagar = propinasPorPagarDe(propinas.lista ?? [], allMovements)
   // Sección plegable (default: cerrada). Solo UI — el estado vive en memoria, sin storage.
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
+  // Relee propinas Y movimientos: solo las propinas dejaría a la vista, como impaga, una que ya se pagó.
+  const releerPropinas = () => { propinas.reintentar(); (onRefrescar ?? onRefresh)() }
+  const registrando = useRef(false)   // doble toque: el estado recién se ve en el próximo dibujo
   const pagarPropina = async (p: TipPayoutSummary, status: 'aprobado' | 'pendiente') => {
-    if (!openSession || !profile || payingProp) return   // anti doble-registro
+    if (!openSession || !profile || payingProp || registrando.current || !propinas.puedePagar()) return   // anti doble-registro
     const accion = status === 'aprobado' ? 'PAGAR ahora' : 'dejar PENDIENTE'
     if (!window.confirm(`¿${accion} las propinas de ${shiftLabel(p.shift_type)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.)`)) return
+    if (!propinas.puedePagar()) { onError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
+    registrando.current = true
     setPayingProp(p.session_id)
     try {
       // Forma del egreso COMPARTIDA (propinaEgresoFields) — idéntica a la histórica de esta puerta.
-      const mov = await createCashMovement({
+      const no = await registrarPropina(p, async () => onMovAdded(await createCashMovement({
         session_id:    openSession.id,
         created_by:    profile.id,
         exchange_rate: null,
         ...propinaEgresoFields(p),
         status,                                 // 'pendiente' = el efectivo sigue en caja hasta pagarse
-      })
-      onMovAdded(mov)
+      })))
+      if (no?.releer) releerPropinas()
+      if (no) onError(no.aviso)                 // después de releer: el refresco limpia el aviso anterior
     } catch (e) { onError(e instanceof Error ? e.message : 'Error registrando propinas') }
-    finally { setPayingProp(null) }
+    finally { registrando.current = false; setPayingProp(null) }
   }
 
   // Cierre form
@@ -800,9 +803,15 @@ export default function CashTurno({
   // El ALTA de ingresos nuevos ahora es por el asistente "➕ Agregar" (F4.3c). Se conserva el estado
   // `ingresos` (drafts en memoria) porque el cierre (handleCierre) y la lista lo siguen usando, y el ×
   // para quitar un ingreso ya registrado.
+  // Quitar un ajuste de propinas (mig 318) deja la diferencia sin resolver: se avisa antes. Lo demás, sin pregunta nueva.
+  const siguePeseAlAjuste = (id: string) => {
+    const aviso = avisoQuitarAjuste(sessionMovements.filter(m => m.id === id))
+    return !aviso || window.confirm(`¿Eliminar este movimiento?${aviso}`)
+  }
   const removeIngreso = async (id: string) => {
     const row = displayIngresos.find(i => i.id === id)
     if (row?.persistedId) {
+      if (!siguePeseAlAjuste(row.persistedId)) return
       const auth = await requireManager()
       if (!auth.ok) return
       const note = await askNote('ingreso')
@@ -822,6 +831,7 @@ export default function CashTurno({
     m.movement_type !== 'ingreso' && m.movement_type !== 'traspaso'
     && m.movement_type !== 'egreso_mercaderia' && m.status !== 'rechazado')
   const removeEgreso = async (id: string) => {
+    if (!siguePeseAlAjuste(id)) return
     const auth = await requireManager()
     if (!auth.ok) return
     const note = await askNote('egreso')
@@ -857,6 +867,7 @@ export default function CashTurno({
   // ── Confirmar cierre ──────────────────────────────────────
   const handleCierre = useCallback(async () => {
     if (!openSession || !profile) return
+    if (registrando.current) { onError(REGISTRANDO); return }
     // (hallazgo 252) Con un cambio de pago a medias la base tiene los dos pagos: no se cierra hasta terminarlo.
     if (cambiosAbiertos.length > 0) { setShowResumen(false); onError(MSG_CIERRE_CON_REEMPLAZO); return }
     if (!navigator.onLine) {
@@ -1264,6 +1275,17 @@ export default function CashTurno({
 
       {/* Propinas por pagar (Bug C) — plegada por defecto: el encabezado ya dice cuántas y cuánto,
           y el turno no necesita verlas abiertas todo el día. Estado en memoria (sin storage). */}
+      {openSession && propinas.estado === 'fallo' && (
+        <ErrorLectura titulo={NO_SE_LEYO} onReintentar={releerPropinas}>
+          {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
+        </ErrorLectura>
+      )}
+      {/* Sin filas a la vista: el renglón está siempre (vacío si ya se leyó), así al releer no se corre nada. */}
+      {openSession && propinas.estado !== 'fallo' && propinasPorPagar.length === 0 && (
+        <div role="status" style={{ fontSize: '0.78rem', color: 'var(--c-gris)', padding: '0.5rem', minHeight: '1.2em' }}>
+          {propinas.estado === 'cargando' ? 'Leyendo las propinas por pagar…' : ''}
+        </div>
+      )}
       {propinasPorPagar.length > 0 && (
         <div className="cd-section">
           <button type="button" className="cd-section-head" aria-expanded={propinasOpen}
@@ -1284,16 +1306,16 @@ export default function CashTurno({
               <div key={p.session_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.55rem 0.5rem', borderBottom: '1px solid var(--c-linea)' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>Propinas {shiftLabel(p.shift_type)} · {formatDate(p.session_date)}</div>
-                  <div style={{ fontSize: '0.68rem', color: 'var(--c-tinta)' }}>{fi(p.total_electronico_crc)} electrónico a entregar</div>
+                  <div style={{ fontSize: '0.68rem', color: 'var(--c-tinta)' }}>{fi(p.total_electronico_crc)} electrónico a entregar{p.ajustado_crc ? ` · ${notaAjustado(p)}` : ''}</div>
                 </div>
                 {canManage && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', whiteSpace: 'nowrap' }}>
                     <span style={{ fontWeight: 700, color: 'var(--c-laca)', marginRight: '0.25rem' }}>{fi(p.total_electronico_crc)}</span>
-                    <button onClick={() => pagarPropina(p, 'aprobado')} disabled={payingProp === p.session_id} title="Registrar el pago ahora"
-                      style={{ background: 'var(--c-tinta)', border: 'none', color: 'var(--c-fondo)', borderRadius: 3, padding: '4px 10px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', opacity: payingProp === p.session_id ? 0.5 : 1 }}>
-                      {payingProp === p.session_id ? 'Guardando…' : 'Pagar ahora'}</button>
-                    <button onClick={() => pagarPropina(p, 'pendiente')} disabled={payingProp === p.session_id} title="Dejar pendiente (se paga después, como un proveedor)"
-                      style={{ background: 'none', border: '1px solid var(--c-oro-texto)', color: 'var(--c-oro-texto)', borderRadius: 3, padding: '4px 8px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', opacity: payingProp === p.session_id ? 0.5 : 1 }}>Dejar pendiente</button>
+                    <button onClick={() => pagarPropina(p, 'aprobado')} disabled={payingProp === p.session_id || propinas.estado !== 'leido'} title="Registrar el pago ahora"
+                      style={{ background: 'var(--c-tinta)', border: 'none', color: 'var(--c-fondo)', borderRadius: 3, padding: '4px 10px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', minWidth: '6.5rem', opacity: payingProp === p.session_id || propinas.estado !== 'leido' ? 0.5 : 1 }}>
+                      {payingProp === p.session_id ? 'Guardando…' : propinas.estado === 'cargando' ? 'Leyendo…' : 'Pagar ahora'}</button>
+                    <button onClick={() => pagarPropina(p, 'pendiente')} disabled={payingProp === p.session_id || propinas.estado !== 'leido'} title="Dejar pendiente (se paga después, como un proveedor)"
+                      style={{ background: 'none', border: '1px solid var(--c-oro-texto)', color: 'var(--c-oro-texto)', borderRadius: 3, padding: '4px 8px', fontSize: '0.72rem', cursor: payingProp === p.session_id ? 'wait' : 'pointer', minWidth: '6.5rem', opacity: payingProp === p.session_id || propinas.estado !== 'leido' ? 0.5 : 1 }}>Dejar pendiente</button>
                   </div>
                 )}
               </div>
@@ -1483,7 +1505,7 @@ export default function CashTurno({
             </div>
             <div className="cd-modal-actions">
               <button className="tips-btn-ghost" onClick={() => setShowResumen(false)}>Volver a editar</button>
-              <button className="cd-btn-green" onClick={handleCierre} disabled={saving}>
+              <button className="cd-btn-green" onClick={handleCierre} disabled={saving || payingProp !== null}>
                 {saving ? 'Cerrando…' : '✓ Confirmar y cerrar turno'}
               </button>
             </div>

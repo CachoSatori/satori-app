@@ -8,7 +8,7 @@
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. 307: también lo pide el contador; y arriba de los
 // lugares se ve el cierre del jefe del área, con «Reabrir el conteo» y el correo al contador (CierreGerencia). «Esperado» es «—» hasta que haya
 // recetas: nunca un cero inventado. 314: debajo del cierre, las dudas del conteo y lo que contestó el jefe (DudasGerencia, solo lectura). Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
-// conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
+// conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a). 316: «Merma», lo que se anotó como tirado en la tablet (MermaGerencia, solo lectura).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { dateCR, horaCR, todayCR } from '../../../shared/utils'
@@ -19,6 +19,7 @@ import {
 import { compartidosLeer } from '../../../shared/api/invCompartidos'
 import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
+import { MermaGerencia } from './MermaGerencia'
 import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
 import { DudasGerencia } from './DudasGerencia'
@@ -32,8 +33,8 @@ import {
   type LugarRevision, type Stock,
 } from './revisionLogica'
 
-type Vista = 'conteos' | 'stock' | 'consumo'
-const TEXTO_VISTA: Readonly<Record<Vista, string>> = { conteos: 'Conteos', stock: 'Stock', consumo: 'Consumo' }
+type Vista = 'conteos' | 'stock' | 'consumo' | 'merma'
+const TEXTO_VISTA: Readonly<Record<Vista, string>> = { conteos: 'Conteos', stock: 'Stock', consumo: 'Consumo', merma: 'Merma' }
 
 export function InvRevisionConteos({ local, rol, usuario, irALugares, irACostos }: { local: string; rol: string; usuario: string
   /** Adónde lleva «Se compra y no se cuenta»; sin ellos, solo se dice dónde se arregla. */
@@ -56,7 +57,7 @@ export function InvRevisionConteos({ local, rol, usuario, irALugares, irACostos 
             className={`cnt-subtab${area === a ? ' activa' : ''}`} onClick={() => setArea(a)}>{NOMBRE_AREA[a]}</button>
         ))}
         <span style={{ flex: 1 }} />
-        {(['conteos', 'stock', 'consumo'] as const).map(v => (
+        {(['conteos', 'stock', 'consumo', 'merma'] as const).map(v => (
           <button key={v} type="button" aria-pressed={vista === v}
             className={`cnt-subtab${vista === v ? ' activa' : ''}`} onClick={() => setVista(v)}>{TEXTO_VISTA[v]}</button>
         ))}
@@ -65,6 +66,7 @@ export function InvRevisionConteos({ local, rol, usuario, irALugares, irACostos 
       {vista === 'stock' && <StockArea key={`${local}:${area}`} local={local} area={area} />}
       {vista === 'consumo' && <SinContar key={local} local={local} irALugares={irALugares} irACostos={irACostos} />}
       {vista === 'consumo' && <ConsumoArea key={`${local}:${area}`} local={local} area={area} />}
+      {vista === 'merma' && <MermaGerencia key={`${local}:${area}`} local={local} area={area} />}
     </div>
   )
 }

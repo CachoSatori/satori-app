@@ -357,3 +357,48 @@
 .sinc p, .sinc h3 { margin: 0; }
 .sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .sinc-filtros { flex-wrap: wrap; }
+
+/* 316 · «Anotar merma»: en el celular, dos pasos (la lista, o el producto elegido con su teclado); desde 768 px, lado a lado. */
+.mer-inicio { margin-top: 0.75rem; }
+.mer-cab, .mer-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; }
+.mer-cab .cnt-link, .mer-hoy .cnt-link { min-height: 44px; padding: 0 0.5rem; }
+.mer-aviso { position: sticky; top: 0; z-index: 6; display: flex; flex-direction: column; gap: 0.4rem; background: var(--c-fondo); }
+.mer-aviso:empty { display: none; }
+.mer-lista, .mer-panel, .mer-motivos, .mer-otro { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+.mer-lista .cnt-buscar-campo { flex: none; width: 100%; box-sizing: border-box; }
+.mer-otro .cnt-buscar-campo { flex: none; width: 100%; box-sizing: border-box; min-height: 48px; }
+.mer-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.5rem; }
+.mer-chip { overflow-wrap: anywhere; }
+.mer-lugar { border-style: dashed; }
+.mer-volver { flex: 0 0 auto; min-width: 48px; }
+.mer-producto { flex: 1; margin: 0; overflow-wrap: anywhere; }
+.mer .cnt-pantallita { flex: 1; text-align: left; white-space: nowrap; }
+.mer-unidades { display: flex; gap: 0.35rem; }
+.mer-unidades .cnt-tecla { min-width: 56px; }
+.mer-porque { margin: 0.25rem 0 0; font-size: 0.95rem; }
+.mer-motivos .cnt-accion { min-height: 52px; font-size: 1rem; }
+.mer-panel { display: none; }
+.mer.con-producto .mer-panel { display: flex; }
+.mer.con-producto .mer-lista { display: none; }
+.mer-hoy { border-top: 1px solid var(--c-linea); padding-top: 0.25rem; }
+.mer-hoy:not(.abierto) .mer-hoy-lista { display: none; }
+.mer-filas { list-style: none; margin: 0; padding: 0; }
+.mer-filas li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding: 0.35rem 0; border-top: 1px solid var(--c-linea); font-size: 0.92rem; }
+.mer-filas li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.mer-filas li > .cnt-pregunta { flex: 1 0 100%; box-sizing: border-box; }
+.mer-filas li small { display: block; color: var(--c-gris); }
+.mer-filas li.anulada { color: var(--c-gris); }
+.mer-filas .cnt-accion.texto { min-height: 44px; border-color: var(--c-linea); color: var(--c-tinta); }
+@media (min-width: 768px) {
+  .cnt.mer { max-width: 1120px; }
+  .mer-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 1.25rem; align-items: start; }
+  .mer-panel, .mer.con-producto .mer-panel, .mer.con-producto .mer-lista { display: flex; }
+  .mer-solo-celular { display: none; }
+  .mer-hoy:not(.abierto) .mer-hoy-lista { display: block; }
+}
+.mer-fechas { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.mer-fechas input { min-height: 44px; font-size: 16px; padding: 0 0.4rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo); color: var(--c-tinta); }
+.mer-resumen { margin: 0; font-size: 0.95rem; }
+.mer-tarjetas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.mer-tarjetas summary { cursor: pointer; min-height: 44px; display: flex; flex-direction: column; justify-content: center; list-style: none; }
+.mer-tarjetas details[open] summary { margin-bottom: 0.4rem; }

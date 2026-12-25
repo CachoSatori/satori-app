@@ -1,6 +1,8 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
 import type { CashMovement, CashSession, MovementType } from '../../shared/types/database'
-import { updateCashMovement, deleteCashMovement, getCierresDia, createDayMovement } from '../../shared/api/cash'
+import { updateCashMovement, cambiarEstadoVisto, deleteCashMovement, getCierresDia, createDayMovement, type CambiosMovimiento } from '../../shared/api/cash'
+import { textoCambioEstado, type AvisoEstado } from './estadoPago'
+import { Aviso } from '../../shared/ui/estandar'
 import { aprobacionPropinaFields } from './propinaPago'
 import { leerMonto, validarMovimiento, valorDelCuadro } from './validarMovimiento'
 import type { CashCierreDia } from '../../shared/types/database'
@@ -43,9 +45,11 @@ interface Props {
   movements: CashMovement[]
   sessions:  CashSession[]
   onRefresh: () => void
+  /** Qué se encontró al cambiar un estado. Vive en CashModule: al refrescar, el spinner desmonta esta pestaña y se perdería. */
+  avisoEstado?: [AvisoEstado | null, (a: AvisoEstado | null) => void]
 }
 
-export default function CashMovimientos({ movements, sessions, onRefresh }: Props) {
+export default function CashMovimientos({ movements, sessions, onRefresh, avisoEstado }: Props) {
   const requireManager = useManagerOverride()
   const askNote = useDeletionNote()
   const { profile } = useAuth()
@@ -245,10 +249,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
   const totEgresos  = totalEgresos(filtered)
 
   // ── Actions ──────────────────────────────────────────────
-  // `mov` solo hace falta para el select de ESTADO: aprobar una propina pendiente tiene que ir
-  // por la MISMA vía que la pestaña Pendientes (banco), y para saberlo hay que mirar su
-  // subcategory. El resto de los campos no lo necesitan y lo omiten.
-  const handleFieldChange = useCallback(async (id: string, field: string, value: unknown, mov?: CashMovement) => {
+  // Todos los campos menos el ESTADO (ese va por cambiarEstado). `mov` solo hace falta para el tipo y los montos.
+  const handleFieldChange = useCallback(async (id: string, field: Exclude<keyof CashMovement, 'status'>, value: unknown, mov?: CashMovement) => {
     // Editar un movimiento GUARDADO (montos, tipo, método…) requiere autorización de gerencia,
     // igual que borrarlo. owner/manager logueado pasa al instante; cajero → modal de contraseña.
     // Si cancela o falla, onRefresh() revierte lo que muestre el input.
@@ -256,19 +258,14 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
     if (!auth.ok) { onRefresh(); return }
     setSaving(id)
     try {
-      // Aprobar una propina PENDIENTE desde acá saldaba en efectivo y reabría el descuadre que
-      // cerró la pestaña Pendientes (el porqué, en aprobacionPropinaFields). Una sola vía: los
-      // 3 campos, no solo el status. Pasar a 'pendiente' y las filas NO-propina, igual que antes.
-      const esAprobarPropina = field === 'status' && value === 'aprobado'
-        && mov?.subcategory === 'Propinas por turno'
-      const updates = esAprobarPropina ? aprobacionPropinaFields() : { [field]: value }
+      const updates = { [field]: value } as CambiosMovimiento
       // Cambio de tipo o de monto: la API valida el movimiento COMPLETO sobre lo que muestra la fila.
       const tocaMontos = field === 'movement_type' || field === 'amount_crc' || field === 'amount_usd'
       if (tocaMontos && mov) {
-        await updateCashMovement(id, updates as Partial<CashMovement>,
+        await updateCashMovement(id, updates,
           { movement_type: mov.movement_type, amount_crc: mov.amount_crc, amount_usd: mov.amount_usd })
       } else {
-        await updateCashMovement(id, updates as Partial<CashMovement>)
+        await updateCashMovement(id, updates)
       }
       onRefresh()
     } catch {
@@ -277,6 +274,26 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
       setSaving(null)
     }
   }, [onRefresh, requireManager])
+
+  // ESTADO (E11): solo si la fila sigue como se veía al tocar. Otro aparato pudo pagarla, rechazarla o corregirla desde que
+  // se cargó la lista. Nunca queda guardado para después; si no entró, se dice qué se encontró.
+  const avisoPropio = useState<AvisoEstado | null>(null)
+  const [noCambio, setNoCambio] = avisoEstado ?? avisoPropio
+  const cambiarEstado = useCallback(async (m: CashMovement, a: 'aprobado' | 'pendiente') => {
+    const auth = await requireManager()
+    if (!auth.ok) { onRefresh(); return }
+    setSaving(m.id)
+    try {
+      // Aprobar una propina PENDIENTE desde acá saldaba en efectivo y reabría el descuadre que
+      // cerró la pestaña Pendientes (el porqué, en aprobacionPropinaFields). Una sola vía: los
+      // 3 campos, no solo el status. Pasar a 'pendiente' y las filas NO-propina, igual que antes.
+      const res = await cambiarEstadoVisto(m, a === 'aprobado' && m.subcategory === 'Propinas por turno' ? aprobacionPropinaFields() : { status: a })
+      if (res.estado !== 'hecho') setNoCambio({ m, a, res })
+      onRefresh()
+    } finally {
+      setSaving(null)
+    }
+  }, [onRefresh, requireManager, setNoCambio])
 
   // Montos editados en la tabla (20-nov, ex #73). Antes, `Number(x) || 0` guardaba ₡0 si la celda quedaba vacía o
   // con algo que no era número, y un monto < 0 se rechazaba siempre (también en un ingreso del cierre con dólares).
@@ -386,6 +403,19 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
 
   return (
     <div>
+      {noCambio && (() => {
+        const { m, a, res } = noCambio
+        const { tipo, titulo, texto } = textoCambioEstado(m.status, a, res)
+        return (
+          <div className="cd-modal-overlay">
+            <div className="cd-modal est" role="dialog" aria-modal="true" aria-label="Cambio de estado">
+              <div className="cd-modal-title">{[m.supplier_name || m.employee_name || m.description, fi(m.amount_crc)].filter(Boolean).join(' · ')}</div>
+              <Aviso tipo={tipo} titulo={`${titulo}.`}>{texto}</Aviso>
+              <div className="cd-modal-actions"><button className="tips-btn-ghost" autoFocus onClick={() => setNoCambio(null)}>Cerrar</button></div>
+            </div>
+          </div>
+        )
+      })()}
       {/* Saldos */}
       <div className="cd-saldos-bar">
         <div className={`cd-saldo-card ${cfSaldo < 0 ? 'red' : ''}`} style={{ borderLeftColor: 'var(--c-oro-texto)' }}>
@@ -689,7 +719,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
                     <select className="cd-tbl-select"
                       style={{ fontWeight: 700, color: isPend ? 'var(--c-oro-texto)' : m.status === 'rechazado' ? 'var(--c-laca)' : 'var(--c-musgo)' }}
                       value={estadoTexto(m)}
-                      onChange={e => handleFieldChange(m.id, 'status', e.target.value === 'Pendiente' ? 'pendiente' : 'aprobado', m)}
+                      onChange={e => cambiarEstado(m, e.target.value === 'Pendiente' ? 'pendiente' : 'aprobado')}
                       disabled={saving === m.id}>
                       {/* (E11 r2) Un rechazado no pasa a «Pagado» en un toque: primero vuelve a «Pendiente». */}
                       {m.status === 'rechazado' ? <option disabled>Rechazado</option> : <option>Pagado</option>}

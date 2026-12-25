@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 import { payloadProveedor, mensajeErrorProveedor, type ParamsProveedor } from '../utils/proveedorDatosPago'
-import type { CashSession, CashMovement, Supplier, MovementType } from '../types/database'
+import type { CashSession, CashMovement, Supplier, MovementType, MovementStatus } from '../types/database'
 import type { Database } from '../types/supabase.gen'
 import { cachedFetch } from '../offline/cache'
 import { enqueue, pendingOps } from '../offline/outbox'
@@ -385,7 +385,7 @@ export const MONTO_SIN_BASE =
  *     no se encuentra), se rechaza: a la cola no entra un cambio que no se pudo validar entero.
  * Los updates de otros campos (estado, método, caja, descripción…) no pasan por acá.
  */
-async function assertUpdateMontos(id: string, updates: Partial<CashMovement>, actual?: MontosActuales): Promise<void> {
+async function assertUpdateMontos(id: string, updates: CambiosMovimiento, actual?: MontosActuales): Promise<void> {
   const campos = ['movement_type', 'amount_crc', 'amount_usd'] as const
   if (!campos.some(k => k in updates)) return
   let base: Partial<MontosActuales> | null = actual ?? null
@@ -409,9 +409,12 @@ function assertTraspasoLegible(
   }
 }
 
+/** Todo menos el ESTADO: ese se cambia solo con resolverPendiente / cambiarEstadoVisto, que comprueban cómo está antes. */
+export type CambiosMovimiento = Partial<Omit<CashMovement, 'status'>> & { status?: never }
+
 export async function updateCashMovement(
   id: string,
-  updates: Partial<CashMovement>,
+  updates: CambiosMovimiento,
   actual?: MontosActuales,   // tipo y montos que la pantalla tiene de esa fila (para validar un cambio parcial)
 ): Promise<void> {
   // Guard de dirección (ítem 1a): si el update toca el tipo y/o la subcategoría, validar el ESTADO
@@ -481,10 +484,6 @@ export async function updateCashMovement(
   }
 }
 
-export async function updateMovementStatus(id: string, status: 'aprobado' | 'pendiente' | 'rechazado'): Promise<void> {
-  return updateCashMovement(id, { status } as Partial<CashMovement>)
-}
-
 /**
  * (E11) Qué pasó con UN pendiente al pagarlo o rechazarlo. Nunca se da por hecho lo que la base no confirmó:
  *  · hecho         → la base cambió la fila en ESTE intento (solo esto se cuenta como pagado y manda correo)
@@ -500,6 +499,9 @@ export type ResultadoPendiente =
   | { estado: 'sin_confirmar' }
   | { estado: 'fallo'; motivo: string; sinReintento?: boolean }
 type NoPagable = Exclude<ResultadoPendiente, { estado: 'hecho' }>
+/** Lo mismo para un cambio que también puede volver a «Pendiente»: ahí «ya cambió» puede ser que ya esté pendiente. */
+export type ResultadoEstado = Exclude<ResultadoPendiente, { estado: 'ya_resuelto' }>
+  | { estado: 'ya_resuelto'; quedo: MovementStatus | 'borrado'; avisado: boolean }
 
 /** Cómo está el movimiento en la base. `updated_at` lo pone la base en cada cambio: sirve de versión de la fila. */
 export interface PendienteEnBase {
@@ -514,6 +516,9 @@ export const PENDIENTE_RECHAZADO_ACA = 'El servidor rechazó un cambio que este 
 export const PENDIENTE_SIN_PERMISO = 'Sigue pendiente: tu usuario no tiene permiso para cambiarlo.'
 export const PENDIENTE_CORTE = 'Se cortó la señal y sigue pendiente.'
 export const PENDIENTE_CAMBIO = 'Lo cambiaron justo en ese momento: no se pagó. Con «Reintentar» ves cómo quedó.'
+export const VISTO_SIN_LEER = 'No se pudo leer cómo está ahora: no se cambió nada. Volvé a intentarlo.'
+export const VISTO_CAMBIO = 'Le cambiaron el monto o el proveedor desde que abriste la lista: no se cambió nada. Revisalo y volvé a intentarlo.'
+export const VISTO_CON_CREDITO = 'Tiene un saldo a favor aplicado: falta pagar menos que el total. No se cambió nada: pagalo desde Caja → Pendientes, que dice cuánto falta.'
 
 /** Lo que frena por estar a medias en ESTE aparato. Solo lo que está en la cola se arregla esperando. */
 async function frenoDelAparato(id: string): Promise<NoPagable | null> {
@@ -532,6 +537,15 @@ async function leerEnBase(ids: string[]): Promise<Map<string, PendienteEnBase>> 
   return new Map(((data ?? []) as PendienteEnBase[]).map(m => [m.id, m]))
 }
 
+/** Créditos aplicados a esos pagos, directo de la base. Lanza si no se pudo leer. */
+const leerCreditos = async (ids: string[]): Promise<CreditoEnBase[]> => {
+  const { data, error } = await withWriteTimeout(signal => supabase
+    .from('credit_applications').select('credit_id, applied_to_movement_id, amount_applied, reversed')
+    .in('applied_to_movement_id', ids).abortSignal(signal))
+  if (error) throw new Error(error.message)
+  return (data ?? []) as CreditoEnBase[]
+}
+
 const yaResuelto = (m: PendienteEnBase | undefined): NoPagable => ({
   estado: 'ya_resuelto', quedo: (m?.status ?? 'borrado') as 'aprobado' | 'rechazado' | 'borrado', avisado: !!m?.proveedor_notificado_at,
 })
@@ -545,13 +559,7 @@ export async function revisarPendientes(ids: string[]): Promise<{
 }> {
   if (isOffline()) throw new Error(PENDIENTE_SIN_SENAL)
   const frenos = await Promise.all(ids.map(frenoDelAparato))
-  const [movs, creditos] = await Promise.all([
-    leerEnBase(ids),
-    withWriteTimeout(signal => supabase
-      .from('credit_applications').select('credit_id, applied_to_movement_id, amount_applied, reversed')
-      .in('applied_to_movement_id', ids).abortSignal(signal))
-      .then(({ data, error }) => { if (error) throw new Error(error.message); return (data ?? []) as CreditoEnBase[] }),
-  ])
+  const [movs, creditos] = await Promise.all([leerEnBase(ids), leerCreditos(ids)])
   return {
     creditos,
     filas: new Map(ids.map((id, i) => {
@@ -561,17 +569,45 @@ export async function revisarPendientes(ids: string[]): Promise<{
   }
 }
 
+type CambioEstado<E extends MovementStatus> = { status: E; method?: string; caja_origen?: string }
+/** Lo que la persona tenía en pantalla del movimiento cuando tocó. */
+export type MovimientoVisto = Pick<CashMovement, 'id' | 'status' | 'amount_crc' | 'amount_usd' | 'supplier_id'>
+
+/**
+ * (E11, regla en Movimientos y Bandeja) Cambia el estado de UN movimiento solo si en la base sigue como la persona lo vio:
+ * mismo estado, monto y proveedor y, si se va a pagar, sin saldo a favor aplicado (esas pantallas no lo muestran). Lee,
+ * compara y escribe con resolverPendiente atado a ESA lectura. Se compara lo visto y no el `updated_at` de la lista: ese
+ * cambia también con cosas que no importan acá (la descripción, el sello del correo). No lanza ni guarda para después.
+ */
+export async function cambiarEstadoVisto(visto: MovimientoVisto, cambios: CambioEstado<MovementStatus>): Promise<ResultadoEstado> {
+  if (isOffline()) return { estado: 'fallo', motivo: PENDIENTE_SIN_SENAL }
+  const freno = await frenoDelAparato(visto.id)
+  if (freno) return freno
+  let mov: PendienteEnBase | undefined, creditos: CreditoEnBase[]
+  try {
+    const [movs, cs] = await Promise.all([leerEnBase([visto.id]), cambios.status === 'aprobado' ? leerCreditos([visto.id]) : []])
+    mov = movs.get(visto.id); creditos = cs
+  } catch { return { estado: 'fallo', motivo: VISTO_SIN_LEER } }
+  if (mov?.status !== visto.status) return yaResuelto(mov)
+  const n = (v: number | null | undefined) => Number(v) || 0
+  if (n(mov.amount_crc) !== n(visto.amount_crc) || n(mov.amount_usd) !== n(visto.amount_usd)
+    || (mov.supplier_id ?? null) !== (visto.supplier_id ?? null)) return { estado: 'fallo', motivo: VISTO_CAMBIO }
+  if (creditos.some(c => !c.reversed && n(c.amount_applied) > 0)) return { estado: 'fallo', motivo: VISTO_CON_CREDITO }
+  return resolverPendiente(visto.id, cambios, mov.updated_at, visto.status)
+}
+
 /**
  * (E11) Paga o rechaza un pendiente SOLO SI SIGUE PENDIENTE: el `status = 'pendiente'` va en el mismo UPDATE, así que con
  * dos aparatos a la vez Postgres deja pasar a uno y el otro cambia 0 filas. A diferencia de updateCashMovement, NUNCA va a
  * la cola: un pago guardado para después saldría cuando ya nadie lo está mirando. No lanza: siempre dice qué pasó.
  * `version`: el `updated_at` de lo que la persona confirmó; si la fila cambió después de esa lectura, no se paga.
+ * `desde`: el estado que tiene que seguir teniendo. Sin él, «pendiente»; con otro es volver atrás (ver cambiarEstadoVisto).
  */
+export async function resolverPendiente(id: string, cambios: CambioEstado<'aprobado' | 'rechazado'>, version?: string): Promise<ResultadoPendiente>
+export async function resolverPendiente(id: string, cambios: CambioEstado<MovementStatus>, version: string, desde: MovementStatus): Promise<ResultadoEstado>
 export async function resolverPendiente(
-  id: string,
-  cambios: { status: 'aprobado' | 'rechazado'; method?: string; caja_origen?: string },
-  version?: string,
-): Promise<ResultadoPendiente> {
+  id: string, cambios: CambioEstado<MovementStatus>, version?: string, desde: MovementStatus = 'pendiente',
+): Promise<ResultadoEstado> {
   if (isOffline()) return { estado: 'fallo', motivo: PENDIENTE_SIN_SENAL }
   const freno = await frenoDelAparato(id)
   if (freno) return freno
@@ -583,7 +619,7 @@ export async function resolverPendiente(
         .from('cash_movements')
         .update(cambios as Tables['cash_movements']['Update'])
         .eq('id', id)
-        .eq('status', 'pendiente')
+        .eq('status', desde)
       return (version ? q.eq('updated_at', version) : q).select('id').abortSignal(signal)
     })
     // 4xx: la base contestó que no. Cualquier otro error (sin respuesta, 5xx del camino) no dice si entró.
@@ -595,7 +631,7 @@ export async function resolverPendiente(
   // 0 filas o corte: se relee la fila para decir la verdad.
   let mov: PendienteEnBase | undefined
   try { mov = (await leerEnBase([id])).get(id) } catch { return { estado: 'sin_confirmar' } }
-  if (mov?.status !== 'pendiente') return yaResuelto(mov)
+  if (mov?.status !== desde) return yaResuelto(mov)
   return { estado: 'fallo', motivo: cortado ? PENDIENTE_CORTE : version && mov.updated_at !== version ? PENDIENTE_CAMBIO : PENDIENTE_SIN_PERMISO }
 }
 
@@ -621,7 +657,7 @@ export async function updateMovementMetadata(
   id: string,
   meta: { supplier_id?: string | null; supplier_name?: string; description?: string },
 ): Promise<void> {
-  return updateCashMovement(id, meta as Partial<CashMovement>)
+  return updateCashMovement(id, meta)
 }
 
 // Inserta un movimiento a nivel día (sin turno) — para movimientos manuales

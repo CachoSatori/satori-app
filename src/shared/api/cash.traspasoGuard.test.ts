@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { CashMovement } from '../types/database'
 
 // Guard de dirección de traspaso (ítem 1a): en el BORDE de escritura, un movement_type='traspaso'
 // DEBE tener subcategory que parsee 'A → B' (parseTraspaso). Se prueba en createDayMovement (valida
@@ -39,12 +38,12 @@ const { makeBuilder } = vi.hoisted(() => ({
 vi.mock('./supabase', () => ({ supabase: { from: () => makeBuilder() } }))
 vi.mock('../offline/outbox', () => ({ enqueue: vi.fn(async () => {}), pendingOps: vi.fn(async () => []) }))
 
-import { createDayMovement, updateCashMovement, TRASPASO_SIN_DIRECCION } from './cash'
+import { createDayMovement, updateCashMovement, TRASPASO_SIN_DIRECCION, type CambiosMovimiento } from './cash'
 
 const baseCreate = {
   created_by: 'u1', amount_crc: 1000, description: 'x', method: 'Efectivo', caja_origen: 'Caja Fuerte',
 }
-const upd = (o: Record<string, unknown>) => o as unknown as Partial<CashMovement>
+const upd = (o: Record<string, unknown>) => o as unknown as CambiosMovimiento
 
 describe('cash.ts — guard de dirección de traspaso (ítem 1a)', () => {
   beforeEach(() => {
@@ -93,7 +92,7 @@ describe('cash.ts — guard de dirección de traspaso (ítem 1a)', () => {
   })
   it('NO valida cuando el update no toca tipo ni subcategoría (aunque la fila sea un traspaso roto)', async () => {
     state.currentRow = { movement_type: 'traspaso', subcategory: '' } // si validara, tiraría
-    await expect(updateCashMovement('id1', upd({ status: 'aprobado' }))).resolves.toBeUndefined()
+    await expect(updateCashMovement('id1', upd({ method: 'Transferencia' }))).resolves.toBeUndefined()
   })
   it('LEE la fila actual cuando el update trae solo subcategory: rechaza si la fila ES traspaso', async () => {
     state.currentRow = { movement_type: 'traspaso', subcategory: 'Caja Fuerte → Banco' }

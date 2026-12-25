@@ -77,8 +77,8 @@ exception when others then
   perform set_config('request.headers', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select left(p->>'error', 5) $f$;
-create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select substr(p->>'error', 7) $f$;
+create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
+create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select coalesce(substr(p->>'error', 7), 'ACEPTÓ') $f$;
 create function pg_temp.aviso(p_loc text) returns text language sql stable as $f$ select aviso_privacidad_version from public.club_config where location_id = p_loc $f$;
 -- alta pública con el token tk; extra pisa campos
 create function pg_temp.alta(p_tok text, n int, p_extra jsonb default '{}'::jsonb, p_web boolean default true) returns jsonb language sql as $f$
@@ -146,7 +146,7 @@ select pg_temp.r('B4 anon no llega a la ficha ni al link (sin privilegio)',
   and pg_temp.err(pg_temp.como(null, format('public.club_negocio_link(%L)', pg_temp.k('N1')))) = '42501');
 insert into _k279 (k, t) values ('B5', pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_contacto_guardar(%L, %L, %L)', pg_temp.k('N1'), '  Encargada   Ficticia ', '1 555 010 0099'))::text);
 select pg_temp.r('B5 manager A guarda el contacto: teléfono normalizado, nombre limpio',
-  pg_temp.err(pg_temp.kt('B5')::jsonb) is null
+  pg_temp.err(pg_temp.kt('B5')::jsonb) = 'ACEPTÓ'
   and (select contacto_telefono = pg_temp.tel(99) and contacto_nombre = 'Encargada Ficticia' and token_inscripcion = pg_temp.kt('T1')
          from public.club_negocios_contacto where negocio_id = pg_temp.k('N1')));
 select pg_temp.r('B6 teléfono inválido: error claro y no cambia nada',
@@ -300,7 +300,7 @@ select pg_temp.r('G2 marcar «enviado» al referente funciona y sale de la lista
 create function pg_temp.err_marcar(u uuid, d date) returns text language plpgsql as $f$
 begin
   perform public.club_cumple_marcar(u, 'p279a', d);
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlerrm;
 end $f$;
@@ -353,7 +353,7 @@ insert into _k279 (k, t) values ('H3', pg_temp.como(pg_temp.k('MA'), format('pub
 insert into _k279 (k, t) values ('H3x', pg_temp.como(pg_temp.k('MA'), format('public.club_negocio_reasignacion_deshacer(%s)', pg_temp.kt('INT')))::text);
 select pg_temp.r('H3 deshacer: cajero y manager de otro local 42501; el manager lo devuelve al negocio anterior; no se deshace dos veces',
   pg_temp.err(pg_temp.kt('H3c')::jsonb) = '42501' and pg_temp.err(pg_temp.kt('H3b')::jsonb) = '42501'
-  and pg_temp.err(pg_temp.kt('H3')::jsonb) is null and pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N5') and pg_temp.movs(pg_temp.k('RA')) = 1
+  and pg_temp.err(pg_temp.kt('H3')::jsonb) = 'ACEPTÓ' and pg_temp.neg(pg_temp.k('RA')) = pg_temp.k('N5') and pg_temp.movs(pg_temp.k('RA')) = 1
   and pg_temp.msg(pg_temp.kt('H3x')::jsonb) = 'Ese cambio ya se deshizo'
   and (select deshecho_en is not null and deshecho_por = pg_temp.k('MA') from public.club_negocio_link_intentos where id = pg_temp.kt('INT')::bigint));
 insert into _k279 (k, t) values ('H4', pg_temp.alta(pg_temp.kt('T3'), 300, '{"nombre": "Pedro Otro Ficticio"}')::text);
@@ -365,7 +365,7 @@ insert into _k279 (k, t) values ('S1', pg_temp.como(pg_temp.k('CA'), format('pub
   'Socia Ficticia Uno', pg_temp.tel(310), 'p279a'))::text);
 insert into _k279 (k, t) values ('H5', pg_temp.alta(pg_temp.kt('T3'), 310, '{"nombre": "Socia Ficticia Uno"}')::text);
 select pg_temp.r('H5 socio del Local Club: no se cambia su tipo ni su negocio; queda «pendiente de doble rol»; la página responde igual',
-  pg_temp.err(pg_temp.kt('S1')::jsonb) is null and pg_temp.kt('H5')::jsonb = '{"ok": true}'::jsonb
+  pg_temp.err(pg_temp.kt('S1')::jsonb) = 'ACEPTÓ' and pg_temp.kt('H5')::jsonb = '{"ok": true}'::jsonb
   and (select m.tipo = 'socio' and m.negocio_id is null from public.club_miembros m join public.club_miembros_contacto c on c.miembro_id = m.id
         where c.telefono = pg_temp.tel(310))
   and exists (select 1 from public.club_negocio_link_intentos i join public.club_miembros_contacto c on c.miembro_id = i.miembro_id
@@ -482,7 +482,7 @@ begin
   execute $rb279$
 -- @@279R@@   (aquí va el cuerpo del rollback sin begin/commit)
 $rb279$;
-  return null;
+  return 'sin error';
 exception when others then
   return sqlerrm;
 end $f$;

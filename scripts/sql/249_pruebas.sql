@@ -54,7 +54,7 @@ end $f$;
 create function pg_temp.sql_err(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;
@@ -207,7 +207,7 @@ select pg_temp.r('20 ningún rol de la API corre la carga (owner, manager, anon)
 create function pg_temp.imp_por(p_por uuid) returns text language plpgsql as $f$
 begin
   perform public.inv_conteo_importar('p249a', 'barra', p_por, pg_temp.j('PLAN'));
-  return null;
+  return 'ACEPTÓ';
 exception when others then return sqlstate || ':' || sqlerrm;
 end $f$;
 select pg_temp.r('21 p_por tiene que ser un owner activo (un manager no firma la carga)', pg_temp.imp_por(pg_temp.k('MA')) like '42501:%');

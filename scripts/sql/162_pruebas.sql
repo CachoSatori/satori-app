@@ -421,7 +421,7 @@ select jsonb_agg(jsonb_build_object('caso', caso, 'ok', ok, 'detalle', detalle) 
 do $$
 declare v text;
 begin
-  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r162 where not ok;
+  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r162 where ok is not true;
   if v is not null then raise exception '162-FALLAN: %', v; end if;
   if (select count(*) from _r162) < 37 then raise exception '162-FALLAN: faltan casos (NO PROBADO)'; end if;
 end $$;

@@ -30,7 +30,7 @@ exception when others then
   reset role; perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 
 insert into _kc3 (k, id) values
   ('OW', (select p.id from public.profiles p where p.is_active and p.role::text = 'owner' order by p.id limit 1)),

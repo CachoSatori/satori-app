@@ -242,7 +242,7 @@ select pg_temp.co161('00000000-0000-4000-8000-000000161a01', 'p161-a') as co_own
 -- 0. catálogo
 insert into _r161 (caso, ok, detalle)
 select '0 catálogo: definer · search_path fijo · anon sin EXECUTE · authenticated con EXECUTE (la interna, sin)',
-       bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp'] and not has_function_privilege('anon', p.oid, 'EXECUTE'))
+       bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp'] and not has_function_privilege('anon', p.oid, 'EXECUTE'))
        and has_function_privilege('authenticated', 'public.club_cohortes_socios(text, uuid)', 'EXECUTE')
        and has_function_privilege('authenticated', 'public.club_ranking_socios(date, date, text, boolean, uuid)', 'EXECUTE')
        and not has_function_privilege('authenticated', 'public.club_locales_de_reporte(text)', 'EXECUTE')
@@ -458,7 +458,7 @@ select jsonb_agg(jsonb_build_object('caso', caso, 'ok', ok, 'detalle', detalle) 
 do $$
 declare v text;
 begin
-  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r161 where not ok;
+  select string_agg(split_part(caso, ' ', 1), ',' order by n) into v from _r161 where ok is not true;
   if v is not null then raise exception '161-FALLAN: %', v; end if;
   if (select count(*) from _r161) < 45 then raise exception '161-FALLAN: faltan casos (NO PROBADO)'; end if;
 end $$;

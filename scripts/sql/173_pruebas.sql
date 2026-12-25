@@ -66,12 +66,27 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlerrm;
 end $f$;
 create function pg_temp.err_como(p_uid uuid, p_sql text) returns text language sql as $f$
   select pg_temp.error_de(format('select pg_temp.como(%L::uuid, %L)', p_uid, p_sql)) $f$;
+-- escritura directa como la app: un UPDATE no puede ir dentro de un SELECT, así que no pasa por como() (con como() siempre daba
+-- error de sintaxis y el caso 05 quedaba en verde sin haber probado el permiso)
+create function pg_temp.err_directo(p_uid uuid, p_sql text) returns text language plpgsql as $f$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  execute p_sql;
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  return 'ACEPTÓ';
+exception when others then
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+  return sqlstate || ' ' || sqlerrm;
+end $f$;
 create function pg_temp.tel(n int) returns text language sql immutable as $f$ select '+1555010' || lpad(n::text, 4, '0') $f$;
 -- alta en caja (v3) como el cajero
 create function pg_temp.alta(n int, p_dia int, p_mes int, p_perm boolean, p_loc text default 'prueba173a') returns jsonb language sql as $f$
@@ -171,12 +186,12 @@ begin
   e3 := pg_temp.error_de(format('update public.club_miembros_contacto set cumple_dia = 2 where miembro_id = %L', pg_temp.mid(1)));
   perform set_config('club.cumple_carga', '', true);
   -- la app (authenticated) no puede escribir la tabla directo
-  e4 := pg_temp.err_como((select manager_a from _c173),
-          format('(select count(*) from (update public.club_miembros_contacto set cumple_dia = 1, cumple_mes = 1, cumple_permiso_en = now() where miembro_id = %L returning 1) u)', pg_temp.mid(2)));
+  e4 := pg_temp.err_directo((select manager_a from _c173),
+          format('update public.club_miembros_contacto set cumple_dia = 1, cumple_mes = 1, cumple_permiso_en = now() where miembro_id = %L', pg_temp.mid(2)));
   c := pg_temp.cto(2);
   insert into _r173 (caso, ok, detalle) values ('05 guardia: sin la marca no se carga; cargado no se cambia; la app no escribe directo',
     e1 like 'El cumpleaños no se cambia después del alta%' and e2 like 'El cumpleaños no se cambia después del alta%'
-    and e3 like 'El cumpleaños no se cambia después del alta%' and e4 is not null and c.cumple_dia is null,
+    and e3 like 'El cumpleaños no se cambia después del alta%' and e4 like '42501 permission denied%' and c.cumple_dia is null,
     concat_ws(' | ', e1, e2, e3, e4));
 exception when others then
   insert into _r173 (caso, ok, detalle) values ('05 (error sin atrapar)', false, sqlerrm);

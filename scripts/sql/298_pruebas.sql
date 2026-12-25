@@ -129,7 +129,7 @@ exception when others then
 end $f$;
 create function pg_temp.c(p_k text, p_sql text) returns jsonb language sql as $f$
   select pg_temp.como(case when p_k is null then null else pg_temp.k(p_k) end, p_sql) $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 create function pg_temp.ids(p text) returns text language plpgsql stable as $f$
 declare x record; s text := p;
 begin
@@ -356,7 +356,7 @@ select pg_temp.r('F02 nada de la 298 ejecutable por anon; internas sin authentic
                 and has_function_privilege('anon', p.oid, 'execute'))
   and not has_function_privilege('authenticated', 'public._inv_vinculos_lote_deshacer(uuid,uuid)', 'execute')
   and not has_function_privilege('authenticated', 'public._inv_receta_pos_vigente(text,text,date)', 'execute')
-  and (select bool_and(p.prosecdef = false or p.proconfig::text like '%search_path%') and count(*) = 21 from pg_proc p
+  and (select bool_and(p.prosecdef = false or coalesce(p.proconfig::text, '') like '%search_path%') and count(*) = 21 from pg_proc p
         where p.pronamespace = 'public'::regnamespace
           and p.proname in ('inv_receta_pos_lote', 'inv_insumo_producto_lote', 'inv_recetas_salud', 'inv_vinculos', 'inv_insumo_preguntas',
                             'inv_insumo_pregunta_crear', 'inv_insumo_pregunta_anular', 'inv_insumo_preguntas_jefe', 'inv_insumo_pregunta_responder',
@@ -529,7 +529,7 @@ select pg_temp.r('G08 deshacer un «tal cual» que otro lote ya usa (la ficha o 
 
 -- G09: religar «desde hoy» destraba la baja del producto viejo; «desde» una fecha futura, no (todavía vale); el futuro también frena
 create function pg_temp.baja(p_k text) returns text language sql as $f$
-  select coalesce(pg_temp.err(x), x->>'resultado') from pg_temp.c('OW', format('public.inv_producto_activo(%L::uuid, false)', pg_temp.k(p_k))) x $f$;
+  select coalesce(x->>'resultado', pg_temp.err(x)) from pg_temp.c('OW', format('public.inv_producto_activo(%L::uuid, false)', pg_temp.k(p_k))) x $f$;
 create function pg_temp.g09() returns boolean language plpgsql as $f$
 declare a text; b text; c text; d text; h date := public._recetario_hoy();
 begin

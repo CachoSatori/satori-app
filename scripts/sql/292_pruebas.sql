@@ -90,7 +90,7 @@ exception when others then
 end $f$;
 create function pg_temp.c(p_k text, p_sql text) returns jsonb language sql as $f$
   select pg_temp.como(case when p_k is null then null else pg_temp.k(p_k) end, p_sql) $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- reemplaza «{XX}» por el id de XX
 create function pg_temp.ids(p text) returns text language plpgsql stable as $f$
 declare x record; s text := p;
@@ -314,9 +314,9 @@ select pg_temp.set('D07', null, pg_temp.pub('CO', 'L4', array['R4'])::text);
 select pg_temp.r('D07 lo publica otro (contador): ok', (pg_temp.fila((select txt from _k292 where k = 'D07')::jsonb, 'R4')->>'resultado') = 'publicada' and pg_temp.nver('PS') = 1);
 select pg_temp.r('D08 manager de A y la 246: el manager sigue sin escribir la base; el contador crea insumos y recetas, no los cambia',
   pg_temp.err(pg_temp.c('MA', pg_temp.ids('public.recetario_version_guardar(''{PC}''::uuid, null, null, ''{}''::jsonb, ''[]''::jsonb)'))) = '42501'
-  and pg_temp.err(pg_temp.c('CO', 'public.recetario_insumo_guardar(null, ''Ficticio 292 nuevo co'', ''g'')')) is null
+  and pg_temp.err(pg_temp.c('CO', 'public.recetario_insumo_guardar(null, ''Ficticio 292 nuevo co'', ''g'')')) = 'ACEPTÓ'
   and pg_temp.err(pg_temp.c('CO', pg_temp.ids('public.recetario_insumo_guardar(''{I1}''::uuid, ''Ficticio 292 cambiado'', ''g'')'))) = '42501'
-  and pg_temp.err(pg_temp.c('CO', 'public.recetario_receta_guardar(null, ''Ficticio 292 receta co'', ''cocina'', ''plato'')')) is null
+  and pg_temp.err(pg_temp.c('CO', 'public.recetario_receta_guardar(null, ''Ficticio 292 receta co'', ''cocina'', ''plato'')')) = 'ACEPTÓ'
   and pg_temp.err(pg_temp.c('CO', pg_temp.ids('public.recetario_receta_guardar(''{PC}''::uuid, ''x'', ''cocina'', ''plato'')'))) = '42501'
   and pg_temp.err(pg_temp.c('CK', 'public.recetario_insumo_guardar(null, ''Ficticio 292 nuevo ck'', ''g'')')) = '42501');
 

@@ -392,7 +392,7 @@ select pg_temp.ok('A13 local b: factor solo para esta compra (queda vigente)',
 
 select n, case when ok then 'ok  ' else 'FALLA' end as r, caso, case when not ok then left(detalle, 400) end as detalle from _r242 order by n;
 select 'RESUMEN ' || count(*) filter (where ok) || '/' || count(*) || case when bool_and(ok) then ' TODO OK' else ' HAY FALLAS' end as resumen,
-       coalesce(json_agg(json_build_object('caso', caso, 'detalle', left(detalle, 300))) filter (where not ok), '[]') as fallas,
+       coalesce(json_agg(json_build_object('caso', caso, 'detalle', left(detalle, 300))) filter (where ok is not true), '[]') as fallas,
        nullif(current_setting('x.med242', true), '') as medicion
   from _r242;
 rollback;

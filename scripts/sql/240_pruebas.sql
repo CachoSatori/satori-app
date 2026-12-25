@@ -85,7 +85,7 @@ create function pg_temp.arr(j jsonb) returns jsonb language sql immutable as $f$
 create function pg_temp.ids(j jsonb) returns uuid[] language sql immutable as $f$
   select coalesce(array_agg((e->>'id')::uuid order by o), '{}') from jsonb_array_elements(pg_temp.arr(j)) with ordinality x(e, o) $f$;
 create function pg_temp.err(j jsonb) returns text language sql immutable as $f$
-  select case when jsonb_typeof(j) = 'object' then j->>'error' end $f$;
+  select coalesce(case when jsonb_typeof(j) = 'object' then j->>'error' end, 'ACEPTÓ') $f$;
 
 create temp table _m240 (k text primary key, id uuid) on commit drop;
 create temp table _v240 (k text primary key, id uuid) on commit drop;

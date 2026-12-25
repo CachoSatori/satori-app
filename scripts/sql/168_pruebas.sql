@@ -126,7 +126,7 @@ select '00 hay un owner activo', owner_id is not null, 'con 157: ' || (select co
 -- 0. catálogo
 insert into _r168 (caso, ok, detalle)
 select '0 catálogo: definer con search_path · caja/club-web/Edge con permiso · internas cerradas · envoltorios · apagado 4/90/60',
-       (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) from pg_proc p
+       (select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']) from pg_proc p
          where p.oid in ('public.club_socio_visita(uuid,jsonb,uuid,text)'::regprocedure, 'public.club_pase_datos(uuid)'::regprocedure,
                          'public.club_portal_avance(text)'::regprocedure, 'public.club_primeros90_en_visita(uuid,jsonb)'::regprocedure,
                          'public.club_primeros90_avance(uuid)'::regprocedure, 'public.club_primeros90_alta(uuid)'::regprocedure,

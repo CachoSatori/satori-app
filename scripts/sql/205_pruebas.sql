@@ -66,7 +66,7 @@ begin
   if p_filas then execute p_sql; get diagnostics k = row_count; else execute 'select ' || p_sql; end if;
   reset role;
   perform set_config('request.jwt.claims', '', true);
-  return case when p_filas then k::text end;
+  return case when p_filas then k::text else 'ACEPTÓ' end;
 exception when others then
   reset role;
   perform set_config('request.jwt.claims', '', true);

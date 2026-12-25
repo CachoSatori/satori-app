@@ -79,7 +79,7 @@ declare v text; d text;
 begin
   begin
     {romper}
-    select string_agg(c.caso, ',' order by c.caso) into v from pg_temp.casos() c where not c.ok;
+    select string_agg(c.caso, ',' order by c.caso) into v from pg_temp.casos() c where c.ok is not true;
     raise exception 'MUT:%', coalesce(v, '');
   exception when others then v := sqlerrm;
   end;

@@ -102,7 +102,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 create function pg_temp.ids(p_k text[]) returns text language sql as $f$
   select format('%L::uuid[]', coalesce((select array_agg(pg_temp.k(x) order by o) from unnest(p_k) with ordinality u(x, o)), '{}')::text) $f$;
 -- llamadas del aparato (anon con la credencial)

@@ -207,6 +207,6 @@ begin
 end $$;
 
 select json_build_object('total', count(*), 'ok', count(*) filter (where ok),
-                         'fallan', coalesce(json_agg(json_build_object('caso', caso, 'detalle', detalle) order by n) filter (where not ok), '[]'::json))
+                         'fallan', coalesce(json_agg(json_build_object('caso', caso, 'detalle', detalle) order by n) filter (where ok is not true), '[]'::json))
 from _r192;
 rollback;

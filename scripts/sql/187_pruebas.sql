@@ -50,7 +50,7 @@ end $f$;
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate || ':' || sqlerrm;
 end $f$;
@@ -73,7 +73,7 @@ do $$ declare e text;
 begin
   e := pg_temp.guardar(null, pg_temp.datos('Reto Antes', array['prueba187a', 'prueba187b'], date '2032-03-01'));
   insert into _r187 (caso, ok, detalle) values ('00 armado: owner y manager; ANTES de la 187 un reto de dos locales se guarda',
-    (select owner_id from _c187) is not null and e is null
+    (select owner_id from _c187) is not null and e = 'ACEPTÓ'
     and exists (select 1 from public.club_retos where nombre = 'Reto Antes' and cardinality(locales) = 2), e);
   delete from public.club_retos where nombre = 'Reto Antes';   -- borrador: se borra
 end $$;
@@ -95,7 +95,7 @@ begin
   v := (select id from public.club_retos where nombre = 'Reto A');
   e2 := pg_temp.guardar(v, pg_temp.datos('Reto A', array['prueba187a', 'prueba187b'], date '2032-03-01'));
   insert into _r187 (caso, ok, detalle) values ('02 un local se guarda; editarlo a dos → rechazado y sigue con su local',
-    e1 is null and v is not null and e2 like 'P0001:Un reto es de un solo local%'
+    e1 = 'ACEPTÓ' and v is not null and e2 like 'P0001:Un reto es de un solo local%'
     and (select locales from public.club_retos where id = v) = array['prueba187a'], concat_ws(' | ', e1, e2));
 end $$;
 
@@ -119,7 +119,7 @@ begin
   lo := pg_temp.como((select owner_id from _c187), 'public.club_retos_listar()');
   lm := pg_temp.como((select manager_a from _c187), 'public.club_retos_listar()');
   insert into _r187 (caso, ok, detalle) values ('04 owner ve Reto A y Reto B; el manager de A, solo Reto A (con un local)',
-    e is null
+    e = 'ACEPTÓ'
     and (select array_agg(x->>'nombre' order by x->>'nombre') from jsonb_array_elements(lo->'retos') x where x->>'nombre' in ('Reto A', 'Reto B')) = array['Reto A', 'Reto B']
     and (select array_agg(x->>'nombre') from jsonb_array_elements(lm->'retos') x where x->>'nombre' like 'Reto %') = array['Reto A']
     and (select x->'locales' from jsonb_array_elements(lm->'retos') x where x->>'nombre' = 'Reto A') = '["prueba187a"]'::jsonb,
@@ -134,7 +134,7 @@ begin
   e2 := pg_temp.err_como((select owner_id from _c187), format('public.club_reto_armar(%L::uuid)', vb));
   e3 := pg_temp.err_como((select owner_id from _c187), format('public.club_reto_terminar(%L::uuid)', va));
   insert into _r187 (caso, ok, detalle) values ('05 armar A y B (mismas fechas, locales distintos) y terminar A: sin errores',
-    e1 is null and e2 is null and e3 is null
+    e1 = 'ACEPTÓ' and e2 = 'ACEPTÓ' and e3 = 'ACEPTÓ'
     and (select estado from public.club_retos where id = va) = 'terminada' and (select estado from public.club_retos where id = vb) = 'vigente',
     concat_ws(' | ', e1, e2, e3));
 end $$;
@@ -166,9 +166,9 @@ begin
   eb := concat_ws(' | ', eb, pg_temp.err_como((select owner_id from _c187),
           format('public.club_reto_armar(%L::uuid)', (select id from public.club_retos where nombre = 'Tope B1'))));
   insert into _r187 (caso, ok, detalle) values ('09 tope por local: A arma 3 en 2033, el 4.º de A → «Ya hay 3 retos armados en 2033 en «Local Ficticio A»»; B arma igual',
-    nullif(e, '') is null and e4 like 'P0001:Ya hay 3 retos armados en 2033 en «Local Ficticio A»: es el máximo por año y local%'
+    e = concat_ws(' | ', 'ACEPTÓ', 'ACEPTÓ', 'ACEPTÓ', 'ACEPTÓ', 'ACEPTÓ', 'ACEPTÓ') and e4 like 'ACEPTÓ | P0001:Ya hay 3 retos armados en 2033 en «Local Ficticio A»: es el máximo por año y local%'
     and (select armado_en from public.club_retos where nombre = 'Tope A4') is null
-    and nullif(eb, '') is null and (select estado from public.club_retos where nombre = 'Tope B1') = 'vigente',
+    and eb = 'ACEPTÓ | ACEPTÓ' and (select estado from public.club_retos where nombre = 'Tope B1') = 'vigente',
     concat_ws(' || ', e, e4, eb));
 end $$;
 
@@ -201,7 +201,7 @@ begin
   values ('Reto Viejo Doble', 'Old Double', array['prueba187a','prueba187b'], '2032-06-01', '2032-06-20', 3);
   e1 := pg_temp.error_de('select pg_temp.prechequeo()');
   insert into _r187 (caso, ok, detalle) values ('08 pre-chequeo: pasa sin retos dobles; con uno, aborta «hay 1 reto(s) con más de un local»',
-    e0 is null and e1 like 'P0001:187: hay 1 reto(s) con más de un local%', concat_ws(' | ', e0, e1));
+    e0 = 'ACEPTÓ' and e1 like 'P0001:187: hay 1 reto(s) con más de un local%', concat_ws(' | ', e0, e1));
 end $$;
 
 -- Resultado

@@ -83,7 +83,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 create function pg_temp.envio(p_id uuid, p_lugar uuid, p_emp uuid, p_tipo text, p_lin jsonb) returns text language sql as $f$
   select quote_literal(jsonb_build_object('id', p_id, 'lugar_id', p_lugar, 'empleado_id', p_emp, 'tipo', p_tipo,
     'enviado_en', '2026-11-09 08:00-06',

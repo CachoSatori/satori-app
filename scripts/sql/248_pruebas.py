@@ -89,9 +89,9 @@ CONECTOR = """
 do $con$
 begin
   raise exception '248-CONECTOR: %', (select json_build_object('ok', count(*) filter (where ok), 'total', count(*),
-    'fallan', string_agg(split_part(caso, ' ', 1), ',') filter (where not ok),
+    'fallan', string_agg(split_part(caso, ' ', 1), ',') filter (where ok is not true),
     'p2', max(detalle) filter (where caso like '14 %'),
-    'detalle_fallas', json_agg(json_build_object(split_part(caso, ' ', 1), left(detalle, 600))) filter (where not ok))::text from _r248);
+    'detalle_fallas', json_agg(json_build_object(split_part(caso, ' ', 1), left(detalle, 600))) filter (where ok is not true))::text from _r248);
 end $con$;"""
 
 

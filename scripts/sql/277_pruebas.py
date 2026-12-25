@@ -214,7 +214,7 @@ declare c text;
 begin
   begin
     perform pg_temp.redefinir(array[array[viejo, nuevo]]::text[]);
-    select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where not ok;
+    select string_agg(left(caso, 3), ',' order by caso) into c from pg_temp.chequeos() where ok is not true;
     raise exception using errcode = 'P0001', message = 'MUT:' || coalesce(c, '');
   exception when sqlstate 'P0001' then
     insert into _m277 values (mutar.nombre, replace(sqlerrm, 'MUT:', ''));

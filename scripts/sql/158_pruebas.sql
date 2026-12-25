@@ -31,7 +31,7 @@ select '00 hay un local en club_config y un owner activo', loc is not null and o
 -- 0. catálogo
 insert into _r158 (caso, ok, detalle)
 select '0 catálogo: las dos definer · search_path · ver stable · clic volatile · anon y authenticated con EXECUTE',
-       bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']
+       bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']
                 and has_function_privilege('anon', p.oid, 'EXECUTE') and has_function_privilege('authenticated', p.oid, 'EXECUTE'))
        and bool_or(p.proname = 'club_cupon_ver' and p.provolatile = 's')
        and bool_or(p.proname = 'club_cupon_resena_clic' and p.provolatile = 'v'),

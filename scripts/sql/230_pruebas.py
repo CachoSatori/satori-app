@@ -113,7 +113,7 @@ def para_staging(sql: str) -> str:
     return sql.replace(cola, """do $fin230$ begin
   raise exception 'RESULTADO230 %', (select json_build_object(
     'pasa', bool_and(ok) and count(*) = 20, 'casos', count(*),
-    'fallan', coalesce(json_agg(json_build_object('caso', caso, 'detalle', detalle)) filter (where not ok), '[]'))
+    'fallan', coalesce(json_agg(json_build_object('caso', caso, 'detalle', detalle)) filter (where ok is not true), '[]'))
     from _r230);
 end $fin230$;
 rollback;

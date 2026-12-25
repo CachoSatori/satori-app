@@ -150,7 +150,7 @@ def armar(local: bool, mutar: str | None = None) -> str:
 # transacción nunca llega a commit: el error la aborta) y se lee del mensaje.
 _COLA = re.compile(r"\nselect n, case when ok[\s\S]*\nrollback;\n?$")
 _FIN = ("\ndo $fin226$ begin raise exception '226-RESULTADO %', (select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),"
-        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where not ok), '[]'::jsonb)) from _r226)::text; end $fin226$;\n")
+        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where ok is not true), '[]'::jsonb)) from _r226)::text; end $fin226$;\n")
 
 
 def bloque(sql: str) -> str:

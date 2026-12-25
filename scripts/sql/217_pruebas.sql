@@ -291,7 +291,7 @@ select pg_temp.ok('5d permisos de las funciones: públicas solo para authenticat
                        'public.inv_cola(text)', 'public.fe_gastos_por_cuenta(text,date,date)']) f)
   and (select bool_and(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute'))
          from unnest(array['public._fe_emisor_gasto_pase_revertir(uuid,text)', 'public._fe_emisor_gasto_alcance(text,text)']) f)
-  and (select bool_and(p.prosecdef and p.proconfig::text like '%search_path=public, pg_temp%') from pg_proc p
+  and (select bool_and(p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%') from pg_proc p
         where p.pronamespace = 'public'::regnamespace and (p.proname like '%emisor_gasto%' or p.proname in ('inv_cola', 'fe_gastos_por_cuenta')))
   and not has_table_privilege('authenticated', 'public.fe_emisor_gasto', 'insert')
   and not has_table_privilege('authenticated', 'public.fe_emisor_gasto', 'update')

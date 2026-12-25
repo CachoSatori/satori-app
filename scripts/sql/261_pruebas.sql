@@ -45,7 +45,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 
 -- Huellas de ANTES (vuelta atrás) y P2 de antes.
 insert into _k261 (k, txt) values

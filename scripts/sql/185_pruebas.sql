@@ -86,7 +86,7 @@ begin
     and not has_table_privilege('anon', 'public.seguridad_cambio_clave', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
     and not has_any_column_privilege('anon', 'public.seguridad_cambio_clave', 'SELECT')
     and not has_table_privilege('service_role', 'public.seguridad_cambio_clave', 'INSERT,UPDATE,DELETE,TRUNCATE'));
-  select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']
+  select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']
                   and not has_function_privilege('anon', p.oid, 'EXECUTE')
                   and has_function_privilege('authenticated', p.oid, 'EXECUTE')), count(*)
     into v_ok, v_n

@@ -121,8 +121,8 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select left(p->>'error', 5) $f$;
-create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select substr(p->>'error', 7) $f$;
+create function pg_temp.err(p jsonb) returns text language sql immutable as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
+create function pg_temp.msg(p jsonb) returns text language sql immutable as $f$ select coalesce(substr(p->>'error', 7), 'ACEPTÓ') $f$;
 -- cruce de hoy (jornada) como u, en jsonb: lista de {nf, banda, registrado, registro}
 create function pg_temp.cruce(u uuid, p_loc text default 'p284a', p_desde int default 0) returns jsonb language sql as $f$
   select pg_temp.como(u, format($q$(select coalesce(jsonb_agg(jsonb_build_object('nf', c.numero_factura, 'banda', c.banda,
@@ -170,7 +170,7 @@ select pg_temp.r('A2 empleado_qr: RLS sin políticas ni privilegios; usos: solo 
   and not has_table_privilege('authenticated', 'public.pos_descuento_usos', 'update')
   and not has_table_privilege('authenticated', 'public.pos_descuento_usos', 'delete'));
 select pg_temp.r('A3 las nuevas con estado: SECURITY DEFINER con search_path fijo',
-  (select bool_and(p.prosecdef and array_to_string(p.proconfig, ',') like '%search_path=public, pg_temp%') from pg_proc p
+  (select bool_and(p.prosecdef and coalesce(array_to_string(p.proconfig, ','), '') like '%search_path=public, pg_temp%') from pg_proc p
     where p.pronamespace = 'public'::regnamespace and p.proname in ('pos_descuentos_cruce', 'pos_descuentos_resumen', 'empleado_qr_mio',
       'empleado_qr_renovar', 'empleado_qr_gerencia', 'empleado_qr_leer', 'pos_descuento_empleado_registrar', 'pos_descuento_club_anotar',
       'pos_descuento_empleado_reporte', 'pos_descuento_empleado_detalle', 'pos_descuento_mios')));
@@ -583,7 +583,7 @@ begin
   execute $rb284$
 -- @@284R@@
 $rb284$;
-  return null;
+  return 'sin error';
 exception when others then
   return sqlerrm;
 end $f$;

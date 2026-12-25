@@ -86,7 +86,7 @@ begin
   -- 02. catálogo: definer + search_path donde escribe; nada ejecutable por anon/authenticated; la tabla solo SELECT
   select bool_and(case when p.proname in ('bitacora_permisos_profiles','bitacora_permisos_locales') then p.prosecdef
                        else not p.prosecdef end
-                  and p.proconfig = array['search_path=public, pg_temp']
+                  and p.proconfig is not distinct from array['search_path=public, pg_temp']
                   and not has_function_privilege('anon', p.oid, 'EXECUTE')
                   and not has_function_privilege('authenticated', p.oid, 'EXECUTE')), count(*)
     into v_ok, v_n

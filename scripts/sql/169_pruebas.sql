@@ -138,7 +138,7 @@ language sql as $f$
 create function pg_temp.error_de(p_sql text) returns text language plpgsql as $f$
 begin
   execute p_sql;
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlerrm;
 end $f$;
@@ -151,7 +151,7 @@ select '00 hay un owner activo · la ventana del reto de prueba entra en el año
 -- 0. catálogo
 insert into _r169 (caso, ok, detalle)
 select '0 catálogo: definer con search_path · caja y club-web con permiso · internas y tablas cerradas · ningún reto armado',
-       (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp']) from pg_proc p
+       (select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp']) from pg_proc p
          where p.oid in ('public.club_reto_en_visita(uuid,text)'::regprocedure, 'public.club_portal_retos(text)'::regprocedure,
                          'public.club_retos_evaluar(uuid)'::regprocedure, 'public.club_retos_listar()'::regprocedure,
                          'public.club_reto_guardar(uuid,jsonb)'::regprocedure, 'public.club_reto_armar(uuid)'::regprocedure,
@@ -233,8 +233,8 @@ begin
   e := e || pg_temp.error_de($q$update public.club_retos set estado = 'vigente', armado_en = now() where nombre = 'Reto Ficticio T5'$q$);
   e := e || pg_temp.error_de($q$select pg_temp.reto('Reto Ficticio T6', '{prueba169c}', '2029-09-01', '2029-09-30')$q$);
   insert into _r169 (caso, ok, detalle) values ('3 tope: 3 armados en 2030 entran · el 4.º armado → «Ya hay 3» · el 4.º en borrador entra · armarlo → error · 2029 entra',
-    e[1] is null and e[2] is null and e[3] is null and coalesce(e[4], '') like 'Ya hay 3 retos armados en 2030%'
-    and e[5] is null and coalesce(e[6], '') like 'Ya hay 3%' and e[7] is null
+    e[1] = 'ACEPTÓ' and e[2] = 'ACEPTÓ' and e[3] = 'ACEPTÓ' and coalesce(e[4], '') like 'Ya hay 3 retos armados en 2030%'
+    and e[5] = 'ACEPTÓ' and coalesce(e[6], '') like 'Ya hay 3%' and e[7] = 'ACEPTÓ'
     and (select count(*) from public.club_retos where armado_en is not null and extract(year from desde) = 2030) = 3,
     array_to_string(e, ' | ', '·'));
 end $$;
@@ -252,8 +252,8 @@ begin
   e := e || pg_temp.error_de($q$update public.club_retos set estado = 'terminada', terminada_en = now() where nombre = 'Reto Ficticio S5'$q$);
   e := e || pg_temp.error_de($q$select pg_temp.reto('Reto Ficticio S7', '{prueba169d,prueba169b}', '2028-03-02', '2028-03-20')$q$);
   insert into _r169 (caso, ok, detalle) values ('4 superposición: mismo local y fechas que se pisan → error · otro local entra · pegado (día siguiente) entra · un local en común → error · terminado ya no bloquea su local',
-    e[1] is null and coalesce(e[2], '') like 'Se superpone con el reto «Reto Ficticio S1»%' and e[3] is null and e[4] is null
-    and e[5] is null and coalesce(e[6], '') like 'Se superpone%' and e[7] is null and e[8] is null,
+    e[1] = 'ACEPTÓ' and coalesce(e[2], '') like 'Se superpone con el reto «Reto Ficticio S1»%' and e[3] = 'ACEPTÓ' and e[4] = 'ACEPTÓ'
+    and e[5] = 'ACEPTÓ' and coalesce(e[6], '') like 'Se superpone%' and e[7] = 'ACEPTÓ' and e[8] = 'ACEPTÓ',
     array_to_string(e, ' | ', '·'));
 end $$;
 
@@ -268,7 +268,7 @@ begin
   e := e || pg_temp.error_de($q$delete from public.club_retos where nombre = 'Reto Ficticio T5'$q$);
   insert into _r169 (caso, ok, detalle) values ('5 armado: editar meta → error · borrar → error · terminar entra · terminado no cambia · borrador se borra',
     coalesce(e[1], '') like 'Un reto armado no se edita%' and coalesce(e[2], '') like 'Un reto armado no se borra%'
-    and e[3] is null and coalesce(e[4], '') like 'Un reto terminado no se cambia%' and e[5] is null
+    and e[3] = 'ACEPTÓ' and coalesce(e[4], '') like 'Un reto terminado no se cambia%' and e[5] = 'ACEPTÓ'
     and not exists (select 1 from public.club_retos where nombre = 'Reto Ficticio T5'),
     array_to_string(e, ' | ', '·'));
 end $$;
@@ -577,7 +577,7 @@ begin
   e := e || pg_temp.error_de($q$update public.club_retos set estado = 'vigente', armado_en = now() where nombre = 'Reto Ficticio Sin PoS B'$q$);
   update public.club_config_global set retos_exige_factura = true;
   insert into _r169 (caso, ok, detalle) values ('21 local sin facturas del PoS: armar con la exigencia prendida → error («no tiene facturas del PoS») · en borrador entra · sin la exigencia se arma',
-    coalesce(e[1], '') like 'El local «Local Ficticio F» no tiene facturas del PoS%' and e[2] is null and e[3] is null,
+    coalesce(e[1], '') like 'El local «Local Ficticio F» no tiene facturas del PoS%' and e[2] = 'ACEPTÓ' and e[3] = 'ACEPTÓ',
     array_to_string(e, ' | ', '·'));
 end $$;
 

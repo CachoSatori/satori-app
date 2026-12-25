@@ -106,7 +106,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 -- envío armado (lineas: [[producto, cantidad], …])
 create function pg_temp.envio(p_id uuid, p_lugar uuid, p_emp uuid, p_tipo text, p_en timestamptz, p_lin jsonb) returns text
 language sql as $f$
@@ -323,7 +323,7 @@ select pg_temp.r('22 aparato de B: no lee lugares de A, no cuenta cocina; creden
   and pg_temp.como(null, format('public.inv_aparato_catalogo(%L, ''barra'')', pg_temp.t('credB'))) ? 'lugares');
 select pg_temp.g('rv', pg_temp.como(pg_temp.k('MB'), format('public.inv_aparato_revocar(%L)', (select id from public.inv_dispositivos where location_id = 'p244b'))));
 select pg_temp.r('22b revocado: el aparato de B deja de leer al instante',
-  pg_temp.err(pg_temp.j('rv')) is null
+  pg_temp.err(pg_temp.j('rv')) = 'ACEPTÓ'
   and pg_temp.err(pg_temp.como(null, format('public.inv_aparato_catalogo(%L, ''barra'')', pg_temp.t('credB')))) = '42501');
 select pg_temp.hoy('2026-11-18');
 select pg_temp.g('b9', pg_temp.ap('A', pg_temp.t('credA'), pg_temp.envio(pg_temp.k('E10'), pg_temp.k('L2'), pg_temp.k('EX'), 'completo', '2026-11-17 22:00-06',
@@ -425,14 +425,14 @@ select pg_temp.r('37 revisión (I16 desde el aparato): se ve quién habilitó la
 
 select pg_temp.r('28 ACL: toda función nueva SECURITY DEFINER (menos los dos cálculos puros) con search_path fijo; anon ejecuta solo las 4 del aparato',
   (select bool_and((p.prosecdef or p.proname in ('_inv_conteo_fecha', '_inv_hoy_cr'))
-                   and p.proconfig = array['search_path=public, pg_temp']
+                   and p.proconfig is not distinct from array['search_path=public, pg_temp']
                    and has_function_privilege('anon', p.oid, 'execute') = (p.proname in ('inv_aparato_activar', 'inv_aparato_catalogo', 'inv_aparato_vez_pasada', 'inv_aparato_enviar'))
                    and has_function_privilege('authenticated', p.oid, 'execute') = (p.proname !~ '^_'))
      from pg_proc p where p.pronamespace = 'public'::regnamespace
       and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos'))
   and (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace
         and (p.proname ~ '^_?inv_(conteo|lugar|aparato|jefe|stock|banda|anclas|puede_c|hoy_cr)' or p.proname = 'inv_lugares' or p.proname = 'inv_aparatos')) = 29
-  and (select bool_and(p.prosecdef and p.proconfig = array['search_path=public, pg_temp'] and has_function_privilege('authenticated', p.oid, 'execute')
+  and (select bool_and(p.prosecdef and p.proconfig is not distinct from array['search_path=public, pg_temp'] and has_function_privilege('authenticated', p.oid, 'execute')
                        and not has_function_privilege('anon', p.oid, 'execute'))
          from pg_proc p where p.oid in (to_regprocedure('public.mis_locales_estricto()'), to_regprocedure('public.puede_ver_local_estricto(text)'))),
   (select string_agg(p.proname, ',' order by p.proname) from pg_proc p where p.pronamespace = 'public'::regnamespace

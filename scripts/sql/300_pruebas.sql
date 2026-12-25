@@ -281,7 +281,7 @@ insert into _r300 (caso, ok, det) select x ->> 'caso', (x ->> 'ok')::boolean, x 
 -- @@MUTACIONES@@
 -- @@ROLLBACK@@
 do $fin$ declare t int; m text; begin
-  select count(*), string_agg(caso || ' [' || left(coalesce(det, ''), 400) || ']', E'\n  ') filter (where not ok) into t, m from _r300;
+  select count(*), string_agg(caso || ' [' || left(coalesce(det, ''), 400) || ']', E'\n  ') filter (where ok is not true) into t, m from _r300;
   if m is null then raise exception '300-OK · pasaron % de %', t, t; else raise exception E'300-FALLAN (de %):\n  %', t, m; end if;
 end $fin$;
 rollback;

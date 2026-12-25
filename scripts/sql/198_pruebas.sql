@@ -84,7 +84,7 @@ begin
   if p_filas then execute p_sql; get diagnostics k = row_count; else execute 'select ' || p_sql; end if;
   reset role;
   perform set_config('request.jwt.claims', '', true);
-  return case when p_filas then k::text end;
+  return case when p_filas then k::text else 'ACEPTÓ' end;
 exception when others then
   reset role;
   perform set_config('request.jwt.claims', '', true);
@@ -416,10 +416,10 @@ insert into _m198 select 'santa_teresa_1_anio_por_categoria', (select string_agg
          select e->>7 as cat, sum((e->>5)::numeric) as cts from jsonb_array_elements(anio->'productos') e group by 1) x) from _st198;
 
 -- ═══ D. «Rinde» y categoría por código: la categoría NUNCA mueve la venta neta ═══════════════════════════════════
-insert into _a198 select 'g45', coalesce(pg_temp.guardar(c.owner_id, c.loc, ' 9002 ', 6, 'comida'), 'ok') from _c198 c;
+insert into _a198 select 'g45', pg_temp.guardar(c.owner_id, c.loc, ' 9002 ', 6, 'comida') from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '45 owner guarda los dos valores juntos (código con espacios) y queda quién lo guardó',
-       (select v from _a198 where k = 'g45') = 'ok'
+       (select v from _a198 where k = 'g45') = 'ACEPTÓ'
        and (select rinde_personas = 6 and categoria = 'comida' and actualizado_por = c.owner_id
               from public.pos_producto_ajustes where local = c.loc and codigo = '9002'),
        pg_temp.ajustes(c.loc) from _c198 c;
@@ -441,10 +441,10 @@ select '49 reparto: comida 1.460.000 · bebida 0 (el trago pasó a comida; el pa
 insert into _r198 (caso, ok, detalle)
 select '50 el catálogo de la lectura trae «rinde» 6 y categoría comida para 9002',
        exists (select 1 from jsonb_array_elements(j0->'catalogo') e where e->>0 = '9002' and (e->>3)::int = 6 and e->>6 = 'comida'), null from _o198;
-insert into _a198 select 'g51', coalesce(pg_temp.guardar(c.owner_id, c.loc, '9001', 1, 'menu_especial'), 'ok') from _c198 c;
+insert into _a198 select 'g51', pg_temp.guardar(c.owner_id, c.loc, '9001', 1, 'menu_especial') from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '51 menu_especial: 9001 pasa entero (sus 3 filas, 1.160.000), su plata sigue en la neta y = la 190',
-       (select v from _a198 where k = 'g51') = 'ok'
+       (select v from _a198 where k = 'g51') = 'ACEPTÓ'
        and pg_temp.por_cat(pg_temp.vp(c.owner_id, c.loc, '2026-11-01', '2026-11-23'), 'menu_especial') = 1160000
        and (pg_temp.vp(c.owner_id, c.loc, '2026-11-01', '2026-11-23')->>'neta_cts')::numeric = 2633450
        and (pg_temp.vp(c.owner_id, c.loc, '2026-11-01', '2026-11-23')->>'neta_cts')::numeric = pg_temp.neta190(c.owner_id, c.loc, '2026-11-01', '2026-11-23'),
@@ -468,7 +468,7 @@ select format('%s cambiarle la categoría a un producto de %s → 22023', x.n, x
  order by x.i;
 insert into _r198 (caso, ok, detalle)
 select '65 el «rinde» de un producto de cortesía sí se puede guardar (categoría null)',
-       pg_temp.guardar(c.owner_id, c.loc, '9003', 2, null) is null, null from _c198 c;
+       pg_temp.guardar(c.owner_id, c.loc, '9003', 2, null) = 'ACEPTÓ', null from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '66 ninguno de los intentos rechazados dejó nada guardado',
        pg_temp.ajustes(c.loc) = '8001=5/- | 8002=2/- | 8003=2/- | 8005=20/- | 9001=1/menu_especial | 9002=6/comida | 9003=2/-',
@@ -480,10 +480,10 @@ select '67 «rinde» 21, 0 o null → 22023',
 insert into _r198 (caso, ok, detalle)
 select '68 código desconocido o en blanco → 22023',
        pg_temp.guardar(c.owner_id, c.loc, '9999', 2, null) = '22023' and pg_temp.guardar(c.owner_id, c.loc, '  ', 2, null) = '22023', null from _c198 c;
-insert into _a198 select 'g69', coalesce(pg_temp.guardar(c.owner_id, c.loc, '9006', 1, 'bebida'), 'ok') from _c198 c;
+insert into _a198 select 'g69', pg_temp.guardar(c.owner_id, c.loc, '9006', 1, 'bebida') from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '69 un producto sin familia puede tomar una categoría (9006 → bebida)',
-       (select v from _a198 where k = 'g69') = 'ok'
+       (select v from _a198 where k = 'g69') = 'ACEPTÓ'
        and pg_temp.fila(pg_temp.vp(c.owner_id, c.loc, '2026-11-01', '2026-11-23'), '9006', null, 'salon')->>7 = 'bebida', null from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '70 pos_catalogo_productos: todo el catálogo del local, filas de 8, categoría vigente y propia, y las dos listas',
@@ -501,11 +501,11 @@ select '71 la neta después de todos los guardados sigue = 2.633.450 = la 190, y
        (j->>'neta_cts')::numeric = 2633450 and (j->>'neta_cts')::numeric = (select n190 from _o198)
        and pg_temp.venta_cat(j, 'productos') + (j->'sin_lineas'->>'cts')::numeric = (j->>'neta_cts')::numeric,
        j->>'neta_cts' from (select pg_temp.vp(c.owner_id, c.loc, '2026-11-01', '2026-11-23') j from _c198 c) x;
-insert into _a198 select 'g72a', coalesce(pg_temp.guardar(c.owner_id, c.loc, '9002', 1, null), 'ok') from _c198 c;
-insert into _a198 select 'g72b', coalesce(pg_temp.guardar(c.owner_id, c.loc, '9003', 1, null), 'ok') from _c198 c;
+insert into _a198 select 'g72a', pg_temp.guardar(c.owner_id, c.loc, '9002', 1, null) from _c198 c;
+insert into _a198 select 'g72b', pg_temp.guardar(c.owner_id, c.loc, '9003', 1, null) from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '72 todo por defecto (rinde 1, categoría null) borra la fila',
-       (select string_agg(v, ',' order by k) from _a198 where k in ('g72a', 'g72b')) = 'ok,ok'
+       (select string_agg(v, ',' order by k) from _a198 where k in ('g72a', 'g72b')) = 'ACEPTÓ,ACEPTÓ'
        and pg_temp.ajustes(c.loc) = '8001=5/- | 8002=2/- | 8003=2/- | 8005=20/- | 9001=1/menu_especial | 9006=1/bebida',
        pg_temp.ajustes(c.loc) from _c198 c;
 insert into _r198 (caso, ok, detalle)
@@ -522,7 +522,7 @@ select '74 un ajuste solo puede colgar de un producto del catálogo (clave forá
 -- ═══ E. Permisos ═══════════════════════════════════════════════════════════════════════════════════════════════════
 insert into _r198 (caso, ok, detalle)
 select '75 contador: lee la función, el catálogo y las tablas (todos los locales)',
-       pg_temp.err_como(c.contador, format('public.pos_ventas_productos(%L, date %L, date %L)', c.loc, '2026-11-23', '2026-11-23')) is null
+       pg_temp.err_como(c.contador, format('public.pos_ventas_productos(%L, date %L, date %L)', c.loc, '2026-11-23', '2026-11-23')) = 'ACEPTÓ'
        and jsonb_array_length(pg_temp.como(c.contador, format('public.pos_catalogo_productos(%L)', c.loc))->'productos') = 14
        and (pg_temp.como(c.contador, '(select count(*) from public.pos_productos)'))::int = (select count(*) from public.pos_productos)
        and (pg_temp.como(c.contador, '(select count(*) from public.pos_familias)'))::int = (select count(*) from public.pos_familias)
@@ -534,12 +534,12 @@ insert into _r198 (caso, ok, detalle)
 select '76 contador no guarda «rinde» ni categoría (42501) y no queda nada',
        (select v from _a198 where k = 'g76') = '42501,42501,42501'
        and not exists (select 1 from public.pos_producto_ajustes where local = c.loc and codigo in ('9002', '8004')), null from _c198 c;
-insert into _a198 select 'g77', coalesce(pg_temp.guardar(c.manager, c.loc, '8004', 2, 'bebida'), 'ok') from _c198 c;
+insert into _a198 select 'g77', pg_temp.guardar(c.manager, c.loc, '8004', 2, 'bebida') from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '77 manager en su local: lee la función y el catálogo, y guarda (queda su id)',
-       pg_temp.err_como(c.manager, format('public.pos_ventas_productos(%L, date %L, date %L)', c.loc, '2026-11-23', '2026-11-23')) is null
+       pg_temp.err_como(c.manager, format('public.pos_ventas_productos(%L, date %L, date %L)', c.loc, '2026-11-23', '2026-11-23')) = 'ACEPTÓ'
        and jsonb_array_length(pg_temp.como(c.manager, format('public.pos_catalogo_productos(%L)', c.loc))->'productos') = 14
-       and (select v from _a198 where k = 'g77') = 'ok'
+       and (select v from _a198 where k = 'g77') = 'ACEPTÓ'
        and (select rinde_personas = 2 and categoria = 'bebida' and actualizado_por = c.manager from public.pos_producto_ajustes where local = c.loc and codigo = '8004'),
        null from _c198 c;
 insert into _r198 (caso, ok, detalle)
@@ -551,7 +551,7 @@ select '78 manager en su local: por las tablas ve solo su local',
 insert into _r198 (caso, ok, detalle)
 select '79 manager de otro local: pos_ventas_productos del local ajeno → 42501',
        pg_temp.err_como(c.manager_otro, format('public.pos_ventas_productos(%L, date %L, date %L)', c.loc, '2026-11-23', '2026-11-23')) = '42501'
-       and pg_temp.err_como(c.manager_otro, format('public.pos_ventas_productos(%L, date %L, date %L)', 'santa-teresa', '2026-11-23', '2026-11-23')) is null,
+       and pg_temp.err_como(c.manager_otro, format('public.pos_ventas_productos(%L, date %L, date %L)', 'santa-teresa', '2026-11-23', '2026-11-23')) = 'ACEPTÓ',
        null from _c198 c;
 insert into _r198 (caso, ok, detalle)
 select '80 manager de otro local: catálogo del local ajeno → 42501',
@@ -572,7 +572,7 @@ select format('%s %s: función, catálogo y guardado → 42501; 0 filas en las t
        pg_temp.err_como(x.uid, 'public.pos_ventas_productos(''santa-teresa'', date ''2026-11-23'', date ''2026-11-23'')') = '42501'
        and pg_temp.err_como(x.uid, 'public.pos_catalogo_productos(''santa-teresa'')') = '42501'
        and pg_temp.guardar(x.uid, 'prueba-198', '9002', 2, null) = '42501'
-       and coalesce(pg_temp.err_como(x.uid, '(select count(*) from public.pos_productos)'), '0') in ('0', '42501')
+       and pg_temp.err_como(x.uid, '(select count(*) from public.pos_productos)') in ('ACEPTÓ', '42501')
        and (x.uid is null or (pg_temp.como(x.uid, '(select count(*) from public.pos_productos) + (select count(*) from public.pos_familias) + (select count(*) from public.pos_producto_ajustes)'))::int = 0),
        null
   from _c198 c, lateral (values (1, '83', 'salonero', c.salonero), (2, '84', 'cajero', c.cajero), (3, '85', 'sin sesión (anon)', null::uuid)) x(i, n, que, uid)

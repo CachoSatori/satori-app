@@ -403,7 +403,7 @@ select pg_temp.ok('P1 las internas (_fe_cruce_aplicar, _fe_gemelas) no las ejecu
   and not has_function_privilege('anon', 'public._fe_gemelas(jsonb)', 'execute'));
 select pg_temp.ok('P2 las públicas: authenticated sí, anon no; security definer con search_path fijo',
   (select bool_and(has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute')
-                   and (select p.prosecdef and p.proconfig::text like '%search_path=public, pg_temp%' from pg_proc p where p.oid = f::regprocedure))
+                   and (select p.prosecdef and coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%' from pg_proc p where p.oid = f::regprocedure))
      from unnest(array['public.fe_cruce_resolver(uuid,text,uuid,integer,text)', 'public.fe_cruce_gemelas(text)',
                        'public.fe_cruce_gemelas_confirmar(uuid,uuid,integer,uuid,uuid,integer)']) f));
 select pg_temp.ok('P3 el cajero no lista ni cruza gemelas ni resuelve (42501)',

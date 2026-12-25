@@ -233,5 +233,5 @@ $c44$;
 -- @@cola@@
 select caso, ok, detalle from _r230 order by n;
 select 'RESULTADO ' || case when bool_and(ok) and count(*) = 20 then 'PASA' else 'FALLA' end
-       || ' casos=' || count(*) || ' fallan=' || coalesce(string_agg(caso, ',' order by n) filter (where not ok), '-') from _r230;
+       || ' casos=' || count(*) || ' fallan=' || coalesce(string_agg(caso, ',' order by n) filter (where ok is not true), '-') from _r230;
 rollback;

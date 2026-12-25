@@ -238,7 +238,7 @@ select '08 faltan solo las 5 conocidas',
 \pset format aligned
 select n, caso, ok, detalle from _r177 order by n;
 do $$ declare v text; begin
-  select string_agg(caso, ' | ' order by n) into v from _r177 where not ok;
+  select string_agg(caso, ' | ' order by n) into v from _r177 where ok is not true;
   if (select count(*) from _r177) <> 10 then raise exception '177-FALLAN: se esperaban 10 casos, hay %', (select count(*) from _r177); end if;
   if v is not null then raise exception '177-FALLAN: %', v; end if;
   raise notice '177-OK: 10/10';

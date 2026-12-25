@@ -45,7 +45,7 @@ exception when others then
   perform set_config('request.jwt.claims', '', true);
   return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'ACEPTÓ') $f$;
 
 -- ── 0. ANTES de la 255 (paridad, criterio 3): huellas de lo que no puede cambiar ─────────────────────────────────
 insert into _k255 (k, txt) values
@@ -216,8 +216,8 @@ begin
 
   -- 08 permisos de pos_ventas_mix (los de la 198)
   perform pg_temp.r('08 permisos: owner, contador, manager del local sí; manager de otro local, salonero y anon no',
-    pg_temp.err(pg_temp.mix(pg_temp.k('CO'), '2030-01-14', '2030-01-14')) is null
-    and pg_temp.err(pg_temp.mix(pg_temp.k('MS'), '2030-01-14', '2030-01-14')) is null
+    pg_temp.err(pg_temp.mix(pg_temp.k('CO'), '2030-01-14', '2030-01-14')) = 'ACEPTÓ'
+    and pg_temp.err(pg_temp.mix(pg_temp.k('MS'), '2030-01-14', '2030-01-14')) = 'ACEPTÓ'
     and pg_temp.err(pg_temp.mix(pg_temp.k('MN'), '2030-01-14', '2030-01-14')) = '42501'
     and pg_temp.err(pg_temp.mix(pg_temp.k('SA'), '2030-01-14', '2030-01-14')) = '42501'
     and pg_temp.err(pg_temp.mix(null, '2030-01-14', '2030-01-14')) = '42501'
@@ -261,7 +261,7 @@ begin
     and pg_temp.err(pg_temp.como(pg_temp.k('MN'), $q$public.pos_producto_ajuste_guardar('santa-teresa', '121', 1, null, 'tapa')$q$)) = '42501'
     and pg_temp.err(pg_temp.como(pg_temp.k('CO'), $q$public.pos_producto_ajuste_guardar('santa-teresa', '121', 1, null, 'tapa')$q$)) = '42501'
     and pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$public.pos_producto_ajuste_guardar('santa-teresa', '121', 1, null, 'postre')$q$)) = '22023'
-    and pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$public.pos_producto_ajuste_guardar('santa-teresa', 'Z28', 1, null, null)$q$)) is null
+    and pg_temp.err(pg_temp.como(pg_temp.k('OW'), $q$public.pos_producto_ajuste_guardar('santa-teresa', 'Z28', 1, null, null)$q$)) = 'ACEPTÓ'
     and (select count(*) from public.pos_producto_ajustes where local = 'santa-teresa' and codigo = '121') = 0,
     v);
   -- deja 121 como estaba (sin fila)

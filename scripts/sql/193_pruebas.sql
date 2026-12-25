@@ -61,7 +61,7 @@ end $f$;
 create function pg_temp.err_como(p_uid uuid, p_sql text) returns text language plpgsql as $f$
 begin
   perform pg_temp.como(p_uid, p_sql);
-  return null;
+  return 'ACEPTÓ';
 exception when others then
   return sqlstate;
 end $f$;
@@ -146,8 +146,8 @@ select '07 permisos: salonero 42501 · anon sin permiso · manager de otro local
        and pg_temp.err_como(null, format('public.pos_ventas_tiempos(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) = '42501'
        and pg_temp.err_como(c.manager_otro, format('public.pos_ventas_tiempos(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) = '42501'
        and pg_temp.err_como(c.manager_otro, format('public.pos_ventas_internas(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) = '42501'
-       and pg_temp.err_como(c.manager, format('public.pos_ventas_tiempos(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) is null
-       and pg_temp.err_como(c.contador, format('public.pos_ventas_internas(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) is null
+       and pg_temp.err_como(c.manager, format('public.pos_ventas_tiempos(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) = 'ACEPTÓ'
+       and pg_temp.err_como(c.contador, format('public.pos_ventas_internas(%L, date %L, date %L)', c.loc, '2026-10-05', '2026-10-05')) = 'ACEPTÓ'
        and pg_temp.err_como(c.owner_id, format('public.pos_ventas_tiempos(%L, date %L, date %L)', c.loc, '2024-01-01', '2026-10-05')) = '22023',
        null from _c193 c;
 insert into _r193 (caso, ok, detalle)

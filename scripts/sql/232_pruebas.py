@@ -141,7 +141,7 @@ def armar(local: bool, mutar: str | None = None) -> str:
 # llega a commit: el error la aborta) y se lee del cuerpo de la respuesta.
 _COLA = re.compile(r"\nselect n, case when ok[\s\S]*\nrollback;\n?$")
 _FIN = ("\ndo $fin232r$ begin raise exception '232-RESULTADO %', (select jsonb_build_object('total', count(*), 'ok', count(*) filter (where ok),"
-        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where not ok), '[]'::jsonb)) from _r232)::text; end $fin232r$;\n")
+        " 'fallan', coalesce(jsonb_agg(split_part(caso, ' ', 1)) filter (where ok is not true), '[]'::jsonb)) from _r232)::text; end $fin232r$;\n")
 
 
 def api_staging(sql: str) -> tuple[int, str]:

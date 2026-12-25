@@ -164,14 +164,16 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
     <>
       <div className="vt-hoy-cifras">
         <div data-hoy="cobrado">
-          <Cifra principal etiqueta="Cobrado" valor={fi(cobrado.total)}
-            nota={cobrado.cuentasCajaAbierta > 0 ? `${cobrado.cuentasCajaAbierta} con la caja abierta: alguna puede anularse` : undefined} />
+          <Cifra principal etiqueta="Cobrado" valor={fi(cobrado.total)} />
         </div>
         <div data-hoy="abierto">
           <Cifra etiqueta="Abierto ahora" valor={abierto && abierto.mesasConTotal > 0 ? `≈ ${fi(abierto.monto)}` : '—'}
             nota={`${mesas} ${mesas === 1 ? 'mesa' : 'mesas'}${s.paxAbierto ? ` · ${s.paxAbierto} ${s.paxAbierto === 1 ? 'persona' : 'personas'}` : ''}`} />
         </div>
       </div>
+      {cobrado.cuentasCajaAbierta > 0 && (
+        <span className="est-nota">{cobrado.cuentasCajaAbierta} con la caja abierta: alguna puede anularse</span>
+      )}
       {atraso}
       <p className="vt-hoy-cmp" data-hoy="comparacion">
         {!hayVentas ? 'Todavía no se cobró ninguna cuenta.'

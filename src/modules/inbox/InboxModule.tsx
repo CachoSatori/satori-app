@@ -724,7 +724,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
                   </li>
                 ))}
               </ul>
-              «Enlazar» solo guarda la foto: no paga de nuevo.
+              {parecidos.some(p => p.status === 'aprobado') && '«Enlazar» solo guarda la foto: no paga de nuevo.'}
               <div style={{ marginTop: '0.5rem' }}>
                 <Boton onClick={() => { void confirmar(true) }} disabled={saving}>Es otro pago: registrarlo aparte</Boton>
               </div>

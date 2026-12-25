@@ -4,7 +4,8 @@ import { desdeBase, type Base, type Fila } from '../../test/baseSimulada.testuti
 
 const H = vi.hoisted(() => ({ tablas: {}, falla: () => false }) as Base)
 vi.mock('./supabase', () => ({ supabase: { from: (t: string) => desdeBase(H)(t) } }))
-import { cuadroDelCierre, leerCierreDe, leerUltimoCierre } from './cuadroCierre'
+import { cuadroDelCierre } from '../../modules/cash/cuadro'
+import { leerCierreDe, leerUltimoCierre } from './cuadroCierre'
 
 const cierre = (session_date: string, diferencia_crc: number | null, o: Fila = {}): Fila =>
   ({ session_date, tipo: 'completo', diferencia_crc, ajuste_tipo: '', location_id: 'santa-teresa', ...o })

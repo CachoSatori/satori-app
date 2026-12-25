@@ -103,7 +103,7 @@ describe('Resumen diario = Movimientos de ese día', () => {
     await abrir('2026-12-21')
     expect(caja().textContent).toContain(`${fd(60)} aparte`); expect(caja().textContent).toContain(`${fd(10)} aparte`); expect(caja().textContent).toContain(`${fd(50)} aparte`)
     const t = await compartido()
-    expect(t).toContain(`🏦 Caja: +${fi(290_000)} / -${fi(37_055.4)} ✅ cerrado\n   Saldo: *${fi(252_944.6)}*\n   Dólares aparte: +${fd(60)} / -${fd(10)}`)
+    expect(t).toContain(`🏦 Caja: +${fi(290_000)} / -${fi(37_055.4)} ✅ cerrado\n   Saldo: *${fi(252_944.6)}*\n   _Sin las ventas con tarjeta y con los pagos pendientes ya restados._\n   Dólares aparte: +${fd(60)} / -${fd(10)}`)
     expect(t).toContain('🔒 Cierre de caja: *Cuadró*')
   })
 })
@@ -117,11 +117,11 @@ describe('el cierre', () => {
   })
   it('sellado después de medianoche: lo dicen el día del cierre y el día donde cuentan sus ventas', async () => {
     await abrir('2026-12-20')
-    expect(caja().textContent).toContain('El cierre de este día se selló el 21/12/2026: sus ventas cuentan ese día.')
-    expect(await compartido()).toContain('se selló el 21/12/2026'); cleanup()
+    expect(caja().textContent).toContain('Las ventas del cierre de este día cuentan el 21/12/2026, cuando se selló.')
+    expect(await compartido()).toContain('Las ventas del cierre de este día cuentan el 21/12/2026, cuando se selló.'); cleanup()
     await abrir('2026-12-21')
-    expect(caja().textContent).toContain('Incluye las ventas del cierre del 20/12/2026, que se selló este día.')
-    expect(caja().textContent).not.toContain('El cierre de este día se selló')
+    expect(caja().textContent).toContain('Incluye las ventas del cierre del 20/12/2026, sellado el 21/12/2026.')
+    expect(caja().textContent).not.toContain('cuando se selló')
   })
   it('hoy con el turno abierto y sin cierre, y con solo el mediodía: nunca «Cuadró»', async () => {
     await abrir('2026-12-22')
@@ -138,6 +138,16 @@ describe('el cierre', () => {
     await abrir('2026-12-15')
     expect(caja().textContent).toContain('Sin turno ni movimientos de Caja este día'); expect(caja().textContent).not.toContain('₡')
     expect(screen.queryByText('Cuadre del día')).toBeNull()
+  })
+})
+
+describe('«Cuadre del día»', () => {
+  it('el cierre va solo y primero; las propinas no parecen una resta que termina en «Cuadró»', async () => {
+    H.base.tablas.tip_sessions = [{ id: 'p', session_date: '2026-12-21', status: 'closed', pool_total_crc: 9_000, pool_efectivo_crc: 0, pool_efectivo_usd: 0, pool_barra_crc: 0, pool_barra_electronico_crc: 0, exchange_rate: 500 }]
+    H.base.tablas.tip_entries = [{ session_id: 'p', employee_id: 'e1', payout_crc: 9_000 }]
+    await abrir('2026-12-21')
+    expect(document.querySelector('.resumen-reconcile')!.textContent).toBe(
+      `Cuadre del díaCierre de cajaCuadróOtros números del día (no son una resta)Ingresos de Caja (sin tarjeta)${fi(290_000)}Propinas distribuidas${fi(9_000)}`)
   })
 })
 

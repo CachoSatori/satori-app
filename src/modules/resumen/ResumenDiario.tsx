@@ -4,7 +4,8 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import { supabase } from '../../shared/api/supabase'
 import { COLUMNAS_POZO, leerPozos } from '../../shared/api/pozoPropinas'
 import type { TurnoPozo } from '../../shared/utils/pozoPropinas'
-import { leerCierreDe, type Cuadro } from '../../shared/api/cuadroCierre'
+import { leerCierreDe } from '../../shared/api/cuadroCierre'
+import type { Cuadro } from '../cash/cuadro'
 import { todayCR, fi, fd } from '../../shared/utils'
 import { formatDate } from '../cash/cashUtils'
 import { COLOR_TONO } from '../cash/textoDiferencia'
@@ -132,8 +133,8 @@ function notasCaja(s: DaySnapshot): string[] {
   const { selladoEl, cierresDeOtroDia: otros } = s.caja
   return [
     cerrado(s.cierre) || s.cierre === 'fallo' ? '' : s.date === todayCR() ? 'Las ventas de hoy entran al hacer el Cierre del día.' : 'Este día no tiene Cierre del día.',
-    selladoEl ? `El cierre de este día se selló el ${formatDate(selladoEl)}: sus ventas cuentan ese día.` : '',
-    otros.length > 0 ? `Incluye las ventas ${otros.length === 1 ? 'del cierre' : 'de los cierres'} del ${otros.map(formatDate).join(', ')}, que se ${otros.length === 1 ? 'selló' : 'sellaron'} este día.` : '',
+    selladoEl ? `Las ventas del cierre de este día cuentan el ${formatDate(selladoEl)}, cuando se selló.` : '',
+    otros.length > 0 ? `Incluye las ventas ${otros.length === 1 ? 'del cierre' : 'de los cierres'} del ${otros.map(formatDate).join(', ')}, ${otros.length === 1 ? 'sellado' : 'sellados'} el ${formatDate(s.date)}.` : '',
   ].filter(Boolean)
 }
 
@@ -170,6 +171,7 @@ function buildShareText(date: string, snap: DaySnapshot): string {
     const status = !turno ? 'sin turno' : turno.status === 'closed' ? '✅ cerrado' : '🔴 abierto'
     lines.push(`🏦 Caja: +${fi(ingresos.crc)} / -${fi(egresos.crc)} ${status}`)
     lines.push(`   Saldo: *${fi(resultado.crc)}*`)
+    lines.push('   _Sin las ventas con tarjeta y con los pagos pendientes ya restados._')
     if (ingresos.usd !== 0 || egresos.usd !== 0) lines.push(`   Dólares aparte: +${fd(ingresos.usd)} / -${fd(egresos.usd)}`)
     for (const n of notasCaja(snap)) lines.push(`   ${n}`)
   } else {
@@ -384,6 +386,15 @@ export default function ResumenDiario() {
           {isOwner && (snap.cierre === 'fallo' || hayCaja(snap)) && (
             <div className="resumen-reconcile">
               <div className="resumen-reconcile-title">Cuadre del día</div>
+              <div className="resumen-reconcile-row" data-testid="cierre-cuadro" style={{ gap: '0.75rem', borderBottom: 'none' }}>
+                <span>Cierre de caja</span>
+                <strong style={{ textAlign: 'right', color: cerrado(snap.cierre) && snap.cierre.tono ? COLOR_TONO[snap.cierre.tono] : 'var(--c-gris)' }}>
+                  {textoCierre(snap.cierre)}
+                </strong>
+              </div>
+              {(snap.hasVentas || snap.hasTips || snap.caja !== 'fallo') && (
+                <div className="resumen-reconcile-title" style={{ margin: '0.875rem 0 0.25rem' }}>Otros números del día (no son una resta)</div>
+              )}
               {snap.hasVentas && (
                 <div className="resumen-reconcile-row">
                   <span>Venta neta (POS)</span>
@@ -399,15 +410,9 @@ export default function ResumenDiario() {
               {snap.hasTips && (
                 <div className="resumen-reconcile-row">
                   <span>Propinas distribuidas</span>
-                  <strong style={{ color: 'var(--c-laca)' }}>- {fi(snap.tipPayout)}</strong>
+                  <strong>{fi(snap.tipPayout)}</strong>
                 </div>
               )}
-              <div className="resumen-reconcile-row resumen-reconcile-total" data-testid="cierre-cuadro" style={{ gap: '0.75rem' }}>
-                <span>Cierre de caja</span>
-                <strong style={{ textAlign: 'right', color: cerrado(snap.cierre) && snap.cierre.tono ? COLOR_TONO[snap.cierre.tono] : 'var(--c-gris)' }}>
-                  {textoCierre(snap.cierre)}
-                </strong>
-              </div>
             </div>
           )}
         </div>

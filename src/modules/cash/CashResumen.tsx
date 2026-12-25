@@ -3,7 +3,8 @@ import type { CashMovement, CashSession, CashCierreDia, CreditApplication } from
 import type { MovementType } from '../../shared/types/database'
 import { MOVEMENT_LABELS, EGRESO_TYPES, isEgreso, fi, fd, formatDate } from './cashUtils'
 import { getCierresDia } from '../../shared/api/cash'
-import { computeOverShort } from './cierreStats'
+import { computeOverShort } from './cuadro'
+import { COLOR_TONO } from './textoDiferencia'
 import { sumaEnEgresos } from './egresoPeriodo'
 import { filasDelLocal, LOCAL_CAJA } from './fechaPendiente'
 import { agrupar, cierresSelladosEnOtroMes, conVentasSinPropinas, cuentaPeriodo, noSuman, pendientesDe, sumaEnIngresos, type Monto } from './periodoCaja'
@@ -122,7 +123,7 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
   const [cierres, setCierres] = useState<CashCierreDia[]>([])
   const [cierresError, setCierresError] = useState(false)
   useEffect(() => { getCierresDia().then(c => setCierres(filasDelLocal(c, LOCAL_CAJA))).catch(() => setCierresError(true)) }, [])
-  const overShort = useMemo(() => computeOverShort(cierres, selMonth), [cierres, selMonth])
+  const overShort = useMemo(() => computeOverShort(cierres, movements, selMonth), [cierres, movements, selMonth])
   const closed = useMemo(() => sessions.filter(s => s.status === 'closed' && (selMonth === 'all' || s.session_date?.startsWith(selMonth))), [sessions, selMonth])
   const movsPorTurno = useMemo(() => {
     const r = new Map<string, CashMovement[]>()
@@ -309,6 +310,7 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
             <span style={{ color: overShort.nDescuadraron > 0 ? 'var(--c-laca)' : 'var(--c-gris)' }}>
               Con diferencia: <strong>{overShort.nDescuadraron}</strong>
             </span>
+            {overShort.nSinDato > 0 && <span style={{ color:'var(--c-gris)' }}>Sin dato: <strong>{overShort.nSinDato}</strong></span>}
             <span style={{ color:'var(--c-gris)' }}>
               Neto: <strong style={{ color: overShort.sumaNeta >= 0 ? 'var(--c-musgo)' : 'var(--c-laca)' }}>
                 {overShort.sumaNeta >= 0 ? '+' : ''}{fi(overShort.sumaNeta)}
@@ -326,18 +328,20 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
             </thead>
             <tbody>
               {overShort.items.map(it => {
-                const color = it.estado === 'faltante' ? 'var(--c-laca)' : it.estado === 'sobrante' ? 'var(--c-oro-texto)' : 'var(--c-musgo)'
-                const label = it.estado === 'faltante' ? 'Faltante' : it.estado === 'sobrante' ? 'Sobrante' : '✓ Cuadró'
+                // La misma regla y el mismo texto que el Inicio (cuadro.ts), con los dólares.
+                const color = it.tono ? COLOR_TONO[it.tono] : 'var(--c-gris)'
+                const conAjuste = it.estado === 'faltante' || it.estado === 'sobrante'
                 return (
-                  <tr key={it.session_date} style={{ borderBottom:'1px solid var(--c-linea)' }}>
-                    <td style={{ padding:'0.4rem 0.5rem', color:'var(--c-gris)' }}>{it.session_date}</td>
+                  <tr key={it.fecha} data-testid={`cierre-${it.fecha}`} style={{ borderBottom:'1px solid var(--c-linea)' }}>
+                    <td style={{ padding:'0.4rem 0.5rem', color:'var(--c-gris)' }}>{it.fecha}</td>
                     <td style={{ padding:'0.4rem 0.5rem', textAlign:'right', color, fontWeight:700, fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>
-                      {it.estado === 'cuadro' ? label : `${it.diferencia_crc >= 0 ? '+' : ''}${fi(it.diferencia_crc)}`}
+                      {it.estado === 'cuadro' ? '✓ ' : ''}{it.titular}
+                      {it.detalle && <div style={{ fontSize:'0.72rem', fontWeight:400, color:'var(--c-gris)' }}>{it.detalle}</div>}
                     </td>
                     <td style={{ padding:'0.4rem 0.5rem', color:'var(--c-gris-claro)', fontSize:'0.72rem' }}>
-                      {it.estado === 'cuadro'
+                      {!conAjuste
                         ? <span style={{ color:'var(--c-gris)' }}>—</span>
-                        : <span><span style={{ color, fontWeight:600 }}>{it.ajuste_tipo || label}</span>{it.ajuste_motivo ? ` · ${it.ajuste_motivo}` : ''}</span>}
+                        : <span><span style={{ color, fontWeight:600 }}>{it.ajuste_tipo || (it.estado === 'faltante' ? 'Faltante' : 'Sobrante')}</span>{it.ajuste_motivo ? ` · ${it.ajuste_motivo}` : ''}</span>}
                     </td>
                   </tr>
                 )

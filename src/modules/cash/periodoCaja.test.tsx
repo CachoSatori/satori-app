@@ -199,6 +199,16 @@ describe('lo que sigue por turno', () => {
     expect(t).toContain(`+${fi(0)}-${fi(1000)}`)
   })
 
+  it('la lista de cierres dice lo mismo que el Inicio, con los dólares, y los contadores también', async () => {
+    const c = (session_date: string, diferencia_crc: number, ajuste_tipo = '') => ({ session_date, tipo: 'completo', diferencia_crc, ajuste_tipo, ajuste_motivo: 'x', location_id: 'santa-teresa' })
+    api.cierres.mockResolvedValue([c('2026-08-10', 100, 'Faltante'), c('2026-08-11', -3000, 'Faltante'), c('2026-08-12', 80)])
+    abrirResumen([...movs, mov('usd', 0, { movement_type: 'egreso_operativo', amount_usd: 20, subcategory: 'Ajuste de cierre', description: 'Ajuste de cierre 2026-08-10 · Faltante · x' })], ses, '2026-08')
+    const fila = async (d: string) => (await screen.findByTestId(`cierre-${d}`)).textContent
+    expect([await fila('2026-08-10'), await fila('2026-08-11'), await fila('2026-08-12')]).toEqual(
+      ['2026-08-10Faltaron $ 20,00Faltante · x', '2026-08-11Faltaron ₡3.000Faltante · x', '2026-08-12✓ Cuadró—'])
+    expect(screen.getByText(/Cuadraron:/).textContent).toBe('✓ Cuadraron: 1'); expect(screen.getByText(/Con diferencia:/).textContent).toBe('Con diferencia: 2')
+  })
+
   it('sin señal, los cierres que no se pudieron leer se dicen (antes el bloque desaparecía callado)', async () => {
     api.cierres.mockRejectedValue(new Error('Failed to fetch'))
     abrirResumen(movs, ses, '2026-08')

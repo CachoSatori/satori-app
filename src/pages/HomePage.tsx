@@ -16,7 +16,8 @@ import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
-import { leerUltimoCierre, type Cuadro } from '../shared/api/cuadroCierre'
+import { leerUltimoCierre } from '../shared/api/cuadroCierre'
+import type { Cuadro } from '../modules/cash/cuadro'
 import { COLOR_TONO } from '../modules/cash/textoDiferencia'
 import { leerDelDia, ORDEN, pedirTurno } from './colaInicio'
 import {

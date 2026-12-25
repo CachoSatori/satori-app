@@ -11,7 +11,7 @@ import type { TurnoPozo } from '../shared/utils/pozoPropinas'
 import { restarDias, ventasDelRango } from '../modules/ventas/ventasFuente'
 import { totalesDelDia } from '../modules/ventas/totalesVentas'
 import type { DiasMap } from '../shared/types/ventas'
-import type { Cuadro } from '../shared/api/cuadroCierre'
+import type { Cuadro } from '../modules/cash/cuadro'
 
 export type Cifra = 'venta' | 'propinasDia'
 

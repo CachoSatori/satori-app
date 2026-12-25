@@ -4329,6 +4329,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
 /* Responsive */
 @media (max-width: 600px) {
   .resumen-body { padding: 1rem; }
+  .resumen-header { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 1rem; }   /* 24-dic: con «Compartir» se salía de ancho a 390 px */
   .resumen-grid { grid-template-columns: 1fr; }
   .resumen-kpi-row { grid-template-columns: repeat(2, 1fr); }
 }

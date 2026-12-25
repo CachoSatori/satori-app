@@ -34,10 +34,10 @@ const doc = { id: 'd1', image_path: 'docs/f.jpg', sha256: 'x', clave_fe: null, t
   created_by: 'u1', created_at: hoy, raw_json: { tipo: 'comprobante_pago', proveedor: 'Proveedor de prueba 1', fecha: hoy.slice(0, 10),
     fecha_origen: 'leida', moneda: 'CRC', total: 5000, subtotal: null, items: [], confianza: 0.95 } } as unknown as DocumentRow
 
-const montar = (pendientes: CashMovement[] = [pend]) => {
+const montar = (pendientes: CashMovement[] = [pend], raw: Record<string, unknown> = {}) => {
   if (!H.B.db.has('m1')) H.B.db.set('m1', { ...pend } as never)
   const onDone = vi.fn(), onClose = vi.fn()
-  const r = render(<ConfirmCard doc={doc} accounts={[]} suppliers={[{ id: 'A', name: 'Proveedor de prueba 1', is_active: true }] as unknown as Supplier[]}
+  const r = render(<ConfirmCard doc={{ ...doc, raw_json: { ...doc.raw_json, ...raw } } as DocumentRow} accounts={[]} suppliers={[{ id: 'A', name: 'Proveedor de prueba 1', is_active: true }] as unknown as Supplier[]}
     pendientes={pendientes} tc={600} createdBy="u1" role="manager" onClose={onClose} onDone={onDone} onDiscard={vi.fn()} />)
   expect(document.body.textContent).toContain(pendientes.length ? 'Concilia con pendiente' : 'No encontré un pendiente que calce')
   return { onDone, onClose, texto: () => r.container.textContent! }
@@ -182,6 +182,54 @@ describe('Bandeja · comprobante sin pendiente', () => {
     confirmar()
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
     expect(H.enlaces).toEqual([['d1', 'procesado', 'nuevo']])
+  })
+
+  const enDolares = { amount_crc: 0, amount_usd: 100 }
+  it.each([['el comprobante en dólares', { moneda: 'USD', total: 100 }], ['el comprobante en colones, al tipo de cambio', { total: 60000 }]])(
+    'un pago guardado solo en dólares también se encuentra: %s', async (_q, raw) => {
+      H.B.db.set('m1', { ...pend, status: 'aprobado', ...enDolares } as never)
+      const { onDone, texto } = montar([], raw)
+      confirmar()
+      await dice(texto, 'Puede que ese pago ya esté en Caja.')
+      expect(document.querySelector('[data-parecido] strong')!.textContent).toMatch(/\$\s?100/)
+      expect(document.querySelector('[data-parecido] strong')!.textContent).not.toContain('₡')
+      fireEvent.click(boton('Enlazar a ese pago'))
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    })
+
+  it('en dólares, otro monto no es el mismo pago; y uno pendiente manda a Pendientes, no a reabrir', async () => {
+    H.esperadas = 1
+    H.B.db.set('m1', { ...pend, status: 'aprobado', amount_crc: 0, amount_usd: 103 } as never)
+    const a = montar([], { moneda: 'USD', total: 100 })
+    confirmar()
+    await waitFor(() => expect(a.onDone).toHaveBeenCalledTimes(1))
+    cleanup()
+    H.B.cambiar('m1', { status: 'pendiente', amount_usd: 100 })
+    const b = montar([], { moneda: 'USD', total: 100 })
+    confirmar()
+    await dice(b.texto, 'marcalo pagado en Caja → Pendientes y después volvé a este documento')
+  })
+
+  it('dos iguales: cada uno con su referencia y si ya tiene foto, y se enlaza al que se elige', async () => {
+    const otro = (id: string, mas: Record<string, unknown>) => H.B.db.set(id, { ...pend, id, status: 'aprobado', ...mas } as never)
+    otro('m1', { description: 'Proveedor · 0071' }); otro('m2', { description: 'Proveedor · 0072' }); otro('m3', { description: 'Proveedor · 0073', attachments: ['f.jpg'] })
+    H.B.documentos = [{ id: 'd9', linked_movement_id: 'm1' }]
+    const { onDone } = montar([])
+    confirmar()
+    await waitFor(() => expect(document.querySelectorAll('[data-parecido]')).toHaveLength(3))
+    const filas = [...document.querySelectorAll('[data-parecido]')]
+    expect(filas.map(f => f.querySelector('div')!.textContent)).toEqual(['Referencia: Proveedor · 0071 · ya tiene foto', 'Referencia: Proveedor · 0072 · sin foto', 'Referencia: Proveedor · 0073 · ya tiene foto'])
+    fireEvent.click(filas[1].querySelector('button')!)
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(H.enlaces).toEqual([['d1', 'procesado', 'm2']])
+  })
+
+  it('si no se pudo saber si tiene foto, no dice «sin foto» y el aviso sale igual', async () => {
+    H.B.sinDocumentos = true
+    const { texto } = ya('aprobado')
+    confirmar()
+    await dice(texto, 'Puede que ese pago ya esté en Caja.')
+    expect(texto()).toContain('Referencia: Factura 1'); expect(texto()).not.toMatch(/sin foto|ya tiene foto/)
   })
 
   it('si no se puede revisar (sin señal), no registra nada', async () => {

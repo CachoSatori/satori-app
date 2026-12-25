@@ -816,7 +816,7 @@ export async function terminarReemplazoPago(
   const args: Record<string, unknown> = { p_viejo: viejoId, p_nuevo: nuevoId }
   if (managerEmail && managerPassword) { args.p_manager_email = managerEmail; args.p_manager_password = managerPassword }
   const run = (signal: AbortSignal) => rpcConSignal()('terminar_reemplazo_pago', args).abortSignal(signal)
-  let res: { error: { message: string; code?: string } | null }
+  let res: { error: { message: string; code?: string; details?: string | null } | null }
   try {
     res = await withWriteTimeout(run)
   } catch (e) {
@@ -830,7 +830,8 @@ export async function terminarReemplazoPago(
     return deleteCashMovement(viejoId, nota, managerEmail, managerPassword)   // la 241 todavía no está: el borrado de siempre
   }
   // Con el código de la base: 22023 = el par no es legítimo (esParInvalido) y la pantalla suelta el cambio.
-  throw Object.assign(new Error(res.error.message), { code })
+  // detalle SA317 (mig 317) = al anterior ya lo pagaron o lo rechazaron (mensajeCambioSuelto).
+  throw Object.assign(new Error(res.error.message), { code, detalle: res.error.details ?? null })
 }
 
 // ── Cambio de pago en UNA transacción (mig 200, `reemplazar_pago_caja`; hallazgo 252, R36) ──
@@ -855,6 +856,13 @@ export function rpcReemplazoCae(code: string | null, message: string): boolean {
   return code === 'PGRST202' || code === '42883' || code === '23505'
     || /could not find the function|schema cache|does not exist.*reemplazar_pago_caja/i.test(message)
     || NETWORK_ERR.test(message)
+}
+/** Estado y método del pago viejo, directo de la base y con tope corto. null = no está. Lanza si no se pudo leer. */
+export async function leerPagoViejo(id: string): Promise<{ status: string; method: string | null } | null> {
+  const { data, error } = await withWriteTimeout(signal =>
+    supabase.from('cash_movements').select('status, method').eq('id', id).abortSignal(signal).maybeSingle(), 6000)
+  if (error) throw new Error(error.message)
+  return data
 }
 export async function reemplazarPagoEnBase(
   viejoId: string, nuevo: Record<string, unknown> & { id: string }, managerEmail?: string, managerPassword?: string,

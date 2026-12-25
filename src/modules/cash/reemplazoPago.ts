@@ -57,9 +57,10 @@ export type ResultadoReemplazo =
   /** Nuevo en la base y viejo borrado. `nuevo` es null si el alta rebotó por duplicado (ya estaba): recargar. */
   | { estado: 'listo'; nuevo: CashMovement | null }
   /** El alta falló: no se tocó nada. El viejo sigue y cuenta. Reintentar con el MISMO id. */
-  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean }
-  /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal. */
-  | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null }
+  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean; yaResuelto?: boolean }
+  /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal.
+   *  `suelto` (mig 317) = no hay cambio que terminar: al viejo ya lo pagaron o lo rechazaron. Se dice eso y no se anota. */
+  | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null; suelto?: string; sobra?: string }
   /**
    * El alta rebotó por duplicado y la fila que ya está con ese id NO tiene lo tecleado ahora (un intento anterior
    * entró con otros datos), o no se pudo releer (`guardado` null). El viejo NO se borra; el par queda anotado.
@@ -80,6 +81,11 @@ export interface DepsReemplazo {
    * sin red, cola pendiente, timeout), se sigue por el camino de siempre con el MISMO id. Sin esta dependencia, igual.
    */
   atomico?:    (id: string) => Promise<RespuestaAtomica>
+  /**
+   * Mig 317: antes del camino de siempre (que no pasa por la RPC), ¿el viejo ya se pagó o se rechazó? Devuelve el motivo, o null
+   * si se puede seguir (también si ya no está: pudo entrar el intento anterior) o si no se pudo leer.
+   */
+  revisarViejo?: () => Promise<string | null>
   /** Crea el movimiento nuevo con ESE id (createCashMovement con opts.id). */
   crear:       (id: string) => Promise<CashMovement>
   /** Borra el viejo por la cascada (deleteCashMovement con nota y credenciales). */
@@ -114,6 +120,19 @@ export const esIdDeOtroLocal = (e: unknown): boolean =>
 export const esSaldoFavorVivo = (e: unknown): boolean =>
   !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'SA379'
 
+/** Mig 317: el pago viejo ya se pagó o se rechazó; la base no lo cambia. Reintentar no sirve: el mensaje va TAL CUAL. */
+export const esYaResuelto = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'SA317'
+
+/**
+ * La misma regla que la 317, para no llegar a la base: el pago nuevo de una transferencia nace pendiente, así que cambiar una ya
+ * pagada (o cualquier rechazado) la reabría y se podía pagar dos veces. Un pago en efectivo nace pagado: se corrige como siempre.
+ */
+export function motivoYaResuelto(m: { status?: string | null; method?: string | null }): string | null {
+  if (m.status !== 'rechazado' && !(m.method === 'Transferencia' && m.status === 'aprobado')) return null
+  return `Ese pago ya figura ${m.status === 'aprobado' ? 'pagado' : 'rechazado'}: no se cambió nada. Para corregirlo, primero volvelo a «Pendiente» en Caja → Movimientos.`
+}
+
 export async function reemplazarPago(viejoId: string, nuevoId: string, deps: DepsReemplazo): Promise<ResultadoReemplazo> {
   let nuevo: CashMovement | null
   const reemplazo = (): ReemplazoPendiente => ({ viejo: viejoId, nuevo: nuevoId, at: (deps.ahora ?? Date.now)() })
@@ -125,11 +144,14 @@ export async function reemplazarPago(viejoId: string, nuevoId: string, deps: Dep
     } catch (e) {
       if (!caeAlCaminoViejo(e)) {
         return { estado: 'sin_cambios', error: mensaje(e), ...(esSinViejo(e) ? { sinViejo: true } : {}), ...(esIdDeOtroLocal(e) ? { idOcupado: true } : {}),
-                 ...(esSaldoFavorVivo(e) ? { saldoFavor: true } : {}) }
+                 ...(esSaldoFavorVivo(e) ? { saldoFavor: true } : {}), ...(esYaResuelto(e) ? { yaResuelto: true } : {}) }
       }
       // sigue abajo, por el camino de siempre, con el MISMO id
     }
   }
+  let motivo: string | null = null
+  try { motivo = await deps.revisarViejo?.() ?? null } catch { /* no se pudo leer: sigue como siempre */ }
+  if (motivo) return { estado: 'sin_cambios', error: motivo, yaResuelto: true }
   try {
     nuevo = await deps.crear(nuevoId)
   } catch (e) {
@@ -147,7 +169,7 @@ export async function reemplazarPago(viejoId: string, nuevoId: string, deps: Dep
     await deps.borrarViejo()
     return { estado: 'listo', nuevo }
   } catch (e) {
-    return { estado: 'falta_borrar', nuevo, reemplazo: reemplazo(), error: mensaje(e) }
+    return { estado: 'falta_borrar', nuevo, reemplazo: reemplazo(), error: mensaje(e), ...(viejoResuelto(e) ? { suelto: mensajeCambioSuelto(e), sobra: pagoQueSobra(e, nuevoId) } : {}) }
   }
 }
 
@@ -371,6 +393,21 @@ export const esParInvalido = (e: unknown): boolean =>
 
 export const MSG_PAR_INVALIDO =
   'No se terminó el cambio: el pago nuevo no corresponde al anterior (otro proveedor u otro turno). No se borró nada. Ahora se ven los dos pagos: revisalos y borrá con «Borrar» el que sobra.'
+
+/** Mig 317: «Terminar el cambio» encontró al pago anterior ya pagado o rechazado. No borró nada. */
+const viejoResuelto = (e: unknown): boolean => esParInvalido(e) && (e as { detalle?: unknown }).detalle === 'SA317'
+
+/** El pago nuevo que sobra: solo si al anterior ya lo pagaron (si lo rechazaron, puede que el nuevo sí se pague). */
+export const pagoQueSobra = (e: unknown, nuevo: string): string | undefined =>
+  viejoResuelto(e) && /ya figura pagado/.test(mensaje(e)) ? nuevo : undefined
+
+/** Lo que se dice al soltar un cambio que la base no deja terminar: por qué, y qué hacer con el pago que quedó a medias. */
+export function mensajeCambioSuelto(e: unknown): string {
+  if (!viejoResuelto(e)) return MSG_PAR_INVALIDO
+  return /ya figura rechazado/.test(mensaje(e))
+    ? 'El pago anterior ya figura rechazado: no se terminó el cambio y no se borró nada. Quedó cargado aparte el pago nuevo: si tampoco hay que pagarlo, rechazalo en Caja → Pendientes.'
+    : 'El pago anterior ya figura pagado: no se terminó el cambio y no se borró nada. Quedó cargado aparte el pago nuevo: hay que rechazarlo, o se paga dos veces. Se hace acá o en Caja → Pendientes; si no sale ahí, borralo con «×» en Movimientos. Si el dato correcto era el nuevo, después volvé el pagado a «Pendiente» y corregilo.'
+}
 
 /** Mn2 #373: el id chocó con un pago de otro local. Nada cambió y el próximo «Guardar cambios» va con otro id. */
 export const MSG_ID_DE_OTRO_LOCAL =

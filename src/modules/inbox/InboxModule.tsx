@@ -475,7 +475,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
         // rechazarse, desde que se cargó la lista o antes de subir la foto. Si no se puede revisar, no se registra.
         if (!esOtroPago) {
           let iguales: PagoParecido[]
-          try { iguales = await buscarPagosParecidos({ crc: amountCRC, proveedor: prov || '', fecha }) }
+          try { iguales = await buscarPagosParecidos({ crc: amountCRC, usd: moneda === 'USD' ? amountUSD : amountCRC / (tc || 1), proveedor: prov || '', fecha }) }
           catch { setErr('No se pudo revisar si ese pago ya está en Caja: no se registró nada. Volvé a intentarlo.'); setSaving(false); return }
           if (iguales.length) { setHallados({ de: busqueda, pagos: iguales }); setSaving(false); return }
         }
@@ -717,10 +717,12 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
               <ul className="cd-pago-problemas">
                 {parecidos.map(p => (
                   <li key={p.id} data-parecido={p.status}>
-                    <strong>{[p.supplier_name || p.description, fi(N(p.amount_crc)), dateCR(p.created_at)].filter(Boolean).join(' · ')}</strong>
+                    <strong>{[p.supplier_name || p.description, N(p.amount_crc) || !N(p.amount_usd) ? fi(N(p.amount_crc)) : '', N(p.amount_usd) ? fd(N(p.amount_usd)) : '', dateCR(p.created_at)].filter(Boolean).join(' · ')}</strong>
+                    <div>{[`Referencia: ${p.description || 'sin referencia'}`, p.foto === undefined ? '' : p.foto ? 'ya tiene foto' : 'sin foto'].filter(Boolean).join(' · ')}</div>
                     {p.status === 'aprobado' ? <Boton onClick={() => { void enlazar(p.id) }} disabled={saving}>Enlazar a ese pago</Boton>
                       : p.status === 'rechazado' ? 'Figura rechazado. Si es este y sí se pagó, volvelo a «Pendiente» en Caja → Movimientos y después abrí de nuevo este documento.'
-                      : 'Sigue pendiente. Si es este, cerrá y abrí el documento de nuevo para marcarlo pagado.'}
+                      : N(p.amount_crc) ? 'Sigue pendiente. Si es este, cerrá y abrí el documento de nuevo para marcarlo pagado.'
+                      : 'Sigue pendiente. Si es este, marcalo pagado en Caja → Pendientes y después volvé a este documento para enlazarlo.'}
                   </li>
                 ))}
               </ul>

@@ -25,9 +25,12 @@ const LISTA_BLANCA: Record<string, string> = {
     '(otra empresa, personal, otro local) o Hacienda la rechaza, SOLO antepone «⚠ REVISAR …» a la descripción del pendiente que ' +
     'creó la 272 para ESA factura (grupo fe_servicio_272), una vez y mientras siga pendiente; nunca monto, estado, fecha, cuenta ' +
     'ni otro movimiento. La nota de débito no crea movimiento (solo una fila de aviso en caja_pendiente_fe).',
+  '317_pago_ya_resuelto.sql':
+    'PENDIENTE de la Firma del dueño (PR #670): redefine apply_supplier_credit (069) y reemplazar_pago_caja (238), y terminar_reemplazo_pago (241, borra por la cascada), para que RECHACEN un pago ' +
+    'que ya se resolvió. Mismas dos escrituras: el alta del reemplazo, y el estado del pago al aplicar saldo (con uno parcial, el mismo estado).',
 }
 /** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
-const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql']
+const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql', '317_pago_ya_resuelto.sql']
 
 /**
  * Migraciones anteriores a la 225 que ya escriben en cash_movements (inventario al 5-dic-2026).

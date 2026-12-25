@@ -219,6 +219,17 @@ describe('CashCierre · cambio a medias con el turno ya cerrado (ronda 3, I1)', 
     expect(api.deleteCashMovement).not.toHaveBeenCalled()  // nada se borró
   })
 
+  it.each([['pagado', 'hay que rechazarlo, o se paga dos veces'], ['rechazado', 'si tampoco hay que pagarlo, rechazalo en Caja → Pendientes']])(
+    'mig 317: al anterior ya lo dejaron %s → lo dice, dice qué hacer con el nuevo y la Noche no queda frenada', async (st, hacer) => {
+      anotar(); enBase(fondo, viejo, nuevo)
+      api.terminarReemplazoPago.mockRejectedValue(Object.assign(new Error(`El pago anterior ya figura ${st}: no se terminó el cambio y no se borró nada.`), { code: '22023', detalle: 'SA317' }))
+      render(<CashCierre onRefresh={vi.fn()} openSession={null} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Terminar el cambio' }))
+      expect((await screen.findByText(new RegExp(`^El pago anterior ya figura ${st}: no se terminó el cambio`))).textContent).toContain(hacer)
+      expect(leerTodosLosReemplazos()).toEqual([]); expect(api.deleteCashMovement).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: 'Terminar el cambio' })).toBeNull()
+    })
+
   it('se resuelve sola: en la base el viejo ya no existe → se suelta la anotación y se recarga', async () => {
     anotar(); enBase(fondo, nuevo)   // la lista cargada todavía trae el viejo (quedó vieja)
     render(<CashCierre onRefresh={vi.fn()} openSession={null} />)

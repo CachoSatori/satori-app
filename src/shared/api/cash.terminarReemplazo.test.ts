@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // Datos ficticios.
 
 const h = vi.hoisted(() => ({ rpcSpy: vi.fn(), estado: vi.fn(async (): Promise<string> => 'ninguna') }))
-const builder = (r: { data: unknown; error: { message: string; code?: string } | null }) => {
+const builder = (r: { data: unknown; error: { message: string; code?: string; details?: string } | null }) => {
   const b = { abortSignal: () => b, then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(r).then(res, rej) }
   return b
 }
@@ -58,6 +58,12 @@ describe('terminarReemplazoPago (mig 241)', () => {
       await expect(terminarReemplazoPago('v-1', 'n-1', NOTA), code).rejects.toMatchObject({ code })   // la pantalla decide la salida por el código
       expect(llamadas(), code).toEqual(['terminar_reemplazo_pago', 'terminar_reemplazo_pago'])
     }
+  })
+
+  it('(mig 317) el detalle de la base llega a la pantalla: distingue «ya se pagó» de «no es el reemplazo»', async () => {
+    h.rpcSpy.mockReturnValue(builder({ data: null, error: { message: 'El pago anterior ya figura pagado', code: '22023', details: 'SA317' } }))
+    await expect(terminarReemplazoPago('v-1', 'n-1', NOTA)).rejects.toMatchObject({ code: '22023', detalle: 'SA317' })
+    expect(llamadas()).toEqual(['terminar_reemplazo_pago'])
   })
 
   it('sin red, o con el viejo todavía en la cola del aparato, no llama la base', async () => {

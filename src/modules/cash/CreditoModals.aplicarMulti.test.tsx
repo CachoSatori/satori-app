@@ -65,6 +65,27 @@ describe('AplicarCreditoModal — reparte un crédito entre varias facturas (FIF
     expect(onClose).toHaveBeenCalled()         // recién al cerrar el comprobante
   })
 
+  it('(mig 317) si la base rechaza una, dice cuántas entraron y el motivo tal cual', async () => {
+    applySpy.mockResolvedValueOnce('app-id').mockRejectedValueOnce(new Error('Ese pago ya figura pagado: no se aplicó el saldo a favor.'))
+    const onDone = vi.fn()
+    render(<AplicarCreditoModal fechaMovimiento={diaDe()} supplier={supplier} credits={[credit()]} applications={[]} onDone={onDone} onClose={vi.fn()}
+      pendientes={[fac({ id: 'f1' }), fac({ id: 'f2', created_at: '2026-07-06T12:00:00Z' })]} />)
+    fireEvent.click(screen.getByRole('button', { name: /Aplicar \(/ }))
+    expect(await screen.findByText('Se aplicaron 1 de 2 facturas. No se pudo con 1: Ese pago ya figura pagado: no se aplicó el saldo a favor.')).toBeTruthy()
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('(mig 317) si al releer ya no queda ninguna pendiente, el motivo sigue a la vista', async () => {
+    applySpy.mockRejectedValueOnce(new Error('Ese pago ya figura pagado: no se aplicó el saldo a favor.'))
+    const modal = (pendientes: CashMovement[]) => <AplicarCreditoModal fechaMovimiento={diaDe()} supplier={supplier} credits={[credit()]} applications={[]} pendientes={pendientes} onDone={vi.fn()} onClose={vi.fn()} />
+    const { rerender } = render(modal([fac({ id: 'f1' })]))
+    fireEvent.click(screen.getByRole('button', { name: /Aplicar \(/ }))
+    await screen.findByText(/Ese pago ya figura pagado/)
+    rerender(modal([]))
+    expect(screen.getByText('No hay facturas pendientes para aplicar.')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Ese pago ya figura pagado: no se aplicó el saldo a favor.')
+  })
+
   it('bloquea Aplicar si el total supera el crédito (Σ montos > saldoCredito)', async () => {
     const onDone = vi.fn(), onClose = vi.fn()
     // saldo 10k, una factura de 30k → FIFO pre-llena 10k (≤ saldo) → Aplicar habilitado.

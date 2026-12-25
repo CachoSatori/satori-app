@@ -20,8 +20,10 @@ import { todayStr } from './cashUtils'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
 import { SIN_PAGO } from './resultadoPago'
 import type { AvisoEstado } from './estadoPago'
+import type { AvisoDePago } from './AvisoPago'
 
 const CashTurno       = lazy(() => import('./CashTurno'))
+const AvisoPago = lazy(() => import('./AvisoPago'))
 const CashMovimientos = lazy(() => import('./CashMovimientos'))
 const CashProveedores = lazy(() => import('./CashProveedores'))
 const CashPendientes  = lazy(() => import('./CashPendientes'))
@@ -154,6 +156,9 @@ export default function CashModule() {
   // (19-nov) Refrescos silenciosos en curso (contador: pueden solaparse con el de tiempo real). Pendientes deshabilita
   // pagar mientras haya uno, para no pagar dos veces lo que la lista vieja todavía muestra.
   const pagoEnPantalla = useState(SIN_PAGO)   // (E11 r2) acá y no en Pendientes: cambiar de pestaña no pierde la espera ni el resultado
+  // (mig 317) Por qué no se cambió un pago y qué hacer. Aparte de `error`: loadAll lo borra, y el spinner desmonta la pestaña.
+  const [avisoPago, setAvisoPago] = useState<AvisoDePago | null>(null)
+  const mostrarAvisoPago = (texto: string, sobra?: string) => setAvisoPago({ texto, sobra })
   const avisoEstado = useState<AvisoEstado | null>(null)   // lo mismo para el selector de estado de Movimientos
   const silenciosos = useRef(0)
   const [refrescando, setRefrescando] = useState(false)
@@ -324,6 +329,8 @@ export default function CashModule() {
         </div>
       )}
 
+      {avisoPago && <Suspense fallback={null}><AvisoPago key={avisoPago.texto} aviso={avisoPago} onCerrar={() => setAvisoPago(null)} onRefresh={refrescarSilencioso} /></Suspense>}
+
       {/* Tab content */}
       <Suspense fallback={<div style={{ padding:'3rem', textAlign:'center', opacity:0.4 }}>⏳</div>}>
       <div className={`cd-content ${['movimientos', 'proveedores', 'resumen', 'pendientes', 'descuentos'].includes(tab) ? 'cd-content-wide' : ''}`}>
@@ -340,6 +347,7 @@ export default function CashModule() {
             onSessionClose={handleSessionClose}
             onMovAdded={handleMovAdded}
             onError={setError}
+            onAvisoFijo={mostrarAvisoPago}
             onRefresh={loadAll}
             diaPendiente={diaPendiente}
             pendienteCargando={estadoPendiente === 'cargando'}
@@ -349,7 +357,7 @@ export default function CashModule() {
           />
         )}
         {tab === 'cierre' && (
-          <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession}
+          <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession} onAvisoFijo={mostrarAvisoPago}
             diaPendiente={diaPendiente} estadoPendiente={estadoPendiente}
             onFechaCambia={guardarFechaTrabajo}
             onTrabajo={renovarTrabajo}

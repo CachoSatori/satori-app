@@ -18,7 +18,7 @@ import {
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
-import { registrarPropina } from './registrarPropina'
+import { REGISTRANDO, registrarPropina } from './registrarPropina'
 import { detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { useDeletionNote } from './deletionNote'
@@ -867,6 +867,7 @@ export default function CashTurno({
   // ── Confirmar cierre ──────────────────────────────────────
   const handleCierre = useCallback(async () => {
     if (!openSession || !profile) return
+    if (registrando.current) { onError(REGISTRANDO); return }
     // (hallazgo 252) Con un cambio de pago a medias la base tiene los dos pagos: no se cierra hasta terminarlo.
     if (cambiosAbiertos.length > 0) { setShowResumen(false); onError(MSG_CIERRE_CON_REEMPLAZO); return }
     if (!navigator.onLine) {
@@ -1504,7 +1505,7 @@ export default function CashTurno({
             </div>
             <div className="cd-modal-actions">
               <button className="tips-btn-ghost" onClick={() => setShowResumen(false)}>Volver a editar</button>
-              <button className="cd-btn-green" onClick={handleCierre} disabled={saving}>
+              <button className="cd-btn-green" onClick={handleCierre} disabled={saving || payingProp !== null}>
                 {saving ? 'Cerrando…' : '✓ Confirmar y cerrar turno'}
               </button>
             </div>

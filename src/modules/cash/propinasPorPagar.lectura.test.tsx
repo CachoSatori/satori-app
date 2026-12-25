@@ -36,7 +36,7 @@ const colgada = () => new Promise(() => {})
 let pregunta: ReturnType<typeof vi.fn<(t: string) => boolean>>
 beforeEach(() => {
   vi.clearAllMocks(); H.leer.mockReset(); H.rol = 'manager'; H.cierres = []; H.sesiones = []; H.movs = []; H.enServidor = []; TOPE_PROPINAS.ms = 12_000
-  H.preguntar.mockReset(); H.preguntar.mockImplementation(async (_s: string, d: string) => H.enServidor.some(m => m.description === d && m.status !== 'rechazado'))
+  H.preguntar.mockReset(); H.preguntar.mockImplementation(async (_s: string, d: string) => H.enServidor.some(m => m.description === d && m.status !== 'rechazado') ? 'registrada' : 'libre')
   H.crear.mockReset(); H.crearDia.mockReset(); H.crearDia.mockResolvedValue('m')
   pregunta = vi.fn<(t: string) => boolean>(() => false); Object.defineProperty(window, 'confirm', { value: pregunta, configurable: true, writable: true })
 })
@@ -312,7 +312,19 @@ describe.each([
     TOPE_PROPINAS.ms = 50; H.preguntar.mockImplementation(r_)
     fireEvent.click(boton(b)); await dice(/no se pudo comprobar con el servidor/)
     expect(registrados()).toHaveLength(0)
-    await waitFor(() => expect(boton(b).disabled).toBe(false))   // se puede volver a intentar
+    await waitFor(() => expect(boton(b).disabled).toBe(false))
+    H.preguntar.mockResolvedValue('libre'); fireEvent.click(boton(b))   // el candado se soltó: volver a tocar registra
+    await waitFor(() => expect(registrados()).toHaveLength(1))
+  })
+  it('el turno de propinas se borró: lo dice (no culpa a la señal) y relee', async () => {
+    H.leer.mockResolvedValue(deAyer()); H.preguntar.mockResolvedValue('sin_turno'); await montar()
+    fireEvent.click(boton(b)); await dice(/Ese turno de propinas ya no existe/)
+    expect(registrados()).toHaveLength(0); await waitFor(() => expect(H.leer).toHaveBeenCalledTimes(3))
+  })
+  it.each([[45000.004, 1], [45000.006, 0]])('monto %s contra 45.000: menos de medio céntimo no es un cambio', async (hoy, n) => {
+    H.leer.mockResolvedValueOnce(deAyer()).mockResolvedValue(deAyer(hoy)); await montar(); fireEvent.click(boton(b))
+    if (n) await waitFor(() => expect(registrados()).toHaveLength(1)); else await dice(/el monto cambió/)
+    expect(registrados()).toHaveLength(n)
   })
   it('limpio: registra UNA vez, con los mismos campos de siempre', async () => {
     H.leer.mockResolvedValue(deAyer()); await montar(); fireEvent.click(boton(b))
@@ -335,5 +347,60 @@ describe.each([
     H.leer.mockResolvedValue(deAyer()); H.enServidor = [{ description: DESC, status: 'rechazado' }]
     await montar(); fireEvent.click(boton(b))
     await waitFor(() => expect(registrados()).toHaveLength(1))
+  })
+})
+
+// ── Mientras se registra una propina no se sella ni se cierra (quedaría cerrado sin ese pago) ──
+const tocarIgual = (b: HTMLButtonElement) => forzar(b)
+describe('sellar durante el registro', () => {
+  const parcialAyer = { id: 'c1', session_date: AYER, tipo: 'parcial_mediodia', manager: 'x', vm_crc: 0, vm_usd: 0, ef_real_m_crc: 0, propinas_m_crc: 0, tipo_cambio: 600 }
+  const montos = () => [...document.querySelectorAll<HTMLInputElement>('.cierre-monto input')]
+  const fases = {
+    Mediodía: { boton: async () => { fireEvent.change(montos()[0], { target: { value: '300000' } }); return screen.getByText(/sellar Fase 1/).closest('button') as HTMLButtonElement }, sella: () => H.parcial },
+    Noche: { boton: async () => {
+      fireEvent.change(montos()[0], { target: { value: '300000' } }); fireEvent.click(screen.getByRole('button', { name: 'Sin novedades' }))
+      fireEvent.change(montos()[7], { target: { value: '300000' } }); fireEvent.click(screen.getByText(/Revisar resumen y cerrar el día/))
+      return (await screen.findByText(/CONFIRMAR CIERRE DEL DÍA/)) as HTMLButtonElement }, sella: () => H.cerrar },
+  }
+  const abrir = async (f: keyof typeof fases) => {
+    H.cierres = f === 'Noche' ? [parcialAyer] : []; H.sesiones = [{ id: 's', session_date: AYER, status: 'closed', shift_type: 'Día', cajero_name: 'x' }]
+    pregunta.mockReturnValue(true); H.leer.mockResolvedValue(deAyer())
+    render(<CashCierre onRefresh={() => {}} openSession={null} fechaInicial={AYER} />); await abrirSeccion()
+    return fases[f].boton()
+  }
+  const pagar = () => fireEvent.click(boton(/Pagar ahora/))
+  it.each(['Mediodía', 'Noche'] as const)('%s: deshabilitado mientras registra, y ni forzándolo sella; al fallar se habilita', async f => {
+    const b = await abrir(f); expect(b.disabled).toBe(false)
+    let no = (() => {}) as (e: unknown) => void
+    H.preguntar.mockImplementation(() => new Promise((_, r_) => { no = r_ }))
+    pagar(); expect(b.disabled).toBe(true)
+    tocarIgual(b); await screen.findByText(/Se está registrando una propina/)
+    expect(fases[f].sella()).not.toHaveBeenCalled()
+    await act(async () => { no(new Error('x')) })
+    await waitFor(() => expect(document.querySelector('.cierre-tab')!.textContent).toContain('no se pudo comprobar'))
+    const otra = f === 'Mediodía' ? b : await fases[f].boton()
+    expect(otra.disabled).toBe(false); fireEvent.click(otra)
+    await waitFor(() => expect(fases[f].sella()).toHaveBeenCalledTimes(1))
+  })
+  it.each([['bien', async () => 'libre' as const], ['no contesta', colgada]])('el Mediodía se habilita al terminar: %s', async (_n, r_) => {
+    const b = await abrir('Mediodía'); TOPE_PROPINAS.ms = 60; H.preguntar.mockImplementation(r_)
+    pagar(); expect(b.disabled).toBe(true)
+    await waitFor(() => expect((screen.getByText(/sellar Fase 1/).closest('button') as HTMLButtonElement).disabled).toBe(false))
+  })
+  it('Caja Diaria: tampoco se cierra el turno', async () => {
+    const { closeCashSession } = await import('../../shared/api/cash'), onError = vi.fn()
+    pregunta.mockReturnValue(true); H.leer.mockResolvedValue(deAyer())
+    render(turnoCon([], onError)); await abrirSeccion()
+    fireEvent.click(await screen.findByRole('button', { name: /VER RESUMEN/ }))
+    const b = await screen.findByRole('button', { name: /Confirmar y cerrar turno/ }) as HTMLButtonElement
+    expect(b.disabled).toBe(false)
+    H.preguntar.mockImplementation(colgada); TOPE_PROPINAS.ms = 150
+    const pagarB = screen.queryByRole('button', { name: /Pagar ahora/ })
+    if (!pagarB) throw new Error('la sección de propinas no está a la vista')
+    fireEvent.click(pagarB)
+    expect(b.disabled).toBe(true); tocarIgual(b)
+    expect(onError.mock.calls.at(-1)?.[0]).toContain('Se está registrando')
+    expect(closeCashSession).not.toHaveBeenCalled()
+    await waitFor(() => expect(b.disabled).toBe(false))
   })
 })

@@ -21,8 +21,9 @@ const mov = (c: Fila = {}) => ({ id: 'm', subcategory: 'Propinas por turno', des
 const hay = (...m: Fila[]) => { H.tablas.cash_movements = m; return propinaRegistradaEnServidor('t', D) }
 beforeEach(() => { H.falla = ''; H.tablas = { tip_sessions: [{ id: 't', location_id: 'a' }, { id: 'u', location_id: 'b' }], cash_movements: [] } })
 
-it('pagado o pendiente: sí', async () => { expect(await hay(mov())).toBe(true); expect(await hay(mov({ status: 'pendiente' }))).toBe(true) })
+it('pagado o pendiente: sí', async () => { expect(await hay(mov())).toBe('registrada'); expect(await hay(mov({ status: 'pendiente' }))).toBe('registrada') })
 it.each([['sin movimientos', []], ['rechazado', [mov({ status: 'rechazado' })]], ['otro turno', [mov({ description: 'Propinas turno 2026-08-10 Mediodía' })]],
-  ['otro local', [mov({ location_id: 'b' })]], ['otra cosa con el mismo texto', [mov({ subcategory: 'Otros' })]]])('%s: no', async (_n, m) => { expect(await hay(...m)).toBe(false) })
+  ['otro local', [mov({ location_id: 'b' })]], ['otra cosa con el mismo texto', [mov({ subcategory: 'Otros' })]]])('%s: no', async (_n, m) => { expect(await hay(...m)).toBe('libre') })
 it.each(['tip_sessions', 'cash_movements'])('si falla %s, falla: nunca «no está»', async t => { H.falla = t; await expect(hay(mov())).rejects.toThrow() })
 it('sin sesión de usuario la base devuelve vacío sin error: tampoco es «no está»', async () => { H.tablas.tip_sessions = []; await expect(hay()).rejects.toThrow() })
+it('turno borrado: lo dice, porque los demás turnos sí se ven', async () => { H.tablas.tip_sessions = [{ id: 'u', location_id: 'a' }]; expect(await hay()).toBe('sin_turno') })

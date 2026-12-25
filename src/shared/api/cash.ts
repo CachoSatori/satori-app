@@ -241,19 +241,25 @@ export async function getCashMovementById(id: string): Promise<CashMovement | nu
 
 /**
  * ¿Ese turno de propinas ya tiene su movimiento en Caja (pagado o pendiente)? Directo de la base, sin caché ni cola: se
- * pregunta justo antes de registrar otro. Un rechazado no cuenta. Si no se puede saber, falla: nunca «no» por las dudas.
+ * pregunta justo antes de registrar otro. Un rechazado no cuenta. Si no se puede saber, falla: nunca «libre» por las dudas.
  */
-export async function propinaRegistradaEnServidor(tipSessionId: string, descripcion: string): Promise<boolean> {
+export async function propinaRegistradaEnServidor(tipSessionId: string, descripcion: string): Promise<'registrada' | 'libre' | 'sin_turno'> {
   const turno = await supabase.from('tip_sessions').select('*').eq('id', tipSessionId).maybeSingle()
   if (turno.error) throw new Error(turno.error.message)
-  // Sin sesión de usuario la base no da error, devuelve vacío: eso no es «no está pagada».
+  if (!turno.data) {
+    // Vacío puede ser un turno borrado o que no hay sesión de usuario (la base no da error, esconde todo). Si se ve algún
+    // otro turno, la sesión vale y este ya no existe; si no se ve ninguno, no se sabe.
+    const alguno = await supabase.from('tip_sessions').select('id').limit(1)
+    if (alguno.error) throw new Error(alguno.error.message)
+    if (alguno.data?.length) return 'sin_turno'
+  }
   const local = (turno.data as { location_id?: string } | null)?.location_id
   if (!local) throw new Error('No se pudo leer el turno de propinas.')
   const { data, error } = await supabase.from('cash_movements').select('id')
     .eq('subcategory', 'Propinas por turno').eq('description', descripcion).eq('location_id' as 'id', local)
     .neq('status', 'rechazado').limit(1)
   if (error) throw new Error(error.message)
-  return (data ?? []).length > 0
+  return data?.length ? 'registrada' : 'libre'
 }
 
 export async function getAllCashMovements(days = 1000): Promise<CashMovement[]> {

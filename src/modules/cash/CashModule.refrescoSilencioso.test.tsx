@@ -13,7 +13,8 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('../../shared/api/jornadasConVentas', () => ({ getJornadasConVentas: async () => [] }))
 vi.mock('./CashTurno', async () => {
   const { useEffect } = await import('react')
-  return { default: (p: Record<string, () => void>) => { useEffect(() => { H.props = p }); useEffect(() => { H.montajes++ }, []); return <p>pantalla turno</p> } }
+  function Turno(p: Record<string, () => void>) { useEffect(() => { H.props = p }); useEffect(() => { H.montajes++ }, []); return <p>pantalla turno</p> }
+  return { default: Turno }
 })
 import CashModule from './CashModule'
 

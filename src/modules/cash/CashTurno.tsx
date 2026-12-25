@@ -100,8 +100,8 @@ interface PagoRow {
 
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
-  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh, onRefrescar,
-  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
+  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
+  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho, onRefrescar,
 }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()

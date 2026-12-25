@@ -37,7 +37,7 @@ export function MermaGerencia({ local, area }: { local: string; area: Area }) {
         <><Aviso tipo="error" titulo={dato.error} /><div className="cnt-pie"><button type="button" className="cnt-accion" onClick={() => void cargar()}>Probar de nuevo</button></div></>
       ) : <>
         <p className="mer-resumen" data-testid="merma-resumen">{NOMBRE_AREA[area]} · del {diaCorto(desde)} al {diaCorto(hasta)} · {n} {n === 1 ? 'anotación' : 'anotaciones'} · {conAlgo} {conAlgo === 1 ? 'producto' : 'productos'}{anuladas > 0 && ` · Anuladas: ${anuladas}`}</p>
-        <p className="cnt-nota">Lo que se anotó en la tablet. No cambia ningún conteo, ni el stock, ni «se gastó».</p>
+        <p className="cnt-nota">Lo que se anotó en la tablet. No cambia ningún conteo, ni el stock, ni «se gastó». Tocá un producto para ver cada anotación.</p>
         {filas.length === 0 ? <Aviso tipo="info" titulo="No se anotó merma en estas fechas." /> : (
           <ul className="mer-tarjetas">
             {filas.map(p => (

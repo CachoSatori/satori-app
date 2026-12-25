@@ -130,7 +130,7 @@ button.vt-subnav-tab.active { font-weight: 600; }
   position: sticky; top: 52px; z-index: 90; background: var(--c-papel);
   margin: 0 -1rem var(--e-4); padding: var(--e-2) 1rem; border-bottom: 1px solid var(--c-linea);
 }
-.vt-periodo-botones { display: grid; grid-template-columns: repeat(5, 1fr); border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); overflow: hidden; }
+.vt-periodo-botones { display: grid; grid-template-columns: repeat(4, 1fr) 1.25fr; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); overflow: hidden; }
 .vt-preset { min-height: 44px; padding: 0 2px; border: 0; border-right: 1px solid var(--c-linea); background: none; font: 500 14px var(--font-sans); color: var(--c-gris); white-space: nowrap; cursor: pointer; }
 .vt-preset:last-child { border-right: 0; }
 .vt-preset[aria-pressed='true'], .vt-opcion[aria-pressed='true'] { background: var(--c-tinta); color: var(--c-crema); }

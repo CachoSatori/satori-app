@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import type { CashMovement } from '../types/database'
 
 // Borde de escritura de caja (20-nov, rehace lo útil del #73): createCashMovement, createDayMovement y
 // updateCashMovement validan los montos (validarMovimiento) ANTES de escribir y ANTES de encolar sin conexión.
@@ -42,7 +41,7 @@ vi.mock('../offline/ordenEscrituras', async () => {
   return { ...real, debeEncolarAhora: async () => false, estadoFilaAhora: async () => null }
 })
 
-import { createCashMovement, createDayMovement, updateCashMovement, MONTO_SIN_BASE } from './cash'
+import { createCashMovement, createDayMovement, updateCashMovement, MONTO_SIN_BASE, type CambiosMovimiento } from './cash'
 import {
   MSG_MONTO_CERO, MSG_MONTO_INVALIDO, MSG_MONTO_NEGATIVO, MSG_NEGATIVO_SOLO_INGRESO,
 } from '../../modules/cash/validarMovimiento'
@@ -58,7 +57,7 @@ const dia = (crc: unknown, usd?: unknown, movement_type = 'egreso_operativo') =>
   created_by: 'u1', movement_type, amount_crc: crc as number, amount_usd: usd as number | undefined,
   description: 'ejemplo', method: 'Efectivo', caja_origen: 'Caja Fuerte',
 })
-const upd = (o: Record<string, unknown>) => o as unknown as Partial<CashMovement>
+const upd = (o: Record<string, unknown>) => o as unknown as CambiosMovimiento
 const vuelto = { movement_type: 'ingreso' as const, amount_crc: -5000, amount_usd: 100 }
 
 const nadaSalio = () => {
@@ -147,9 +146,9 @@ describe('updateCashMovement — valida el movimiento completo que quedaría', (
     await expect(updateCashMovement('m1', upd({ amount_usd: 10 }))).rejects.toThrow(MONTO_SIN_BASE)
     nadaSalio()
   })
-  it('un update que no toca tipo ni montos no se valida ni lee la fila (estado, método…)', async () => {
+  it('un update que no toca tipo ni montos no se valida ni lee la fila (método, caja…)', async () => {
     setOnline(false)
-    await expect(updateCashMovement('m1', upd({ status: 'aprobado', method: 'Transferencia' }))).resolves.toBeUndefined()
+    await expect(updateCashMovement('m1', upd({ method: 'Transferencia', caja_origen: 'Banco' }))).resolves.toBeUndefined()
     expect(state.reads).toBe(0)
     expect(enqueue).toHaveBeenCalledTimes(1)
   })

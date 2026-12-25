@@ -13,10 +13,11 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import type { CashMovement } from '../../shared/types/database'
 
 const api = vi.hoisted(() => ({
-  updateCashMovement: vi.fn(async (id: string, updates: Record<string, unknown>) => ({ id, updates })),
+  cambiarEstadoVisto: vi.fn<(visto: { id: string }, cambios: Record<string, unknown>) => Promise<{ estado: 'hecho' }>>(async () => ({ estado: 'hecho' })),
 }))
 vi.mock('../../shared/api/cash', () => ({
   ...api,
+  updateCashMovement: vi.fn(),
   deleteCashMovement: vi.fn(),
   getCierresDia: vi.fn(async () => []),
   createDayMovement: vi.fn(),
@@ -35,7 +36,7 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 
 import CashMovimientos from './CashMovimientos'
 import { RELOJES_CR, conRelojCR } from '../../test/relojCR.testutil'
-const { updateCashMovement } = api
+const { cambiarEstadoVisto } = api
 
 // FECHA EN HORA DE COSTA RICA, no UTC.
 // El filtro de Movimientos acota hasta `todayCR()` y fecha cada movimiento con `dateCR(created_at)`. Antes este
@@ -91,9 +92,9 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
 
       cambiarEstado('Propinas turno 2026-07-19 Noche', 'Pagado')
 
-      await waitFor(() => expect(updateCashMovement).toHaveBeenCalledTimes(1))
-      expect(updateCashMovement.mock.calls[0][0]).toBe('prop-1')
-      expect(updateCashMovement.mock.calls[0][1]).toEqual({
+      await waitFor(() => expect(cambiarEstadoVisto).toHaveBeenCalledTimes(1))
+      expect(cambiarEstadoVisto.mock.calls[0][0].id).toBe('prop-1')
+      expect(cambiarEstadoVisto.mock.calls[0][1]).toEqual({
         status: 'aprobado', method: 'Transferencia', caja_origen: 'Banco',
       })
     })
@@ -103,9 +104,9 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
 
       cambiarEstado('Factura 12', 'Pagado')
 
-      await waitFor(() => expect(updateCashMovement).toHaveBeenCalledTimes(1))
-      expect(updateCashMovement.mock.calls[0][0]).toBe('prov-1')
-      expect(updateCashMovement.mock.calls[0][1]).toEqual({ status: 'aprobado' })
+      await waitFor(() => expect(cambiarEstadoVisto).toHaveBeenCalledTimes(1))
+      expect(cambiarEstadoVisto.mock.calls[0][0].id).toBe('prov-1')
+      expect(cambiarEstadoVisto.mock.calls[0][1]).toEqual({ status: 'aprobado' })
     })
 
     it('volver una propina a PENDIENTE no arrastra método ni caja — solo el status', async () => {
@@ -116,8 +117,8 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
 
       cambiarEstado('Propinas turno 2026-07-19 Noche', 'Pendiente')
 
-      await waitFor(() => expect(updateCashMovement).toHaveBeenCalledTimes(1))
-      expect(updateCashMovement.mock.calls[0][1]).toEqual({ status: 'pendiente' })
+      await waitFor(() => expect(cambiarEstadoVisto).toHaveBeenCalledTimes(1))
+      expect(cambiarEstadoVisto.mock.calls[0][1]).toEqual({ status: 'pendiente' })
     })
   })
 })   // describe.each(RELOJES_CR)

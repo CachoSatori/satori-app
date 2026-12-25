@@ -24,7 +24,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
 })
 vi.mock('../../shared/utils/imageNormalize', () => ({ normalizeInvoiceImage: m.normalize }))
 vi.mock('../../shared/api/cash', () => ({
-  getSuppliers: async () => [], getAllCashMovements: async () => [], updateMovementStatus: vi.fn(), upsertSupplier: vi.fn(),
+  getSuppliers: async () => [], getAllCashMovements: async () => [], cambiarEstadoVisto: vi.fn(), upsertSupplier: vi.fn(),
   getOpenCashSession: async () => null, createCashMovement: vi.fn(),
 }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [] }))

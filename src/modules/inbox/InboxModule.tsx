@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { useManagerOverride } from '../../shared/ManagerOverride'
@@ -9,7 +9,9 @@ import {
 } from '../../shared/api/documents'
 import { revisarDocumentos, politicaBandeja, mensajeBloqueo } from '../../shared/utils/facturaDuplicada'
 import { getFinanceAccounts, type FinanceAccount } from '../../shared/api/finance'
-import { getSuppliers, getAllCashMovements, updateMovementStatus, getOpenCashSession, createCashMovement } from '../../shared/api/cash'
+import { getSuppliers, getAllCashMovements, cambiarEstadoVisto, getOpenCashSession, createCashMovement, VISTO_CAMBIO } from '../../shared/api/cash'
+import { textoCambioEstado, type NoCambio } from '../cash/estadoPago'
+import { Aviso, Boton } from '../../shared/ui/estandar'
 import AltaProveedor from '../../shared/AltaProveedor'
 import { cedulaDeFoto } from '../../shared/utils/altaProveedor'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
@@ -359,6 +361,12 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   const [validado, setValidado] = useState(false)
   const [saving, setSaving] = useState(false)
   const [err, setErr]       = useState<string | null>(null)
+  // (E11) Comprobante contra un pendiente. noEntro: qué se encontró si el pago no se marcó acá (y con cuál). marcado: el pago que
+  // ESTA tarjeta ya marcó; si después falla el enlace, reintentar solo enlaza: nunca paga otro ni crea uno nuevo.
+  const [noEntro, setNoEntro] = useState<{ pago: CashMovement; res: NoCambio } | null>(null)
+  const marcado = useRef<string | null>(null)
+  // Si algo cambió en la base, al cerrar se relee: con la lista vieja se volvería a proponer el mismo pendiente.
+  const cerrar = () => { if (saving) return; if (noEntro || marcado.current) onDone(); else onClose() }
 
   // Factura EN GRANDE (signedUrl del image_path) para verificar lo que leyó la IA.
   const [imgUrl, setImgUrl] = useState<string | null>(null)
@@ -411,12 +419,28 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
     }) ?? null
   }, [tipo, total, prov, fecha, pendientes, amountCRC])
 
+  const yaPagado = noEntro?.res.estado === 'ya_resuelto' && noEntro.res.quedo === 'aprobado'
+  // Con la lista vieja no se puede seguir: volver a confirmar propondría lo mismo. Sin señal o sin leer, sí se reintenta acá.
+  const hayQueReleer = noEntro?.res.estado === 'ya_resuelto' || (noEntro?.res.estado === 'fallo' && noEntro.res.motivo === VISTO_CAMBIO)
+
+  const enlazar = async (pagoId: string) => {
+    setSaving(true); setErr(null)
+    try {
+      await withTimeout(setDocEstado(doc.id, 'procesado', pagoId))
+      onDone()
+    } catch (e) {
+      setErr(`El pago ya figura pagado, pero la foto no quedó enlazada (${e instanceof Error ? e.message : 'sin respuesta'}). No cierres: volvé a tocar el botón. Solo enlaza, no paga de nuevo.`)
+      setSaving(false)
+    }
+  }
+
   const confirmar = async () => {
+    if (marcado.current) return enlazar(marcado.current)
     if (!total) { setErr('Ingresá el monto'); return }
     if (tipo === 'otro') { setErr('Elegí un tipo (factura / comprobante / propinas) o descartá el documento.'); return }
     if (revisar && !validado) { setErr('Revisá los montos contra la factura y marcá "Validé los datos" antes de confirmar.'); return }
     if (dudaFecha && tipo !== 'propinas') { setErr('Elegí la fecha de la factura antes de confirmar.'); return }   // (14-nov)
-    setSaving(true); setErr(null)
+    setSaving(true); setErr(null); setNoEntro(null)
     try {
       // created_at de las altas nivel-día = día de REGISTRO (no se pasa `fecha` → now()),
       // así el pago cae en la Caja Diaria del día en que se registra. La fecha de la
@@ -439,9 +463,12 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
       const supplierId = needsSupplier ? resolveSupplierId() : null
 
       if (tipo === 'comprobante_pago' && candidato) {
-        // El comprobante concilia un pendiente → se marca pagado.
-        await withTimeout(updateMovementStatus(candidato.id, 'aprobado'))
-        movementId = candidato.id
+        // El comprobante concilia un pendiente → se marca pagado, solo si sigue como se ve acá. Sin withTimeout: ya trae sus
+        // topes, y cortarlo antes diría que falló algo que pudo entrar.
+        const res = await cambiarEstadoVisto(candidato, { status: 'aprobado' })
+        if (res.estado !== 'hecho') { setNoEntro({ pago: candidato, res }); setSaving(false); return }
+        marcado.current = candidato.id
+        return await enlazar(candidato.id)
       } else if (tipo === 'comprobante_pago') {
         // Comprobante sin pendiente que matchee → egreso ya pagado (desde Banco).
         movementId = await withTimeout(insertInboxMovement({
@@ -494,7 +521,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   }
 
   return (
-    <div className="cd-modal-overlay" onClick={onClose}>
+    <div className="cd-modal-overlay" onClick={cerrar}>
       <div className="cd-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 880 }}>
         <div className="cd-modal-title">Confirmar documento</div>
         <p style={{ fontSize: '0.74rem', color: 'var(--t-muted)', margin: '0.2rem 0 0.75rem' }}>
@@ -658,6 +685,23 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
           </div>
         </div>
 
+        {noEntro && (() => {
+          const { pago: p, res } = noEntro
+          const { tipo: t, titulo, texto } = textoCambioEstado(p.status, 'aprobado', res)
+          return (
+            <div className="est" style={{ marginTop: '0.75rem' }}>
+              <Aviso tipo={t} titulo={`${titulo}.`}>
+                {p.supplier_name} · {fi(N(p.amount_crc))}. {texto}
+                {yaPagado && <div style={{ marginTop: '0.5rem' }}>
+                  <div>Si este comprobante es de ese pago, enlazalo: solo guarda la foto. Si es de otro, cerrá y abrí el documento de nuevo: la app busca otro pendiente.</div>
+                  <Boton onClick={() => { void enlazar(p.id) }} disabled={saving}>Enlazar a ese pago</Boton>
+                </div>}
+                {hayQueReleer && !yaPagado && <div>Cerrá y abrí el documento de nuevo para ver los pendientes de ahora.</div>}
+              </Aviso>
+            </div>
+          )
+        })()}
+
         {dudaFecha && tipo !== 'propinas' && (
           <div data-testid="falta-fecha" style={{ fontSize: '0.72rem', color: '#a07030', marginTop: '0.75rem', fontWeight: 600, textAlign: 'right' }}>
             Elegí la fecha de la factura.
@@ -665,8 +709,8 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
         )}
         <div className="cd-modal-actions" style={{ marginTop: '1rem' }}>
           <button className="tips-btn-ghost" style={{ color: '#c0392b', borderColor: '#f0b0b0' }} onClick={onDiscard} disabled={saving}>Descartar</button>
-          <button className="tips-btn-ghost" onClick={onClose} disabled={saving}>Cancelar</button>
-          <button className="cd-btn-green" onClick={confirmar} disabled={saving || !total || tipo === 'otro' || (revisar && !validado) || (!!dudaFecha && tipo !== 'propinas')}>
+          <button className="tips-btn-ghost" onClick={cerrar} disabled={saving}>{noEntro ? 'Cerrar' : 'Cancelar'}</button>
+          <button className="cd-btn-green" onClick={confirmar} disabled={saving || hayQueReleer || !total || tipo === 'otro' || (revisar && !validado) || (!!dudaFecha && tipo !== 'propinas')}>
             {saving ? 'Guardando…' : '✓ Confirmar'}
           </button>
         </div>

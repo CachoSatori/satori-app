@@ -46,7 +46,6 @@ vi.mock('../offline/ordenEscrituras', async () => {
 import { createCashMovement, createDayMovement, updateCashMovement, deleteCashMovement } from './cash'
 import { upsertTipEntry, deleteTipEntry } from './tips'
 import { BORRAR_PENDIENTE, BORRAR_RECHAZADA, BORRAR_SIN_ORDEN, cashKey, tipKey } from '../offline/ordenEscrituras'
-import type { CashMovement } from '../types/database'
 
 const mov = {
   session_id: 's1', created_by: 'u1', movement_type: 'egreso' as never, amount_crc: 1000, amount_usd: 0,
@@ -83,7 +82,7 @@ describe('A01 — escrituras con red respetan la cola', () => {
   it('updateCashMovement con la fila pendiente/rechazada → update encolado, mira la fila correcta', async () => {
     state.encolar = true
     // (20-nov) con la fila de la pantalla: la fila todavía no está en el servidor, la API valida sobre ella.
-    await updateCashMovement('M', { amount_crc: 2000 } as Partial<CashMovement>,
+    await updateCashMovement('M', { amount_crc: 2000 },
       { movement_type: 'egreso_operativo', amount_crc: 1000, amount_usd: 0 })
     expect(state.keys).toContain(cashKey('M'))
     expect(enqueue.mock.calls[0][0]).toMatchObject({ op: 'update', payload: { match: { id: 'M' } } })

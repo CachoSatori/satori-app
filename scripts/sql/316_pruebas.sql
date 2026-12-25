@@ -8,6 +8,9 @@ create temp table _antes316 on commit drop as
 create temp table _r316 (n serial, caso text, ok boolean, detalle text) on commit drop;
 create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$
   insert into _r316 (caso, ok, detalle) values (p_caso, coalesce(p_ok, false), p_det) $f$;
+-- bool_and saltea los null; acá un null es «no se cumple»
+create function pg_temp.y_no_null(a boolean, b boolean) returns boolean language sql immutable as $f$ select a and coalesce(b, false) $f$;
+create aggregate pg_temp.todas(boolean) (sfunc = pg_temp.y_no_null, stype = boolean, initcond = 'true');
 create function pg_temp.k(p text) returns uuid language sql immutable as $f$ select md5('p316|' || p)::uuid $f$;
 create or replace function public._inv_conteo_fecha(p_dia date) returns date language sql immutable set search_path = public, pg_temp as $x$ select p_dia $x$;
 create function pg_temp.hoy() returns date language sql stable as $f$ select public._inv_hoy_cr() $f$;
@@ -71,7 +74,8 @@ declare r jsonb; begin
 exception when others then
   reset role; perform set_config('request.jwt.claims', '', true); return jsonb_build_object('error', sqlstate || ':' || sqlerrm);
 end $f$;
-create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
+-- lo que la base ACEPTA devuelve «paso», nunca null: un null se perdía en `and` y en bool_and (las otras baterías siguen con la de antes)
+create function pg_temp.err(p jsonb) returns text language sql as $f$ select coalesce(left(p->>'error', 5), 'paso') $f$;
 -- contar HOY desde la tablet, por la función de siempre
 create function pg_temp.env(p text, p_id text, p_lugar text, p_lin jsonb, p_no text[] default null, p_tipo text default 'parcial', p_conf boolean default true) returns jsonb language sql as $f$
   select pg_temp.como(null, format('public.inv_aparato_enviar(%L, %L::jsonb)', pg_temp.cred(p), jsonb_build_object('id', pg_temp.k(p || p_id), 'empleado_id', pg_temp.k(p || 'NO'), 'lugar_id', pg_temp.k(p || p_lugar), 'tipo', p_tipo,
@@ -121,28 +125,30 @@ select pg_temp.r('A01 anota y responde solo lo suyo', pg_temp.anotar('s1', 'm1',
 select pg_temp.r('A02 queda qué, cuánto, por qué, quién, desde dónde y cuándo', (select (location_id, area, producto_id, cantidad, unidad, motivo, empleado_id, dispositivo_id) = ('s1', 'cocina', pg_temp.k('s1pesc'), 800::numeric, 'g', 'se_vencio', pg_temp.k('s1NO'), pg_temp.k('s1D'))
   and tecleado is null and nota is null and anulada_en is null and momento = now() - interval '1 minute' from pg_temp.m('s1', 'm1')));
 select pg_temp.r('A03 el mismo id otra vez: «repetida», una fila', pg_temp.anotar('s1', 'm1', 'pesc', 800) @> '{"ok": true, "repetida": true}' and pg_temp.cuantas('s1') = 1);
-select pg_temp.r('A04 el mismo id con otro contenido: rechazo, y la fila queda igual', (select bool_and(pg_temp.err(pg_temp.anotar('s1', 'm1', q, c, x)) = '23505') from (values
+select pg_temp.r('A04 el mismo id con otro contenido: rechazo, y la fila queda igual', (select pg_temp.todas(pg_temp.err(pg_temp.anotar('s1', 'm1', q, c, x)) = '23505') from (values
     ('pesc', 900, '{}'::jsonb), ('agua', 800, '{"unidad": "g"}'), ('pesc', 800, '{"motivo": "se_cayo"}'), ('pesc', 800, '{"motivo": "otro", "nota": "x"}'), ('pesc', 800, jsonb_build_object('empleado_id', pg_temp.k('s1JE'))), ('pesc', 800, '{"en_kilos": true}'),
     ('pesc', 800, '{"unidad": "ud"}'), ('pesc', 800, jsonb_build_object('anotada_en', now() - interval '9 minutes'))) v(q, c, x)) and (pg_temp.m('s1', 'm1')).cantidad = 800 and pg_temp.cuantas('s1') = 1);
 select pg_temp.r('A05 el mismo id desde otra área: rechazo', pg_temp.err(pg_temp.anotar('s1', 'm1', 'pesc', 800, '{}', 'barra')) = '23505');
-select pg_temp.r('A06 el mismo id desde otro local: rechazo, sin decir de quién es', pg_temp.anotar('s2', 'x', 'pesc', 800, jsonb_build_object('id', pg_temp.k('s1m1')))->>'error' = '23505:ese id ya se usó para otra merma');
+select pg_temp.r('A06 el mismo id desde otro local: rechazo, sin decir de quién es', pg_temp.anotar('s2', 'x', 'pesc', 800, jsonb_build_object('id', pg_temp.k('s1m1')))->>'error' = '23505:ese id ya se usó para otra merma'
+  and pg_temp.err(pg_temp.anotar('s2', 'x', 'pesc', 800, jsonb_build_object('id', pg_temp.k('s1m1'), 'producto_id', pg_temp.k('s1pesc'), 'empleado_id', pg_temp.k('s1NO')))) = '23505');   -- todo igual menos el local
 select pg_temp.r('A07 en kilos, un producto en gramos', pg_temp.anotar('s1', 'm2', 'pesc', 1.2, '{"en_kilos": true}')->>'cantidad' = '1200' and (select (tecleado, tecleado_unidad) = (1.2, 'kg') from pg_temp.m('s1', 'm2')) and pg_temp.anotar('s1', 'm2', 'pesc', 1.2, '{"en_kilos": true}') @> '{"repetida": true}');
 select pg_temp.r('A08 en kilos, por unidad con contenido: 1 kg de un paquete de 5 kg = 0,2', pg_temp.anotar('s1', 'm3', 'arroz', 1, '{"en_kilos": true}')->>'cantidad' = '0.2' and (pg_temp.m('s1', 'm3')).unidad = 'ud');
 select pg_temp.r('A09 en kilos sin el contenido cargado: no se inventa', pg_temp.anotar('s1', 'z', 'agua', 1, '{"en_kilos": true}')->>'error' ~ '^22023:.*cuánto pesa');
-select pg_temp.r('A10 cantidad 0, negativa, NaN, infinita, enorme, vacía o texto', (select bool_and(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, jsonb_build_object('cantidad', c))) = '22023') from unnest(array['0', '-1', 'NaN', 'Infinity', '1000000', null, 'hola']) c));
-select pg_temp.r('A11 un producto de la otra área, sin lugar, de baja o de otro local', (select bool_and(pg_temp.err(pg_temp.anotar('s1', 'z', q, 1)) = '22023') from unnest(array['cerv', 'suelto', 'baja']) q)
+select pg_temp.r('A10 cantidad 0, negativa, NaN, infinita, enorme, vacía o texto', (select pg_temp.todas(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, jsonb_build_object('cantidad', c))) = '22023') from unnest(array['0', '-1', 'NaN', 'Infinity', '1000000', null, 'hola']) c));
+select pg_temp.r('A11 un producto de la otra área, sin lugar, de baja o de otro local', (select pg_temp.todas(pg_temp.err(pg_temp.anotar('s1', 'z', q, 1)) = '22023') from unnest(array['cerv', 'suelto', 'baja']) q)
   and pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, jsonb_build_object('producto_id', pg_temp.k('s2pesc')))) = '22023');
 select pg_temp.r('A12 el que se cuenta en las dos áreas se anota desde cualquiera', pg_temp.anotar('s1', 'm4', 'dos', 1) ? 'ok' and pg_temp.anotar('s1', 'm5', 'dos', 2, '{}', 'barra') ? 'ok');
-select pg_temp.r('A13 «Otro» sin nota, nota larga, motivo de un plato o inventado', (select bool_and(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, x)) = '22023') from (values ('{"motivo": "otro"}'::jsonb), ('{"motivo": "otro", "nota": "  "}'),
+select pg_temp.r('A13 «Otro» sin nota, nota larga, motivo de un plato o inventado', (select pg_temp.todas(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, x)) = '22023') from (values ('{"motivo": "otro"}'::jsonb), ('{"motivo": "otro", "nota": "  "}'),
   (jsonb_build_object('motivo', 'otro', 'nota', repeat('x', 81))), ('{"motivo": "salio_mal"}'), ('{"motivo": "sobro"}'), ('{"motivo": "recorte"}'), ('{"motivo": null}')) v(x)));
 select pg_temp.r('A14 «Otro» con nota: sin espacios de más, y el reintento la reconoce', pg_temp.anotar('s1', 'm6', 'agua', 0.5, '{"motivo": "otro", "nota": "  Se mojó  "}') ? 'ok' and (pg_temp.m('s1', 'm6')).nota = 'Se mojó'
-  and pg_temp.anotar('s1', 'm6', 'agua', 0.5, '{"motivo": "otro", "nota": "  Se mojó  "}') @> '{"repetida": true}');
-select pg_temp.r('A15 quien no es empleado activo de este local', (select bool_and(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, jsonb_build_object('empleado_id', e))) in ('42501', '22023')) from unnest(array[pg_temp.k('s2NO'), pg_temp.k('nadie'), null]) e));
+  and pg_temp.anotar('s1', 'm6', 'agua', 0.5, '{"motivo": "otro", "nota": "  Se mojó  "}') @> '{"repetida": true}'
+  and pg_temp.err(pg_temp.anotar('s1', 'm6', 'agua', 0.5, '{"motivo": "otro", "nota": "Se cayó al piso"}')) = '23505');
+select pg_temp.r('A15 quien no es empleado activo de este local', (select pg_temp.todas(pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, jsonb_build_object('empleado_id', e))) in ('42501', '22023')) from unnest(array[pg_temp.k('s2NO'), pg_temp.k('nadie'), null]) e));
 select pg_temp.r('A16 credencial inventada, corta o de otra área; área nula', pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, '{}', 'cocina', repeat('q', 40))) = '42501' and pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, '{}', 'cocina', 'corta')) = '42501'
   and pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, '{}', 'cocina', pg_temp.cred('s1-2'))) = '42501' and pg_temp.err(pg_temp.anotar('s1', 'z', 'agua', 1, '{}', null)) = '42501');
-select pg_temp.r('A17 envío ilegible: id, fechas o reloj absurdos', (select bool_and(pg_temp.anotar('s1', 'z', 'agua', 1, x)->>'error' like '22023:envío ilegible%') from (values ('{"id": "x"}'::jsonb), ('{"id": null}'), ('{"anotada_en": null}'), ('{"anotada_en": "infinity"}'), ('{"anotada_en": "-infinity"}'),
+select pg_temp.r('A17 envío ilegible: id, fechas o reloj absurdos', (select pg_temp.todas(pg_temp.anotar('s1', 'z', 'agua', 1, x)->>'error' like '22023:envío ilegible%') from (values ('{"id": "x"}'::jsonb), ('{"id": null}'), ('{"anotada_en": null}'), ('{"anotada_en": "infinity"}'), ('{"anotada_en": "-infinity"}'),
   ('{"anotada_en": "290000-01-01T00:00:00Z", "reloj_aparato": "infinity"}'), ('{"anotada_en": "0001-01-01T00:00:00Z"}'), ('{"reloj_aparato": "hola"}'), ('{"producto_id": null}'), ('{"unidad": null}'), ('{"en_kilos": "quizá"}')) v(x)));
-select pg_temp.r('A18 un cuerpo que no es una merma', (select bool_and(pg_temp.err(pg_temp.como(null, format('public.inv_aparato_merma_anotar(%L, %L, %L::jsonb)', pg_temp.cred('s1'), 'cocina', x))) = '22023') from unnest(array['null', '[]', '{}', '"x"', '5']) x));
+select pg_temp.r('A18 un cuerpo que no es una merma', (select pg_temp.todas(pg_temp.err(pg_temp.como(null, format('public.inv_aparato_merma_anotar(%L, %L, %L::jsonb)', pg_temp.cred('s1'), 'cocina', x))) = '22023') from unnest(array['null', '[]', '{}', '"x"', '5']) x));
 select pg_temp.r('A19 vale la hora del servidor menos la espera: tablet 5 h adelantada, sin señal 2 h', pg_temp.anotar('s1', 'm7', 'agua', 1, jsonb_build_object('anotada_en', now() + interval '3 hours', 'reloj_aparato', now() + interval '5 hours')) ? 'ok'
   and (select momento = now() - interval '2 hours' and anotada_en = now() + interval '3 hours' and recibida_en = now() from pg_temp.m('s1', 'm7')));
 select pg_temp.r('A20 nunca después de ahora: reloj que retrocede, o sin reloj', pg_temp.anotar('s1', 'm8', 'agua', 1, jsonb_build_object('anotada_en', now() + interval '3 hours', 'reloj_aparato', now())) ? 'ok' and (pg_temp.m('s1', 'm8')).momento = now()
@@ -169,34 +175,44 @@ select pg_temp.r('L05 «lo de siempre»: primero lo que más se anota', pg_temp.
 select pg_temp.arma('s3'); select pg_temp.prod('s3', 'p' || g, 'ud', 'A') from generate_series(1, 11) g;
 create temp table _s3 on commit drop as select pg_temp.anotar('s3', 'v' || g, 'p' || g, 1, pg_temp.hace(case g when 1 then 31 when 2 then 2 when 3 then 1 else 0 end)) as x from generate_series(1, 11) g;
 update public.inv_producto_lugar set activo = false, baja_por = pg_temp.k('OW'), baja_en = now() where producto_id = pg_temp.k('s3p4');
-select pg_temp.r('L06 hasta 8, de los últimos 30 días y que el área siga contando', (select bool_and(x ? 'ok') from _s3) and (select jsonb_array_length(l) = 8 and not l ? pg_temp.k('s3p1')::text and not l ? pg_temp.k('s3p4')::text from (select pg_temp.lista('s3')->'siempre' l) y));
+select pg_temp.r('L06 hasta 8, de los últimos 30 días y que el área siga contando', (select pg_temp.todas(x ? 'ok') from _s3) and (select jsonb_array_length(l) = 8 and not l ? pg_temp.k('s3p1')::text and not l ? pg_temp.k('s3p4')::text from (select pg_temp.lista('s3')->'siempre' l) y));
 select pg_temp.r('L07 hoy y ayer, no antes; con su día', (select count(*) = 9 and count(*) filter (where (x->>'dia')::date = pg_temp.hoy() - 1) = 1 from jsonb_array_elements(pg_temp.lista('s3')->'mermas') x));
+
+select pg_temp.arma('s4'), pg_temp.prod('s4', 'dos', 'ud', 'AC');
+select pg_temp.r('L08 «lo de siempre» de un área no trae lo que se anotó en la otra', pg_temp.anotar('s4', 'b1', 'dos', 1, '{}', 'barra') ? 'ok' and pg_temp.lista('s4', 'barra')->'siempre' ? pg_temp.k('s4dos')::text and pg_temp.lista('s4')->'siempre' = '[]');
 
 -- ── X · anular ──
 select pg_temp.r('X01 otra persona: no le toca', pg_temp.anular('s1', 'm1', 'JB')->>'error' = '42501:solo la anula quien la anotó o el jefe de Cocina' and (pg_temp.m('s1', 'm1')).anulada_en is null);
 select pg_temp.r('X02 quien la anotó, el mismo día: queda la fila, con quién, cuándo y por qué', pg_temp.anular('s1', 'm1') = '{"ok": true, "repetida": false}' and (select anulada_en = now() and (anulada_motivo, anulada_empleado, anulada_dispositivo, cantidad) = ('cantidad', pg_temp.k('s1NO'), pg_temp.k('s1D'), 800::numeric) from pg_temp.m('s1', 'm1')));
 select pg_temp.r('X03 otra vez: «repetida», y no cambia quién ni por qué', pg_temp.anular('s1', 'm1', 'JE', 'no_era') = '{"ok": true, "repetida": true}' and (pg_temp.m('s1', 'm1')).anulada_motivo = 'cantidad');
-select pg_temp.r('X04 el jefe anula la de otro', pg_temp.anular('s1', 'm2', 'JE', 'no_era') @> '{"ok": true}');
+select pg_temp.r('X04 el jefe anula la de otro', pg_temp.anular('s1', 'm2', 'JE', 'no_era') @> '{"ok": true}' and (pg_temp.m('s1', 'm2')).anulada_empleado = pg_temp.k('s1JE') and (pg_temp.m('s1', 'm2')).empleado_id = pg_temp.k('s1NO'));
 select pg_temp.r('X05 el jefe de Barra no es jefe en Cocina', pg_temp.err(pg_temp.anular('s1', 'm3', 'JB')) = '42501');
-select pg_temp.r('X00 las de ayer y anteayer entraron', (select bool_and(pg_temp.anotar('s1', i, 'agua', 1, pg_temp.hace(d) || case when i = 'je' then jsonb_build_object('empleado_id', pg_temp.k('s1JE')) else '{}' end) ? 'ok') from (values ('ay1', 1), ('ay2', 1), ('ay3', 1), ('je', 1), ('an', 2)) v(i, d)));
+select pg_temp.r('X00 las de ayer y anteayer entraron', (select pg_temp.todas(pg_temp.anotar('s1', i, 'agua', 1, pg_temp.hace(d) || case when i = 'je' then jsonb_build_object('empleado_id', pg_temp.k('s1JE')) else '{}' end) ? 'ok') from (values ('ay1', 1), ('ay2', 1), ('ay3', 1), ('je', 1), ('an', 2)) v(i, d)));
 select pg_temp.r('X06 al día siguiente: quien la anotó no; el jefe sí', pg_temp.anular('s1', 'ay1')->>'error' = '42501:es de ayer: solo la anula el jefe de Cocina' and pg_temp.anular('s1', 'ay1', 'JE') @> '{"ok": true}' and pg_temp.anular('s1', 'je', 'JE') @> '{"ok": true}');
-select pg_temp.r('X07 dos días después: nadie desde la tablet', (select bool_and(pg_temp.anular('s1', 'an', q)->>'error' = 'P0001:ya no se anula desde acá. Avisale al encargado') from unnest(array['NO', 'JE']) q));
+select pg_temp.r('X07 dos días después: nadie desde la tablet', (select pg_temp.todas(pg_temp.anular('s1', 'an', q)->>'error' = 'P0001:ya no se anula desde acá. Avisale al encargado') from unnest(array['NO', 'JE']) q));
 update public.inv_jefes_area set vigente = false where location_id = 's1' and area = 'cocina';
 select pg_temp.r('X08 sin jefe marcado: la de ayer ya no se anula; la de hoy, quien la anotó', pg_temp.err(pg_temp.anular('s1', 'ay2')) = 'P0001' and pg_temp.err(pg_temp.anular('s1', 'ay2', 'JE')) = 'P0001' and pg_temp.err(pg_temp.anular('s1', 'm3', 'JE')) = '42501' and pg_temp.anular('s1', 'm3') @> '{"ok": true}');
 update public.inv_jefes_area set vigente = true where location_id = 's1' and area = 'cocina';
 select pg_temp.r('X09 de otra área, otro local o inventada: el mismo rechazo', (select count(*) = 3 and count(distinct e) = 1 and min(e) = '22023:esa merma no es de este local y área' from (values (pg_temp.anular('s1', 'm5', 'JE')->>'error'), (pg_temp.anular('s1', 'nada', 'JE')->>'error'),
   (pg_temp.como(null, format('public.inv_aparato_merma_anular(%L, %L, %L, %L, %L)', pg_temp.cred('s2'), 'cocina', pg_temp.k('s2JE'), pg_temp.k('s1m4'), 'no_era'))->>'error')) v(e)));
-select pg_temp.r('X10 sin motivo o inventado, sin nombre, o con la credencial de otra área', pg_temp.err(pg_temp.anular('s1', 'm4', 'NO', null)) = '22023' and pg_temp.err(pg_temp.anular('s1', 'm4', 'NO', 'porque sí')) = '22023' and pg_temp.err(pg_temp.anular('s1', 'm4', 'nadie')) = '42501'
+select pg_temp.r('X10 sin motivo o inventado, sin nombre, o con la credencial de otra área', pg_temp.err(pg_temp.anular('s1', 'm4', 'NO', null)) = '22023' and pg_temp.err(pg_temp.anular('s1', 'm4', 'NO', 'porque sí')) = '22023' and pg_temp.anular('s1', 'm4', 'nadie')->>'error' = '42501:el nombre elegido no es un empleado activo de este local'
   and pg_temp.err(pg_temp.anular('s1', 'm4', 'JE', 'no_era', 'cocina', pg_temp.cred('s1-2'))) = '42501');
 select pg_temp.r('X11 la anulada sigue a la vista en la tablet, y no cuenta para «lo de siempre»', (select x->>'anulada' = 'true' from jsonb_array_elements(pg_temp.lista('s1')->'mermas') x where x->>'id' = pg_temp.k('s1m1')::text) and not pg_temp.lista('s1')->'siempre' ? pg_temp.k('s1pesc')::text);
 select pg_temp.r('X12 reintentar una anulada no la revive', pg_temp.anotar('s1', 'm1', 'pesc', 800) @> '{"repetida": true}' and (pg_temp.m('s1', 'm1')).anulada_en is not null);
 
+select pg_temp.r('X13 el día es el de Costa Rica: la de ayer a las 23:30 (en Londres ya es hoy) es de ayer', pg_temp.anotar('s1', 'noche', 'agua', 1, jsonb_build_object('anotada_en', pg_temp.hora(1, '23:30'), 'reloj_aparato', now())) ? 'ok'
+  and pg_temp.anular('s1', 'noche')->>'error' like '42501:es de ayer%' and pg_temp.anular('s1', 'noche', 'JE') @> '{"ok": true}');
+
 -- ── C · candado: ni el dueño de la base la cambia, la borra ni la vacía ──
-select pg_temp.r('C01 no se cambia nada', (select bool_and(pg_temp.probar(format('update public.inv_mermas set %s where id = %L', x, pg_temp.k('s1m4'))) = '42501') from unnest(array['cantidad = 1.5', $$motivo = 'se_cayo'$$, $$momento = now() - interval '3 days'$$, $$nota = 'x'$$, 'empleado_id = null',
-  $$cantidad = 9, anulada_en = now(), anulada_motivo = 'no_era', anulada_empleado = empleado_id, anulada_dispositivo = dispositivo_id$$, $$location_id = 's2'$$]) x));
-select pg_temp.r('C02 una anulada no se des-anula ni cambia', (select bool_and(pg_temp.probar(format('update public.inv_mermas set %s where id = %L', x, pg_temp.k('s1m1'))) = '42501') from unnest(array['anulada_en = null, anulada_motivo = null, anulada_empleado = null, anulada_dispositivo = null', $$anulada_motivo = 'no_era'$$]) x));
+select pg_temp.r('C01 no se cambia nada', (select pg_temp.todas(pg_temp.probar(format('update public.inv_mermas set %s where id = %L', x, pg_temp.k('s1m4'))) = '42501') from unnest(array['cantidad = 1.5', $$motivo = 'se_cayo'$$, $$momento = now() - interval '3 days'$$, $$nota = 'x'$$, 'empleado_id = null',
+  $$cantidad = 9, anulada_en = now(), anulada_motivo = 'no_era', anulada_empleado = empleado_id, anulada_dispositivo = dispositivo_id$$, $$location_id = 's2'$$,
+  $$momento = momento - interval '1 day', anulada_en = now(), anulada_motivo = 'no_era', anulada_empleado = empleado_id, anulada_dispositivo = dispositivo_id$$]) x));
+select pg_temp.r('C02 una anulada no se des-anula ni cambia', (select pg_temp.todas(pg_temp.probar(format('update public.inv_mermas set %s where id = %L', x, pg_temp.k('s1m1'))) = '42501') from unnest(array['anulada_en = null, anulada_motivo = null, anulada_empleado = null, anulada_dispositivo = null', $$anulada_motivo = 'no_era'$$]) x));
 select pg_temp.r('C03 no se borra ni se vacía', pg_temp.probar('delete from public.inv_mermas') = '42501' and pg_temp.probar('truncate public.inv_mermas') = '42501');
 select pg_temp.r('C04 sin producto ni ficha no entra', pg_temp.probar(format($$insert into public.inv_mermas (id, location_id, area, cantidad, unidad, motivo, anotada_en, momento, empleado_id, dispositivo_id) values (%L, 's1', 'cocina', 1, 'ud', 'se_cayo', now(), now(), %L, %L)$$, pg_temp.k('q'), pg_temp.k('s1NO'), pg_temp.k('s1D'))) = '23514');
+
+select pg_temp.r('C05 pasado el plazo, gerencia la anula con un update firmado (el del PASE), una vez', pg_temp.probar(format($$update public.inv_mermas set anulada_en = now(), anulada_motivo = 'no_era', anulada_perfil = %L where id = %L and anulada_en is null$$, pg_temp.k('OW'), pg_temp.k('s1an'))) = 'paso'
+  and pg_temp.probar(format($$update public.inv_mermas set anulada_en = now(), anulada_motivo = 'no_era', anulada_perfil = %L where id = %L$$, pg_temp.k('OW'), pg_temp.k('s1m1'))) = '42501');
 
 -- ── N · lo que no puede moverse ──
 create function pg_temp.inmovil() returns boolean language plpgsql as $f$ declare a text := pg_temp.mundo('s1'); n bigint := pg_temp.cuantas('s1'); v boolean := false; begin begin
@@ -209,23 +225,26 @@ select pg_temp.r('N02 contar y cerrar andan igual, con mermas', pg_temp.env('s1'
   and pg_temp.como(null, format($$public.inv_aparato_cierre_cerrar(%L, 'cocina', %L, %L, %L, true)$$, pg_temp.cred('s1'), pg_temp.k('s1JE'), pg_temp.k('cz'), pg_temp.como(null, format($$public.inv_aparato_cierre_ver(%L, 'cocina')$$, pg_temp.cred('s1')))->>'huella')) ? 'cierre');
 
 -- ── G · gerencia ──
-select pg_temp.r('G01 dueño, contador y manager de ese local; el resto 42501', (select bool_and(jsonb_typeof(pg_temp.ger(x, 's1')) = 'array') from unnest(array['OW', 'CO', 'MA']) x) and (select bool_and(pg_temp.err(pg_temp.ger(x, 's1')) = '42501') from unnest(array['MB', 'SA', 'IN']) x)
+select pg_temp.r('G01 dueño, contador y manager de ese local; el resto 42501', (select pg_temp.todas(jsonb_typeof(pg_temp.ger(x, 's1')) = 'array') from unnest(array['OW', 'CO', 'MA']) x) and (select pg_temp.todas(pg_temp.err(pg_temp.ger(x, 's1')) = '42501') from unnest(array['MB', 'SA', 'IN']) x)
   and pg_temp.err(pg_temp.como(null, format('public.inv_mermas(%L, %L, %L, %L)', 's1', 'cocina', pg_temp.hoy(), pg_temp.hoy()))) = '42501');
 select pg_temp.r('G02 con quién la anotó, desde qué tablet y la anulación', (select x @> '{"quien": "Nadie Ficticio", "aparato": "Tablet ficticia", "anulada_motivo": "cantidad", "anulo": "Nadie Ficticio", "cantidad": 800}' from jsonb_array_elements(pg_temp.ger('CO', 's1')) x where x->>'id' = pg_temp.k('s1m1')::text));
 select pg_temp.r('G03 sin plata ni proveedor', pg_temp.claves(pg_temp.ger('OW', 's1')) = 'anulada_en anulada_motivo anulo aparato cantidad id momento motivo nombre nota producto_id quien recibida_en tecleado tecleado_unidad unidad unidad_hoy', pg_temp.claves(pg_temp.ger('OW', 's1')));
-select pg_temp.r('G04 por día de Costa Rica, con los dos bordes', jsonb_array_length(pg_temp.ger('MA', 's1', 'cocina', 1, 1)) = 4 and jsonb_array_length(pg_temp.ger('MA', 's1', 'cocina', 2, 2)) = 1 and jsonb_array_length(pg_temp.ger('MA', 's1', 'barra')) = 1);
+select pg_temp.r('G04 por día de Costa Rica, con los dos bordes', jsonb_array_length(pg_temp.ger('MA', 's1', 'cocina', 1, 1)) = 5 and jsonb_array_length(pg_temp.ger('MA', 's1', 'cocina', 2, 2)) = 1 and jsonb_array_length(pg_temp.ger('MA', 's1', 'barra')) = 1);
 select pg_temp.r('G05 fechas al revés, más de tres meses, área inventada o nula', pg_temp.err(pg_temp.ger('OW', 's1', 'cocina', 0, 1)) = '22023' and pg_temp.err(pg_temp.ger('OW', 's1', 'cocina', 93)) = '22023' and pg_temp.err(pg_temp.ger('OW', 's1', 'sushi')) = '22023' and pg_temp.err(pg_temp.ger('OW', 's1', null)) = '22023');
 
 -- ── P · permisos de la base ──
-select pg_temp.r('P01 la tabla no se lee ni se escribe directo', (select bool_and(not has_table_privilege(r, 'public.inv_mermas', p)) from unnest(array['anon', 'authenticated']) r, unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p) and (select relrowsecurity from pg_class where oid = 'public.inv_mermas'::regclass));
+select pg_temp.r('P01 la tabla no se lee ni se escribe directo', (select pg_temp.todas(not has_table_privilege(r, 'public.inv_mermas', p)) from unnest(array['anon', 'authenticated']) r, unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p) and (select relrowsecurity from pg_class where oid = 'public.inv_mermas'::regclass));
 select pg_temp.r('P02 quién ejecuta qué', (select string_agg(p.proname || ':' || concat(case when has_function_privilege('anon', p.oid, 'execute') then 'a' end, case when has_function_privilege('authenticated', p.oid, 'execute') then 'u' end, case when has_function_privilege('service_role', p.oid, 'execute') then 's' end), ' ' order by p.proname collate "C")
      from pg_proc p where p.pronamespace = 'public'::regnamespace and p.oid::regprocedure::text not in (select f from _antes316))
   = '_inv_mermas_candado: inv_aparato_merma_anotar:au inv_aparato_merma_anular:au inv_aparato_merma_hoy:au inv_mermas:u');
-select pg_temp.r('P03 search_path fijo; las que leen tablas, security definer', (select bool_and(p.proconfig::text like '%search_path=public, pg_temp%' and (p.prosecdef or p.proname = '_inv_mermas_candado')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.oid::regprocedure::text not in (select f from _antes316)));
+select pg_temp.r('P03 search_path fijo; las que leen tablas, security definer', (select pg_temp.todas(p.proconfig::text like '%search_path=public, pg_temp%' and (p.prosecdef or p.proname = '_inv_mermas_candado')) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.oid::regprocedure::text not in (select f from _antes316)));
 select pg_temp.r('P04 la tabla no tiene ninguna columna de plata ni de proveedor', not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'inv_mermas' and column_name ~* 'cost|crc|colon|monto|proveed|precio'));
 select pg_temp.r('P05 ninguna función de antes cambió', not exists (select f, h, acl from _antes316 where f !~ '_inv_conteo_fecha' except select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace));
 insert into public.inv_mermas (id, location_id, area, producto_id, cantidad, unidad, motivo, anotada_en, momento, empleado_id, dispositivo_id) select gen_random_uuid(), 's2', 'cocina', pg_temp.k('s2pesc'), 1, 'g', 'se_cayo', now(), now(), pg_temp.k('s2NO'), pg_temp.k('s2D') from generate_series(1, 200);
 select pg_temp.r('P06 tope de 200 por aparato y día; otra tablet sigue, y un reintento también', pg_temp.err(pg_temp.anotar('s2', 'z', 'pesc', 1)) = '54000' and pg_temp.anotar('s1', 'm12', 'agua', 1) ? 'ok' and pg_temp.anotar('s1', 'm12', 'agua', 1) @> '{"repetida": true}');
+select pg_temp.prod('s2', 'cerv', 'botella', 'C'), pg_temp.prod('s4', 'cerv', 'botella', 'C');
+insert into public.inv_mermas (id, location_id, area, producto_id, cantidad, unidad, motivo, anotada_en, recibida_en, momento, empleado_id, dispositivo_id) select gen_random_uuid(), 's4', 'barra', pg_temp.k('s4cerv'), 1, 'botella', 'se_cayo', x.t, x.t, x.t, pg_temp.k('s4NO'), pg_temp.k('s4D2') from generate_series(1, 200), (select pg_temp.hora(1, '20:00') t) x;
+select pg_temp.r('P08 el tope es del aparato, no del local, y del día de Costa Rica', pg_temp.anotar('s2', 'c1', 'cerv', 1, '{}', 'barra', pg_temp.cred('s2-2')) ? 'ok' and pg_temp.anotar('s4', 'c1', 'cerv', 1, '{}', 'barra', pg_temp.cred('s4-2')) ? 'ok');
 update public.inv_dispositivos set revocado_en = now(), revocado_por = pg_temp.k('OW') where id = pg_temp.k('s3D');
 select pg_temp.r('P07 aparato revocado: ni ve, ni anota, ni anula', pg_temp.err(pg_temp.lista('s3')) = '42501' and pg_temp.err(pg_temp.anotar('s3', 'z', 'p5', 1)) = '42501' and pg_temp.err(pg_temp.anular('s3', 'v5')) = '42501');
 
@@ -284,6 +303,17 @@ select pg_temp.mutar('M28 el tope cuenta también el reintento: lo que ya entró
   if not found', 'select * into q from public.inv_mermas m where false;
   if not found', $$pg_temp.anotar('s2', 'z', 'pesc', 1, jsonb_build_object('id', (select id from public.inv_mermas where location_id = 's2' limit 1), 'motivo', 'se_cayo'))->>'error' = '23505:ese id ya se usó para otra merma'$$);
 select pg_temp.mutar('M29 el jefe se reconoce sin mirar la marca', pg_temp.fx(), 'where j.id = p_empleado', 'where true', $$pg_temp.err(pg_temp.anular('s1', 'm4', 'JB')) = '42501'$$);
+select pg_temp.mutar('M30 el mismo id con otra nota pasa por repetida', pg_temp.fa(), 'q.motivo, q.nota, q.anotada_en', 'q.motivo, n.nota, q.anotada_en', $$pg_temp.err(pg_temp.anotar('s1', 'm6', 'agua', 0.5, '{"motivo": "otro", "nota": "Se cayó al piso"}')) = '23505'$$);
+select pg_temp.mutar('M31 el mismo id con otra persona pasa por repetida', pg_temp.fa(), 'q.producto_id, q.empleado_id, q.unidad', 'q.producto_id, n.empleado_id, q.unidad', $$pg_temp.err(pg_temp.anotar('s1', 'm1', 'pesc', 800, jsonb_build_object('empleado_id', pg_temp.k('s1JE')))) = '23505'$$);
+select pg_temp.mutar('M32 el mismo id desde otro local pasa por repetida', pg_temp.fa(), 'if (q.location_id, q.area', 'if (d.location_id, q.area', $$pg_temp.err(pg_temp.anotar('s2', 'x', 'pesc', 800, jsonb_build_object('id', pg_temp.k('s1m1'), 'producto_id', pg_temp.k('s1pesc'), 'empleado_id', pg_temp.k('s1NO')))) = '23505'$$);
+select pg_temp.mutar('M33 el plazo en hora de Londres', pg_temp.fx(), $$q.momento at time zone 'America/Costa_Rica'$$, $$q.momento at time zone 'UTC'$$, $$pg_temp.anotar('s1', 'qn2', 'agua', 1, jsonb_build_object('anotada_en', pg_temp.hora(1, '23:30'), 'reloj_aparato', now())) ? 'ok' and pg_temp.err(pg_temp.anular('s1', 'qn2')) = '42501'$$);
+select pg_temp.mutar('M34 anota mal quién la anuló', pg_temp.fx(), 'anulada_empleado = p_empleado', 'anulada_empleado = q.empleado_id', $$pg_temp.anular('s1', 'm4', 'JE') ? 'ok' and (pg_temp.m('s1', 'm4')).anulada_empleado = pg_temp.k('s1JE')$$);
+select pg_temp.mutar('M35 el candado deja mover la hora al anular', '_inv_mermas_candado()', $$array['anulada_en',$$, $$array['momento', 'anulada_en',$$, $$pg_temp.probar(format('update public.inv_mermas set momento = momento - interval ''1 day'', anulada_en = now(), anulada_motivo = ''no_era'', anulada_empleado = empleado_id, anulada_dispositivo = dispositivo_id where id = %L', pg_temp.k('s1m4'))) = '42501'$$);
+select pg_temp.mutar('M36 «lo de siempre» mezcla áreas', pg_temp.fl(), 'm.area = p_area and m.anulada_en is null', 'm.anulada_en is null', $$pg_temp.lista('s4')->'siempre' = '[]'$$);
+select pg_temp.mutar('M37 anula un nombre que no es de este local', pg_temp.fx(), 'where e.id = p_empleado', 'where true', $$pg_temp.anular('s1', 'm4', 'nadie')->>'error' like '%no es un empleado activo%'$$);
+select pg_temp.mutar('M38 el tope es de todo el local', pg_temp.fa(), 'm.dispositivo_id = d.id', 'm.location_id = d.location_id', $$pg_temp.anotar('s2', 'c2', 'cerv', 1, '{}', 'barra', pg_temp.cred('s2-2')) ? 'ok'$$);
+select pg_temp.mutar('M39 el tope cuenta el día en Londres', pg_temp.fa(), $$public._inv_hoy_cr()::timestamp at time zone 'America/Costa_Rica'$$, $$public._inv_hoy_cr()::timestamp at time zone 'UTC'$$, $$pg_temp.anotar('s4', 'c2', 'cerv', 1, '{}', 'barra', pg_temp.cred('s4-2')) ? 'ok'$$);
+select pg_temp.mutar('M40 una función del aparato sin search_path', pg_temp.fl(), ' SET search_path TO ''public'', ''pg_temp''', '', $$(select pg_temp.todas(p.proconfig::text like '%search_path=public, pg_temp%') from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname ~ 'merma')$$);
 insert into _r316 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m316;
 
 -- ── vuelta atrás ──

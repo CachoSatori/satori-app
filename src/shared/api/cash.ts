@@ -239,6 +239,23 @@ export async function getCashMovementById(id: string): Promise<CashMovement | nu
   return (data as CashMovement | null) ?? null
 }
 
+/**
+ * ¿Ese turno de propinas ya tiene su movimiento en Caja (pagado o pendiente)? Directo de la base, sin caché ni cola: se
+ * pregunta justo antes de registrar otro. Un rechazado no cuenta. Si no se puede saber, falla: nunca «no» por las dudas.
+ */
+export async function propinaRegistradaEnServidor(tipSessionId: string, descripcion: string): Promise<boolean> {
+  const turno = await supabase.from('tip_sessions').select('*').eq('id', tipSessionId).maybeSingle()
+  if (turno.error) throw new Error(turno.error.message)
+  // Sin sesión de usuario la base no da error, devuelve vacío: eso no es «no está pagada».
+  const local = (turno.data as { location_id?: string } | null)?.location_id
+  if (!local) throw new Error('No se pudo leer el turno de propinas.')
+  const { data, error } = await supabase.from('cash_movements').select('id')
+    .eq('subcategory', 'Propinas por turno').eq('description', descripcion).eq('location_id' as 'id', local)
+    .neq('status', 'rechazado').limit(1)
+  if (error) throw new Error(error.message)
+  return (data ?? []).length > 0
+}
+
 export async function getAllCashMovements(days = 1000): Promise<CashMovement[]> {
   const since = new Date()
   since.setDate(since.getDate() - days)

@@ -17,6 +17,7 @@ señal con la versión anterior sube igual y pisa el turno.
 - Si el pago contó en un día con cierre completo, no se toca: pide motivo y qué pasó con la plata. Si se movió, crea un «Ajuste de propinas» aparte.
 - Con un ajuste todavía **pendiente**, no se guarda otra diferencia hasta aprobarlo o rechazarlo (`PC008`).
 - «Propinas por pagar» descuenta lo ya ajustado de un turno que quedó sin su pago.
+- Pagar una propina o dejarla pendiente pasa a necesitar señal: la app comprueba en la base que no esté ya registrada.
 - El dueño ve «Propinas corregidas» en el Inicio; el cierre de ese día dice «Propina corregida después del cierre».
 
 **Excepción I5, exacta:** (1) `update … set amount_crc` del pago de ese turno, solo si está pendiente o su día no cerró; (2) `insert` del ajuste, solo con
@@ -108,7 +109,7 @@ hace falta una migración nueva, con su firma, que cree las funciones y los perm
 
 ## Queda abierto (fuera de este pase)
 Cambiar a mano en Movimientos el monto de un pago de un día cerrado · «🗑 Eliminar» un turno con pago · escribir por la API sobre un turno cerrado ·
-un aparato con la lista de «Propinas por pagar» vieja paga el monto anterior a la corrección (ya pasaba).
+dos aparatos que pagan la misma propina en el mismo segundo (ya pasaba; con más diferencia, la app lo comprueba antes de registrar).
 
 ## Firma y bitácora
 Pendiente.

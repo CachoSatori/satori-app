@@ -18,6 +18,7 @@ import {
 import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { avisoQuitarAjuste, notaAjustado } from './ajustePropina'
+import { registrarPropina } from './registrarPropina'
 import { detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { useDeletionNote } from './deletionNote'
@@ -51,6 +52,8 @@ interface Props {
   onMovAdded:         (m: CashMovement) => void
   onError:            (msg: string) => void
   onRefresh:          () => void
+  /** Lo mismo sin tapar la pantalla (no pierde lo que se estaba escribiendo). Sin ella se usa `onRefresh`. */
+  onRefrescar?:       () => void
   /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
   diaPendiente?:      string | null
   /** (#390 I2) Todavía no se sabe si queda un día sin cerrar: la apertura espera («Cargando…») para no abrir sin aviso. */
@@ -97,7 +100,7 @@ interface PagoRow {
 
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
-  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
+  onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh, onRefrescar,
   diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
 }: Props) {
   const { profile } = useAuth()
@@ -311,24 +314,29 @@ export default function CashTurno({
   // Sección plegable (default: cerrada). Solo UI — el estado vive en memoria, sin storage.
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
+  // Relee propinas Y movimientos: solo las propinas dejaría a la vista, como impaga, una que ya se pagó.
+  const releerPropinas = () => { propinas.reintentar(); (onRefrescar ?? onRefresh)() }
+  const registrando = useRef(false)   // doble toque: el estado recién se ve en el próximo dibujo
   const pagarPropina = async (p: TipPayoutSummary, status: 'aprobado' | 'pendiente') => {
-    if (!openSession || !profile || payingProp || !propinas.puedePagar()) return   // anti doble-registro
+    if (!openSession || !profile || payingProp || registrando.current || !propinas.puedePagar()) return   // anti doble-registro
     const accion = status === 'aprobado' ? 'PAGAR ahora' : 'dejar PENDIENTE'
     if (!window.confirm(`¿${accion} las propinas de ${shiftLabel(p.shift_type)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.)`)) return
     if (!propinas.puedePagar()) { onError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
+    registrando.current = true
     setPayingProp(p.session_id)
     try {
       // Forma del egreso COMPARTIDA (propinaEgresoFields) — idéntica a la histórica de esta puerta.
-      const mov = await createCashMovement({
+      const no = await registrarPropina(p, async () => onMovAdded(await createCashMovement({
         session_id:    openSession.id,
         created_by:    profile.id,
         exchange_rate: null,
         ...propinaEgresoFields(p),
         status,                                 // 'pendiente' = el efectivo sigue en caja hasta pagarse
-      })
-      onMovAdded(mov)
+      })))
+      if (no?.releer) releerPropinas()
+      if (no) onError(no.aviso)                 // después de releer: el refresco limpia el aviso anterior
     } catch (e) { onError(e instanceof Error ? e.message : 'Error registrando propinas') }
-    finally { setPayingProp(null) }
+    finally { registrando.current = false; setPayingProp(null) }
   }
 
   // Cierre form
@@ -1267,7 +1275,7 @@ export default function CashTurno({
       {/* Propinas por pagar (Bug C) — plegada por defecto: el encabezado ya dice cuántas y cuánto,
           y el turno no necesita verlas abiertas todo el día. Estado en memoria (sin storage). */}
       {openSession && propinas.estado === 'fallo' && (
-        <ErrorLectura titulo={NO_SE_LEYO} onReintentar={propinas.reintentar}>
+        <ErrorLectura titulo={NO_SE_LEYO} onReintentar={releerPropinas}>
           {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
         </ErrorLectura>
       )}

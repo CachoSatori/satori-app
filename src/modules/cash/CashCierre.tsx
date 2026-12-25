@@ -44,6 +44,7 @@ import AvisoCambioTerminado from './AvisoCambioTerminado'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
 import PropinaCorregidaCierre from './PropinaCorregidaCierre'
 import { notaAjustado } from './ajustePropina'
+import { registrarPropina } from './registrarPropina'
 import { CONFIRMAR_SIN_LEER, detalleSinLeer, NO_SE_LEYO, NO_SE_PAGO, usePropinasPorPagar } from './usePropinasPorPagar'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { claveConfirmacion, fechaCorta, fechaInicialCierre, pideConfirmarFecha, type EstadoPendiente } from './fechaPendiente'
@@ -681,19 +682,28 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // a nivel día y con la FECHA DEL CIERRE: la plata sale HOY del físico aunque el turno de
   // propinas sea de un día anterior (así la resta cae en el día correcto). El movimiento salda
   // el pendiente (description = propKey) y la matemática se recalcula sola al refrescar.
+  // Relee propinas Y movimientos: solo las propinas dejaría a la vista, como impaga, una que ya se pagó.
+  const releerPropinas = () => { propinas.reintentar(); return loadCierres() }
+  const registrando = useRef(false)   // doble toque: el estado recién se ve en el próximo dibujo
   const pagarPropinaCierre = async (p: TipPayoutSummary) => {
-    if (!profile || payingProp || saving || !propinas.puedePagar()) return
+    if (!profile || payingProp || registrando.current || saving || !propinas.puedePagar()) return
     if (!window.confirm(`¿PAGAR ahora las propinas de ${shiftLabel(p.shift_type)} del ${formatDate(p.session_date)} por ${fi(p.total_electronico_crc)}?\n\n(Solo el electrónico — el efectivo ya está en mano del equipo.) Se registra el egreso real y se descuenta del cierre.`)) return
     if (!propinas.puedePagar()) { setError(NO_SE_PAGO); return }   // cambió con la pregunta abierta
+    registrando.current = true
     setPayingProp(p.session_id)
     setError(null)
     try {
-      await createDayMovement({ created_by: profile.id, ...propinaEgresoFields(p), status: 'aprobado', fecha })
+      const no = await registrarPropina(p, () => createDayMovement({ created_by: profile.id, ...propinaEgresoFields(p), status: 'aprobado', fecha }))
+      if (no) {
+        if (no.releer) await releerPropinas()
+        setError(no.aviso)
+        return
+      }
       await loadCierres()   // refresca el libro → lista y matemática se actualizan
       onRefresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo registrar el pago de propinas')
-    } finally { setPayingProp(null) }
+    } finally { registrando.current = false; setPayingProp(null) }
   }
 
   // Diferencia US$ del día YA cerrado — derivada del movimiento de Ajuste de cierre (no hay
@@ -714,7 +724,7 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   // después. Se renderiza en un solo lugar por vez — las dos ramas son excluyentes.
   const propinasDelDia = (<>
     {propinas.estado === 'fallo' && (
-      <ErrorLectura titulo={NO_SE_LEYO} onReintentar={propinas.reintentar}>
+      <ErrorLectura titulo={NO_SE_LEYO} onReintentar={() => { void releerPropinas() }}>
         {detalleSinLeer(propinas.lista, propinasPorPagar.length)}
       </ErrorLectura>
     )}

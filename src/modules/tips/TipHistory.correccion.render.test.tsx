@@ -210,7 +210,7 @@ describe('qué se manda', () => {
 
 describe('abrir', () => {
   it('si abre otro turno mientras lee el primero, no le mete la edición del primero', async () => {
-    let soltar = (_p: Previa) => {}
+    let soltar: (p: Previa) => void = () => {}
     H.previa.mockImplementation(() => new Promise<Previa>(r => { soltar = r }))
     const OTRO = { ...SES, id: 's2', session_date: '2026-12-21' } as unknown as TipSession
     render(<TipHistory sessions={[SES, OTRO]} employees={EMPS} rolePoints={PUNTOS} isManager />)

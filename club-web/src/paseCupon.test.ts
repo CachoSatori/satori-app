@@ -235,7 +235,12 @@ test('tablet: a quien escribe o lee no se le borra nada; tocar, escribir o «Sig
   boton(t.tablet_sigo).click(); expect(f.pregunta()).toBeNull()
   f.pasan(100); expect(f.pregunta()).toBeNull()
   expect(document.querySelector('form')).toBe(f.form)
-  f.pasan(30); f.tocar(boton(t.tablet_nuevo)); boton(t.tablet_nuevo).click()
+  f.tocar()
+  for (const señal of [() => boton(t.tablet_sigo).click(), () => f.tocar(f.campo('a-wa'), 'keydown'), () => f.tocar(f.campo('a-wa'), 'focusin')]) {
+    f.pasan(150); expect(f.pregunta()).toBeTruthy(); señal()   // el lector de pantalla hace clic o mueve el foco sin tocar
+    f.pasan(100); expect(f.pregunta()).toBeNull(); expect(f.campo('a-nombre').value).toBe('Luis Prueba'); f.tocar()
+  }
+  f.pasan(130); f.tocar(boton(t.tablet_nuevo)); boton(t.tablet_nuevo).click()
   expect(f.campo('a-nombre').value).toBe('')
 })
 test('tablet: el formulario vacío no se redibuja, aunque la verificación agregue su campo; dormida, el primer toque la vacía', async () => {
@@ -245,6 +250,10 @@ test('tablet: el formulario vacío no se redibuja, aunque la verificación agreg
   expect(document.querySelector('form')).toBe(f.form); expect(f.pregunta()).toBeNull()
   f.llenar(); f.saltar(FORM_BORRAR_MS); f.tocar()
   expect(f.campo('a-nombre').value).toBe('')
+})
+test('tablet: con solo una casilla marcada también se vacía', async () => {
+  const f = await formulario(); f.campo('a-ok').checked = true; f.pasan(185)
+  expect(f.campo('a-ok').checked).toBe(false)
 })
 test('tablet: mientras se envía no corre; si el envío falla, los datos y el error quedan y el reloj empieza de nuevo', async () => {
   let soltar = () => {}

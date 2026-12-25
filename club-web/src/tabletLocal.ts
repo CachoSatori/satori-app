@@ -11,6 +11,9 @@ export const TABLET_BORRAR_MS = 60_000
 export const FORM_AVISAR_MS = 120_000
 export const FORM_BORRAR_MS = 180_000
 
+/** Que hay alguien: tocar, escribir y lo que manda un lector de pantalla (clic sin toque, mover el foco). */
+const SENALES = ['pointerdown', 'keydown', 'input', 'click', 'focusin']
+
 export interface Vigilancia {
   ms?: number
   ahora?: () => number
@@ -28,7 +31,7 @@ export function vigilarInactividad(alVencer: () => void, { ms = TABLET_BORRAR_MS
   let ultimo = ahora()
   const parar = () => {
     clearInterval(reloj)
-    for (const k of ['pointerdown', 'keydown', 'input']) document.removeEventListener(k, toque, true)
+    for (const k of SENALES) document.removeEventListener(k, toque, true)
     document.removeEventListener('visibilitychange', ver)
     antes?.el.remove()
   }
@@ -45,7 +48,7 @@ export function vigilarInactividad(alVencer: () => void, { ms = TABLET_BORRAR_MS
     if (antes && !antes.el.contains(e.target as Node)) antes.el.remove()
   }
   const reloj = setInterval(ver, 1000)
-  for (const k of ['pointerdown', 'keydown', 'input']) document.addEventListener(k, toque, true)
+  for (const k of SENALES) document.addEventListener(k, toque, true)
   document.addEventListener('visibilitychange', ver)
   return parar
 }

@@ -798,8 +798,8 @@ function PanelReferente({ a, modo, setModo, creditos, setCreditos, gestiona, not
             <>
               {!sinCreditos && (
                 <Aviso tono="info">
-                  Para canjear, pedile al referente su <strong>código de canje</strong>: lo genera en su portal con el botón
-                  «Canjear» y vale 10 minutos. Escanealo o escribí los 6 caracteres en «Código a mano».
+                  Para canjear, pedile al referente su <strong>código de canje</strong>: lo genera en su portal con
+                  «Usar mis créditos» → «Canjear» y vale 10 minutos. Escanealo o escribí los 6 caracteres en «Código a mano».
                 </Aviso>
               )}
               <div style={{ display: 'flex', gap: 6, margin: '12px 0' }}>
@@ -930,7 +930,7 @@ function PanelSocio({ d, onCerrar }: { d: ResolverSocio['datos']; onCerrar: () =
             onActivado={() => setActivado(true)} />
           <div style={{ fontSize: '0.8rem', color: C.muted }}>
             Este QR identifica al socio (descuento y cortesía). No sirve para créditos: para canjear, el anfitrión muestra el
-            código de «Canjear».
+            código de «Usar mis créditos».
           </div>
         </div>
       )}

@@ -169,6 +169,8 @@ html { scroll-padding-bottom: 5rem; }
        font: 400 1.0625rem/1.3 var(--sans); color: var(--tinta); text-align: left; cursor: pointer; }
 .negocio-de { margin: -0.35rem 0 0; }
 .seg { display: flex; border: 1px solid var(--gris); border-radius: 6px; overflow: hidden; margin: 0.6rem 0; }
+.seg-lugar { display: flow-root; min-height: calc(48px + 0.4rem); }   /* «Mi equipo» puede llegar después: su lugar ya está */
+.seg-lugar .seg { margin: 0.4rem 0 0; }
 .seg button { flex: 1; min-height: 46px; border: 0; background: var(--fondo); color: var(--tinta); font: 500 0.98rem var(--sans); cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--gris); }
 .seg button[aria-pressed='true'] { background: var(--tinta); color: var(--fondo); font-weight: 600; }
@@ -188,7 +190,7 @@ html { scroll-padding-bottom: 5rem; }
 .hoja .canje { border: 0; padding: 0; margin-top: 0.25rem; }
 .btn:not(.liso) + dialog + .su-gente { margin-top: 1.5rem; }
 .su-gente { margin-top: 0.75rem; padding-top: 1rem; }
-.en-telefono { margin-top: 0.75rem; }
+.en-telefono { margin-top: 0.25rem; }
 .equipo { margin-top: 1rem; }
 .equipo + .equipo { border-top: 1px solid var(--oro); padding-top: 1.25rem; margin-top: 1.5rem; }
 .equipo h3 { font-size: 1.05rem; margin: 1.2rem 0 0.2rem; }

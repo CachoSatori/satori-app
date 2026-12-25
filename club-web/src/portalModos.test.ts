@@ -23,8 +23,9 @@ const EQUIPO = [{ negocio: 'Hotel Ejemplo', mes: '2026-12', meta: 10, tarjetas: 
 
 let api: Record<string, unknown>
 const pedidos: string[] = []
-async function montar(portal: unknown, encargado: unknown = [], { wallet = false } = {}) {
-  api = { 'GET locales': [{ id: 'playa', nombre: 'Playa Ejemplo' }], [`GET portal/${TOK}`]: portal, [`GET portal/${TOK}/encargado`]: encargado }
+async function montar(portal: unknown, ...[encargado, { wallet = false } = {}]: [unknown?, { wallet?: boolean }?]) {
+  const conEnc = arguments.length < 2 ? [] : encargado
+  api = { 'GET locales': [{ id: 'playa', nombre: 'Playa Ejemplo' }], [`GET portal/${TOK}`]: portal, [`GET portal/${TOK}/encargado`]: conEnc }
   pedidos.length = 0
   document.body.innerHTML = '<button data-lang="en"></button><main id="app"></main><p id="aviso"></p>'
   history.replaceState(null, '', `/p/${TOK}`)
@@ -117,7 +118,7 @@ test('«Copiar el link» y «Otras formas»: el QR en pantalla es el mismo de si
   expect(boton(t.tarjeta_imprimir)).toBeTruthy()
   boton(t.mostrar_qr).click()
   await vi.waitFor(() => expect(leer($('.portal-qr canvas'))).toBe(`${CLUB_BASE_URL}/r/HJ7K2MPQ`))
-  expect($('.portal-qr')!.textContent).toContain('HJ7K2MPQ')
+  expect($('.portal-qr')!.textContent).toContain('HJ7K2MPQ'); expect(document.activeElement).toBe($('.portal-qr'))
 })
 test('«Usar mis créditos»: el código de siempre; con medio crédito dice cuánto falta; sin créditos no aparece', async () => {
   await montar(anfitrion()); api[`POST portal/${TOK}/canje`] = [{ codigo: 'K7P2QX', vence_en: new Date(Date.now() + 6e5).toISOString() }]
@@ -136,6 +137,9 @@ test('«Su gente»: los 3 últimos y «Ver todo»; el canje, en créditos', asyn
   expect(visibles('.movs li').map(l => l.lastElementChild!.textContent)).toEqual(['+4', '+2', '−1 crédito'])
   boton(t.ver_todo).click()
   expect(visibles('.movs li')).toHaveLength(5); expect(boton(t.ver_todo)).toBeUndefined()
+  expect(document.activeElement).toBe(visibles('.movs li')[3])   // el foco sigue en lo que apareció
+  await montar(anfitrion({ movimientos: Array.from({ length: 10 }, () => mov('tarjeta', 1)) }))   // la base corta en 10: puede haber más
+  expect(boton(t.ver_todo)).toBeUndefined(); boton('Ver los últimos 10').click(); expect(visibles('.movs li')).toHaveLength(10)
 })
 test('encargado: abre en «Mis invitados» con «Invitar»; «Mi equipo» trae la meta, el ranking y el saldo; quien no lo es no lo ve', async () => {
   await montar(doble(), EQUIPO)
@@ -146,6 +150,28 @@ test('encargado: abre en «Mis invitados» con «Invitar»; «Mi equipo» trae l
   expect(visibles('.saldo-corto')).toHaveLength(1)
   expect(visibles('.modo [aria-pressed=true]').map(b => b.textContent)).toEqual(['Anfitrión'])
   await montar(doble()); expect(boton(t.mi_equipo)).toBeUndefined()
+})
+test('la consulta de encargado lenta no frena el portal: abre con el lugar guardado y «Mi equipo» se suma sin mover nada ni cambiar de pantalla', async () => {
+  let llega: (d: unknown) => void = () => {}
+  const normal = globalThis.fetch
+  globalThis.fetch = vi.fn((u: string, i?: RequestInit) => (String(u).endsWith('/encargado') ? new Promise(ok => { llega = d => ok(new Response(JSON.stringify({ data: d }))) }) : normal(u, i))) as never
+  await montar(doble())
+  const invitar = boton(t.invitar), lugar = $('.seg-lugar')!
+  expect(lugar.childElementCount).toBe(0); expect(visibles('.saldo')).toHaveLength(1)
+  llega(EQUIPO); await vi.waitFor(() => expect(boton(t.mi_equipo)).toBeTruthy())
+  expect(lugar.contains(boton(t.mi_equipo))).toBe(true); expect(boton(t.invitar)).toBe(invitar)
+  expect(visibles('.seg [aria-pressed=true]').map(b => b.textContent)).toEqual([t.mis_invitados])
+  boton(t.mi_equipo).click(); expect(textoVisible()).toContain('6 de 10')
+  await montar(doble()); boton('Socio').click(); llega(EQUIPO); await new Promise(r => setTimeout(r, 0))
+  expect(visibles('.pase')).toHaveLength(1); expect(visibles('.modo [aria-pressed=true]').map(b => b.textContent)).toEqual(['Socio'])
+  await montar(doble()); llega([]); await new Promise(r => setTimeout(r, 0))
+  expect(boton(t.mi_equipo)).toBeUndefined(); expect($('.seg-lugar')).toBeTruthy()   // el lugar queda: sacarlo correría todo
+})
+test('sin ningún rol (se dio de baja y recargó): lo dice; si no se pudo consultar, el error', async () => {
+  await montar(anfitrion({ anfitrion: false }))
+  await vi.waitFor(() => expect(textoVisible()).toContain(t.sin_pase))
+  await montar(anfitrion({ anfitrion: false }), undefined)
+  await vi.waitFor(() => expect(textoVisible()).toContain(t.servicio)); expect(textoVisible()).not.toContain(t.sin_pase)
 })
 test('encargado que no es anfitrión: con pase de socio abre en su pase y cambia a «Mi equipo»; sin nada más, solo su equipo', async () => {
   await montar(doble({ anfitrion: false }), EQUIPO)

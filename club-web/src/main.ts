@@ -30,7 +30,7 @@ import { marcarResenaSocio, tarjetaResenaSocio, type ResenaSocio } from './resen
 import { leerAvance, textosAvance } from './avance'
 import { puntosCredito, type Vista } from './portalModos'
 import { leerRetos, textosReto } from './retos'
-import { crearAltaLista, crearOlvido, crearTokenPase, crearTokenPortal } from './portalToken'
+import { crearAltaLista, CLAVE_APARATO_LOCAL, crearOlvido, crearTokenPase, crearTokenPortal } from './portalToken'
 import { tarjetaReservar, urlReservaSocio, urlWidgetOpenTable } from './reservar'
 import { botonReservaCupon } from './reservaCupon'
 import { urlReservaAnfitrion } from './reservaAnfitrion'
@@ -369,6 +369,9 @@ function crearHoja(id: string, titulo: string, boton: HTMLElement, ...dentro: Hi
   return hoja
 }
 
+/** El botón que se tocó ya no está: el foco sigue en lo que mostró (teclado y lector de pantalla). */
+function enfocar(el: HTMLElement) { el.tabIndex = -1; el.focus({ preventScroll: true }) }
+
 /** Avance en puntos («3 de 6»). */
 const puntos = (n: number, de: number, rotulo: string) => h('div', { class: 'puntos', role: 'img', 'aria-label': rotulo },
   ...Array.from({ length: de }, (_, i) => h('span', { class: i < n ? 'lleno' : '' })))
@@ -402,7 +405,7 @@ function invitar(p: Portal, locales: LocalPub[] | null): HTMLElement[] {
   verQr.addEventListener('click', async () => {
     const caja = h('div', { class: 'portal-qr' }, await lienzo ?? h('p', { class: 'sub' }, t.qr_sin_dibujo),
       h('p', { class: 'codigo centro' }, p.codigo), h('p', { class: 'sub' }, p.equipo ? t.equipo_indicaciones : t.portal_indicaciones))
-    verQr.replaceWith(caja); caja.scrollIntoView?.({ block: 'nearest' })
+    verQr.replaceWith(caja); enfocar(caja); caja.scrollIntoView?.({ block: 'nearest' })
   })
   const imprimir = h('button', { type: 'button', class: 'btn sec' }, t.tarjeta_imprimir) as HTMLButtonElement
   imprimir.addEventListener('click', async () => {
@@ -441,8 +444,9 @@ function suGente(p: Portal): HTMLElement {
       // el canje se muestra en créditos (lo que el referente canjeó); el resto, en personas
       m.tipo === 'canje' && m.creditos != null ? t.canje_creditos(num(Number(m.creditos)), Number(m.creditos))
         : `${m.personas > 0 ? '+' : '−'}${Math.abs(m.personas)}`)))
-  const todo = h('button', { type: 'button', class: 'btn liso' }, t.ver_todo)
-  todo.addEventListener('click', () => { filas.forEach(f => { f.hidden = false }); todo.remove() })
+  // la base manda hasta 10: con 10 puede haber más, y el botón dice lo que hace
+  const todo = h('button', { type: 'button', class: 'btn liso' }, filas.length < 10 ? t.ver_todo : t.ver_ultimos(filas.length))
+  todo.addEventListener('click', () => { filas.forEach(f => { f.hidden = false }); todo.remove(); enfocar(filas[3]) })
   return h('section', { class: 'tarjeta su-gente' }, h('h2', {}, t.su_gente),
     filas.length === 0 ? h('p', { class: 'sub' }, t.sin_movimientos) : h('ul', { class: 'movs' }, ...filas), filas.length > 3 && todo)
 }
@@ -477,45 +481,66 @@ function panelInvitados(token: string, p: Portal, locales: LocalPub[] | null): H
 /** Lo último que miraba (modo o «Mi equipo»): cambiar de idioma no lo mueve. En memoria y solo para ESE portal. */
 let vistaPortal: { token: string; vista: Vista } | null = null
 
+/** Cuánto se espera a la consulta de encargado antes de dibujar sin ella. */
+const ESPERA_EQUIPO_MS = 300
+
 async function paginaPortal(token: string) {
-  // los locales encendidos, solo para nombrar el lugar en el mensaje de WhatsApp (LC-ML); si falla, sin lugar.
-  // mig 283: si es encargado de algún negocio, «Mi equipo»; si falla o no lo es, nada
-  const [r, locs, enc] = await Promise.all([api<Portal>(`portal/${token}`), api<LocalPub[]>('locales'), api<unknown>(`portal/${token}/encargado`)])
+  // mig 283: si es encargado de algún negocio, «Mi equipo». El portal no lo espera: si tarda, se suma al llegar, en un lugar ya
+  // guardado (nada se corre bajo el dedo); si falla, nada
+  const pedidoEquipo = api<unknown>(`portal/${token}/encargado`)
+  // los locales encendidos, solo para nombrar el lugar en el mensaje de WhatsApp (LC-ML); si falla, sin lugar
+  const [r, locs] = await Promise.all([api<Portal>(`portal/${token}`), api<LocalPub[]>('locales')])
   if (!r.ok) return pintar(h('h1', {}, t.inicio), avisoEl('err', msgError(r.error)))
-  const p = r.data
-  const equipo = enc.ok ? leerEncargado(enc.data) : []
+  const p = r.data, x = t   // el idioma con el que se dibujó
+  const aTiempo = await Promise.race([pedidoEquipo, new Promise<null>(ok => setTimeout(() => ok(null), ESPERA_EQUIPO_MS))])
   const esAnfitrion = p.anfitrion !== false
-  const inicioAnf: Vista | null = esAnfitrion ? 'invitados' : equipo.length > 0 ? 'equipo' : null
   // el saldo, también fuera de su pantalla: tocarlo lleva ahí
   const saldo = () => esAnfitrion && h('button', { type: 'button', class: 'recuadro saldo-corto', onclick: () => ir('invitados') },
     p.equipo ? h('span', {}, h('strong', {}, t.equipo_mes(Number(p.personas_registradas_mes ?? 0)))) : h('span', {}, h('strong', {}, creditosTxt(p)), ` ${t.como_anfitrion}`),
     h('span', { 'aria-hidden': 'true' }, '›'))
-  const armar: Partial<Record<Vista, () => Hijo[]>> = {
-    ...(esAnfitrion ? { invitados: () => panelInvitados(token, p, locs.ok && Array.isArray(locs.data) ? locs.data : null) } : {}),
-    ...(equipo.length > 0 ? { equipo: () => [saldo(), ...equipo.map(s => seccionEquipo(token, s))] } : {}),
-    ...(p.socio ? { socio: () => [saldo(), tarjetaResena(token, p), seccionSocio(token, p, p.socio as NonNullable<Portal['socio']>)] } : {}),
-  }
-  const vistas = Object.keys(armar) as Vista[]
   // cada panel se arma al abrirlo: la reseña no se marca «mostrada» ni OpenTable carga si no se ve
-  const paneles = new Map(vistas.map(v => [v, h('div', { id: `panel-${v}`, hidden: true })]))
-  const segmento = esAnfitrion && equipo.length > 0 ? unoDe<Vista>('seg', t.que_ver, [['invitados', t.mis_invitados], ['equipo', t.mi_equipo]], null, v => ir(v)) : null
-  const modos = inicioAnf && p.socio ? unoDe<Vista>('modo', t.modo_rotulo, [[inicioAnf, esAnfitrion ? t.modo_anfitrion : t.mi_equipo], ['socio', t.modo_socio]], null, v => ir(v)) : null
-  const deAnfitrion = h('div', {}, p.negocio && h('p', { class: 'sub negocio-de' }, p.negocio), segmento?.el)
+  const paneles = new Map<Vista, { el: HTMLElement; armar: () => Hijo[] }>()
+  const zona = h('div'), lugarEquipo = h('div'), lugarModo = h('div')
+  const sumar = (v: Vista, armar: () => Hijo[]) => { const el = h('div', { id: `panel-${v}`, hidden: true }); paneles.set(v, { el, armar }); zona.append(el) }
+  if (esAnfitrion) sumar('invitados', () => panelInvitados(token, p, locs.ok && Array.isArray(locs.data) ? locs.data : null))
+  if (p.socio) sumar('socio', () => [saldo(), tarjetaResena(token, p), seccionSocio(token, p, p.socio as NonNullable<Portal['socio']>)])
+  const grupos: Partial<Record<'segmento' | 'modos', ReturnType<typeof unoDe<Vista>>>> = {}
+  let actual: Vista | null = null
+  const deAnfitrion = h('div', {}, p.negocio && h('p', { class: 'sub negocio-de' }, p.negocio), lugarEquipo)
+  const ponerModos = (inicio: Vista, rotulo: string) => {   // fijo abajo; `modo-lugar` le guarda el espacio
+    grupos.modos = unoDe<Vista>('modo', x.modo_rotulo, [[inicio, rotulo], ['socio', x.modo_socio]], null, v => ir(v))
+    lugarModo.replaceChildren(h('div', { class: 'modo-lugar' }, grupos.modos.el))
+  }
+  if (esAnfitrion && p.socio) ponerModos('invitados', x.modo_anfitrion)
+  const marcar = () => { grupos.segmento?.marcar(actual); grupos.modos?.marcar(actual === 'equipo' && esAnfitrion ? 'invitados' : actual) }
   const mostrar = (v: Vista) => {
-    vistaPortal = { token, vista: v }
+    actual = v; vistaPortal = { token, vista: v }
     for (const [k, panel] of paneles) {
-      if (k === v && !panel.hasChildNodes()) panel.append(...(armar[k]?.() ?? []).filter(Boolean) as Node[])
-      panel.hidden = k !== v
+      if (k === v && !panel.el.hasChildNodes()) panel.el.append(...panel.armar().filter(Boolean) as Node[])
+      panel.el.hidden = k !== v
     }
     deAnfitrion.hidden = v === 'socio'
-    segmento?.marcar(v); modos?.marcar(v === 'socio' ? 'socio' : inicioAnf)
+    marcar()
   }
   const ir = (v: Vista) => { mostrar(v); scrollTo(0, 0) }
-  const antes = vistaPortal?.token === token && vistas.includes(vistaPortal.vista) ? vistaPortal.vista : null
-  const primera = antes ?? (esAnfitrion ? 'invitados' : p.socio ? 'socio' : inicioAnf)
+  const conEquipo = (e: Res<unknown>) => {
+    const equipo = e.ok ? leerEncargado(e.data) : []
+    if (equipo.length > 0) {
+      sumar('equipo', () => [saldo(), ...equipo.map(s => seccionEquipo(token, s))])
+      if (esAnfitrion) {
+        grupos.segmento = unoDe<Vista>('seg', x.que_ver, [['invitados', x.mis_invitados], ['equipo', x.mi_equipo]], null, v => ir(v))
+        lugarEquipo.className = 'seg-lugar'; lugarEquipo.replaceChildren(grupos.segmento.el)
+      } else if (p.socio) ponerModos('equipo', x.mi_equipo)
+      else mostrar('equipo')
+      marcar()
+    } else if (paneles.size === 0) zona.replaceChildren(e.ok ? avisoEl('inf', x.sin_pase) : avisoEl('err', msgError(e.error)))   // p. ej., se dio de baja y recargó
+  }
+  if (aTiempo) conEquipo(aTiempo)
+  else { if (esAnfitrion) lugarEquipo.className = 'seg-lugar'; void pedidoEquipo.then(conEquipo) }
+  const antes = vistaPortal?.token === token && paneles.has(vistaPortal.vista) ? vistaPortal.vista : null
+  const primera = antes ?? (esAnfitrion ? 'invitados' : p.socio ? 'socio' : null)
   if (primera) mostrar(primera)
-  pintar(h('h1', {}, t.portal_hola(p.nombre)), deAnfitrion, ...paneles.values(),
-    modos && h('div', { class: 'modo-lugar' }, modos.el))   // fijo abajo; `modo-lugar` le guarda el espacio
+  pintar(h('h1', {}, t.portal_hola(p.nombre)), deAnfitrion, zona, lugarModo)
 }
 
 /** Qué guarda «Guardar en mi teléfono» / «Guardar mi QR» y cómo se dice. */
@@ -913,6 +938,7 @@ async function paginaAlta() {
   // Formulario a la vista = puede ser otra persona (la tablet del local): el portal que se abrió antes en esta pestaña se
   // olvida. No se distingue de quien abre /alta por error en su teléfono: gana la privacidad; vuelve a entrar con su link.
   tokenPortal.olvidar(); tokenPase.olvidar(); paseNuevo = null
+  try { if (esTablet(location.search)) localStorage.setItem(CLAVE_APARATO_LOCAL, '1'); else localStorage.removeItem(CLAVE_APARATO_LOCAL) } catch { /* sin storage */ }
   const ref = (new URLSearchParams(location.search).get('ref') || '').toUpperCase()
   // LC-ML: el local viene en el enlace o el QR del local (`?local=<id>`); si hay más de uno encendido y no vino, se elige
   const localUrl = (new URLSearchParams(location.search).get('local') || '').toLowerCase()
@@ -1100,8 +1126,11 @@ function paginaPase(token: string) {
 
 // ── Router ───────────────────────────────────────────────────────────────────
 const deLaPestana = () => { try { return sessionStorage } catch { return null } }
-const tokenPortal = crearTokenPortal(deLaPestana, crearOlvido('p', deLaPestana, () => document))
-const tokenPase = crearTokenPase(deLaPestana, crearOlvido('w', deLaPestana, () => document))
+const delNavegador = () => { try { return localStorage } catch { return null } }
+/** La tablet del local: la llave no se guarda en la pestaña, solo en memoria: al volver con «atrás» no está (`soltarSiCambio`) y sale el inicio; al recargar, también. */
+const enTablet = () => { try { return localStorage.getItem(CLAVE_APARATO_LOCAL) === '1' } catch { return false } }
+const tokenPortal = crearTokenPortal(deLaPestana, crearOlvido('p', deLaPestana, delNavegador), enTablet)
+const tokenPase = crearTokenPase(deLaPestana, crearOlvido('w', deLaPestana, delNavegador), enTablet)
 const altaLista = crearAltaLista(deLaPestana)
 // «atrás» y «adelante» pueden devolver una página tal como quedó, con el QR o el portal de otra persona a la vista. El portal (y /w/)
 // se saca de la pantalla al congelarse; al volver se repone solo si en esta pestaña sigue siendo el mismo (portalToken.ts), y si no,

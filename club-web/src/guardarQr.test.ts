@@ -314,7 +314,7 @@ test('el portal se saca de la pantalla al congelarse; al volver, su dueño lo en
 test.each(['p', 'w'])('/%s/ congelada y olvidada en el medio: al volver sale el inicio', async r => {
   await montar(`/${r}/${TOK}`)
   await vi.waitFor(() => expect(document.querySelector('#app button')).toBeTruthy())
-  congelar()
+  congelar(); expect(vacia()).toBe(true)
   sessionStorage.removeItem(r === 'p' ? 'club.portal' : 'club.pase')
   volver()
   expect(document.querySelector('h1')!.textContent).toBe(t.inicio); expect(document.querySelector('#app button')).toBeNull()
@@ -323,4 +323,28 @@ test('abrir /alta olvida también la llave del pase de Wallet', async () => {
   sessionStorage.setItem('club.pase', TOK)
   await montar('/alta')
   expect(sessionStorage.getItem('club.pase')).toBeNull()
+})
+test('tablet marcada con `/alta?tablet=1`: el portal no queda guardado y al volver con «atrás» sale el inicio; un `/alta` común la desmarca', async () => {
+  localStorage.removeItem('club.tablet')
+  await montar('/alta?tablet=1'); await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(portalGuardado()).toBeNull()
+  congelar(); volver()
+  expect(boton()).toBeNull(); expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
+  await montar('/alta'); await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(portalGuardado()).toBe(TOK)
+  congelar(); volver(); expect(boton()).toBeTruthy()
+})
+test('en la página real el olvido se anota en localStorage, no en una cookie: nada viaja al servidor', async () => {
+  localStorage.removeItem('club.olvido.p'); const antes = document.cookie
+  await montar(`/p/${TOK}`)
+  await vi.waitFor(() => expect(boton()).toBeTruthy())
+  expect(JSON.parse(localStorage.getItem('club.olvido.p')!)).toEqual([[sessionStorage.getItem('club.pestana'), Number(sessionStorage.getItem('club.portal.h'))]])
+  expect(document.cookie).toBe(antes); expect(JSON.stringify({ ...localStorage })).not.toContain(TOK)
+  const copiaVieja = { ...sessionStorage } as Record<string, string>
+  await montar('/alta')
+  for (const [k, v] of Object.entries(copiaVieja)) sessionStorage.setItem(k, v)   // Chrome vuelve con la copia vieja
+  await montar('/p/')
+  expect(document.querySelector('h1')!.textContent).toBe(t.inicio)
 })

@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useEffect } from 'react'
-import type { CashMovement, CashSession, MovementStatus, MovementType } from '../../shared/types/database'
+import type { CashMovement, CashSession, MovementType } from '../../shared/types/database'
 import { updateCashMovement, cambiarEstadoVisto, deleteCashMovement, getCierresDia, createDayMovement, type CambiosMovimiento } from '../../shared/api/cash'
-import { textoCambioEstado, type NoCambio } from './estadoPago'
+import { textoCambioEstado, type AvisoEstado } from './estadoPago'
 import { Aviso } from '../../shared/ui/estandar'
 import { aprobacionPropinaFields } from './propinaPago'
 import { leerMonto, validarMovimiento, valorDelCuadro } from './validarMovimiento'
@@ -45,9 +45,11 @@ interface Props {
   movements: CashMovement[]
   sessions:  CashSession[]
   onRefresh: () => void
+  /** Qué se encontró al cambiar un estado. Vive en CashModule: al refrescar, el spinner desmonta esta pestaña y se perdería. */
+  avisoEstado?: [AvisoEstado | null, (a: AvisoEstado | null) => void]
 }
 
-export default function CashMovimientos({ movements, sessions, onRefresh }: Props) {
+export default function CashMovimientos({ movements, sessions, onRefresh, avisoEstado }: Props) {
   const requireManager = useManagerOverride()
   const askNote = useDeletionNote()
   const { profile } = useAuth()
@@ -275,7 +277,8 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
 
   // ESTADO (E11): solo si la fila sigue como se veía al tocar. Otro aparato pudo pagarla, rechazarla o corregirla desde que
   // se cargó la lista. Nunca queda guardado para después; si no entró, se dice qué se encontró.
-  const [noCambio, setNoCambio] = useState<{ m: CashMovement; a: MovementStatus; res: NoCambio } | null>(null)
+  const avisoPropio = useState<AvisoEstado | null>(null)
+  const [noCambio, setNoCambio] = avisoEstado ?? avisoPropio
   const cambiarEstado = useCallback(async (m: CashMovement, a: 'aprobado' | 'pendiente') => {
     const auth = await requireManager()
     if (!auth.ok) { onRefresh(); return }
@@ -290,7 +293,7 @@ export default function CashMovimientos({ movements, sessions, onRefresh }: Prop
     } finally {
       setSaving(null)
     }
-  }, [onRefresh, requireManager])
+  }, [onRefresh, requireManager, setNoCambio])
 
   // Montos editados en la tabla (20-nov, ex #73). Antes, `Number(x) || 0` guardaba ₡0 si la celda quedaba vacía o
   // con algo que no era número, y un monto < 0 se rechazaba siempre (también en un ingreso del cierre con dólares).

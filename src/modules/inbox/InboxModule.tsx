@@ -675,7 +675,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
               </div>
             )}
 
-            {tipo === 'comprobante_pago' && (
+            {tipo === 'comprobante_pago' && !hayQueReleer && (
               <div style={{ marginTop: '0.75rem', padding: '0.6rem 0.8rem', borderRadius: 4, background: candidato ? 'rgba(74,154,106,.1)' : 'rgba(200,160,48,.08)', border: `1px solid ${candidato ? '#4a9a6a' : '#c8a030'}`, fontSize: '0.8rem' }}>
                 {candidato
                   ? <>✓ Concilia con pendiente: <strong>{candidato.supplier_name}</strong> · {fi(N(candidato.amount_crc))} ({candidato.created_at.slice(0, 10)}). Al confirmar se marca <strong>pagado</strong>.</>

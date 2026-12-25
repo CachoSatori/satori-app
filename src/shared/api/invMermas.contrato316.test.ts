@@ -44,6 +44,13 @@ describe('contrato 316', () => {
     expect(await con({ code: '22023', message: 'ese producto ya no se cuenta en Cocina: avisale al jefe' })).toEqual({ tipo: 'rechazo', motivo: 'Ese producto ya no se cuenta en Cocina: avisale al jefe.', credencial: false })
     H.rpc.mockRejectedValue(new TypeError('Failed to fetch')); expect(await aparatoMermaAnotar('c', x, RELOJ)).toEqual({ tipo: 'red' })
   })
+  it('el tope de 200 llega con su texto; «no está» se distingue de un rechazo', async () => {
+    const textos = [...SQL.matchAll(/raise exception '([^']+)' using errcode = '(\w+)'/g)].map(t => ({ message: t[1], code: t[2] }))
+    const tope = textos.find(t => t.code === '54000')!; H.rpc.mockResolvedValue({ data: null, error: tope })
+    expect(await aparatoMermaAnotar('c', x, RELOJ)).toMatchObject({ tipo: 'rechazo', motivo: 'Esta tablet ya anotó 200 mermas hoy: avisale al encargado.' })
+    H.rpc.mockResolvedValue({ data: null, error: textos.find(t => /no es de este local y área/.test(t.message)) }); expect(await aparatoMermaAnular('c', 'cocina', 'e', 'm', 'deshecha')).toEqual({ tipo: 'no_esta' })
+    H.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'es de ayer: solo la anula el jefe de Cocina' } }); expect(await aparatoMermaAnular('c', 'cocina', 'e', 'm', 'deshecha')).toMatchObject({ tipo: 'rechazo' })
+  })
   it('la tablet copia solo lo permitido, aunque la base mandara más', async () => {
     H.rpc.mockResolvedValue({ data: { disponible: true, hoy: '2026-12-09', ahora: 'A', siempre: ['p'], proveedor: 'X', mermas: [{ id: 'm', producto_id: 'p', nombre: 'P', cantidad: 2, unidad: 'ud', motivo: 'se_cayo', momento: 'M', dia: '2026-12-09', anulada: false, costo: 999, quien: 'Nombre', empleado_id: 'e' }] }, error: null })
     const r = await aparatoMermaHoy('c', 'cocina')

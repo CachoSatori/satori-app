@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // 316 · la cola de mermas: nada se pierde, nada sale dos veces, «Deshacer» no deja una merma que nadie ve. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { almacenMermas, claveMermas, deshacerMerma, encolarMerma, enEspera, ESPERA_MS, mandarMermas, reactivarMermas, reintentarMerma, type ItemMerma, type MandarMermas } from './colaMerma'
+import { almacenMermas, claveMermas, deshacerMerma, EN_VIAJE_MS, encolarMerma, enEspera, ESPERA_MS, mandarMermas, reactivarMermas, reintentarMerma, sinResolver, type ItemMerma, type MandarMermas } from './colaMerma'
 const T0 = Date.parse('2026-12-09T16:00:00Z')
 const it0 = (id: string, mas: Partial<ItemMerma> = {}): ItemMerma => ({ id, area: 'cocina', empleado: 'e', producto: 'p', nombre: 'P', tecleado: 1, enKilos: false, cantidad: 1, unidad: 'ud', motivo: 'se_cayo', nota: null, anotada_en: new Date(T0).toISOString(), intentos: 0, ...mas })
 const alm = almacenMermas('l')
@@ -28,11 +28,19 @@ describe('cola de mermas', () => {
     expect(deshacerMerma(alm, 'a')).toBe('sacada'); await mandarMermas(alm, m, despues); expect(m.anotar).not.toHaveBeenCalled()
   })
   it('un reloj que saltó para atrás no la frena', () => { expect([enEspera(it0('a'), T0 + 3000), enEspera(it0('a'), T0 - 3_600_000), enEspera(it0('a'), T0 + ESPERA_MS), enEspera(it0('a', { intentos: 1 }), T0 + 10)]).toEqual([true, false, false, false]) })
-  it('deshacer una que ya se intentó mandar: no se sabe si llegó, así que se manda y se anula', async () => {
-    encolarMerma(alm, it0('a')); m.anotar.mockResolvedValue({ tipo: 'red' }); await mandarMermas(alm, m, despues)
-    expect(deshacerMerma(alm, 'a')).toBe('anular'); expect(ids()).toEqual(['a'])
-    m.anotar.mockResolvedValue(ok); const r = await mandarMermas(alm, m, despues)
-    expect(m.anular).toHaveBeenCalledWith('cocina', 'e', 'a', 'deshecha'); expect(r.filas[0].anulada).toBe(true); expect(ids()).toEqual([])
+  const intentada = async () => { encolarMerma(alm, it0('a')); m.anotar.mockResolvedValue({ tipo: 'red' }); await mandarMermas(alm, m, despues); m.anotar.mockClear(); m.anotar.mockResolvedValue(ok); expect(deshacerMerma(alm, 'a')).toBe('anular') }
+  it('deshacer una que ya se intentó mandar: si había llegado, se anula; no se manda de nuevo', async () => {
+    await intentada(); const r = await mandarMermas(alm, m, despues)
+    expect(m.anotar).not.toHaveBeenCalled(); expect(m.anular).toHaveBeenCalledWith('cocina', 'e', 'a', 'deshecha'); expect(r.filas[0].anulada).toBe(true); expect(ids()).toEqual([])
+  })
+  it('si nunca había llegado, se saca y no queda nada; pero no mientras el envío perdido todavía puede llegar', async () => {
+    await intentada(); m.anular.mockResolvedValue({ tipo: 'no_esta' })
+    await mandarMermas(alm, m, () => new Date(despues().getTime() + EN_VIAJE_MS - 1)); expect(ids()).toEqual(['a'])
+    const r = await mandarMermas(alm, m, () => new Date(despues().getTime() + EN_VIAJE_MS)); expect(ids()).toEqual([]); expect(r.filas).toEqual([]); expect(m.anotar).not.toHaveBeenCalled()
+  })
+  it('lo que falta resolver se cuenta por separado, y en los segundos de «Deshacer» no', () => {
+    const c = [it0('1'), it0('2', { intentos: 1 }), it0('3', { rechazo: 'x' }), it0('4', { rechazo: 'x', deshecha: true }), it0('5', { rechazo: 'x', porCredencial: true }), it0('6', { deshecha: true, intentos: 1 })]
+    expect(sinResolver(c, false)).toEqual({ noGuardadas: 1, noDeshechas: 1, porHabilitar: 1, porMandar: 1, porDeshacer: 1 }); expect(sinResolver(c, true).porMandar).toBe(2)
   })
   it('la deshacen mientras está saliendo: se anula igual', async () => {
     encolarMerma(alm, it0('a')); m.anotar.mockImplementation(async () => { expect(deshacerMerma(alm, 'a')).toBe('anular'); return ok })
@@ -43,9 +51,9 @@ describe('cola de mermas', () => {
     m.anular.mockResolvedValue({ tipo: 'ok' }); await mandarMermas(alm, m, despues); expect(ids()).toEqual([])
   })
   it('deshecha y no aceptada: no hay nada que anular; no se pudo anular: se dice', async () => {
-    encolarMerma(alm, it0('a', { intentos: 1, deshecha: true })); m.anotar.mockResolvedValue({ tipo: 'rechazo', motivo: 'no' }); await mandarMermas(alm, m, despues); expect(ids()).toEqual([])
-    encolarMerma(alm, it0('b', { intentos: 1, deshecha: true })); m.anotar.mockResolvedValue(ok); m.anular.mockResolvedValue({ tipo: 'rechazo', motivo: 'Ya no se anula.' }); await mandarMermas(alm, m, despues)
-    expect(alm.leer()[0].rechazo).toBe('Quedó anotada y no se pudo deshacer. Ya no se anula.')
+    encolarMerma(alm, it0('a')); m.anotar.mockImplementation(async () => { deshacerMerma(alm, 'a'); return { tipo: 'rechazo', motivo: 'no' } }); await mandarMermas(alm, m, despues); expect(ids()).toEqual([])
+    encolarMerma(alm, it0('b', { intentos: 1, deshecha: true })); m.anular.mockResolvedValue({ tipo: 'rechazo', motivo: 'Ya no se anula.' }); await mandarMermas(alm, m, despues)
+    expect(alm.leer()[0].rechazo).toBe('Ya no se anula.')
   })
   it('rechazada: queda con el motivo, no se reintenta sola y no frena a las demás', async () => {
     encolarMerma(alm, it0('a')); encolarMerma(alm, it0('b')); m.anotar.mockResolvedValueOnce({ tipo: 'rechazo', motivo: 'ese producto ya no se cuenta' })

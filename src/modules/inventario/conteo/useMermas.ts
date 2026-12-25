@@ -14,7 +14,8 @@ export interface Mermas {
   anotar(x: ItemMerma): boolean
   deshacer(id: string): 'sacada' | 'anular' | 'tarde'
   anular(area: Area, empleado: string, id: string, motivo: MotivoAnular): Promise<ResultadoAnular>
-  reintentar(id: string): void; descartar(id: string): void; refrescar(area: Area): void
+  reintentar(id: string): void; descartar(id: string): void; /** Estable: se puede poner en un efecto. */
+  refrescar(area: Area): Promise<void>
 }
 const hayRed = () => typeof navigator === 'undefined' || navigator.onLine !== false
 const guardado = (local: string, area: Area): DeHoy | null => {
@@ -31,9 +32,16 @@ export function useMermas(f: FuenteMermas, cadaMs = 30_000): Mermas {
   useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
 
   const poner = useCallback((area: Area, cambio: (x: DeHoy | undefined) => DeHoy) => { if (vivo.current) setHoy(m => new Map(m).set(area, cambio(m.get(area)))) }, [])
+  const turno = useRef(new Map<Area, number>())   // si se pidió dos veces, vale la última: una respuesta vieja no pisa a la nueva
   const refrescar = useCallback(async (area: Area) => {
+    const t = (turno.current.get(area) ?? 0) + 1
+    turno.current.set(area, t)
+    await Promise.resolve()
+    // la tablet queda abierta días: si cambió el día, lo de ayer deja de ser «hoy» ya, sin esperar la respuesta (con la hora de la base)
+    if (vivo.current) setHoy(m => { const x = m.get(area); const dia = x && dateCR(Date.now() + x.desfase); return x && dia && x.hoy < dia ? new Map(m).set(area, { ...x, hoy: dia }) : m })
     let r: ResultadoCierre<MermaHoy>
     try { r = await f.hoy(area) } catch { r = { ok: false, red: true, error: '' } }
+    if (turno.current.get(area) !== t) return
     if (r.ok) {
       const { data } = r
       guardarHoy(f.local, area, { hoy: data.hoy, siempre: data.siempre, mias: leerHoy(f.local, area)?.mias.filter(x => x.dia === data.hoy).map(x => data.mermas.find(y => y.id === x.id) ?? x) ?? [] })
@@ -86,6 +94,7 @@ export function useMermas(f: FuenteMermas, cadaMs = 30_000): Mermas {
       let r: ResultadoAnular
       try { r = await f.anular(area, empleado, id, motivo) } catch { r = { tipo: 'red' } }
       if (r.tipo === 'ok') {
+        turno.current.set(area, (turno.current.get(area) ?? 0) + 1)   // una lectura de antes de anular ya no vale
         const g = leerHoy(f.local, area)
         if (g) guardarHoy(f.local, area, { ...g, mias: g.mias.map(x => (x.id === id ? { ...x, anulada: true } : x)) })
         poner(area, x => ({ ...(x as DeHoy), filas: (x?.filas ?? []).map(y => (y.id === id ? { ...y, anulada: true } : y)) }))
@@ -95,6 +104,6 @@ export function useMermas(f: FuenteMermas, cadaMs = 30_000): Mermas {
     },
     reintentar: id => { reintentarMerma(alm, id); setCola(alm.leer()); vaciar() },
     descartar: id => { descartarMerma(alm, id); setCola(alm.leer()) },
-    refrescar: a => void refrescar(a),
+    refrescar,
   }
 }

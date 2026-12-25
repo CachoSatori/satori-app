@@ -4,6 +4,9 @@
 begin;
 create temp table _antes316 on commit drop as
   select p.oid::regprocedure::text as f, md5(p.prosrc) as h, p.proacl::text as acl from pg_proc p where p.pronamespace = 'public'::regnamespace;
+-- los permisos por defecto de Supabase, que una base local no trae: sin ellos, olvidarse un revoke no se nota
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 -- @@316@@
 create temp table _r316 (n serial, caso text, ok boolean, detalle text) on commit drop;
 create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) returns void language sql as $f$

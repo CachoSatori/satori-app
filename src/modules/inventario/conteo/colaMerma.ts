@@ -3,7 +3,8 @@
 // para otro local, lo que quedó espera y no sale para el que no es.
 //
 // «Deshacer»: cada merma espera ESPERA_MS antes de salir. Si no se intentó mandar, se saca y nunca llegó a la base. Si ya se intentó (la respuesta pudo
-// perderse), no se sabe: se manda igual y se anula, así no queda una merma que nadie ve.
+// perderse), no se sabe: queda «por deshacer» y, con señal, primero se pregunta por ella anulándola. Si estaba, se anula; si no estaba, nunca llegó y se
+// saca. No se manda de nuevo: al otro día entraría y ya no la podría anular quien la anotó. Si la base no la deja anular, se dice que quedó anotada.
 import type { Area } from './conteoLogica'
 import type { FilaMerma, Motivo, MotivoAnular } from './mermaLogica'
 
@@ -19,17 +20,23 @@ export interface ItemMerma {
   rechazo?: string
   /** Rechazada porque la tablet no estaba habilitada: sale sola al habilitarla. */
   porCredencial?: true
-  /** Tocaron «Deshacer» cuando ya se había intentado mandar: se manda y se anula. */
+  /** Cuándo se intentó mandar por última vez (reloj de la tablet). */
+  intento_en?: string
+  /** Tocaron «Deshacer» cuando ya se había intentado mandar: falta saber si llegó, y anularla. Con `rechazo`: llegó y no se pudo anular. */
   deshecha?: true
 }
 export interface AlmacenMermas { leer(): ItemMerma[]; guardar(x: ItemMerma[]): void }
-export type ResultadoMerma = { tipo: 'ok'; cantidad: number; momento: string } | { tipo: 'red' } | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
-export type ResultadoAnular = { tipo: 'ok' } | { tipo: 'red' } | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
+export type Fallo = { tipo: 'red' } | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
+export type ResultadoMerma = { tipo: 'ok'; cantidad: number; momento: string } | Fallo
+/** `no_esta`: la base no tiene esa merma en este local y área. */
+export type ResultadoAnular = { tipo: 'ok' } | { tipo: 'no_esta' } | Fallo
 export interface MandarMermas {
   anotar(x: ItemMerma, reloj: Date): Promise<ResultadoMerma>
   anular(area: Area, empleado: string, id: string, motivo: MotivoAnular): Promise<ResultadoAnular>
 }
 export const ESPERA_MS = 8000
+/** Un envío que se dio por perdido todavía puede llegar en estos segundos: antes, «no está» no alcanza para sacarla. */
+export const EN_VIAJE_MS = 60_000
 
 export const claveMermas = (local: string) => `inv.merma.cola.v1:${local}`
 export function almacenMermas(local: string): AlmacenMermas {
@@ -45,7 +52,7 @@ export function encolarMerma(alm: AlmacenMermas, x: ItemMerma): boolean {
 }
 const cambiar = (alm: AlmacenMermas, id: string, f: (x: ItemMerma) => ItemMerma | null) => alm.guardar(alm.leer().flatMap(x => { if (x.id !== id) return [x]; const y = f(x); return y ? [y] : [] }))
 
-/** «Deshacer»: 'sacada' = nunca salió. 'anular' = se intentó mandar: se manda y se anula. 'tarde' = ya no está en la cola (salió). */
+/** «Deshacer»: 'sacada' = nunca salió. 'anular' = se intentó mandar y no se sabe si llegó: queda por deshacer. 'tarde' = ya no está en la cola (salió). */
 export function deshacerMerma(alm: AlmacenMermas, id: string): 'sacada' | 'anular' | 'tarde' {
   const x = alm.leer().find(y => y.id === id)
   if (!x) return 'tarde'
@@ -68,26 +75,47 @@ export async function mandarMermas(alm: AlmacenMermas, m: MandarMermas, reloj: (
   for (const { id } of alm.leer().filter(x => !x.rechazo && !enEspera(x, reloj().getTime()))) {
     const x = alm.leer().find(y => y.id === id)
     if (!x || x.rechazo) continue                              // la deshicieron o la descartaron mientras salían las de antes
-    cambiar(alm, id, y => ({ ...y, intentos: y.intentos + 1 }))   // antes de mandar: si la app se cierra en el medio, ya no se sabe si llegó
-    let r: ResultadoMerma
-    try { r = await m.anotar(x, reloj()) } catch { r = { tipo: 'red' } }
-    if (r.tipo === 'red') return { filas, sinSenal: true }
-    if (r.tipo === 'rechazo') {
-      const { motivo, credencial } = r
-      cambiar(alm, id, y => (y.deshecha && !credencial ? null : { ...y, rechazo: motivo, porCredencial: credencial || undefined }))   // deshecha y no aceptada: no hay nada que anular
-      continue
+    let llego = { cantidad: x.cantidad, momento: x.anotada_en }
+    if (!x.deshecha) {
+      const en = reloj().toISOString()
+      cambiar(alm, id, y => ({ ...y, intentos: y.intentos + 1, intento_en: en }))   // antes de mandar: si la app se cierra en el medio, ya no se sabe si llegó
+      let r: ResultadoMerma
+      try { r = await m.anotar(x, reloj()) } catch { r = { tipo: 'red' } }
+      if (r.tipo === 'red') return { filas, sinSenal: true }
+      if (r.tipo === 'rechazo') {
+        const { motivo, credencial } = r
+        cambiar(alm, id, y => (y.deshecha && !credencial ? null : { ...y, rechazo: motivo, porCredencial: credencial || undefined }))   // deshecha y no aceptada: no hay nada que anular
+        continue
+      }
+      llego = r
     }
-    const deshecha = alm.leer().find(y => y.id === id)?.deshecha === true
+    const deshecha = alm.leer().find(y => y.id === id)?.deshecha === true      // también si la deshicieron mientras salía
     if (deshecha) {
       let z: ResultadoAnular
       try { z = await m.anular(x.area, x.empleado, id, 'deshecha') } catch { z = { tipo: 'red' } }
       if (z.tipo === 'red') return { filas, sinSenal: true }
-      if (z.tipo === 'rechazo') { const { motivo, credencial } = z; cambiar(alm, id, y => ({ ...y, rechazo: credencial ? motivo : `Quedó anotada y no se pudo deshacer. ${motivo}`, porCredencial: credencial || undefined })); continue }
+      if (z.tipo === 'no_esta') {
+        const hace = reloj().getTime() - Date.parse(x.intento_en ?? x.anotada_en)
+        if (hace < 0 || hace >= EN_VIAJE_MS) cambiar(alm, id, () => null)       // nunca llegó; si es de recién, se vuelve a preguntar
+        continue
+      }
+      if (z.tipo === 'rechazo') { const { motivo, credencial } = z; cambiar(alm, id, y => ({ ...y, rechazo: motivo, porCredencial: credencial || undefined })); continue }
     }
     cambiar(alm, id, () => null)
-    filas.push({ item: x, cantidad: r.cantidad, momento: r.momento, anulada: deshecha })
+    filas.push({ item: x, ...llego, anulada: deshecha })
   }
   return { filas, sinSenal: false }
+}
+/** Lo que la tablet tiene sin resolver, para decirlo en el inicio. En los segundos de «Deshacer» no se cuenta. */
+export function sinResolver(cola: readonly ItemMerma[], sinSenal: boolean) {
+  const cuenta = (f: (x: ItemMerma) => boolean) => cola.filter(f).length
+  return {
+    noGuardadas: cuenta(x => !!x.rechazo && !x.porCredencial && !x.deshecha),
+    noDeshechas: cuenta(x => !!x.rechazo && !x.porCredencial && !!x.deshecha),
+    porHabilitar: cuenta(x => !!x.porCredencial),
+    porMandar: cuenta(x => !x.rechazo && !x.deshecha && (x.intentos > 0 || sinSenal)),
+    porDeshacer: cuenta(x => !x.rechazo && !!x.deshecha),
+  }
 }
 
 // ── Lo que se guarda para verlo sin señal: «lo de siempre» y lo que ESTA tablet anotó hoy ──

@@ -19,23 +19,26 @@ vi.mock('../../../shared/api/invMermas', async () => {
   const { parsearMermaHoy } = await import('./mermaLogica')
   return {
     aparatoMermaHoy: vi.fn(async () => (BD.falta ? { ok: false, falta: true, error: 'x' } : !BD.senal ? { ok: false, red: true, error: 'x' }
-      : { ok: true, data: parsearMermaHoy({ disponible: true, hoy: '2026-12-09', ahora: new Date().toISOString(), siempre: BD.siempre, mermas: [...BD.filas.values(), ...BD.otras] }) })),
+      : { ok: true, data: parsearMermaHoy({ disponible: true, hoy: todayCR(), ahora: new Date().toISOString(), siempre: BD.siempre, mermas: [...BD.filas.values(), ...BD.otras] }) })),
     aparatoMermaAnotar: vi.fn(async (_c: string, x: ItemMerma) => {
       if (!BD.senal) return { tipo: 'red' }
       BD.intentos.push(x.id)
       if (BD.rechazo) return { tipo: 'rechazo', ...BD.rechazo }
-      if (!BD.filas.has(x.id)) BD.filas.set(x.id, { id: x.id, producto_id: x.producto, nombre: x.nombre, cantidad: x.cantidad, unidad: x.unidad, tecleado: x.enKilos ? x.tecleado : null, tecleado_unidad: x.enKilos ? 'kg' : null, motivo: x.motivo, nota: x.nota, momento: x.anotada_en, dia: '2026-12-09', anulada: false, quien: x.empleado })
+      if (!BD.filas.has(x.id)) BD.filas.set(x.id, { id: x.id, producto_id: x.producto, nombre: x.nombre, cantidad: x.cantidad, unidad: x.unidad, tecleado: x.enKilos ? x.tecleado : null, tecleado_unidad: x.enKilos ? 'kg' : null, motivo: x.motivo, nota: x.nota, momento: x.anotada_en, dia: dateCR(x.anotada_en), anulada: false, quien: x.empleado })
       return { tipo: 'ok', cantidad: x.cantidad, momento: x.anotada_en }
     }),
     aparatoMermaAnular: vi.fn(async (_c: string, _a: string, _e: string, id: string, motivo: string) => {
       if (!BD.senal) return { tipo: 'red' }
       if (BD.anular) return { tipo: 'rechazo', ...BD.anular }
+      const f = BD.filas.get(id) ?? BD.otras.find(y => y.id === id); if (!f) return { tipo: 'no_esta' }
+      if (f.dia !== todayCR()) return { tipo: 'rechazo', motivo: 'Es de ayer: solo la anula el jefe de Cocina.' }
       BD.filas.set(id, { ...BD.filas.get(id), anulada: true, motivo_anular: motivo }); return { tipo: 'ok' }
     }),
   }
 })
 import ConteoAparato from './ConteoAparato'
-import { aparatoMermaAnular } from '../../../shared/api/invMermas'
+import { dateCR, todayCR } from '../../../shared/utils'
+import { aparatoMermaAnotar, aparatoMermaAnular, aparatoMermaHoy } from '../../../shared/api/invMermas'
 
 const CAT = { local: 'l', area: 'cocina', hoy: '2026-12-09', fecha_conteo: '2026-12-07', abierta: true, empleados: [{ id: 'e1', nombre: 'Nombre A.' }, { id: 'e2', nombre: 'Nombre B.' }], lugares: [
   { id: 'L1', nombre: 'Cámara 1', orden: 1, envio: null, productos: [{ id: 'p1', nombre: 'Pescado A', unidad: 'g', orden: 1 }, { id: 'p2', nombre: 'Aguacate', unidad: 'ud', orden: 2 }] },
@@ -132,12 +135,12 @@ describe('sin señal', () => {
     await senal(true); await pasar(100); expect(BD.filas.size).toBe(1); expect(cola()).toEqual([]); await pasar(60_000); expect(BD.intentos).toHaveLength(1)
   })
   it('sin red ni se intenta: «Deshacer», minutos después, la saca y nunca llega a la base', async () => {
-    const { aparatoMermaAnotar } = await import('../../../shared/api/invMermas'); vi.mocked(aparatoMermaAnotar).mockClear()
+    vi.mocked(aparatoMermaAnotar).mockClear()
     await entrar(); await senal(false); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(120_000); expect(aparatoMermaAnotar).not.toHaveBeenCalled()
     await tocar('Deshacer'); expect(merma().getByText('Listo: no queda anotada.')).toBeTruthy(); await senal(true); await pasar(60_000); expect(aparatoMermaAnotar).not.toHaveBeenCalled(); expect(BD.filas.size).toBe(0)
   })
   it('se perdió la respuesta: reintenta el mismo id y queda una', async () => {
-    const { aparatoMermaAnotar } = await import('../../../shared/api/invMermas'); const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!
+    const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!
     vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { await real(...x); return { tipo: 'red' } })
     await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); expect(cola()).toHaveLength(1); await pasar(30_000); expect(cola()).toEqual([]); expect(BD.filas.size).toBe(1); expect(BD.intentos).toHaveLength(2); expect(new Set(BD.intentos).size).toBe(1)
   })
@@ -146,6 +149,76 @@ describe('sin señal', () => {
     BD.rechazo = { motivo: 'Ese producto ya no se cuenta en Cocina: avisale al jefe.' }; await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100)
     expect(merma().getByText('Ese producto ya no se cuenta en Cocina: avisale al jefe.')).toBeTruthy(); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.getByText('Una merma no se guardó.')).toBeTruthy()
     BD.rechazo = null; await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre A.' })); await tocar('Mandar de nuevo'); await pasar(100); expect(BD.filas.size).toBe(1)
+  })
+})
+
+describe('tablet abierta de un día para el otro, y con otras tablets', () => {
+  const una = async () => { await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100) }
+  const salir = () => tocar(merma().getByRole('button', { name: 'Volver al inicio' }))
+  const otra = (id: string, momento: string) => ({ id, producto_id: 'p2', nombre: 'Aguacate', cantidad: 2, unidad: 'ud', motivo: 'se_cayo', momento, dia: dateCR(momento), anulada: false })
+  it('al otro día abre con la fecha de hoy y lo de ayer bajo «Ayer»; también sin señal', async () => {
+    await una(); await salir(); vi.setSystemTime(new Date('2026-12-10T14:00:00Z')); await senal(false); await tocar('Anotar merma'); expect(merma().getByText('Merma · Cocina · hoy, jue 10-dic')).toBeTruthy()
+    await tocar(merma().getByRole('button', { name: 'Nombre A.' })); expect(merma().getByText('Anotado hoy · 0')).toBeTruthy()
+    await senal(true); await pasar(100); expect(merma().getByText('Anotado hoy · 0')).toBeTruthy(); expect(merma().getByText('Ayer')).toBeTruthy()
+  })
+  it('al abrir ya cambió el día, antes de que la base conteste', async () => {
+    await una(); await salir(); vi.setSystemTime(new Date('2026-12-10T14:00:00Z')); vi.mocked(aparatoMermaHoy).mockImplementationOnce(() => new Promise(() => undefined)); await tocar('Anotar merma'); await pasar(0)
+    expect(merma().getByText('Merma · Cocina · hoy, jue 10-dic')).toBeTruthy()
+  })
+  it('lee al abrir: lo de otra tablet se ve y pregunta si es la misma', async () => {
+    await abrir(); BD.otras = [otra('x9', '2026-12-09T16:11:00Z')]; await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre A.' })); await pasar(0); expect(screen.getByTestId('merma-x9')).toBeTruthy()
+    await tocar('Cámara 1'); await tocar('Aguacate'); await teclear('2'); await tocar('Se cayó o se rompió'); expect(screen.getByTestId('merma-pregunta').textContent).toContain('ya se anotaron 2 ud')
+  })
+  it('con la pantalla abierta: al volver a mirarla y cada minuto, y nunca sin parar', async () => {
+    await entrar(); await pasar(100); vi.mocked(aparatoMermaHoy).mockClear(); await pasar(1000); expect(aparatoMermaHoy).not.toHaveBeenCalled()
+    BD.otras = [otra('x1', '2026-12-09T16:11:00Z')]; await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await pasar(0); expect(screen.getByTestId('merma-x1')).toBeTruthy()
+    BD.otras = [...BD.otras, otra('x2', '2026-12-09T16:11:30Z')]; await pasar(60_000); expect(screen.getByTestId('merma-x2')).toBeTruthy(); expect(vi.mocked(aparatoMermaHoy).mock.calls.length).toBeLessThanOrEqual(3)
+  })
+  it('una respuesta vieja que llega tarde no pisa la anulación', async () => {
+    await una(); let soltar = () => undefined as void; const vieja = [...BD.filas.values()].map(f => ({ ...f }))
+    const { parsearMermaHoy } = await import('./mermaLogica')
+    vi.mocked(aparatoMermaHoy).mockImplementationOnce(() => new Promise(ok => { soltar = () => ok({ ok: true, data: parsearMermaHoy({ disponible: true, hoy: '2026-12-09', ahora: new Date().toISOString(), siempre: [], mermas: vieja }) }) }))
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) }); await tocar('Anular'); await tocar('No era merma'); await act(async () => { soltar() }); await pasar(0)
+    expect(screen.getByTestId('merma-hoy').querySelector('s')).toBeTruthy()
+  })
+})
+
+describe('«Deshacer» no afirma lo que no sabe', () => {
+  const perdida = async (llega: boolean) => {       // hay red pero no contesta: se intentó y no se sabe
+    const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!; vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { if (llega) await real(...x); return { tipo: 'red' } })
+    await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); BD.senal = false; await tocar('Deshacer')
+    expect(merma().queryByText('Listo: no queda anotada.')).toBeNull(); expect(merma().getByText(/no se sabe si llegó. Queda «falta deshacer»/)).toBeTruthy(); expect(screen.getByTestId('merma-hoy').textContent).toContain('falta deshacer')
+  }
+  it('había llegado y vuelve la señal el mismo día: queda anulada', async () => { await perdida(true); BD.senal = true; await pasar(30_000); expect([...BD.filas.values()]).toMatchObject([{ anulada: true }]); expect(cola()).toEqual([]) })
+  it('no había llegado y la señal vuelve al otro día: no entra nunca', async () => { await perdida(false); vi.setSystemTime(new Date('2026-12-10T14:00:00Z')); BD.senal = true; await pasar(30_000); expect(BD.filas.size).toBe(0); expect(cola()).toEqual([]) })
+  it('había llegado y vuelve al otro día: dice que quedó anotada y quién la anula, y el aviso se puede quitar', async () => {
+    await perdida(true); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.getByText('Una merma falta deshacer.')).toBeTruthy()
+    vi.setSystemTime(new Date('2026-12-10T14:00:00Z')); BD.senal = true; await pasar(30_000); expect(screen.getByText('Una merma quedó anotada y no se pudo deshacer.')).toBeTruthy(); expect(screen.queryByText(/no se guardó/)).toBeNull()
+    await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Nombre A.' })); expect(merma().getByText('Quedó anotada y no se pudo deshacer: 800 g de Pescado A.')).toBeTruthy(); expect(merma().getByText('Es de ayer: solo la anula el jefe de Cocina.')).toBeTruthy()
+    await tocar('Entendido'); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.queryByText(/no se pudo deshacer/)).toBeNull(); expect(cola()).toEqual([])
+  })
+})
+
+describe('ninguna se pierde callada', () => {
+  it('el inicio dice cuántas faltan mandar', async () => {
+    await entrar(); await senal(false); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await tocar('Pescado A'); await teclear('300'); await tocar('Se cayó o se rompió'); await tocar(merma().getByRole('button', { name: 'Volver al inicio' }))
+    expect(screen.getByText('2 mermas faltan mandar.')).toBeTruthy(); await senal(true); await pasar(9000); expect(screen.queryByText(/faltan? mandar/)).toBeNull(); expect(BD.filas.size).toBe(2)
+  })
+  it('«Descartar» pide confirmar', async () => {
+    BD.rechazo = { motivo: 'Esta tablet ya anotó 200 mermas hoy: avisale al encargado.' }; await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); expect(merma().getByText(/ya anotó 200 mermas hoy/)).toBeTruthy()
+    await tocar('Descartar'); expect(cola()).toHaveLength(1); await tocar('No'); expect(cola()).toHaveLength(1); await tocar('Descartar'); await tocar('Sí, descartar'); expect(cola()).toEqual([])
+  })
+  it('tablet sin habilitar: afuera y adentro dicen lo mismo; al habilitarla con un código nuevo, sale', async () => {
+    BD.rechazo = { motivo: 'Este aparato no está habilitado: avisá al gerente.', credencial: true }; await entrar(); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(8100); expect(merma().getByText(/Falta mandar: 800 g/)).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Descartar' })).toBeNull()
+    H.aparatoCatalogo.mockResolvedValue({ ok: false, code: '42501', error: 'Este aparato no está habilitado: avisá al gerente.' }); cleanup(); await abrir();
+    expect(screen.getByText('Una merma falta mandar.')).toBeTruthy(); expect(screen.queryByText(/no se guardó/)).toBeNull()
+    BD.rechazo = null; H.aparatoActivar.mockResolvedValue({ ok: true, data: { credencial: 'n'.repeat(64), local: 'l', areas: ['cocina'], nombre: 'Tablet', vence_en: '2027-01-01' } })
+    await tocar('Tengo un código nuevo'); fireEvent.change(screen.getByLabelText('Código'), { target: { value: 'ABCD2345' } }); await tocar('Habilitar'); await pasar(100); expect(BD.filas.size).toBe(1); expect(cola()).toEqual([])
+  })
+  it('dos avisos de señal seguidos: una corrida a la vez, cada merma sale una vez', async () => {
+    await entrar(); await senal(false); await tocar('Pescado A'); await teclear('800'); await tocar('Se cayó o se rompió'); await pasar(9000)
+    const real = vi.mocked(aparatoMermaAnotar).getMockImplementation()!; vi.mocked(aparatoMermaAnotar).mockImplementationOnce(async (...x) => { await new Promise(ok => setTimeout(ok, 500)); return real(...x) })
+    vi.mocked(aparatoMermaAnotar).mockClear(); await senal(true); await senal(true); await pasar(2000); expect(aparatoMermaAnotar).toHaveBeenCalledTimes(1); expect(BD.filas.size).toBe(1)
   })
 })
 

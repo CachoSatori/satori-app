@@ -377,7 +377,8 @@
 .mer-unidades .cnt-tecla { min-width: 56px; }
 .mer-porque { margin: 0.25rem 0 0; font-size: 0.95rem; }
 .mer-motivos .cnt-accion { min-height: 52px; font-size: 1rem; }
-.mer-panel { display: none; }
+.mer-panel { display: none; scroll-margin-top: 0.5rem; }
+.mer.con-aviso .mer-panel { scroll-margin-top: 6rem; }
 .mer.con-producto .mer-panel { display: flex; }
 .mer.con-producto .mer-lista { display: none; }
 .mer-hoy { border-top: 1px solid var(--c-linea); padding-top: 0.25rem; }
@@ -393,6 +394,9 @@
   .cnt.mer { max-width: 1120px; }
   .mer-cuerpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 1.25rem; align-items: start; }
   .mer-panel, .mer.con-producto .mer-panel, .mer.con-producto .mer-lista { display: flex; }
+  /* el teclado acompaña al bajar: un lugar de Barra tiene más de 100 productos. Si no entra en el alto, se desplaza adentro */
+  .mer-panel { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow-y: auto; overscroll-behavior: contain; }
+  .mer.con-aviso .mer-panel { top: 6rem; max-height: calc(100vh - 6.5rem); }
   .mer-solo-celular { display: none; }
   .mer-hoy:not(.abierto) .mer-hoy-lista { display: block; }
 }

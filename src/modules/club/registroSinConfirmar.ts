@@ -7,7 +7,7 @@
 import type { PosRef } from '../../shared/api/club'
 import type { BeneficioCaja } from './beneficioCaja'
 
-export interface RegistroSinConfirmar { op: string; personas: number; pos: PosRef; pax: number | null; hora: string }
+export interface RegistroSinConfirmar { op: string; personas: number; pos: PosRef; pax: number | null; hora: string; repetida?: boolean }
 
 const clave = (usuario: string, b: BeneficioCaja, id: string) => `satori-club-sin-confirmar:${usuario}:${b}:${id}`
 

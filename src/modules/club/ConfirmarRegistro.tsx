@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ClubError } from '../../shared/api/club'
 import { Btn } from './ui'
+import './escanear.css'
 import { C, inputStyle, labelStyle } from './estilos'
 import { esRechazoFinal, SIN_COMPROBAR } from './registroSinConfirmar'
 import { pideFactura } from './mesas'
@@ -65,6 +66,18 @@ export function SinDobleToque({ children }: { children: ReactNode }) {
 const marco = (elegido: boolean): CSSProperties => ({ display: 'flex', flexDirection: 'column', gap: 10,
   ...(elegido ? { border: `2px solid ${C.ink}`, borderRadius: 10, padding: '0.8rem', background: C.paper, scrollMarginBottom: ALTO_BARRA } : {}) })
 
+/**
+ * La confirmación a la vista. Si no entra entera (letra grande), se muestra desde la mesa: «Confirmar» queda pegado abajo
+ * (escanear.css). Con un aviso, el aviso.
+ */
+function acomodar(el: HTMLElement | null, conAviso: boolean) {
+  if (!el?.scrollIntoView) return
+  const arriba = Math.max(0, document.querySelector('.tips-header')?.getBoundingClientRect().bottom ?? 0) + 8
+  const meta = conAviso ? el.querySelector<HTMLElement>('[role="alert"]') ?? el : el
+  meta.style.scrollMarginTop = `${arriba}px`; meta.style.scrollMarginBottom = `${conAviso ? 2 * ALTO_BARRA : ALTO_BARRA}px`
+  meta.scrollIntoView({ block: meta.offsetHeight > window.innerHeight - arriba - ALTO_BARRA ? 'start' : 'nearest' })
+}
+
 export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, personas, setPersonas, personasOk, limite, registra, enviando, err, previo, onConfirmar, onRevisar }: {
   beneficio: BeneficioCaja
   /** El selector de la mesa: con una elegida queda solo esa, con «Me equivoqué de mesa». */
@@ -82,7 +95,7 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
   const ref = useRef<HTMLDivElement>(null)
   const recien = useRecien(elegido)
   // También con un error: que «Reintentar» no quede tapado por la barra de abajo.
-  useEffect(() => { if (elegido) ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [elegido, err])
+  useEffect(() => { if (elegido) acomodar(ref.current, !!err) }, [elegido, err])
   // Sin respuesta de la red no se sabe si quedó: se reintenta lo mismo (misma operación), sin cambiar nada.
   const sinRespuesta = !!err?.esRed
   const rechazo = !!err && !sinRespuesta
@@ -117,9 +130,9 @@ export function ConfirmarRegistro({ beneficio, selector, elegido, sinPax, person
         : <EnVezDelDescuento titulo="No quedó registrado" detalle={`Todavía no apliques el descuento. ${err.message}`} />)}
       {elegido && (personasOk || sinRespuesta) && !rechazo && <div style={{ fontWeight: 700, fontSize: '1.02rem' }}>{sinRespuesta ? 'Registro' : 'Se registra'}: {registra}</div>}
       {elegido && !rechazo && (
-        <BotonConfirmar disabled={(!personasOk && !sinRespuesta) || enviando} onClick={onConfirmar}>
+        <div className="club-confirma-pie"><BotonConfirmar disabled={(!personasOk && !sinRespuesta) || enviando} onClick={onConfirmar}>
           {enviando ? 'Guardando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}
-        </BotonConfirmar>
+        </BotonConfirmar></div>
       )}
       {elegido && rechazo && !final && !pideFactura(err.message) && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}
     </div>
@@ -135,7 +148,7 @@ export function ConfirmarVisita({ selector, elegido, registra, nota, falta, envi
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const recien = useRecien(elegido)
-  useEffect(() => { if (elegido) ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [elegido, err])
+  useEffect(() => { if (elegido) acomodar(ref.current, !!err) }, [elegido, err])
   const sinRespuesta = !!err?.esRed
   const rechazo = !!err && !sinRespuesta
   const final = rechazo && esRechazoFinal(err.message)
@@ -156,9 +169,9 @@ export function ConfirmarVisita({ selector, elegido, registra, nota, falta, envi
       {elegido && !rechazo && nota && <div style={{ fontWeight: 700 }}>{nota}</div>}
       {elegido && !rechazo && falta && <div style={{ fontWeight: 600, color: C.red, fontSize: '0.88rem' }}>{falta}</div>}
       {elegido && !rechazo && (
-        <BotonConfirmar disabled={enviando || falta !== null} onClick={onConfirmar}>
+        <div className="club-confirma-pie"><BotonConfirmar disabled={enviando || falta !== null} onClick={onConfirmar}>
           {enviando ? 'Registrando…' : sinRespuesta ? 'Reintentar' : 'Confirmar'}
-        </BotonConfirmar>
+        </BotonConfirmar></div>
       )}
       {elegido && rechazo && !final && !pideFactura(err.message) && <Btn variant="secondary" onClick={onRevisar}>Revisar y volver a confirmar</Btn>}
     </div>

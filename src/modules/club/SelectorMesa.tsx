@@ -10,7 +10,7 @@
  * HOY (día CR), se busca por los últimos dígitos del tiquete hasta 3 días CR atrás (para cargar al día siguiente una
  * tarjeta de anoche) y una factura que ya tiene tarjeta o cupón se muestra marcada y no se elige (la base también la
  * frena). Cupón, canje y visita de socio siguen con las últimas 2 h.
- * `set` recibe además el pax del pedido (una factura no lo trae); no viaja a la base.
+ * `set` recibe además el pax del pedido (una factura no lo trae) y si había otro pedido en esa mesa; no viajan a la base.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -20,14 +20,15 @@ import {
 import { dateCR, todayCR } from '../../shared/utils'
 import { Aviso, Btn } from './ui'
 import { C, inputStyle, labelStyle } from './estilos'
-import { claveDe, diaPedido, MSG_FACTURA_USADA, nombreBoton, nombreMesa, parecidas, sectores, sinMesa, type BotonMesa } from './mesas'
+import { nombreArea } from './areasPos'
+import { claveDe, diaPedido, lineaFactura, MSG_FACTURA_USADA, nombreBoton, nombreMesa, parecidas, sectores, sinMesa, type BotonMesa } from './mesas'
 
 const horaCR = (d: Date) => d.toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Costa_Rica' })
 const total = (p: PedidoAbierto) => p.total_crc == null ? null : fmtColones(Number(p.total_crc))
 const pers = (n: number | null | undefined) => n ? `${n} ${n === 1 ? 'persona' : 'personas'}` : null
 
 export function SelectorMesa({ v, set, modoTarjeta = false, fijo = false, cerrado = false }: {
-  v: PosRef | null; set: (p: PosRef | null, pax?: number | null) => void; modoTarjeta?: boolean
+  v: PosRef | null; set: (p: PosRef | null, pax?: number | null, repetida?: boolean) => void; modoTarjeta?: boolean
   /** Enviando, sin respuesta o con un rechazo definitivo: la mesa no se cambia. */
   fijo?: boolean
   /** La base contestó que ese pedido ya no se puede elegir: se ofrece la factura. */
@@ -84,9 +85,9 @@ export function SelectorMesa({ v, set, modoTarjeta = false, fijo = false, cerrad
     return (
       <div role="group" aria-label="Mesa elegida">
         <span style={labelStyle}>{v.modo === 'factura' ? 'Factura (plan B)' : 'Mesa'}</span>
-        <div style={{ fontSize: '2.1rem', fontWeight: 800, lineHeight: 1.1 }}>{nombreMesa(v)}</div>
+        <div style={{ fontSize: '1.9rem', fontWeight: 800, lineHeight: 1.1 }}>{nombreMesa(v)}</div>
         <div style={{ fontSize: '1rem', fontWeight: 600, marginTop: 2 }}>
-          {[sinMesa(v.mesa) ? 'Sin número de mesa en el PoS' : v.area ? `Área ${v.area}` : null, pers(p?.pax)].filter(Boolean).join(' · ')}
+          {[sinMesa(v.mesa) ? 'Sin número de mesa en el PoS' : null, pers(p?.pax)].filter(Boolean).join(' · ')}
         </div>
         <div style={{ fontSize: '0.85rem', color: C.muted }}>{detalle.filter(Boolean).join(' · ')}</div>
         {ojo && <div style={{ fontSize: '0.88rem', fontWeight: 700, color: C.red, marginTop: 4 }}>{ojo}</div>}
@@ -126,9 +127,9 @@ export function SelectorMesa({ v, set, modoTarjeta = false, fijo = false, cerrad
               return (
                 <section key={s.titulo ?? i} aria-label={s.titulo ?? 'Mesas'} style={{ marginTop: 8 }}>
                   {s.titulo && <span style={labelStyle}>{s.titulo}</span>}
-                  {sueltos && <div style={{ fontSize: '0.8rem', color: C.muted, marginBottom: 4 }}>El PoS no dice la mesa (barra, delivery o para llevar): fijate en el número de pedido.</div>}
+                  {sueltos && <div style={{ fontSize: '0.8rem', color: C.muted, marginBottom: 4 }}>El PoS no dice la mesa (por ejemplo, delivery o para llevar): fijate en el número de pedido.</div>}
                   <div style={{ display: 'grid', gap: 7, gridTemplateColumns: `repeat(auto-fill, minmax(${sueltos ? 130 : 70}px, 1fr))` }}>
-                    {s.mesas.map(m => <Mesa key={m.clave} m={m} onElegir={() => set(posDePedido(m.pedido), m.pedido.pax)} />)}
+                    {s.mesas.map(m => <Mesa key={m.clave} m={m} onElegir={() => set(posDePedido(m.pedido), m.pedido.pax, m.repetida)} />)}
                   </div>
                 </section>
               )
@@ -188,7 +189,7 @@ export function SelectorMesa({ v, set, modoTarjeta = false, fijo = false, cerrad
               style={{ textAlign: 'left', minHeight: 52, borderRadius: 8, padding: '0.6rem 0.8rem', border: `2px solid ${C.border}`, background: '#fff', color: C.ink, fontFamily: 'inherit',
                        cursor: bloqueada ? 'not-allowed' : 'pointer', opacity: bloqueada ? 0.6 : 1 }}>
               <div style={{ fontSize: '1.05rem', fontWeight: 700 }}>
-                {dia && dia !== todayCR() ? `${dia.slice(8, 10)}/${dia.slice(5, 7)} · ` : ''}{describirFactura(f)}
+                {dia && dia !== todayCR() ? `${dia.slice(8, 10)}/${dia.slice(5, 7)} · ` : ''}{lineaFactura(f)}
               </div>
               {bloqueada && <div style={{ fontSize: '0.8rem', color: C.red, fontWeight: 600 }}>{MSG_FACTURA_USADA}</div>}
               {marcaFactura(f) && <div style={{ fontSize: '0.8rem', color: C.muted }}>{marcaFactura(f)}</div>}
@@ -214,6 +215,7 @@ function Mesa({ m, onElegir }: { m: BotonMesa; onElegir: () => void }) {
       style={{ minHeight: 62, borderRadius: 10, border: `2px solid ${C.border}`, background: '#fff', color: C.ink, fontFamily: 'inherit', cursor: 'pointer', padding: '0.35rem 0.2rem',
                display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', touchAction: 'manipulation', minWidth: 0 }}>
       <span style={{ fontSize: suelto ? '1.05rem' : '1.5rem', fontWeight: 800, lineHeight: 1.1 }}>{suelto ? `Pedido ${p.pedido}` : p.mesa}</span>
+      {m.otraArea && <span style={{ ...chico, color: C.ink, fontWeight: 700 }}>{nombreArea(p.area) ?? 'Sin área'}</span>}
       <span style={chico}>{p.pax ? `${p.pax} pers.` : 'sin pers.'}</span>
       {m.repetida && !suelto && <span style={{ ...chico, color: C.ink, fontWeight: 700 }}>Pedido {p.pedido}</span>}
       {suelto && p.salonero && <span style={chico}>{p.salonero}</span>}

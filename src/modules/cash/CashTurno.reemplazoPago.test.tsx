@@ -14,6 +14,7 @@ import { claveReemplazos, mensajeNoTerminable, MSG_CIERRE_CON_REEMPLAZO, MSG_ID_
 
 const h = vi.hoisted(() => ({
   db: [] as Record<string, unknown>[],
+  sinLectura: false,
   createCashMovementSpy: vi.fn(),
   deleteCashMovementSpy: vi.fn(),
   // Mig 241: el reemplazo termina por terminarReemplazoPago (pasa la foto y borra el viejo). Acá delega en el borrado
@@ -32,6 +33,7 @@ vi.mock('../../shared/api/cash', () => ({
   deleteCashMovement: h.deleteCashMovementSpy,
   terminarReemplazoPago: h.terminarSpy,
   reemplazarPagoEnBase: h.rpcSpy,
+  leerPagoViejo: async (id: string) => { if (h.sinLectura) throw new Error('Failed to fetch'); return h.db.find(r => r.id === id) ?? null },
   getCashMovementById: vi.fn(async (id: string) => h.db.find(r => r.id === id) ?? null),
   getPreviousCierre: vi.fn(async () => null),
   discardCashSession: vi.fn(),
@@ -118,6 +120,7 @@ beforeEach(() => {
   vi.stubEnv('VITE_SUPABASE_URL', 'http://localhost:54321')
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'test-anon-key')
   h.db = [{ ...pagoViejo }]
+  h.sinLectura = false
   h.createCashMovementSpy.mockReset(); h.createCashMovementSpy.mockImplementation(altaOk)
   h.deleteCashMovementSpy.mockReset(); h.deleteCashMovementSpy.mockImplementation(borradoOk)
   h.terminarSpy.mockReset()
@@ -493,3 +496,55 @@ describe('CashTurno · cambio de pago atómico en la base (mig 200)', () => {
   })
 })
 
+// (mig 317) El pago nuevo de una transferencia nace pendiente: editar una ya pagada la reabría y se podía pagar dos veces.
+describe('CashTurno · editar un pago que ya se resolvió', () => {
+  const YA = 'Ese pago ya figura pagado: no se cambió nada. Para corregirlo, primero volvelo a «Pendiente» en Caja → Movimientos.'
+  const transf = (status: string) => { h.db = [{ ...pagoViejo, method: 'Transferencia', caja_origen: 'Banco', status }] }
+  const intacto = (status: string) => { expect(h.db).toHaveLength(1); expect(h.db[0]).toMatchObject({ id: 'mov-viejo', status, amount_crc: 15000 }) }
+
+  it('transferencia pagada: se ve «pagada», no suma en pendientes y «Editar» dice qué hacer sin abrir nada', () => {
+    transf('aprobado')
+    const { onError } = montar()
+    expect(document.body.textContent).toContain('· pagada · no descuenta efectivo')
+    expect(document.body.textContent).not.toContain('Pagos por transferencia (pendientes)')
+    fireEvent.click(screen.getByTitle('Editar'))
+    expect(onError).toHaveBeenCalledWith(YA)
+    expect(screen.queryByRole('button', { name: '✓ Guardar cambios' })).toBeNull(); expect(h.requireManagerSpy).not.toHaveBeenCalled()
+  })
+
+  it('transferencia pendiente: se ve «pendiente» y se corrige como siempre', async () => {
+    transf('pendiente'); h.rpcSpy.mockImplementation(rpcOk)
+    montar()
+    expect(document.body.textContent).toContain('· pendiente · no descuenta efectivo')
+    expect(document.body.textContent).toContain('Pagos por transferencia (pendientes): 1')
+    await editarA('20000')
+    expect(h.db.map(r => r.amount_crc)).toEqual([20000])
+  })
+
+  it('la pagan mientras la editan y la base lo rechaza (SA317): el mensaje tal cual, el modal se cierra y no se crea otro', async () => {
+    transf('pendiente')
+    h.rpcSpy.mockImplementation(async () => { h.db[0].status = 'aprobado'; throw errRpc(YA, 'SA317', false) })
+    const { onError } = montar()
+    await editarA('20000')
+    expect(onError).toHaveBeenCalledWith(YA)
+    expect(screen.queryByRole('button', { name: '✓ Guardar cambios' })).toBeNull()
+    expect(h.createCashMovementSpy).not.toHaveBeenCalled(); intacto('aprobado')
+    expect(document.body.textContent).toContain('· pagada ·')   // y la lista se releyó
+  })
+
+  it.each(['aprobado', 'rechazado'])('por el camino sin la RPC también se frena: la dejaron %s mientras la editaban', async st => {
+    transf('pendiente')
+    const { onError } = montar()
+    h.db = [{ ...h.db[0], status: st }]   // otro aparato; esta lista no se entera
+    await editarA('20000')
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining(`Ese pago ya figura ${st === 'aprobado' ? 'pagado' : 'rechazado'}: no se cambió nada.`))
+    expect(h.createCashMovementSpy).not.toHaveBeenCalled(); intacto(st)
+  })
+
+  it('por ese camino, si no se pudo leer cómo está, sigue como siempre', async () => {
+    transf('pendiente'); h.sinLectura = true
+    montar()
+    await editarA('20000')
+    expect(h.db.map(r => r.amount_crc)).toEqual([20000])
+  })
+})

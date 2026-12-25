@@ -856,6 +856,13 @@ export function rpcReemplazoCae(code: string | null, message: string): boolean {
     || /could not find the function|schema cache|does not exist.*reemplazar_pago_caja/i.test(message)
     || NETWORK_ERR.test(message)
 }
+/** Estado y método del pago viejo, directo de la base y con tope corto. null = no está. Lanza si no se pudo leer. */
+export async function leerPagoViejo(id: string): Promise<{ status: string; method: string | null } | null> {
+  const { data, error } = await withWriteTimeout(signal =>
+    supabase.from('cash_movements').select('status, method').eq('id', id).abortSignal(signal).maybeSingle(), 6000)
+  if (error) throw new Error(error.message)
+  return data
+}
 export async function reemplazarPagoEnBase(
   viejoId: string, nuevo: Record<string, unknown> & { id: string }, managerEmail?: string, managerPassword?: string,
 ): Promise<RespuestaRpcReemplazo> {

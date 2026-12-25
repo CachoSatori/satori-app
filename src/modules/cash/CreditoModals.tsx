@@ -177,17 +177,17 @@ export function AplicarCreditoModal({ supplier, credits, applications, pendiente
     setSaving(true); setError(null)
     // SECUENCIAL a propósito: la RPC apply_supplier_credit lockea y revalida el saldo; en paralelo
     // dos imputaciones podrían leer el mismo saldo y sobre-aplicar. Cada una con su client_op_id.
-    const ok: string[] = [], fail: string[] = []
+    const ok: string[] = [], fail: string[] = [], motivos = new Set<string>()
     for (const it of items) {
       try { await applySupplierCredit({ credit_id: creditId, movement_id: it.id, amount: it.monto, client_op_id: uuid() }); ok.push(it.id) }
-      catch { fail.push(it.id) }
+      catch (e) { fail.push(it.id); motivos.add(e instanceof Error && e.message ? e.message : 'Sin respuesta.') }
     }
     onDone()   // refrescar SIEMPRE, aun con fallos parciales
     setSaving(false)
     if (fail.length) {
       // Limpiá los que SÍ entraron: la lista refleja lo que falta y no se re-aplica.
       setMontos(prev => { const n = { ...prev }; ok.forEach(id => delete n[id]); return n })
-      setError(`Se aplicaron ${ok.length} de ${items.length} facturas. Fallaron ${fail.length} — revisá y reintentá.`)
+      setError(`Se aplicaron ${ok.length} de ${items.length} facturas. No se pudo con ${fail.length}: ${[...motivos].join(' ')}`)
     } else {
       // Éxito total → VISTA DE COMPROBANTE (no cierra directo). Snapshot con los residuales PREVIOS:
       // `ordered` y `applications` son los de este render (el refresco del padre por onDone no los cambia acá).

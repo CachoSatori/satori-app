@@ -57,7 +57,7 @@ export type ResultadoReemplazo =
   /** Nuevo en la base y viejo borrado. `nuevo` es null si el alta rebotó por duplicado (ya estaba): recargar. */
   | { estado: 'listo'; nuevo: CashMovement | null }
   /** El alta falló: no se tocó nada. El viejo sigue y cuenta. Reintentar con el MISMO id. */
-  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean }
+  | { estado: 'sin_cambios'; error: string; sinViejo?: boolean; idOcupado?: boolean; saldoFavor?: boolean; yaResuelto?: boolean }
   /** El nuevo existe (en la base o en la cola) y el viejo todavía no se borró. `error` null = en cola sin señal. */
   | { estado: 'falta_borrar'; nuevo: CashMovement | null; reemplazo: ReemplazoPendiente; error: string | null }
   /**
@@ -80,6 +80,11 @@ export interface DepsReemplazo {
    * sin red, cola pendiente, timeout), se sigue por el camino de siempre con el MISMO id. Sin esta dependencia, igual.
    */
   atomico?:    (id: string) => Promise<RespuestaAtomica>
+  /**
+   * Mig 317: antes del camino de siempre (que no pasa por la RPC), ¿el viejo ya se pagó o se rechazó? Devuelve el motivo, o null
+   * si se puede seguir (también si ya no está: pudo entrar el intento anterior) o si no se pudo leer.
+   */
+  revisarViejo?: () => Promise<string | null>
   /** Crea el movimiento nuevo con ESE id (createCashMovement con opts.id). */
   crear:       (id: string) => Promise<CashMovement>
   /** Borra el viejo por la cascada (deleteCashMovement con nota y credenciales). */
@@ -114,6 +119,19 @@ export const esIdDeOtroLocal = (e: unknown): boolean =>
 export const esSaldoFavorVivo = (e: unknown): boolean =>
   !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'SA379'
 
+/** Mig 317: el pago viejo ya se pagó o se rechazó; la base no lo cambia. Reintentar no sirve: el mensaje va TAL CUAL. */
+export const esYaResuelto = (e: unknown): boolean =>
+  !!e && typeof e === 'object' && (e as { code?: unknown }).code === 'SA317'
+
+/**
+ * La misma regla que la 317, para no llegar a la base: el pago nuevo de una transferencia nace pendiente, así que cambiar una ya
+ * pagada (o cualquier rechazado) la reabría y se podía pagar dos veces. Un pago en efectivo nace pagado: se corrige como siempre.
+ */
+export function motivoYaResuelto(m: { status?: string | null; method?: string | null }): string | null {
+  if (m.status !== 'rechazado' && !(m.method === 'Transferencia' && m.status === 'aprobado')) return null
+  return `Ese pago ya figura ${m.status === 'aprobado' ? 'pagado' : 'rechazado'}: no se cambió nada. Para corregirlo, primero volvelo a «Pendiente» en Caja → Movimientos.`
+}
+
 export async function reemplazarPago(viejoId: string, nuevoId: string, deps: DepsReemplazo): Promise<ResultadoReemplazo> {
   let nuevo: CashMovement | null
   const reemplazo = (): ReemplazoPendiente => ({ viejo: viejoId, nuevo: nuevoId, at: (deps.ahora ?? Date.now)() })
@@ -125,11 +143,14 @@ export async function reemplazarPago(viejoId: string, nuevoId: string, deps: Dep
     } catch (e) {
       if (!caeAlCaminoViejo(e)) {
         return { estado: 'sin_cambios', error: mensaje(e), ...(esSinViejo(e) ? { sinViejo: true } : {}), ...(esIdDeOtroLocal(e) ? { idOcupado: true } : {}),
-                 ...(esSaldoFavorVivo(e) ? { saldoFavor: true } : {}) }
+                 ...(esSaldoFavorVivo(e) ? { saldoFavor: true } : {}), ...(esYaResuelto(e) ? { yaResuelto: true } : {}) }
       }
       // sigue abajo, por el camino de siempre, con el MISMO id
     }
   }
+  let motivo: string | null = null
+  try { motivo = await deps.revisarViejo?.() ?? null } catch { /* no se pudo leer: sigue como siempre */ }
+  if (motivo) return { estado: 'sin_cambios', error: motivo, yaResuelto: true }
   try {
     nuevo = await deps.crear(nuevoId)
   } catch (e) {

@@ -1273,6 +1273,12 @@
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
+    },
+    "317": {
+      "nombre": "pago_ya_resuelto",
+      "bloque": "operacion4",
+      "rama": "claude/estado-pago-en-la-base",
+      "destino": "PLATA (verificación del #669): apply_supplier_credit (069) y reemplazar_pago_caja (238) bloquean el pago pero no miran su estado: un rechazado pasaba a aprobado, uno pagado consumía saldo a favor y editar una transferencia pagada la dejaba pendiente. Las dos rechazan con SA317; un saldo parcial también cambia el updated_at del pago. Parte de la definición viva, con guarda md5. Escribe cash_movements (I5, excepción por firmar): las mismas dos escrituras. Sin tablas ni datos, sin sagrados ni cierres; sin pg_net. Va después del #669. Los números 308 a 316 son de otros PR abiertos. PR en borrador con firma."
     }
   },
   "omitidas": {

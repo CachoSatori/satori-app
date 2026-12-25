@@ -10,7 +10,7 @@ import {
   deleteCashMovement,
   terminarReemplazoPago,
   getCashMovementById,
-  reemplazarPagoEnBase,
+  reemplazarPagoEnBase, leerPagoViejo,
   getPreviousCierre,
   discardCashSession,
   updateMiddayCheck,
@@ -33,7 +33,7 @@ import { pagosIguales, horaCR, confirmarPagoRepetido, mismoMonto } from './pagoR
 import { errorDeCuadros, marcaIlegible } from './cuadrosMonto'
 import {
   reemplazarPago, aplicarReemplazos, reemplazosAbiertos, anotarEnAparato, leerReemplazos, guardarReemplazos,
-  coincidePago, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, MSG_PAR_INVALIDO, esParInvalido, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
+  coincidePago, motivoYaResuelto, enCambioAbierto, revisarCambioEnBase, mensajeNoTerminable, MSG_PAGO_EN_CAMBIO, MSG_PAR_INVALIDO, esParInvalido, MSG_ID_DE_OTRO_LOCAL, NOTA_REEMPLAZO, MSG_CIERRE_CON_REEMPLAZO, type ReemplazoPendiente, type DatosPago,
 } from './reemplazoPago'
 import type { Employee } from '../../shared/types/database'
 
@@ -82,6 +82,7 @@ interface PagoRow {
   supplier_cat:  string
   amount_crc:    number | ''
   amount_usd:    number | ''
+  status?:       string   // el de la base; un borrador todavía no tiene
   method:        string   // 'Efectivo' | 'Transferencia' para pagos nuevos; históricos pueden traer SINPE/Bitcoin
   reference:     string
   at:            number          // hora de registro (para ordenar más reciente primero)
@@ -241,6 +242,7 @@ export default function CashTurno({
       amount_crc:    m.amount_crc,
       amount_usd:    m.amount_usd,
       method:        m.method || 'Efectivo',
+      status:        m.status,
       reference:     m.description ?? '',
       at:            new Date(m.created_at).getTime(),
       attachments:   movementAttachments(m),
@@ -270,6 +272,7 @@ export default function CashTurno({
         amount_crc:    m.amount_crc,
         amount_usd:    m.amount_usd,
         method:        m.method || 'Transferencia',
+        status:        m.status,
         reference:     m.description ?? '',
         at:            new Date(m.created_at).getTime(),
         attachments:   movementAttachments(m),
@@ -365,7 +368,7 @@ export default function CashTurno({
   // Pagos visibles en esta vista (lista en memoria) — para totales del panel
   const pagosEf  = displayPagos.filter(p => p.supplier_id && p.method === 'Efectivo')
                         .reduce((s, p) => s + (Number(p.amount_crc) || 0), 0)
-  const pagosTrList = displayPagos.filter(p => p.supplier_id && p.method === 'Transferencia')
+  const pagosTrList = displayPagos.filter(p => p.supplier_id && p.method === 'Transferencia' && p.status !== 'aprobado')   // las ya pagadas no están pendientes
   const pagosTr  = pagosTrList.reduce((s, p) => s + (Number(p.amount_crc) || 0), 0)
   // SINPE/Bitcoin: pagados al instante desde el Banco (no tocan la caja física)
   const pagosElec = displayPagos.filter(p => p.supplier_id && p.method !== 'Efectivo' && p.method !== 'Transferencia')
@@ -531,6 +534,8 @@ export default function CashTurno({
   const openEditPago = (p: PagoRow) => {
     // (ronda 3) El nuevo o el viejo de un cambio abierto no se editan: reemplazarlo rompería el par y contaría doble.
     if (enCambioAbierto(p.persistedId, cambiosAbiertos)) { onError(MSG_PAGO_EN_CAMBIO); return }
+    const resuelto = motivoYaResuelto(p)   // (mig 317) una transferencia ya pagada volvía a quedar pendiente
+    if (resuelto) { onError(resuelto); return }
     setEditId(p.id); setDraftSup(p.supplier_id); setDraftCRC(p.amount_crc); setDraftUSD(p.amount_usd)
     setDraftMethod(p.method); setDraftRef(p.reference)
     setSupSearch(suppliers.find(s => s.id === p.supplier_id)?.name ?? ''); setSupOpen(false)
@@ -600,6 +605,7 @@ export default function CashTurno({
     const r = await reemplazarPago(viejoId, nuevoId, {
       // Mig 200: todo en UNA transacción de la base. Si la función no está o no hay red, sigue por `crear` + `borrarViejo`.
       atomico: id => reemplazarPagoEnBase(viejoId, { ...alta, id }, auth.managerEmail, auth.managerPassword),
+      revisarViejo: async () => { const v = await leerPagoViejo(viejoId); return v && motivoYaResuelto(v) },
       crear: id => createCashMovement(alta, { id }),
       // (mig 241) Pasa la foto del viejo al nuevo y borra el viejo en UNA transacción (antes, la cascada sola: foto huérfana).
       borrarViejo: () => terminarReemplazoPago(viejoId, nuevoId, NOTA_REEMPLAZO, auth.managerEmail, auth.managerPassword),
@@ -619,6 +625,14 @@ export default function CashTurno({
       // viejo sigue); el próximo intento va con un id nuevo, que no duplica porque ninguno nuestro entró con el viejo.
       altaCambioRef.current = { viejo: viejoId, id: crypto.randomUUID() }
       onError(MSG_ID_DE_OTRO_LOCAL)
+      return
+    }
+    if (r.estado === 'sin_cambios' && r.yaResuelto) {
+      // (mig 317) Lo pagaron o lo rechazaron desde que se cargó la lista. Nada cambió; el mensaje dice cómo corregirlo.
+      altaCambioRef.current = null
+      onError(r.error)
+      onRefresh()
+      setPagoModal(false)
       return
     }
     if (r.estado === 'sin_cambios' && r.saldoFavor) {
@@ -1182,7 +1196,7 @@ export default function CashTurno({
                   {p.method === 'Efectivo' ? '💵 Efectivo' : p.method === 'Transferencia' ? '🏦 Transferencia' : p.method === 'SINPE' ? '📲 SINPE' : `₿ ${p.method}`}
                   {p.reference ? ` · ${p.reference}` : ''}
                   {` · ${new Date(p.at).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit' })}`}
-                  {p.method === 'Transferencia' && <span style={{ color: 'var(--c-oro-texto)' }}> · pendiente · no descuenta efectivo</span>}
+                  {p.method === 'Transferencia' && <span style={{ color: p.status === 'aprobado' ? 'var(--c-teal)' : 'var(--c-oro-texto)' }}> · {p.status === 'aprobado' ? 'pagada' : 'pendiente'} · no descuenta efectivo</span>}
                   {p.method !== 'Efectivo' && p.method !== 'Transferencia' && <span style={{ color: 'var(--c-teal)' }}> · banco</span>}
                   {p.readonly && <span style={{ color: 'var(--c-oro-texto)' }}> · desde Bandeja (se gestiona en Pendientes)</span>}
                   {!p.persistedId && <span style={{ color: 'var(--c-laca)' }}> · sin guardar</span>}

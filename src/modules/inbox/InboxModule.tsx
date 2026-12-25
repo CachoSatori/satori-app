@@ -363,7 +363,7 @@ export function ConfirmCard({ doc, accounts, suppliers, pendientes, tc, createdB
   const [err, setErr]       = useState<string | null>(null)
   // (E11) Comprobante contra un pendiente. noEntro: qué se encontró si el pago no se marcó acá (y con cuál). marcado: el pago que
   // ESTA tarjeta ya marcó; si después falla el enlace, reintentar solo enlaza: nunca paga otro ni crea uno nuevo.
-  const [noEntro, setNoEntro] = useState<{ pago: CashMovement; res: NoCambio } | null>(null)
+  const [noEntro, setNoEntro] = useState<{ pago: (typeof pendientes)[number]; res: NoCambio } | null>(null)
   const marcado = useRef<string | null>(null)
   // Si algo cambió en la base, al cerrar se relee: con la lista vieja se volvería a proponer el mismo pendiente.
   const cerrar = () => { if (saving) return; if (noEntro || marcado.current) onDone(); else onClose() }

@@ -82,7 +82,7 @@ export interface Entrada { id: EntradaId; label: string; vistas: Tab[] }
 
 /**
  * Las entradas del menú de Ventas (SPEC §12.1), en orden, con sus sub-vistas en orden. La primera
- * sub-vista de cada entrada es la que abre la entrada (si el rol no la ve, la primera que ve).
+ * sub-vista de cada entrada es la que abre la entrada (si el rol no la ve, la primera que ve); las demás, sus secciones.
  */
 export const ENTRADAS: Entrada[] = [
   { id: 'resumen',   label: 'Resumen',   vistas: ['resumen'] },

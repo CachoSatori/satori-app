@@ -16,9 +16,10 @@ button.vt-nav-tab {
   button.vt-nav-tab { border-right: 1px solid rgba(0,0,0,0.06); }
 }
 
-/* La fila de pestañas de Ventas (rediseño de usabilidad, dic-2026, PR 3): una sola, que se desliza. */
+/* La fila de pestañas de Ventas (rediseño de usabilidad, dic-2026, PR 3): una sola, que se desliza.
+   Medidas en px: los espacios `--e-*` existen solo dentro de `.est`. */
 .vt-pestanas-caja { position: relative; background: var(--c-fondo); border-bottom: 1px solid var(--c-linea); }
-.vt-pestanas { position: relative; display: flex; overflow-x: auto; padding: 0 var(--e-2); scrollbar-width: none; overscroll-behavior-x: contain; }
+.vt-pestanas { position: relative; display: flex; overflow-x: auto; padding: 0 8px; scrollbar-width: none; overscroll-behavior-x: contain; }
 .vt-pestanas::-webkit-scrollbar { display: none; }
 .vt-pestana {
   flex: none; min-height: 46px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: none;
@@ -40,18 +41,18 @@ button.vt-nav-tab {
 @media (min-width: 1024px) {
   .shell-contenido .vt-pestanas-caja { display: none; }
   .shell-contenido .vt-titulo {
-    position: static; width: auto; height: auto; margin: 0 0 0 var(--e-2); overflow: visible; clip-path: none;
+    position: static; width: auto; height: auto; margin: 0 0 0 8px; overflow: visible; clip-path: none;
     font: 600 24px/1 var(--font-serif); color: var(--c-tinta);
   }
 }
 
 /* Las secciones de una pestaña: titular y, al tocarlo, la pantalla completa debajo. */
-.vt-secciones { max-width: 1300px; padding: 0 1.5rem var(--e-5); }
+.vt-secciones { max-width: 1300px; padding: 0 1.5rem 24px; }
 .vt-seccion { border-bottom: 1px solid var(--c-linea); }
 .vt-seccion:first-child { border-top: 1px solid var(--c-linea); }
 .vt-seccion-cab { margin: 0; font: inherit; }
 .vt-seccion-cab button {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); width: 100%; min-height: 60px; padding: 8px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 60px; padding: 8px 0;
   scroll-margin-top: 60px; /* la cabecera fija de Ventas (52px) */
   border: 0; background: none; font-family: var(--font-sans); color: var(--c-tinta); text-align: left; cursor: pointer;
 }
@@ -60,10 +61,10 @@ button.vt-nav-tab {
 .vt-seccion-txt small { display: block; font-size: 13px; line-height: 1.35; color: var(--c-gris); }
 .vt-seccion-flecha { flex: none; width: 9px; height: 9px; margin-right: 6px; border: solid var(--c-gris); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 [aria-expanded='true'] > .vt-seccion-flecha { transform: rotate(-135deg); }
-.vt-seccion-cuerpo { margin: 0 -1.5rem; padding-bottom: var(--e-3); }
-.vt-seccion-cuerpo > .vt-section { padding-top: var(--e-2); }
+.vt-seccion-cuerpo { margin: 0 -1.5rem; padding-bottom: 12px; }
+.vt-seccion-cuerpo > .vt-section { padding-top: 8px; }
 @media (max-width: 760px) {
-  .vt-secciones { padding: 0 1rem var(--e-5); }
+  .vt-secciones { padding: 0 1rem 24px; }
   .vt-seccion-cuerpo { margin: 0 -1rem; }
 }
 

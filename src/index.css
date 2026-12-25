@@ -4703,7 +4703,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
 }
 
 /* ── Barra de pestañas (.vt-nav-tabs) en el celular ──────────────
-   Admin, Club, Clientes, Inventario, Propinas y Ventas.
+   Admin, Club, Clientes, Inventario y Propinas. (Ventas tiene su propia fila que se desliza: `.vt-pestanas`, ventasNav.css.)
    Grilla de 4 columnas que crece en filas: se ven TODAS las pestañas que el rol puede
    ver, sin deslizar ni menú «Más» (antes se escondía toda pestaña después de la 8.ª y en
    Club no aparecían Embudo, Promociones, Descuentos, Campañas ni Locales).

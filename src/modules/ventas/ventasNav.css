@@ -116,7 +116,8 @@ button.vt-subnav-tab.active { font-weight: 600; }
 .vt-calc summary::-webkit-details-marker { display: none; }
 .vt-calc .est-nota + .est-nota { margin-top: var(--e-2); }
 .vt-hoy-cifras { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e-2) var(--e-4); }
-.est .vt-tarjeta.hoy [data-hoy='abierto'] .est-cifra-val { font-size: 22px; }
+.est .vt-tarjeta.hoy [data-hoy='cobrado'] .est-cifra-val { font-size: 30px; }
+.est .vt-tarjeta.hoy [data-hoy='abierto'] .est-cifra-val { font-size: 20px; }
 .est .vt-hoy-cmp { margin-top: 6px; font-size: 14px; color: var(--c-gris); }
 .vt-hoy-cmp strong { font-weight: 600; }
 .est .vt-hoy-vacio { font-size: 22px; font-weight: 600; color: var(--c-gris); }

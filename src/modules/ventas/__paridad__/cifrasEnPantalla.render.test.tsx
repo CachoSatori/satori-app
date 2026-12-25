@@ -96,12 +96,12 @@ async function quieta() {
   }
   expect(igual, 'la pantalla no terminó de cargar').toBeGreaterThanOrEqual(6)
 }
-/** Abre los desplegables y todo botón «cerrado» del contenido (fichas, filas que se expanden). */
-async function abrirTodo() {
+/** Abre los desplegables y todo botón «cerrado» de lo que se mira (fichas, filas que se expanden). */
+async function abrirTodo(raiz: string) {
   const vistos = new Set<string>()
   for (let vuelta = 0; vuelta < 4; vuelta++) {
-    const cerrados = [...document.querySelectorAll<HTMLDetailsElement>('.vt-content details:not([open])')]
-    const botones = [...document.querySelectorAll<HTMLButtonElement>('.vt-content button[aria-expanded="false"]:not([aria-haspopup])')]
+    const cerrados = [...document.querySelectorAll<HTMLDetailsElement>(`${raiz} details:not([open])`)]
+    const botones = [...document.querySelectorAll<HTMLButtonElement>(`${raiz} button[aria-expanded="false"]:not([aria-haspopup])`)]
       .filter(b => !vistos.has(b.textContent ?? ''))
     if (cerrados.length === 0 && botones.length === 0) return
     for (const d of cerrados) { d.open = true; fireEvent(d, new Event('toggle')) }
@@ -111,12 +111,19 @@ async function abrirTodo() {
 }
 
 interface Leido { cifras: string[]; hoy: string[] | null }
+/**
+ * Dónde se lee cada vista. Desde el PR 3 del rediseño una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya.
+ * La foto es de una vista por vez, así que se lee solo esa; la última prueba mira la pestaña entera.
+ */
+const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content > [data-vista]')
 async function leer(role: string, consulta: string): Promise<Leido> {
   st.role = role
   render(<MemoryRouter initialEntries={[`/ventas?${consulta}`]}><VentasModule /></MemoryRouter>)
   await quieta()
-  await abrirTodo()
-  const contenido = document.querySelector('.vt-content')!
+  const lugar = lugarDe(consulta)
+  await abrirTodo(lugar)
+  expect(document.querySelectorAll(lugar), 'una sola vista a la vez').toHaveLength(1)
+  const contenido = document.querySelector(lugar)!
   const tarjetaHoy = contenido.querySelector('[data-bloque="hoy"]')
   const hoy = tarjetaHoy ? cifrasDe(textoDe(tarjetaHoy)) : null
   const cifras = cifrasDe(textoDe(contenido, ', [data-bloque="hoy"]'))
@@ -166,4 +173,21 @@ describe('Ventas · cifras en pantalla = las de main antes del rediseño', () =>
       expect(hoy.map(sinSigno).filter(c => !enVivo.includes(c)), 'cifras de «Hoy» que no están en «En vivo»').toEqual([])
     }
   }, 60_000)
+
+  // Con TODAS las secciones abiertas a la vez, la pestaña pinta exactamente la suma de sus vistas de antes.
+  it.each([
+    ['productos', ['tab=productos', 'tab=productos&v=mix', 'tab=productos&v=menu']],
+    ['equipo', ['tab=equipo', 'tab=equipo&v=lineas', 'tab=equipo&v=icp', 'tab=equipo&v=cajas', 'tab=equipo&v=competencias']],
+    ['ajustes', ['tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas']],
+  ])('owner · «%s» con todas sus secciones abiertas = la suma de sus vistas', async (tab, vistas) => {
+    st.role = 'owner'
+    render(<MemoryRouter initialEntries={[`/ventas?tab=${tab}`]}><VentasModule /></MemoryRouter>)
+    await quieta()
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button')) { fireEvent.click(b); await quieta() }
+    expect(document.querySelectorAll('.vt-seccion-cuerpo')).toHaveLength(vistas.length - 1)
+    await abrirTodo('.vt-content')
+    const cifras = cifrasDe(textoDe(document.querySelector('.vt-content')!, ', .vt-seccion-cab'))
+    const suma = [...new Set(vistas.flatMap(v => foto[`owner · ${v}`]))].sort()
+    expect(cifras).toEqual(suma)
+  }, 120_000)
 })

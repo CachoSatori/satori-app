@@ -69,7 +69,12 @@ const CON_HIST = new Set(['mix', 'metas'])
 
 const abrir = (url: string) =>
   render(<MemoryRouter initialEntries={[url]}><VentasModule /></MemoryRouter>)
-const texto = async () => (await screen.findByTestId('vista')).textContent?.replace(/\s+/g, '')
+/** Lo que recibió una vista: por defecto, la pantalla de la pestaña; con `id`, esa vista (pantalla o sección abierta). */
+const texto = async (id?: string) => {
+  const sel = id ? `[data-vista="${id}"] > [data-testid="vista"]` : '.vt-content > [data-vista] > [data-testid="vista"]'
+  await waitFor(() => expect(document.querySelector(sel)).toBeTruthy())
+  return document.querySelector(sel)!.textContent?.replace(/\s+/g, '')
+}
 
 beforeEach(() => {
   cleanup()
@@ -90,7 +95,7 @@ describe('ventasTabs · qué necesita cada vista', () => {
 describe('VentasModule · carga a pedido (A5)', () => {
   it.each(['envivo', 'salolineas'])('%s se pinta sin pedir ni esperar los 90 días', async id => {
     abrir(`/ventas?tab=${id}`)
-    expect(await texto()).toContain(`${id}|`)
+    expect(await texto(id)).toContain(`${id}|`)
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
     expect(fuente.cargarDeFondo).not.toHaveBeenCalled()
   })
@@ -138,12 +143,12 @@ describe('VentasModule · carga a pedido (A5)', () => {
     await waitFor(() => expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1))
     resolverEager()
     // Mientras llega el fondo: los 90 días + el Excel, como antes.
-    expect(await texto()).toContain(`${id}|dias:2`)
+    expect(await texto(id)).toContain(`${id}|dias:2`)
     await waitFor(() => expect(fuente.cargarDeFondo).toHaveBeenCalledWith({ xls: 1 }))
     resolverFondo()
-    await waitFor(async () => expect(await texto()).toContain(`${id}|dias:3`))
+    await waitFor(async () => expect(await texto(id)).toContain(`${id}|dias:3`))
     // Las que reciben `hist` pasan del Excel al hist con el PoS encima, como antes.
-    if (CON_HIST.has(id)) expect(await texto()).toContain('hist:pos')
+    if (CON_HIST.has(id)) expect(await texto(id)).toContain('hist:pos')
   })
 
   it('3.5.3: «Tiempos» recibe solo `hist` (2023, lo liviano de siempre), sin `dias` ni `pm`', async () => {
@@ -153,7 +158,7 @@ describe('VentasModule · carga a pedido (A5)', () => {
     expect(fuente.cargarDeFondo).not.toHaveBeenCalled()
   })
 
-  it('de «Resumen» a «Tiempos» y a «Productos»: los 90 días y la historia se piden recién al entrar a «Mix», y una sola vez (3.2: «Productos» definitiva no los pide)', async () => {
+  it('de «Resumen» a «Tiempos» y a «Productos»: los 90 días y la historia se piden recién al abrir «Mix», y una sola vez (3.2: «Productos» definitiva no los pide)', async () => {
     abrir('/ventas?tab=resumen')
     expect(await texto()).toContain('resumen|')
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
@@ -163,12 +168,12 @@ describe('VentasModule · carga a pedido (A5)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Productos' }))
     await waitFor(() => expect(screen.getByTestId('vista').textContent).toContain('productos|'))
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('tab', { name: 'Mix' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Mix' }))
     await waitFor(() => expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1))
     resolverEager()
     await waitFor(() => expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('tab', { name: 'Ing. Menú' }))
-    expect(await texto()).toContain('menueng|')
+    fireEvent.click(screen.getByRole('button', { name: 'Ing. Menú' }))
+    expect(await texto('menueng')).toContain('menueng|')
     expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1)
     expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1)
   })

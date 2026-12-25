@@ -196,9 +196,9 @@ export function menuPara(role: string): GrupoMenu[] {
 
 /**
  * En el menú global, «Ajustes» y «Equipo» de Ventas se aclaran para no confundirse con los grupos del mismo
- * nombre (decisión del dueño, 23-nov, #331). Adentro de Ventas siguen «Ajustes» y «Equipo».
+ * nombre (decisión del dueño, 23-nov, #331). Adentro de Ventas las pestañas del celular siguen «Ajustes» y «Equipo»; el título de la pantalla usa este nombre.
  */
-const ENTRADA_LABEL: Record<string, string> = { ajustes: 'Ajustes de Ventas', equipo: 'Equipo de Ventas' }
+export const ENTRADA_LABEL: Record<string, string> = { ajustes: 'Ajustes de Ventas', equipo: 'Equipo de Ventas' }
 
 function itemDe(m: Module): ItemMenu {
   return { key: m.id, moduloId: m.id, label: m.menuLabel ?? m.label, kanji: m.kanji, to: m.path }

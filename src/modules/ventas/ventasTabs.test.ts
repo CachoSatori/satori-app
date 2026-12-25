@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import {
   puedeEditarCompetencias,
   TABS, ENTRADAS, CLAVE_V, tabPorDefecto, resolverDireccion, resolverVista, direccionDe, entradasVisibles,
-  entradaDe, veDetalleEquipo, labelDe, puedeVer, VISTAS_SIN_DIAS, VISTAS_CON_FONDO, type Tab,
+  entradaDe, seccionesDe, veDetalleEquipo, labelDe, puedeVer, VISTAS_SIN_DIAS, VISTAS_CON_FONDO, type Tab,
 } from './ventasTabs'
 
 const ROLES = ['owner', 'manager', 'contador'] as const
@@ -84,8 +84,8 @@ const texto = (d: { tab: string | null; v: string | null; p?: string; desde?: st
   d.tab === null ? '' : `tab=${d.tab}${d.v ? `&v=${d.v}` : ''}${d.p ? `&p=${d.p}` : ''}${d.desde ? `&desde=${d.desde}&hasta=${d.hasta}` : ''}`
 
 describe('ventasTabs · menú de siete entradas (3.5.2; «Tiempos» sin sub-pestañas desde el 3.5.3)', () => {
-  it.each(ROLES)('criterio 1: %s ve Resumen · Productos · Equipo · Tiempos · Regalías · En vivo · Ajustes, en ese orden', role => {
-    expect(entradasVisibles(role).map(e => e.label)).toEqual(['Resumen', 'Productos', 'Equipo', 'Tiempos', 'Regalías', 'En vivo', 'Ajustes'])
+  it.each(ROLES)('criterio 1: %s ve Resumen · En vivo · Productos · Equipo · Tiempos · Regalías · Ajustes, en ese orden (dueño, 25-dic)', role => {
+    expect(entradasVisibles(role).map(e => e.label)).toEqual(['Resumen', 'En vivo', 'Productos', 'Equipo', 'Tiempos', 'Regalías', 'Ajustes'])
   })
 
   it('15 vistas (19 − «Hoy», «Ventas», «Histórico», «Análisis», «Calendario», «Saloneros», «Evaluación» + «Regalías», «Equipo», «Productos» de la 3.2) y cada una en exactamente una entrada', () => {
@@ -120,6 +120,22 @@ describe('ventasTabs · menú de siete entradas (3.5.2; «Tiempos» sin sub-pest
       envivo:    ['En vivo'],
       ajustes:   ['Metas', 'Catálogo', 'Mesas internas'],
     })
+  })
+})
+
+describe('ventasTabs · secciones (rediseño dic-2026, PR 3)', () => {
+  it.each([
+    ['owner', { productos: ['mix', 'menueng'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
+    ['manager', { productos: ['mix', 'menueng'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
+    ['contador', { productos: ['mix'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: [] }],
+  ])('%s: las secciones de cada pestaña, en orden; el resto no lleva', (role, esperado) => {
+    const todas = Object.fromEntries(entradasVisibles(role).map(e => [e.id, seccionesDe(e)]))
+    expect(todas).toEqual({ resumen: [], envivo: [], tiempos: [], regalias: [], ...esperado })
+  })
+  it('no se pierde ninguna vista: la pantalla de cada pestaña + sus secciones = las 15', () => {
+    const antes = JSON.stringify(ENTRADAS)
+    expect(ENTRADAS.flatMap(e => [e.vistas[0], ...seccionesDe(e)]).sort()).toEqual(TABS.map(t => t.id).sort())
+    expect(JSON.stringify(ENTRADAS)).toBe(antes)
   })
 })
 

@@ -19,6 +19,10 @@
 // «Por línea» completa y «Competencias» SOLO PARA MIRAR (sin «+ Nueva» ni «×»; `saveComp`/`deleteComp` rechazan su rol).
 // Fuera de la entrada «Equipo» sus permisos no cambian.
 //
+// Rediseño de usabilidad (dic-2026, PR 3): un solo nivel. «En vivo» pasa al segundo lugar (decisión del dueño, 25-dic) y las
+// sub-vistas dejan de ser sub-pestañas: la primera de cada entrada es la pantalla de la pestaña y las demás son secciones
+// que se abren con un toque (`seccionesDe`). Ni los nombres, ni los roles, ni las direcciones cambian.
+//
 // La dirección es `/ventas?tab=<entrada>&v=<sub-vista>` (sin `v`, la primera sub-vista que el rol ve).
 // Los `?tab=<vista vieja>` siguen abriendo algo con sentido: se reemplaza la dirección por la nueva.
 // «Paridad» y «Cargar XLS» se retiraron el 16-nov: su `?tab=` viejo abre «Resumen».
@@ -82,11 +86,11 @@ export interface Entrada { id: EntradaId; label: string; vistas: Tab[] }
  */
 export const ENTRADAS: Entrada[] = [
   { id: 'resumen',   label: 'Resumen',   vistas: ['resumen'] },
+  { id: 'envivo',    label: 'En vivo',   vistas: ['envivo'] },
   { id: 'productos', label: 'Productos', vistas: ['productos', 'mix', 'menueng'] },
   { id: 'equipo',    label: 'Equipo',    vistas: ['equipo', 'salolineas', 'icp', 'cajeros', 'competencias'] },
   { id: 'tiempos',   label: 'Tiempos',   vistas: ['tiempos'] },
   { id: 'regalias',  label: 'Regalías',  vistas: ['regalias'] },
-  { id: 'envivo',    label: 'En vivo',   vistas: ['envivo'] },
   { id: 'ajustes',   label: 'Ajustes',   vistas: ['metas', 'config', 'internas'] },
 ]
 
@@ -236,6 +240,14 @@ export function entradasVisibles(role: string): Entrada[] {
   return ENTRADAS
     .map(e => ({ ...e, vistas: e.vistas.filter(v => puedeVer(role, v)) }))
     .filter(e => e.vistas.length > 0)
+}
+
+/** El orden de las secciones dentro de su pestaña: lo de todos los días primero (rediseño, dic-2026, PR 3). */
+const ORDEN_SECCIONES: readonly Tab[] = ['competencias', 'icp', 'cajeros', 'salolineas', 'mix', 'menueng', 'config', 'internas']
+
+/** Las secciones de una entrada ya filtrada por rol (`entradasVisibles`): todas sus vistas menos la primera. */
+export function seccionesDe(entrada: Entrada | undefined): Tab[] {
+  return (entrada?.vistas.slice(1) ?? []).sort((a, b) => ORDEN_SECCIONES.indexOf(a) - ORDEN_SECCIONES.indexOf(b))
 }
 
 export function entradaDe(tab: Tab): Entrada {

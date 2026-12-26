@@ -16,6 +16,7 @@ señal con la versión anterior sube igual y pisa el turno.
 - Corregir un turno de propinas cerrado entra en una transacción: propinas, Caja y rastro, todo o nada.
 - Si el pago contó en un día con cierre completo, no se toca: pide motivo y qué pasó con la plata. Si se movió, crea un «Ajuste de propinas» aparte.
 - Con un ajuste todavía **pendiente**, no se guarda otra diferencia hasta aprobarlo o rechazarlo (`PC008`).
+- Si los ajustes vivos son más que la propina y el pago está pendiente o su día abierto, no se guarda (`PC005`): el pago nunca queda en negativo.
 - «Propinas por pagar» descuenta lo ya ajustado de un turno que quedó sin su pago.
 - Pagar una propina o dejarla pendiente pasa a necesitar señal: la app comprueba en la base que no esté ya registrada.
 - El dueño ve «Propinas corregidas» en el Inicio; el cierre de ese día dice «Propina corregida después del cierre».
@@ -30,7 +31,7 @@ propinas · los turnos sin ajustes se pagan por lo mismo que antes.
 ## Guardas
 La 318 se para sin tocar nada si ya está aplicada (entera o a medias), si falta `get_my_role`, `mis_locales` o `puede_ver_local`, o si a las cuatro
 tablas que usa les falta una columna.
-sha256 del `.sql`: `5e099200095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a23311`
+sha256 del `.sql`: `9039933af4bc5280d44f6398fad1ed4ef6e06954745de76bc515316949eeac43`
 
 | Función | `md5(prosrc)` después (el guion no es parte de la huella) |
 |---|---|
@@ -43,7 +44,7 @@ sha256 del `.sql`: `5e099200095a8b578e46f6567b235f5615ebf4314adefff0062ee497e2a2
 | `propina_correccion_previa` | `42f2-f7dbce3cb308d89456136c1bed12` |
 | `propina_correccion_vista` | `5598-0dca5d0aaba2ffa3f581dd1bced6` |
 | `propina_correcciones_por_ver` | `25f8-9cf9de23aee58c4b97c36913c51d` |
-| `propina_turno_corregir` | `5e8b-530306c26df91c1c491ecd6fbafb` |
+| `propina_turno_corregir` | `f6b1-2dba7f155534b7e2bc629319bb53` |
 
 ## Antes y después en prod (solo lectura)
 ```sql
@@ -66,8 +67,9 @@ rollback;
 - `dias_sin_cierre` mayor que 0 no frena el pase: ese día se cierra antes de mover efectivo por una corrección.
 
 ## Pruebas
-- `318_pruebas.py` en Postgres local: 123 casos y 41 mutaciones que caen, sola y con la 317 puesta. `318_concurrencia.sh`: 4 cruces de dos conexiones.
+- `318_pruebas.py` en Postgres local: 130 casos y 43 mutaciones que caen, sola y con la 317 puesta. `318_concurrencia.sh`: 4 cruces de dos conexiones.
 - Staging, transacción descartada: casos clave sobre las tablas de verdad, con las funciones comparadas por huella. Ledger 307 al terminar.
+  **Fue antes del arreglo del 26-dic en `propina_turno_corregir`** (`PC005` con el mismo electrónico): esa función, con la huella de arriba, corrió solo en local.
 - **P2:** la previa lee un turno y busca su pago entre unas 3.100 filas de `cash_movements` (prod, solo lectura: ~90 ms en frío).
 
 ## Qué valida el dueño (en prod, con la app actualizada)

@@ -364,7 +364,7 @@ begin
   end if;
 
   -- Lo que queda por pagar (o el pago que se cambia) es el electrónico menos lo ya ajustado: nunca menos que cero.
-  if v_caso <> 'dia_cerrado' and v_elec <> v_elec_a and v_elec < (v_antes->>'ajustes')::numeric then
+  if v_caso <> 'dia_cerrado' and (v_elec <> v_elec_a or v_dif <> 0) and v_elec < (v_antes->>'ajustes')::numeric then
     raise exception 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' using errcode = 'PC005';
   end if;
   if v_caso in ('pendiente', 'dia_abierto') then

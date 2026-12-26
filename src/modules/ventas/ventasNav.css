@@ -101,7 +101,9 @@ button.vt-nav-tab {
 .vt-cifras.tres .vt-cifra:nth-child(3) { padding: var(--e-1) 0 var(--e-1) var(--e-3); border-top: 0; border-left: 1px solid var(--c-linea); }
 @media (min-width: 900px) {
   .est.vt-cifras.tres { grid-template-columns: repeat(3, 1fr); }
-  .est.vt-cifras.tres .vt-cifra.principal { grid-column: auto; padding: var(--e-1) var(--e-4) var(--e-1) 0; border-bottom: 0; }
+  .est.vt-cifras.tres .vt-cifra { padding: var(--e-1) 0 var(--e-1) var(--e-4); border-left: 1px solid var(--c-linea); }
+  .est.vt-cifras.tres .vt-cifra.principal { grid-column: auto; padding: var(--e-1) var(--e-4) var(--e-1) 0; border-left: 0; border-bottom: 0; }
+  .est.vt-cifras.tres .vt-cifra:nth-child(2) { padding-right: var(--e-4); }
 }
 
 /* «Equipo» (PR 5): lista en el celular, tabla por grupos en la compu, y la ficha. */
@@ -132,6 +134,7 @@ button.vt-nav-tab {
 .vt-tabla-equipo .vt-tbl { width: 100%; font-size: 14px; }
 .vt-tabla-equipo tr { background: var(--c-papel); }
 .vt-tabla-equipo .fija { position: sticky; left: 0; z-index: 1; min-width: 190px; background: inherit; text-align: left; box-shadow: 1px 0 0 var(--c-linea); }
+.vt-tabla-equipo .vt-tbl-footer td.fija { background: var(--c-panel); }
 .vt-tabla-equipo .se-toca { cursor: pointer; }
 .vt-tabla-equipo td.fija button { display: block; padding: 0; border: 0; background: none; font: 600 14px var(--font-sans); color: var(--c-tinta); text-align: left; cursor: pointer; }
 .vt-tabla-equipo td.fija button:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
@@ -143,6 +146,7 @@ button.vt-nav-tab {
 .vt-ficha-grupo h3 { margin: 0 0 var(--e-2); font: 600 14px/1.3 var(--font-sans); color: var(--c-tinta); }
 .vt-ficha-grupo > div { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-3) var(--e-4); }
 .est .vt-ficha-grupo .est-cifra-val { margin-top: 0; font-size: 17px; }
+.est .vt-ficha-grupo .est-cifra-val .vt2-delta { font-size: 17px; }
 .est .vt-ficha-grupo .est-cifra-nota { margin-top: 0; }
 .vt-ficha [data-bloque='ficha-de-siempre'] { margin-top: var(--e-4); padding-top: var(--e-3); border-top: 1px solid var(--c-oro); }
 @media (min-width: 900px) {

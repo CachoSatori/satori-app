@@ -27,6 +27,7 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { fi } from './ventasUtils'
 import { FilaDatos, ListaDatos } from './ListaDatos'
 import SeccionVentas from './SeccionVentas'
+import FalloLectura from './FalloLectura'
 import { useAncho } from './useAncho'
 import { useBloques } from './useBloques'
 
@@ -55,7 +56,9 @@ export default function VentasRegalias() {
 
   const clave = `${local}|${periodo.tipo}|${periodo.desde}|${periodo.hasta}`
   const [datos, setDatos] = useState<{ clave: string; cifras: CifrasRango; lineas: RegaliasDeLineas } | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     const p = periodo
     if (p.tipo === 'hoy') return
@@ -65,9 +68,9 @@ export default function VentasRegalias() {
         if (!vivo) return
         setDatos({ clave, cifras: cifrasDelRango(l, p), lineas: regaliasDeLineas(lin.dias, lin.pm, fechasDe(lin.dias, p)) })
       })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, periodo])
+  }, [clave, local, periodo, intento])
 
   // Sin «Comparar con»: «Regalías» todavía no compara (llega con la 3.4).
   const bloques = useBloques<'falta'>()
@@ -88,13 +91,13 @@ export default function VentasRegalias() {
     )
   }
 
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const d = datos && datos.clave === clave ? datos : null
   const fechas = fechasCortas(periodo, Number(periodo.ancla.slice(0, 4)))
   return (
     <div className="vt-section">
       {barra}
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
+      {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!d && !error && (
         <div className="vt2-cargando" role="status">
           Leyendo las regalías del PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…

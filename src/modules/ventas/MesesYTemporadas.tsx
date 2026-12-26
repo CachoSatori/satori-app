@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { HistMap } from '../../shared/types/ventas'
 import { fi } from './ventasUtils'
 import { corteDe, nombreMes, rotulo } from './aLaFecha'
+import FalloLectura from './FalloLectura'
 import { estimadorPorNeta, ventaPorPersona, type VentaPorPersona } from './indicadores'
 import {
   CORTE_HIST, diasDeAnios, fechasConAnio, mesesTemporadas, rotuloCambio, type CambioAnio, type MesesTemporadas,
@@ -40,15 +41,17 @@ export default function MesesYTemporadas({ local, ancla, hist }: Props) {
   const c = useMemo(() => corteDe(ancla), [ancla])
   const clave = `${local}|${c.N}`
   const [leido, setLeido] = useState<Leido | null>(null)
-  const [fallo, setFallo] = useState<string | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     if (c.N < CORTE_HIST) return
     let vivo = true
     cargarLecturaDeRangos(local, [{ desde: CORTE_HIST, hasta: c.N }])
       .then(l => { if (vivo) setLeido({ clave, l }) })
-      .catch(() => { if (vivo) setFallo(clave) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, c.N])
+  }, [clave, local, c.N, intento])
 
   // `ventas_hist` no tiene columna de local: es el histórico de Santa Teresa (el único local antes del PoS).
   const histDelLocal = useMemo(() => (local === LOCAL_POR_DEFECTO ? hist : {}), [local, hist])
@@ -69,8 +72,8 @@ export default function MesesYTemporadas({ local, ancla, hist }: Props) {
 
   return (
     <section className="vt2t-bloque" data-bloque="meses">
-      {fallo === clave ? (
-        <div className="vt2-aviso" role="status">No se pudieron leer los años anteriores. El resto de la pestaña está bien.</div>
+      {fallo?.clave === clave ? (
+        <FalloLectura titulo="No se pudieron leer los años anteriores. El resto de la pestaña está bien." error={fallo.error} onReintentar={reintentar} />
       ) : !d ? (
         <div className="vt2-cargando" role="status">Leyendo los años anteriores del PoS…</div>
       ) : d.mt.anios.length === 0 ? (

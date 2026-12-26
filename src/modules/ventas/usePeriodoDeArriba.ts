@@ -11,6 +11,7 @@ import type { BaseId, PeriodoV2 } from './periodos'
 import { getLocalesVentas, type LocalVentas } from './resumenV2Datos'
 import { useHoyCR } from './useRelojVisible'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
+import { queHacer } from './queHacer'
 
 export interface PeriodoDeArriba {
   periodo: PeriodoV2
@@ -50,7 +51,7 @@ export function useLeido<T>(clave: string, leer: (() => Promise<T>) | null): Lei
     if (!leer) return
     let vivo = true
     leer()
-      .then(d => { if (vivo) setR({ clave, d, error: null }) }, e => { if (vivo) setR({ clave, d: null, error: e instanceof Error ? e.message : 'No se pudo leer' }) })
+      .then(d => { if (vivo) setR({ clave, d, error: null }) }, e => { if (vivo) setR({ clave, d: null, error: queHacer(e) }) })
       .finally(() => { if (vivo) setReleyendo(false) })
     return () => { vivo = false }
   }, [clave, leer, vez])

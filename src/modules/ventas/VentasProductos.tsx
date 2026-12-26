@@ -40,6 +40,7 @@ import MixPorPersonaBloque from './MixPorPersonaBloque'
 import { CORTO_BASE } from './cortoBase'
 import { FilaDatos, ListaDatos } from './ListaDatos'
 import SeccionVentas from './SeccionVentas'
+import FalloLectura from './FalloLectura'
 import { useAncho } from './useAncho'
 import { useBloques, type Bloques } from './useBloques'
 
@@ -92,7 +93,9 @@ export default function VentasProductos() {
   const clave = `${local}|${periodo.desde}|${periodo.hasta}|${aLeer.map(b => `${b.id}:${b.r.desde}:${b.r.hasta}`).join(',')}`
 
   const [lectura, setLectura] = useState<Lectura | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     if (periodo.tipo === 'hoy') return
     let vivo = true
@@ -104,9 +107,9 @@ export default function VentasProductos() {
         if (!vivo) return
         setLectura({ clave, periodo: p, bases: Object.fromEntries(aLeer.map((b, i) => [b.id, bs[i]])) })
       })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, periodo, aLeer])
+  }, [clave, local, periodo, aLeer, intento])
 
   const cambiarCanal = (c: CanalProductos) => {
     const n = new URLSearchParams(sp)
@@ -134,7 +137,7 @@ export default function VentasProductos() {
     )
   }
 
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const l = lectura && lectura.clave === clave ? lectura : null
   return (
     <div className="vt-section" data-vista="productos-v2">
@@ -144,7 +147,7 @@ export default function VentasProductos() {
           <button key={c.id} type="button" aria-pressed={canal === c.id} onClick={() => cambiarCanal(c.id)}>{c.label}</button>
         ))}
       </div>
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
+      {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!l && !error && (
         <div className="vt2-cargando" role="status">
           Leyendo los productos del PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…
@@ -528,23 +531,25 @@ function DoceMeses({ local, hasta, canal }: { local: string; hasta: string; cana
   const rango = useMemo(() => rangoDoceMeses(hasta), [hasta])
   const clave = `${local}|${rango.desde}|${rango.hasta}`
   const [datos, setDatos] = useState<{ clave: string; rpc: VentasProductosRpc } | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     let vivo = true
     getVentasProductos(local, rango.desde, rango.hasta)
       .then(rpc => { if (vivo) setDatos({ clave, rpc }) })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, rango])
+  }, [clave, local, rango, intento])
   const d = datos && datos.clave === clave ? datos.rpc : null
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const meses = d ? mesesPorCategoria(d, canal) : []
   const cats = [...new Set(meses.flatMap(m => Object.keys(m.porCategoria)))]
   const orden = ['comida', 'bebida', 'menu_especial', 'extras', 'otros', 'merch', 'giftcard', 'pax', 'duenos']
   cats.sort((a, b) => orden.indexOf(a) - orden.indexOf(b))
   return (
     <div data-bloque="doce-meses">
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
+      {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!d && !error && <div className="vt2-cargando" role="status">Leyendo 12 meses del PoS…</div>}
       {d && (
         <>

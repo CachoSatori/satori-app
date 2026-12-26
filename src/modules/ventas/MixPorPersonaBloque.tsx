@@ -4,10 +4,14 @@
 // mesas de salón con personas cargadas (A1), con la cobertura a la vista. Lee `pos_ventas_mix` (mig 255): una lectura
 // del período y una por cada base de «Comparar con» (D3). Turno = el de la caja (como «Resumen»). Nada de esto cambia la
 // venta neta ni la venta por persona D4: son unidades, no plata.
+// Rediseño dic-2026 (PR 6): es una sección de «Productos», que pone el título y la monta (y lee) al abrirla.
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { getVentasMix, rangoMixValido, DIAS_MAX_MIX, type VentasMixRpc } from '../../shared/api/ventasMix'
 import { baseConFechas } from './barraVentasV2'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
+import { CORTO_BASE } from './cortoBase'
+import { FilaDatos, ListaDatos } from './ListaDatos'
+import { useAncho } from './useAncho'
 import {
   cambioPorPersona, clasesVisibles, mixPorPersona, rotuloClase, sinComparar, COBERTURA_MINIMA, MESAS_MUESTRA_CHICA, type FiltroTurno, type MixPorPersona,
 } from './mixPorPersona'
@@ -49,11 +53,9 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
   const error = fallo && fallo.clave === clave ? fallo.msg : null
   return (
     <section data-bloque="mix-por-persona" aria-label="Mix por persona">
-      <div className="vt-sl" role="heading" aria-level={3}>Mix por persona</div>
-      <div className="vt2-barra-fila" role="group" aria-label="Turno del mix" style={{ marginBottom: '0.5rem' }}>
+      <div className="est vt-chips" role="group" aria-label="Turno del mix">
         {TURNOS.map(t => (
-          <button key={t.id} type="button" className={`vt-tab-btn ${turno === t.id ? 'active' : ''}`} aria-pressed={turno === t.id}
-            style={{ minHeight: 44 }} onClick={() => setTurno(t.id)}>{t.label}</button>
+          <button key={t.id} type="button" aria-pressed={turno === t.id} onClick={() => setTurno(t.id)}>{t.label}</button>
         ))}
       </div>
       {largo && <p className="vt2-nota" data-testid="mix-largo">El mix por persona se mira en períodos de hasta {DIAS_MAX_MIX} días: elegí uno más corto.</p>}
@@ -65,6 +67,7 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
 }
 
 function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurno; periodo: PeriodoV2; bases: BaseId[] }) {
+  const ancho = useAncho()
   const m = useMemo(() => mixPorPersona(l.periodo, turno), [l, turno])
   const mb = useMemo(() => Object.fromEntries(bases.map(id => {
     const r = l.bases[id]
@@ -103,7 +106,28 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
       )}
       {m.muestraChica && <div className="vt2-aviso" role="note">Menos de {MESAS_MUESTRA_CHICA} mesas en el período: muestra chica, en gris.</div>}
 
-      <div style={{ overflowX: 'auto' }}>
+      {!ancho ? (
+        <ListaDatos etiqueta="Mix por persona">
+          {clases.map(c => {
+            const cmps = bases.map(id => {
+              const b = mb[id]?.clases.find(x => x.clase === c.clase)?.porPersona ?? null
+              return { id, b, x: cambioPorPersona(c.porPersona, b), no: sinComparar(c.clase, turno) }
+            })
+            return (
+              <FilaDatos key={c.clase} data-clase={c.clase} nombre={rotuloClase(c.clase)}
+                sub={cmps[0] && !cmps[0].no && <><span className={`vt2-delta ${claseCambio(cmps[0].x, gris)}`}>{cambio(cmps[0].x)}</span> {CORTO_BASE[cmps[0].id]}</>}
+                valor={<span style={gris ? { color: 'var(--c-gris)' } : undefined}>{dec(c.porPersona)}</span>} rotulo="Por persona"
+                datos={[
+                  ...cmps.map(({ id, b, x, no }) => ({
+                    rotulo: `vs ${baseConFechas(periodo, id)}`,
+                    valor: no ? <span className="vt2-delta gris" data-sin-comparar>—</span> : <><span className={`vt2-delta ${claseCambio(x, gris)}`}>{cambio(x)}</span><small>antes {dec(b)}</small></>,
+                  })),
+                  { rotulo: 'Unidades', valor: <>{num(c.unidades)}{c.incluidas > 0 && <small>+ {num(c.incluidas)} incluidas</small>}</> },
+                ]} />
+            )
+          })}
+        </ListaDatos>
+      ) : <div className="vt-tabla-caja">
         <table className="vt-tbl" aria-label="Mix por persona">
           <thead>
             <tr>
@@ -129,7 +153,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
       <p className="vt2-nota">
         Sobre el {pct(m.cobertura)} de las mesas de salón (las que tienen personas cargadas). Turno y día: los de la caja, como
         «Resumen». Unidades vendidas: sin lo que va en ₡0 ni las regalías (se muestran como «incluidas»). Los combos cuentan
@@ -141,7 +165,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
 
       <details className="vt2-detalle" data-bloque="mix-por-mesa">
         <summary>Por tamaño de mesa y con o sin plato principal</summary>
-        <div style={{ overflowX: 'auto' }}>
+        <div className="vt-tabla-caja">
           <table className="vt-tbl" aria-label="Mix por tamaño de mesa">
             <thead>
               <tr><th>Mesa</th><th className="r">Mesas</th>{clases.map(c => <th key={c.clase} className="r">{rotuloClase(c.clase)}</th>)}</tr>

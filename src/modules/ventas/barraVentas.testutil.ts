@@ -39,3 +39,16 @@ export function tocarCifra(id: string) {
   if (b.getAttribute('aria-expanded') === 'false') fireEvent.click(b)
   return c
 }
+/** Abre todas las secciones de la pantalla (espera a que esté la que se nombra). */
+export async function abrirSecciones(una: string) {
+  await screen.findByRole('button', { name: una })
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) fireEvent.click(b)
+}
+/** «Tiempos» terminó de leer: abre sus secciones y devuelve la tabla del día de semana. */
+export async function verTiempos() {
+  await abrirSecciones('Día de semana')
+  return screen.findByRole('table', { name: 'Día de semana' })
+}
+/** A lo ancho que se pide (el corte de listas y tablas es 900 px). */
+export const pantallaDe = (width: number) =>
+  (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 844 })

@@ -261,7 +261,7 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
           <button type="button" className="vt-period-btn" onClick={exportar}>⬇ CSV (con las tres bases)</button>
           {esMes && metas && <ReporteDelMes local={local} ym={ym} metas={metas} />}
         </div>
-        <div className="vt-tabla-caja">
+        <div className="vt-tabla-caja corrida">
           <table className="vt-tbl" aria-label="Detalle por día">
             <thead><tr><th>Fecha</th><th>Día</th><th>Bruta</th><th>IVA</th><th>Servicio</th><th>Neta</th><th>Salón</th><th>Delivery</th><th>PAX</th><th title="Salón ÷ PAX cargado, como Contabilidad">Prom/PAX</th></tr></thead>
             <tbody>

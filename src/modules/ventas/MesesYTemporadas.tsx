@@ -3,7 +3,7 @@
 // Reemplaza a «Análisis» → «Año vs Año» (mismas cuentas: `mesesTemporadas.ts`). No depende del período de la barra:
 // siempre el año de ayer contra los anteriores; solo el local de la barra.
 //
-// Lee por su cuenta (en paralelo al resto de «Tiempos», sin frenarlo): los días del PoS desde su corte, por la misma
+// Es una sección de «Tiempos»: se monta y lee recién al abrirla. Lee por su cuenta (sin frenar al resto): los días del PoS desde su corte, por la misma
 // función de la 190 y la misma memoria por tramo (`cargarLecturaDeRangos`), y 2023 de `hist` (el resumen diario
 // viejo, que el shell baja siempre). Si falla, el resto de la pestaña se ve igual.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
@@ -69,7 +69,6 @@ export default function MesesYTemporadas({ local, ancla, hist }: Props) {
 
   return (
     <section className="vt2t-bloque" data-bloque="meses">
-      <div className="vt-sl">Meses y temporadas (año contra año)</div>
       {fallo === clave ? (
         <div className="vt2-aviso" role="status">No se pudieron leer los años anteriores. El resto de la pestaña está bien.</div>
       ) : !d ? (
@@ -133,7 +132,7 @@ function Cuerpo({ mt, vpp }: { mt: MesesTemporadas; vpp: Map<number, VentaPorPer
 
       {/* Mes por mes */}
       <div className="vt-sl" style={{ marginTop: '1rem' }}>Mes por mes</div>
-      <div style={{ overflowX: 'auto' }}>
+      <div className="vt-tabla-caja">
         <table className="vt-tbl" aria-label="Mes por mes">
           <thead>
             <tr>

@@ -96,16 +96,18 @@ async function quieta() {
   }
   expect(igual, 'la pantalla no terminó de cargar').toBeGreaterThanOrEqual(6)
 }
+/** Un botón, por su texto y la lista donde está: el mismo producto puede estar en dos listas. */
+const nombreDe = (b: Element) => `${b.closest('[aria-label]:not(button)')?.getAttribute('aria-label') ?? ''}|${b.textContent ?? ''}`
 /** Abre los desplegables y todo botón «cerrado» de lo que se mira (fichas, filas que se expanden). */
 async function abrirTodo(raiz: string) {
   const vistos = new Set<string>()
-  for (let vuelta = 0; vuelta < 4; vuelta++) {
+  for (let vuelta = 0; vuelta < 6; vuelta++) {
     const cerrados = [...document.querySelectorAll<HTMLDetailsElement>(`${raiz} details:not([open])`)]
     const botones = [...document.querySelectorAll<HTMLButtonElement>(`${raiz} button[aria-expanded="false"]:not([aria-haspopup])`)]
-      .filter(b => !vistos.has(b.textContent ?? ''))
+      .filter(b => !vistos.has(nombreDe(b)))
     if (cerrados.length === 0 && botones.length === 0) return
     for (const d of cerrados) { d.open = true; fireEvent(d, new Event('toggle')) }
-    for (const b of botones) { vistos.add(b.textContent ?? ''); fireEvent.click(b) }
+    for (const b of botones) { vistos.add(nombreDe(b)); fireEvent.click(b) }
     await quieta()
   }
 }
@@ -213,15 +215,14 @@ describe('Ventas · cifras en pantalla = las de main antes del rediseño', () =>
     expect(cifras).toEqual(suma)
   }, 120_000)
 
-  // En el celular «Equipo» es otra pantalla (lista y ficha): tiene que llegar a las mismas cifras que la tabla de siempre.
-  describe('«Equipo» a 390 px', () => {
+  // En el celular «Equipo», «Productos», «Tiempos» y «Regalías» usan listas: tienen que llegar a las mismas cifras que las tablas.
+  describe('a 390 px', () => {
     const ancho = (width: number) => (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 844 })
     beforeAll(() => ancho(390))
     afterAll(() => ancho(1280))
-    it.each(CASOS.filter(([, q]) => /^tab=equipo(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
+    it.each(CASOS.filter(([, q]) => /^tab=(equipo|productos|tiempos|regalias)(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
       const { cifras } = await leer(role, consulta)
       const antes = foto[`${role} · ${consulta}`]
-      expect(document.querySelector('table[aria-label="Equipo"]')).toBeNull()
       expect({ faltan: antes.filter(c => !cifras.includes(c)), sobran: cifras.filter(c => !antes.includes(c)) }).toEqual({ faltan: [], sobran: [] })
     }, 60_000)
   })

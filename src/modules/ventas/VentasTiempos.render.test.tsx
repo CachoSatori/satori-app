@@ -58,7 +58,7 @@ vi.mock('./tiemposV2Datos', () => ({
   getLocalesVentas: vi.fn(async () => [{ id: 'santa-teresa', nombre: 'Local A' }]),
 }))
 
-import { abrirCajon, cajon, cerrarCajon, comparacionPuesta, compararCon, opcionesDeComparar, opcionesDePeriodo, periodoPuesto } from './barraVentas.testutil'
+import { abrirCajon, cajon, cerrarCajon, comparacionPuesta, compararCon, opcionesDeComparar, opcionesDePeriodo, periodoPuesto, verTiempos } from './barraVentas.testutil'
 import VentasTiempos from './VentasTiempos'
 import { armarDiasMap } from './ventasDiasDesdePos'
 import { fi, getContabilidadDays, totalesContabilidad } from './ventasUtils'
@@ -80,7 +80,6 @@ function diasConta(desde: string, hasta: string) {
 }
 const contabilidad = (desde: string, hasta: string) => totalesContabilidad(diasConta(desde, hasta))
 const netaTotal = () => document.querySelector('[data-fila="total"] [data-neta="total"]')!.textContent
-const celdas = (sel: string) => [...document.querySelector(sel)!.querySelectorAll('td')].map(td => td.textContent)
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -97,10 +96,10 @@ afterEach(() => { cleanup(); vi.useRealTimers() })
 describe('VentasTiempos', () => {
   it('abre en «Mes a la fecha» (1 al 17-nov), con mesas internas marcadas: TOTAL del día de semana y del turno = Contabilidad', async () => {
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     const tot = contabilidad('2026-11-01', '2026-11-17')
     expect(netaTotal()).toBe(fi(tot.ventaNeta))
-    expect(celdas('[data-fila="total-turno"]')[1]).toBe(fi(tot.ventaNeta))
+    expect(document.querySelector('[data-fila="total-turno"] b')!.textContent).toBe(fi(tot.ventaNeta))
     expect(document.querySelector('[data-nota="internas"]')).toBeNull()
     expect(document.body.textContent).toContain('Mapa por hora · todos los canales')
     expect(turnos).not.toHaveBeenCalled() // con la 193 el turno sale de sus horas
@@ -124,7 +123,7 @@ describe('VentasTiempos', () => {
 
   it('día de semana: Día · Promedio por día · vs cada base (%) · Venta por persona; el % es contra el mismo día de semana', async () => {
     abrir('/ventas?tab=tiempos')
-    const tabla = await screen.findByRole('table', { name: 'Día de semana' })
+    const tabla = await verTiempos()
     expect([...tabla.querySelectorAll('th')].map(t => t.textContent)).toEqual(
       ['Día', 'Promedio por día', 'vs mes anterior a la misma fecha', 'vs año pasado, mismo día de semana', 'Venta por persona'])
     // A mano, desde Contabilidad: promedio por día abierto de cada día de semana, nov 1–17 contra oct 1–17.
@@ -159,7 +158,7 @@ describe('VentasTiempos', () => {
 
   it('«Comparar con» una sola base: una sola columna de %, en la URL y sin volver a leer', async () => {
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     // «Meses y temporadas» se monta con la tabla y lee los años en SU efecto (después de pintar): bajo carga la
     // tabla se encontraba antes de esa lectura y se contaba 1 en vez de 2 (CI de main, 3-dic). Se espera esa
     // lectura antes de contar; así lo que se compara es solo lo que dispara el cambio de «Comparar con».
@@ -178,7 +177,7 @@ describe('VentasTiempos', () => {
 
   it('«Comparar con» = «Año pasado, mismas fechas» (repuesta): lee esa base y la muestra sola', async () => {
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     compararCon('Año pasado, mismas fechas')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anioFechas'))
     await vi.waitFor(() => {
@@ -194,12 +193,12 @@ describe('VentasTiempos', () => {
 
   it('períodos repuestos: «Año a la fecha» y «Temporada» leen su período y muestran la tabla', async () => {
     abrir('/ventas?tab=tiempos&p=anioALaFecha')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2026-01-01', hasta: '2026-11-17' }]))
     expect(periodoPuesto()).toEqual(['Año'])
     cleanup(); cargar.mockClear()
     abrir('/ventas?tab=tiempos&p=temporada')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     expect(periodoPuesto()).toEqual(['Temporada'])
     expect(cargar).toHaveBeenCalled()
     expect(document.body.textContent).toMatch(/temporada anterior/)
@@ -207,7 +206,7 @@ describe('VentasTiempos', () => {
 
   it('una sola barra: Período con todas las opciones; Desde y Hasta solo con Rango', async () => {
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     abrirCajon()
     expect(opcionesDePeriodo()).toEqual(['Ayer', 'Semana', 'Quincena', 'Mes', 'Año', 'Temporada', 'Rango', 'Hoy → En vivo'])
     expect(screen.queryByLabelText('Desde')).toBeNull()
@@ -221,6 +220,7 @@ describe('VentasTiempos', () => {
 
   it('quincenas: 12 filas; la 1.ª de noviembre = Contabilidad del 1 al 15; la de ahora va a la fecha', async () => {
     abrir('/ventas?tab=tiempos&p=mesALaFecha')
+    await verTiempos()
     await screen.findByRole('table', { name: 'Quincenas' })
     expect(document.querySelectorAll('[data-quincena]')).toHaveLength(12)
     const q1 = [...document.querySelector('[data-quincena="2026-11-01"]')!.querySelectorAll('td')].map(td => td.textContent)
@@ -235,6 +235,7 @@ describe('VentasTiempos', () => {
 
   it('calendario: el mejor día marcado y cada día con su venta de Contabilidad', async () => {
     abrir('/ventas?tab=tiempos&p=mes&d=2026-10-01')
+    await verTiempos()
     await screen.findByRole('grid', { name: 'Calendario 2026-10' })
     expect(document.querySelectorAll('.vt2t-cal .dia')).toHaveLength(31)
     expect(document.querySelectorAll('.vt2t-cal .dia.mejor')).toHaveLength(1)
@@ -246,10 +247,10 @@ describe('VentasTiempos', () => {
   it('sin la 193 (base vieja): turno por la 080 = Contabilidad, mapa solo de salón, sin tiempo sentado', async () => {
     conLa193 = false
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     const tot = contabilidad('2026-11-01', '2026-11-17')
     expect(netaTotal()).toBe(fi(tot.ventaNeta))
-    expect(celdas('[data-fila="total-turno"]')[1]).toBe(fi(tot.ventaNeta))
+    expect(document.querySelector('[data-fila="total-turno"] b')!.textContent).toBe(fi(tot.ventaNeta))
     expect(turnos).toHaveBeenCalled()
     expect(document.body.textContent).toContain('Mapa por hora · solo salón')
     expect(screen.queryByRole('table', { name: 'Tiempo sentado' })).toBeNull()
@@ -259,7 +260,7 @@ describe('VentasTiempos', () => {
     conLa193 = false
     turnosFallan = true
     abrir('/ventas?tab=tiempos')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     expect(document.body.textContent).toContain('No se pudo leer el reparto por turno')
     expect(screen.getByRole('table', { name: 'Quincenas' })).toBeTruthy()
   })
@@ -271,7 +272,58 @@ describe('VentasTiempos', () => {
     await vi.waitFor(() => expect(ultima.url).toContain('tab=envivo'))
     cleanup()
     abrir('/ventas?tab=tiempos&p=ayer')
-    await screen.findByRole('table', { name: 'Día de semana' })
+    await verTiempos()
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2026-11-17', hasta: '2026-11-17' }]))
+  })
+
+  // Rediseño dic-2026, PR 6.
+  it('a la vista, sin tocar nada: «Por turno» y «Mapa por hora»; lo demás, cinco secciones cerradas en orden', async () => {
+    abrir('/ventas?tab=tiempos')
+    await screen.findByRole('button', { name: 'Día de semana' })
+    expect([...document.querySelectorAll('.est-titulo-bloque')].map(e => e.textContent)).toEqual(['Por turno', 'Mapa por hora · todos los canales'])
+    expect(screen.getByRole('table', { name: 'Mapa por hora' })).toBeTruthy()
+    const botones = [...document.querySelectorAll('.vt-seccion-cab button')]
+    expect(botones.map(b => b.getAttribute('aria-label'))).toEqual(['Día de semana', 'Quincenas', 'Calendario', 'Meses y temporadas', 'Tiempo sentado'])
+    expect(botones.map(b => b.getAttribute('aria-expanded'))).toEqual(Array(5).fill('false'))
+    expect(screen.queryByRole('table', { name: 'Día de semana' })).toBeNull()
+  })
+  it('«Por turno»: cada valor con su rótulo; las dos partes suman la venta y el 100 %', async () => {
+    abrir('/ventas?tab=tiempos')
+    await screen.findByRole('button', { name: 'Día de semana' })
+    const num = (t: string) => Number(t.replace(/\D/g, ''))
+    const t = ['mañana', 'noche'].map(id => {
+      const e = document.querySelector(`[data-turno="${id}"]`)!
+      expect(e.querySelector('.est-etq')!.textContent).toBe('Venta neta')
+      expect(e.querySelector('[data-dato="vpp"]')!.textContent).toMatch(/^Venta por persona (₡[\d.]+|—)$/)
+      const pct = e.querySelector('[data-dato="pct"]')!.textContent!
+      expect(pct).toMatch(/^\d+,\d % de la venta$/)
+      expect(parseFloat(e.querySelector<HTMLElement>('.vt-barrita i')!.style.width)).toBeCloseTo(parseFloat(pct.replace(',', '.')), 0)
+      return { neta: num(e.querySelector('[data-dato="neta"]')!.textContent!), pct: Number(pct.replace(',', '.').split(' ')[0]) }
+    })
+    expect(document.querySelector('[data-turno="mañana"]')!.textContent).toContain('Mediodíahasta las 16:59')
+    const total = num(document.querySelector('[data-fila="total-turno"] b')!.textContent!)
+    expect(t[0].neta + t[1].neta).toBe(total)
+    for (const x of t) expect(Math.abs(x.pct - x.neta / total * 100)).toBeLessThan(0.06)
+  })
+  it('«Meses y temporadas» lee los años recién al abrirla; las demás no piden nada más', async () => {
+    abrir('/ventas?tab=tiempos')
+    await screen.findByRole('button', { name: 'Día de semana' })
+    const antes = cargar.mock.calls.length
+    const historia = () => (cargar.mock.calls as unknown[][]).filter(c => JSON.stringify(c[1]).includes(`"desde":"${CORTE_HIST}"`)).length
+    expect(historia()).toBe(0)
+    for (const n of ['Día de semana', 'Quincenas', 'Calendario', 'Tiempo sentado']) fireEvent.click(screen.getByRole('button', { name: n }))
+    await screen.findByRole('table', { name: 'Quincenas' })
+    expect(cargar.mock.calls.length).toBe(antes)
+    fireEvent.click(screen.getByRole('button', { name: 'Meses y temporadas' }))
+    await vi.waitFor(() => expect(historia()).toBe(1))
+  })
+  it('el titular de «Día de semana» dice el mejor día de su tabla', async () => {
+    abrir('/ventas?tab=tiempos')
+    const b = await screen.findByRole('button', { name: 'Día de semana' })
+    const [, dia, monto] = b.querySelector('small')!.textContent!.match(/^El mejor: (\S+) · (₡[\d.]+) por día$/)!
+    await verTiempos()
+    const filas = [...document.querySelectorAll('[data-dow]')].map(tr => ({ dia: tr.querySelector('td')!.firstChild!.textContent!.toLowerCase(), v: tr.querySelectorAll('td')[1].textContent! }))
+    const max = filas.filter(f => f.v !== '—').sort((x, y) => Number(y.v.replace(/\D/g, '')) - Number(x.v.replace(/\D/g, '')))[0]
+    expect({ dia, v: monto }).toEqual(max)
   })
 })

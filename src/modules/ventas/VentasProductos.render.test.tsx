@@ -13,12 +13,15 @@ vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { role
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 
 const locales = vi.hoisted(() => ({ lista: [{ id: 'santa-teresa', nombre: 'Local A' }] as { id: string; nombre: string }[] }))
+const mix = vi.hoisted(() => ({ getVentasMix: vi.fn(() => new Promise(() => {})) }))
+vi.mock('../../shared/api/ventasMix', async orig => ({ ...(await orig<typeof import('../../shared/api/ventasMix')>()), ...mix }))
 vi.mock('./resumenV2Datos', () => ({ getLocalesVentas: vi.fn(async () => locales.lista) }))
 
 const api = vi.hoisted(() => ({ getVentasProductos: vi.fn() }))
 vi.mock('../../shared/api/posNdf', async orig => ({ ...(await orig<typeof import('../../shared/api/posNdf')>()), getVentasProductos: api.getVentasProductos }))
 
 import { parsearVentasProductos } from '../../shared/api/posNdf'
+import { abrirSeccion, pantallaDe } from './barraVentas.testutil'
 import VentasProductos from './VentasProductos'
 import { fi } from './ventasUtils'
 
@@ -80,7 +83,11 @@ describe('VentasProductos', () => {
       cleanup(); role = r
       abrir('p=mes&d=2026-10-01')
       await screen.findByRole('table', { name: 'Mix por categoría' })
-      expect(!!document.querySelector('[data-bloque="popularidad"]'), r).toBe(ve)
+      expect(!!screen.queryByRole('button', { name: 'Ingeniería de menú' }), r).toBe(ve)
+      if (!ve) continue
+      expect(document.querySelector('[data-bloque="popularidad"]')).toBeNull()
+      await abrirSeccion('Ingeniería de menú')
+      expect(document.querySelector('[data-bloque="popularidad"]')).toBeTruthy()
     }
   })
 
@@ -95,6 +102,7 @@ describe('VentasProductos', () => {
   it('«Sin ventas en el período» lista los activos que no vendieron', async () => {
     abrir('p=mes&d=2026-10-01')
     await screen.findByRole('table', { name: 'Mix por categoría' })
+    await abrirSeccion('Sin ventas en el período')
     expect(within(screen.getByRole('table', { name: 'Sin ventas en el período' })).getByText('TEMPURA')).toBeTruthy()
   })
 
@@ -128,5 +136,70 @@ describe('VentasProductos', () => {
     await screen.findByRole('table', { name: 'Mix por categoría' })
     expect(screen.getByLabelText('Local')).toBeTruthy()
     expect(api.getVentasProductos).toHaveBeenCalledWith('nosara', '2026-10-01', '2026-10-31')
+  })
+
+  // Rediseño dic-2026, PR 6.
+  it('a la vista: el canal, la bajada, el mix y «Suben y bajan»; lo demás cerrado, y cerrado no lee nada', async () => {
+    mix.getVentasMix.mockClear()
+    abrir('p=mes&d=2026-10-01')
+    await screen.findByRole('table', { name: 'Mix por categoría' })
+    expect([...document.querySelectorAll('.vt-titulo-bloque')].map(e => e.textContent)).toEqual(['Mix por categoría', 'Suben y bajan'])
+    const b = [...document.querySelectorAll('.vt-seccion-cab button')]
+    expect(b.map(x => x.getAttribute('aria-label'))).toEqual(['Mix por persona', 'Ingeniería de menú', 'Los más vendidos', 'Sin ventas en el período', 'Últimos 12 meses por categoría'])
+    expect(b.every(x => x.getAttribute('aria-expanded') === 'false')).toBe(true)
+    expect(api.getVentasProductos).toHaveBeenCalledTimes(3)   // el período y sus dos bases
+    expect(mix.getVentasMix).not.toHaveBeenCalled()
+    await abrirSeccion('Los más vendidos')
+    await abrirSeccion('Sin ventas en el período')
+    expect(api.getVentasProductos).toHaveBeenCalledTimes(3)
+    await abrirSeccion('Mix por persona')
+    await vi.waitFor(() => expect(mix.getVentasMix).toHaveBeenCalled())
+    expect(api.getVentasProductos).toHaveBeenCalledTimes(3)
+    await abrirSeccion('Últimos 12 meses por categoría')
+    await vi.waitFor(() => expect(api.getVentasProductos).toHaveBeenCalledTimes(4))
+  })
+
+  describe('en el celular', () => {
+    beforeEach(() => pantallaDe(390))
+    afterEach(() => { cleanup(); pantallaDe(1024) })
+    /** Rótulo → valor de un renglón ya abierto (solo lo suyo, no lo de los renglones de adentro). */
+    const leer = (li: Element) => ({
+      [li.querySelector('.v small')!.textContent!]: li.querySelector('.v b')!.textContent!,
+      ...Object.fromEntries([...li.querySelectorAll(':scope > .vt-lista-mas > dl > div')].map(d => [d.querySelector('dt')!.textContent!, d.querySelector('dd')!.textContent!])),
+    })
+    it('mix por categoría: categoría → familia → producto al tocar, con los rótulos y valores de la tabla', async () => {
+      pantallaDe(1280)
+      abrir('p=mes&d=2026-10-01')
+      const tabla = await screen.findByRole('table', { name: 'Mix por categoría' })
+      const cab = [...tabla.querySelectorAll('thead th')].map(t => t.textContent!)
+      const comida = [...tabla.querySelector('tr[data-categoria="comida"]')!.querySelectorAll('td')].map(t => t.textContent!)
+      cleanup(); pantallaDe(390)
+      abrir('p=mes&d=2026-10-01')
+      const lista = await screen.findByRole('list', { name: 'Mix por categoría' })
+      expect(screen.queryByRole('table', { name: 'Mix por categoría' })).toBeNull()
+      expect([...lista.querySelectorAll('li[data-categoria]')].map(x => x.getAttribute('data-categoria'))).toEqual(['comida', 'bebida', 'total'])
+      const li = lista.querySelector('li[data-categoria="comida"]')!
+      expect(li.querySelector('.t small')!.textContent).toMatch(new RegExp(`^${comida[1]} de la venta · [+−]?\\d+,\\d pts anterior$`))
+      fireEvent.click(li.querySelector('button')!)
+      expect(leer(li)).toEqual(Object.fromEntries(cab.slice(2).map((c, i) => [c, comida[i + 2]])))
+      const fam = li.querySelector('li[data-familia]')!
+      fireEvent.click(fam.querySelector('button')!)
+      const prod = fam.querySelector('li[data-producto="10"]')!
+      fireEvent.click(prod.querySelector('button')!)
+      expect(prod.querySelector('.t b')!.textContent).toBe('GYOZA')
+      expect(leer(prod)).toEqual({ Venta: fi(100_000), Unidades: '10', 'Precio por ítem': fi(10_000) })
+      expect(screen.getByTestId('productos-neta').textContent).toBe(fi(140_000))
+    })
+    it('«Los más vendidos», «Suben y bajan» y «Sin ventas», también en lista', async () => {
+      abrir('p=mes&d=2026-10-01')
+      await abrirSeccion('Los más vendidos')
+      await abrirSeccion('Sin ventas en el período')
+      const top = screen.getByRole('list', { name: 'Los más vendidos' }).querySelector('li')!
+      fireEvent.click(top.querySelector('button')!)
+      expect(leer(top)).toEqual({ Venta: fi(100_000), Unidades: '10', 'Precio por ítem': fi(10_000) })
+      expect(within(screen.getByRole('list', { name: 'Sin ventas en el período' })).getByText('TEMPURA')).toBeTruthy()
+      expect(screen.getByRole('list', { name: 'Los que más ganaron' }).textContent).toContain('antes ₡')
+      expect(document.querySelectorAll('.vt-section table')).toHaveLength(0)
+    })
   })
 })

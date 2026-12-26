@@ -2,11 +2,8 @@
 // tocarla se ve contra qué se compara, con sus fechas y su valor, y las notas de la cifra.
 import { useId, useState, type ReactNode } from 'react'
 import { baseConFechas, rotuloBase } from './barraVentasV2'
+import { CORTO_BASE } from './cortoBase'
 import type { BaseId, PeriodoV2 } from './periodos'
-
-const CORTO: Record<BaseId, string> = {
-  anteriorEquivalente: 'anterior', anioMismoDiaSemana: 'año pasado', anioMismasFechas: 'año pasado, mismas fechas',
-}
 
 export interface CambioCifra {
   id: BaseId
@@ -33,7 +30,7 @@ export default function CifraTocable({ id, label, valor, principal = false, peri
       <button type="button" aria-expanded={abierta} aria-controls={abierta ? cuerpo : undefined} onClick={() => setAbierta(a => !a)}>
         <span className="est-etq">{label}<i className="vt-seccion-flecha" aria-hidden="true" /></span>
         <span className="vt-cifra-val">{valor}</span>
-        {cambios.map(c => <span key={c.id} className={`vt2-delta ${c.clase}`}>{c.cambio} <span className="vt2-delta-base">{CORTO[c.id]}</span></span>)}
+        {cambios.map(c => <span key={c.id} className={`vt2-delta ${c.clase}`}>{c.cambio} <span className="vt2-delta-base">{CORTO_BASE[c.id]}</span></span>)}
       </button>
       {abierta && (
         <div id={cuerpo} className="vt-cifra-mas">

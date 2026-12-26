@@ -85,6 +85,7 @@ vi.mock('../tiemposV2Datos', () => ({
   getLocalesVentas: vi.fn(async () => [{ id: 'santa-teresa', nombre: 'Local A' }]),
 }))
 
+import { verTiempos } from '../barraVentas.testutil'
 import VentasTiempos from '../VentasTiempos'
 
 type MesViejo = { dias: Record<string, { venta: string; pax: string; vpp: string }>; mejor?: string; peor?: string; total: string[] }
@@ -135,7 +136,7 @@ const abrirTiempos = async (q: string) => {
     })
     montada = { q, root, div }
   }
-  await screen.findByRole('table', { name: 'Día de semana' })
+  await verTiempos()
 }
 const abrirMeses = async () => {
   await abrirTiempos('p=anioALaFecha')

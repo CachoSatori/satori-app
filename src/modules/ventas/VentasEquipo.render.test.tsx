@@ -8,8 +8,9 @@
 //   · La barra global: Santa Teresa por defecto (D16), cada % nombra su base y sus fechas (criterio 5), sin
 //     «índice» (criterio 6), «Hoy» no entra. Reloj fijo DE NOCHE en CR (23:30 del 18-nov = 05:30 UTC del 19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { useEffect } from 'react'
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import type { Meta } from '../../shared/types/ventas'
 
 let role = 'owner'
@@ -320,6 +321,77 @@ describe('«Equipo» · en el celular (rediseño, PR 5)', () => {
     }
   })
 
+  // La pestaña con otra pantalla detrás, como en el teléfono: se cuenta en qué paso del historial está.
+  const nav: { ir: (n: number) => void; url: string; estado: unknown } = { ir: () => {}, url: '', estado: null }
+  function Historial() {
+    const l = useLocation(), n = useNavigate()
+    useEffect(() => { nav.ir = x => n(x); nav.url = l.pathname + l.search; nav.estado = l.state }, [l, n])
+    return l.pathname === '/caja' ? <p>otra pantalla</p> : <VentasEquipo metas={METAS} />
+  }
+  const URL_EQUIPO = '/ventas?tab=equipo&p=mes&d=2026-11-17'
+  const conHistorial = async (entrada: string | { pathname: string; search: string; state: unknown } = URL_EQUIPO) => {
+    render(<MemoryRouter initialEntries={['/caja', entrada]} initialIndex={1}><Historial /></MemoryRouter>)
+    await screen.findByRole('list', { name: 'Equipo' })
+  }
+  const abrirPrimera = async () => {
+    fireEvent.click(renglones()[0].querySelector('button')!)
+    return screen.findByRole('dialog')
+  }
+  const sinFicha = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  it('«Atrás» cierra la ficha y sigue en «Equipo»; otro «Atrás» recién sale', async () => {
+    await conHistorial()
+    await abrirPrimera()
+    act(() => nav.ir(-1))
+    await sinFicha()
+    expect(nav.url).toBe(URL_EQUIPO)
+    expect(renglones().length).toBeGreaterThan(1)
+    act(() => nav.ir(-1))
+    await screen.findByText('otra pantalla')
+  })
+
+  it.each([
+    ['Listo', () => fireEvent.click(screen.getByRole('button', { name: 'Listo' }))],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['tocar afuera', () => fireEvent.click(document.querySelector('.vt-velo')!)],
+    ['dos toques en «Listo»', () => { const b = screen.getByRole('button', { name: 'Listo' }); act(() => { b.click(); b.click() }) }],
+  ])('cerrarla con %s no deja pasos de más, ni saca dos: después de verla tres veces, un «Atrás» sale', async (_, cerrar) => {
+    await conHistorial()
+    for (let i = 0; i < 3; i++) {
+      await abrirPrimera()
+      cerrar()
+      await sinFicha()
+      expect(nav.url).toBe(URL_EQUIPO)
+    }
+    act(() => nav.ir(-1))
+    await screen.findByText('otra pantalla')
+  })
+
+  it('dos toques en el renglón abren una sola vez', async () => {
+    await conHistorial()
+    const b = renglones()[0].querySelector('button')!
+    act(() => { b.click(); b.click() })
+    await screen.findByRole('dialog')
+    act(() => nav.ir(-1))
+    await sinFicha()
+    expect(nav.url).toBe(URL_EQUIPO)
+  })
+
+  it('la dirección no cambia con la ficha abierta: compartirla no abre la ficha de nadie', async () => {
+    await conHistorial()
+    const dialogo = await abrirPrimera()
+    expect(nav.url).toBe(URL_EQUIPO)
+    expect(nav.url).not.toContain(encodeURIComponent(dialogo.getAttribute('aria-label')!))
+    cleanup()
+    await conHistorial(nav.url)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('un paso con alguien que no está en el período no abre nada', async () => {
+    await conHistorial({ pathname: '/ventas', search: '?tab=equipo&p=mes&d=2026-11-17', state: { fichaEquipo: 'NADIE' } })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('EQUIPO abre los totales; el foco vuelve al renglón al cerrar', async () => {
     await abrirLista('p=mes&d=2026-11-17')
     const b = document.querySelector<HTMLButtonElement>('li[data-fila="general"] button')!
@@ -329,7 +401,7 @@ describe('«Equipo» · en el celular (rediseño, PR 5)', () => {
     expect([...ficha.querySelectorAll('[data-col]')].map(c => c.getAttribute('data-col'))).toEqual(
       ['venta', 'personas', 'vpp', 'promPax', 'bebPax', 'ratioCB', 'ticketItem', 'n5', 'n6', 'n7', 'n8', 'n9'])
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(document.activeElement).toBe(b)
   })
 })

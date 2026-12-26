@@ -30,6 +30,7 @@ import {
 } from './columnasEquipo'
 import HojaVentas from './HojaVentas'
 import { useAncho } from './useAncho'
+import { useFichaEnHistorial } from './useFichaEnHistorial'
 import { Cifra } from '../../shared/ui/estandar'
 import {
   armarEquipo, doceSemanas, evaluarEquipo, icpPorNombre, normNombreIcp, ordenarEquipo, ventana12Semanas, vppPorSalonero,
@@ -193,7 +194,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
   const [orden, setOrden] = useState<OrdenEquipo>('vpp')
   const [grupo, setGrupo] = useState<GrupoEquipo>('venta')
   /** A quién se le abrió la ficha; `EQUIPO` = la del equipo (en el celular, donde no hay fila de totales). */
-  const [ficha, setFicha] = useState<string | null>(null)
+  const { abierta: ficha, abrir: abrirFicha, cerrar: cerrarFicha } = useFichaEnHistorial('fichaEquipo')
   const ancho = useAncho()
   const filas = useMemo(() => ordenarEquipo(equipo.filas, orden), [equipo, orden])
   const fechasPeriodo = fechasCortas(periodo, Number(periodo.ancla.slice(0, 4)))
@@ -261,9 +262,9 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         </div>
         {ancho
           ? <TablaEquipo filas={filas.map(persona)} reglas={reglas} total={total} sinMesero={equipo.sinMesero} detalle={detalle}
-              grupo={grupo} onGrupo={setGrupo} abierta={ficha} onAbrir={setFicha} />
+              grupo={grupo} onGrupo={setGrupo} abierta={ficha} onAbrir={abrirFicha} />
           : <ListaEquipo filas={filas.map(persona)} reglas={reglas} total={total} sinMesero={equipo.sinMesero} columna={columnaEquipo(orden)}
-              abierta={ficha} onAbrir={setFicha} />}
+              abierta={ficha} onAbrir={abrirFicha} />}
         {(detalle || !ancho) && <span className="est-nota">Tocá una persona para ver todas sus cifras{detalle ? ' y su evolución por semana' : ''}.</span>}
         <details className="vt-calc">
           <summary>Cómo se calcula</summary>
@@ -290,7 +291,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
       </div>
 
       {abierta && (
-        <HojaVentas titulo={abierta.nombre} ancha onCerrar={() => setFicha(null)}>
+        <HojaVentas titulo={abierta.nombre} ancha onCerrar={cerrarFicha}>
           <div data-testid="ficha-salonero" className="vt-ficha">
             <span className="est-nota">{fechasPeriodo} · {lineaDe(abierta)}</span>
             {gruposPara(detalle).map(g => (
@@ -301,7 +302,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         </HojaVentas>
       )}
       {ficha === EQUIPO && (
-        <HojaVentas titulo="Equipo" ancha onCerrar={() => setFicha(null)}>
+        <HojaVentas titulo="Equipo" ancha onCerrar={cerrarFicha}>
           <div data-testid="ficha-equipo" className="vt-ficha">
             <span className="est-nota">{fechasPeriodo} · todos los saloneros</span>
             {gruposPara(false).map(g => (
@@ -314,7 +315,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
   )
 }
 
-const EQUIPO = '\u0000equipo'
+const EQUIPO = '*equipo*'
 
 interface RankingProps {
   filas: PersonaEquipo[]; reglas: ReglasEquipo; total: TotalEquipo; sinMesero: Equipo['sinMesero']

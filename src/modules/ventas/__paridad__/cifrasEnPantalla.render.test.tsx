@@ -110,6 +110,27 @@ async function abrirTodo(raiz: string) {
   }
 }
 
+const tocar = async (b: Element) => { fireEvent.click(b); await quieta() }
+/**
+ * Lo que «Equipo» muestra al tocar (PR 5 del rediseño): en la compu, los cuatro grupos de columnas; en el celular, la ficha
+ * de cada persona y la del equipo. De la ficha no se cuenta lo que ya tenía antes (12 semanas, productos): la foto no la abría.
+ */
+async function alTocarEquipo(raiz: string): Promise<string> {
+  const partes: string[] = []
+  for (const g of [...document.querySelectorAll(`${raiz} [aria-label="Columnas de la tabla"] button`)]) {
+    await tocar(g)
+    partes.push(textoDe(document.querySelector(`${raiz} table[aria-label="Equipo"]`)!))
+  }
+  for (const b of [...document.querySelectorAll(`${raiz} ol[aria-label="Equipo"] button`)]) {
+    await tocar(b)
+    const hoja = document.querySelector('[role="dialog"]')!
+    partes.push(textoDe(hoja, ', [data-bloque="ficha-de-siempre"]'))
+    await tocar([...hoja.querySelectorAll('button')].at(-1)!)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  }
+  return partes.join(' | ')
+}
+
 interface Leido { cifras: string[]; hoy: string[] | null }
 /**
  * Dónde se lee cada vista. Desde el PR 3 del rediseño una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya.
@@ -126,7 +147,7 @@ async function leer(role: string, consulta: string): Promise<Leido> {
   const contenido = document.querySelector(lugar)!
   const tarjetaHoy = contenido.querySelector('[data-bloque="hoy"]')
   const hoy = tarjetaHoy ? cifrasDe(textoDe(tarjetaHoy)) : null
-  const cifras = cifrasDe(textoDe(contenido, ', [data-bloque="hoy"]'))
+  const cifras = cifrasDe(`${textoDe(contenido, ', [data-bloque="hoy"]')} | ${await alTocarEquipo(lugar)}`)
   cleanup()
   return { cifras, hoy }
 }
@@ -150,6 +171,7 @@ const CASOS: [string, string][] = [
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AHORA)
+  ;(window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width: 1280, height: 900 })
   st.base = baseFicticia(HOY)
 })
 afterAll(() => {
@@ -186,8 +208,21 @@ describe('Ventas · cifras en pantalla = las de main antes del rediseño', () =>
     for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) { fireEvent.click(b); await quieta() }
     expect(document.querySelectorAll('.vt-content [data-pantalla]')).toHaveLength(vistas.length)
     await abrirTodo('.vt-content')
-    const cifras = cifrasDe(textoDe(document.querySelector('.vt-content')!, ', .vt-seccion-cab'))
+    const cifras = cifrasDe(`${textoDe(document.querySelector('.vt-content')!, ', .vt-seccion-cab')} | ${await alTocarEquipo('.vt-content')}`)
     const suma = [...new Set(vistas.flatMap(v => foto[`owner · ${v}`]))].sort()
     expect(cifras).toEqual(suma)
   }, 120_000)
+
+  // En el celular «Equipo» es otra pantalla (lista y ficha): tiene que llegar a las mismas cifras que la tabla de siempre.
+  describe('«Equipo» a 390 px', () => {
+    const ancho = (width: number) => (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 844 })
+    beforeAll(() => ancho(390))
+    afterAll(() => ancho(1280))
+    it.each(CASOS.filter(([, q]) => /^tab=equipo(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
+      const { cifras } = await leer(role, consulta)
+      const antes = foto[`${role} · ${consulta}`]
+      expect(document.querySelector('table[aria-label="Equipo"]')).toBeNull()
+      expect({ faltan: antes.filter(c => !cifras.includes(c)), sobran: cifras.filter(c => !antes.includes(c)) }).toEqual({ faltan: [], sobran: [] })
+    }, 60_000)
+  })
 })

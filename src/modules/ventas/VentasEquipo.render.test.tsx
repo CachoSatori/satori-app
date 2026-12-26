@@ -8,7 +8,7 @@
 //   · La barra global: Santa Teresa por defecto (D16), cada % nombra su base y sus fechas (criterio 5), sin
 //     «índice» (criterio 6), «Hoy» no entra. Reloj fijo DE NOCHE en CR (23:30 del 18-nov = 05:30 UTC del 19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { Meta } from '../../shared/types/ventas'
 
@@ -58,6 +58,8 @@ vi.mock('../../shared/api/ventasMix', async orig => ({
 
 import VentasEquipo from './VentasEquipo'
 import { cargarLecturaRango } from './resumenV2Datos'
+import { tocarCifra } from './barraVentas.testutil'
+import { COLUMNAS_EQUIPO, GRUPOS_EQUIPO } from './columnasEquipo'
 
 const METAS = { restaurante: {}, margen: {}, global: { promPax: 9_000, bebPax: 0, ratioCB: 0, ticketItem: 0, ventas: 0 }, salMetas: {} } as unknown as Meta
 
@@ -76,7 +78,20 @@ const abrir = async (q = '') => {
   await screen.findByRole('table', { name: 'Equipo' })
   return r
 }
-const encabezados = () => [...document.querySelectorAll('table[aria-label="Equipo"] thead th')].map(th => th.textContent)
+const grupos = () => within(screen.getByRole('group', { name: 'Columnas de la tabla' })).getAllByRole('button')
+const verGrupo = (n: string) => fireEvent.click(grupos().find(b => b.textContent === n)!)
+const cabeza = () => [...document.querySelectorAll('table[aria-label="Equipo"] thead th')].map(th => th.textContent)
+/** Todas las columnas, pasando por los grupos: «#» y «Salonero» están siempre. */
+const encabezados = () => {
+  const out = ['#', 'Salonero']
+  for (const g of grupos()) {
+    fireEvent.click(g)
+    expect(cabeza().slice(0, 2)).toEqual(['#', 'Salonero'])
+    out.push(...(cabeza().slice(2) as string[]))
+  }
+  return out
+}
+const abrirFicha = (tr: Element) => fireEvent.click(tr.querySelector('button')!)
 const RANKING = ['#', 'Salonero', 'Venta', 'Personas (PAX)', 'Venta por persona', 'vs equipo de su turno', 'Prom/PAX cargado',
   'Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem', 'Tapas cada 10 productos', 'Tapas en su venta', 'Mesas con tapa',
   'Postres cada 10 productos', 'Mesas con postre']
@@ -90,10 +105,9 @@ describe('«Equipo» · qué ve cada rol', () => {
     expect(propinas).toHaveBeenCalledWith('2026-11-01', '2026-11-17', 'santa-teresa')
     expect(empleados).toHaveBeenCalled()
     const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
-    expect(fila.getAttribute('role')).toBe('button')
     fireEvent.click(fila)
     const ficha = await screen.findByTestId('ficha-salonero')
-    expect(ficha.textContent).toContain(fila.getAttribute('data-salonero')!)
+    expect(screen.getByRole('dialog', { name: fila.getAttribute('data-salonero')! }).contains(ficha)).toBe(true)
     await screen.findByTestId('doce-semanas')
     expect(document.querySelectorAll('[data-testid="doce-semanas"] tbody tr')).toHaveLength(12)
     expect(pedidos).toContainEqual({ fn: 'rango', local: 'santa-teresa', desde: '2026-08-26', hasta: '2026-11-17' })
@@ -106,10 +120,10 @@ describe('«Equipo» · qué ve cada rol', () => {
     expect(propinas).not.toHaveBeenCalled()
     expect(empleados).not.toHaveBeenCalled()
     const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
-    expect(fila.getAttribute('role')).toBeNull()
+    expect(fila.querySelector('button')).toBeNull()
     fireEvent.click(fila)
     expect(screen.queryByTestId('ficha-salonero')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/Consistencia|Racha|ficha/)
+    expect(document.body.textContent).not.toMatch(/Consistencia|Racha|ficha|12 semanas/)
   })
 })
 
@@ -121,12 +135,15 @@ describe('«Equipo» · la barra global', () => {
     expect((screen.getByLabelText('Local') as HTMLSelectElement).value).toBe('santa-teresa')
   })
 
-  it('criterio 5: cada % de arriba nombra su base y sus fechas', async () => {
+  it('criterio 5: cada % de arriba, al tocar la cifra, nombra su base y sus fechas', async () => {
     await abrir('p=mes&d=2026-11-17')
-    const deltas = [...document.querySelectorAll('.vt2-cifras .vt2-delta')]
-    expect(deltas.length).toBeGreaterThan(0)
-    for (const d of deltas) expect(d.textContent).toMatch(/vs .+\(.+\)/)
-    expect(document.querySelector('.vt2-cifras')!.textContent).not.toMatch(/vs anterior\b/)
+    for (const id of ['vpp', 'personas']) {
+      const c = tocarCifra(id)
+      expect(c.querySelectorAll('.vt2-delta'), id).toHaveLength(2)
+      const bases = [...c.querySelectorAll('[data-base]')]
+      expect(bases).toHaveLength(2)
+      for (const b of bases) expect(b.textContent).toMatch(/vs .+\(.+\)/)
+    }
   })
 
   it('criterio 6: ninguna medida «índice»', async () => {
@@ -155,11 +172,11 @@ describe('«Equipo» · la ficha no deja a la vista un error viejo (menor 2 del 
     await abrir('p=mes&d=2026-11-17')
     const [a, b] = filasEquipo()
     expect(b).toBeDefined()
-    fireEvent.click(a)
+    abrirFicha(a)
     await waitFor(() => expect(alerta()?.textContent).toContain('caída de prueba'))
-    fireEvent.click(b)
-    const ficha = await screen.findByTestId('ficha-salonero')
-    expect(ficha.textContent).toContain(b.getAttribute('data-salonero')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Listo' }))
+    abrirFicha(b)
+    await screen.findByRole('dialog', { name: b.getAttribute('data-salonero')! })
     await screen.findByTestId('doce-semanas')
     expect(alerta()).toBeNull()
   })
@@ -168,7 +185,7 @@ describe('«Equipo» · la ficha no deja a la vista un error viejo (menor 2 del 
     let rechazar: (e: Error) => void = () => {}
     vi.mocked(cargarLecturaRango).mockImplementationOnce(() => new Promise((_, rej) => { rechazar = rej }))
     await abrir('p=mes&d=2026-11-17')
-    fireEvent.click(filasEquipo()[0])
+    abrirFicha(filasEquipo()[0])
     await screen.findByText('Leyendo las 12 semanas…')
     fireEvent.click(screen.getByRole('button', { name: 'Período anterior' }))
     await waitFor(() => expect(pedidos).toContainEqual({ fn: 'lineas', local: 'santa-teresa', desde: '2026-10-01', hasta: '2026-10-31' }))
@@ -184,6 +201,7 @@ describe('«Equipo» · tapas y postres por salonero (A-001, N5–N9)', () => {
   afterEach(() => { mixFalla.si = false })
   it('cada fila trae sus tres columnas de tapas, con el mismo nombre que el resto de la fila', async () => {
     await abrir('p=mes&d=2026-11-17')
+    verGrupo('Tapas y postres')
     const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
     await waitFor(() => expect(fila.querySelector('[data-col="n5"]')!.textContent).toBe('3,0'))
     expect(fila.querySelector('[data-col="n6"]')!.textContent).toBe('20,0 %')
@@ -191,6 +209,7 @@ describe('«Equipo» · tapas y postres por salonero (A-001, N5–N9)', () => {
   })
   it('postres (mig 263): «Postres cada 10 productos» y «Mesas con postre» por fila y en EQUIPO', async () => {
     await abrir('p=mes&d=2026-11-17')
+    verGrupo('Tapas y postres')
     const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
     await waitFor(() => expect(fila.querySelector('[data-col="n8"]')!.textContent).toBe('0,5'))
     expect(fila.querySelector('[data-col="n9"]')!.textContent).toBe('25,0 %')
@@ -201,13 +220,116 @@ describe('«Equipo» · tapas y postres por salonero (A-001, N5–N9)', () => {
     expect((document.querySelector('table[aria-label="Equipo"]')!.parentElement as HTMLElement).style.overflowX).toBe('auto')
     // misma cantidad de celdas en el pie que en el encabezado
     const n = (tr: Element) => [...tr.children].reduce((s, td) => s + Number(td.getAttribute('colspan') ?? 1), 0)
-    expect(n(eq)).toBe(encabezados().length)
+    expect(n(eq)).toBe(cabeza().length)
   })
   it('si la lectura de tapas falla, las columnas dicen «—» y el resto de «Equipo» sigue', async () => {
     mixFalla.si = true
     await abrir('p=mes&d=2026-11-17')
+    verGrupo('Tapas y postres')
     const fila = document.querySelector('table[aria-label="Equipo"] tbody tr')!
     await waitFor(() => expect(fila.querySelector('[data-col="n5"]')!.textContent).toBe('—'))
-    expect(fila.querySelector('[data-col="venta"]')!.textContent).not.toBe('')
+    verGrupo('Venta')
+    expect(document.querySelector('table[aria-label="Equipo"] tbody tr [data-col="venta"]')!.textContent).not.toBe('')
+  })
+})
+
+describe('«Equipo» · los cuatro grupos (rediseño, PR 5)', () => {
+  it('22 columnas: ninguna se pierde ni se repite, y cada una en su grupo', async () => {
+    expect(COLUMNAS_EQUIPO.length + 2).toBe(22)
+    expect(new Set(COLUMNAS_EQUIPO.map(c => c.id)).size).toBe(20)
+    await abrir('p=mes&d=2026-11-17')
+    const ve: Record<string, unknown> = {}
+    for (const g of GRUPOS_EQUIPO) { verGrupo(g.nombre); ve[g.nombre] = cabeza().slice(2) }
+    expect(ve).toEqual({
+      'Venta': ['Venta', 'Personas (PAX)', 'Venta por persona', 'vs equipo de su turno', 'Prom/PAX cargado'],
+      'Consumo': ['Beb/PAX', 'Comida/bebida', 'Prom/plato', 'Ticket/ítem'],
+      'Tapas y postres': ['Tapas cada 10 productos', 'Tapas en su venta', 'Mesas con tapa', 'Postres cada 10 productos', 'Mesas con postre'],
+      'Evaluación': DETALLE,
+    })
+  })
+  it('ordenar por una cifra muestra el grupo donde está', async () => {
+    await abrir('p=mes&d=2026-11-17')
+    const puesto = () => grupos().filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)
+    expect(puesto()).toEqual(['Venta'])
+    for (const [o, g] of [['ticketItem', 'Consumo'], ['dias', 'Evaluación'], ['venta', 'Venta']]) {
+      fireEvent.change(screen.getByLabelText('Ordenar por'), { target: { value: o } })
+      expect(puesto()).toEqual([g])
+    }
+  })
+  it('las 12 semanas se leen recién al abrir la ficha; la nota larga está en «Cómo se calcula»', async () => {
+    await abrir('p=mes&d=2026-11-17')
+    expect(pedidos.filter(p => p.fn === 'rango')).toEqual([])
+    const calc = screen.getByText('Cómo se calcula').closest('details')!
+    expect(calc.open).toBe(false)
+    for (const t of ['Venta por persona:', 'Tapas (de la caja', 'ICP = propina', 'Racha = ']) expect(calc.textContent).toContain(t)
+  })
+})
+
+describe('«Equipo» · en el celular (rediseño, PR 5)', () => {
+  const ancho = (width: number) => (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 844 })
+  beforeEach(() => ancho(390))
+  afterEach(() => { cleanup(); ancho(1024) })
+  const abrirLista = async (q: string) => {
+    render(<MemoryRouter initialEntries={[`/ventas?tab=equipo&${q}`]}><VentasEquipo metas={METAS} /></MemoryRouter>)
+    return screen.findByRole('list', { name: 'Equipo' })
+  }
+  const renglones = () => [...document.querySelectorAll('ol[aria-label="Equipo"] li[data-salonero]')]
+
+  it('una persona por renglón, con la cifra de «Ordenar por» y su nombre; al cambiar el orden, cambian las dos', async () => {
+    await abrirLista('p=mes&d=2026-11-17')
+    expect(document.querySelector('table[aria-label="Equipo"]')).toBeNull()
+    expect(renglones().length).toBeGreaterThan(1)
+    for (const li of renglones()) {
+      expect(li.querySelector('.v small')!.textContent).toBe('Venta por persona')
+      expect(li.querySelector('.t small')!.textContent).toMatch(/^\d+ días? · \d+,\d % del equipo/)
+    }
+    fireEvent.change(screen.getByLabelText('Ordenar por'), { target: { value: 'personas' } })
+    const n = renglones().map(li => Number(li.querySelector('.v b')!.textContent))
+    expect(n).toEqual([...n].sort((a, b) => b - a))
+    expect(renglones()[0].querySelector('.v small')!.textContent).toBe('Personas (PAX)')
+  })
+
+  it.each(['owner', 'contador'])('%s: la ficha trae las 20 cifras con el rótulo y el valor de la tabla de la compu', async r => {
+    role = r
+    ancho(1280)
+    await abrir('p=mes&d=2026-11-17')
+    await waitFor(() => { verGrupo('Tapas y postres'); expect(document.querySelector('[data-col="n5"]')!.textContent).toBe('3,0') })
+    const tabla = new Map<string, Record<string, string>>()
+    for (const g of GRUPOS_EQUIPO) {
+      verGrupo(g.nombre)
+      const nombres = cabeza().slice(2)
+      for (const tr of document.querySelectorAll('table[aria-label="Equipo"] tbody tr')) {
+        const o = tabla.get(tr.getAttribute('data-salonero')!) ?? {}
+        ;[...tr.querySelectorAll('td[data-col]')].forEach((td, i) => { o[nombres[i]!] = td.textContent! })
+        tabla.set(tr.getAttribute('data-salonero')!, o)
+      }
+    }
+    cleanup()
+    ancho(390)
+    await abrirLista('p=mes&d=2026-11-17')
+    expect(renglones().map(li => li.getAttribute('data-salonero'))).toEqual([...tabla.keys()])
+    for (const [quien, esperado] of tabla) {
+      expect(Object.keys(esperado)).toHaveLength(20)
+      fireEvent.click(document.querySelector(`li[data-salonero="${quien}"] button`)!)
+      const ficha = await screen.findByTestId('ficha-salonero')
+      await waitFor(() => expect(ficha.querySelector('[data-col="n5"]')!.textContent).toContain('3,0'))
+      const suya = Object.fromEntries([...ficha.querySelectorAll('.vt-ficha-grupo [data-col]')].map(c =>
+        [c.querySelector('.est-etq')!.textContent, [...c.querySelectorAll('.est-cifra-val, .est-cifra-nota')].map(x => x.textContent).join('')]))
+      expect(suya, quien).toEqual(esperado)
+      fireEvent.click(screen.getByRole('button', { name: 'Listo' }))
+    }
+  })
+
+  it('EQUIPO abre los totales; el foco vuelve al renglón al cerrar', async () => {
+    await abrirLista('p=mes&d=2026-11-17')
+    const b = document.querySelector<HTMLButtonElement>('li[data-fila="general"] button')!
+    b.focus()
+    fireEvent.click(b)
+    const ficha = await screen.findByTestId('ficha-equipo')
+    expect([...ficha.querySelectorAll('[data-col]')].map(c => c.getAttribute('data-col'))).toEqual(
+      ['venta', 'personas', 'vpp', 'promPax', 'bebPax', 'ratioCB', 'ticketItem', 'n5', 'n6', 'n7', 'n8', 'n9'])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(b)
   })
 })

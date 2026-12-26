@@ -17,10 +17,12 @@ export interface CambioCifra {
   base: string
 }
 
-export default function CifraTocable({ id, label, valor, principal = false, periodo, cambios = [], children }: {
+export default function CifraTocable({ id, label, valor, principal = false, periodo, cambios = [], notasDeBase = false, children }: {
   id: string; label: string; valor: string; principal?: boolean
   periodo: PeriodoV2
   cambios?: CambioCifra[]
+  /** También las notas de cada base («30 días contra 31»). */
+  notasDeBase?: boolean
   /** Las notas de la cifra. */
   children?: ReactNode
 }) {
@@ -41,7 +43,7 @@ export default function CifraTocable({ id, label, valor, principal = false, peri
               <p key={c.id} data-base={c.id}>
                 {b ? <>vs {baseConFechas(periodo, c.id)}: <strong>{c.base}</strong></>
                   : `${rotuloBase(periodo, c.id)}: ${periodo.motivos[c.id] ?? 'sin comparación'}`}
-                {b && (b.notaLargo || b.nota) && <small>{[b.notaLargo, b.nota].filter(Boolean).join(' · ')}</small>}
+                {notasDeBase && b && (b.notaLargo || b.nota) && <small>{[b.notaLargo, b.nota].filter(Boolean).join(' · ')}</small>}
               </p>
             )
           })}

@@ -217,7 +217,7 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
 
       <div className="est vt-cifras">
         {CIFRAS.map((c, i) => (
-          <CifraTocable key={c.id} id={c.id} label={c.label} valor={fmtCifra(c.id, valores[i].valor)} principal={c.id === 'ventaNeta'} periodo={periodo}
+          <CifraTocable key={c.id} id={c.id} label={c.label} valor={fmtCifra(c.id, valores[i].valor)} principal={c.id === 'ventaNeta'} periodo={periodo} notasDeBase
             cambios={cmps.map(({ id, cmp: todas }) => {
               const cmp = todas[i]
               const gris = cmp.cambio === null || cmp.muestraChica || casiCero(cmp.cambio)

@@ -5,7 +5,13 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Boton } from '../../shared/ui/estandar'
 
-export default function HojaVentas({ titulo, onCerrar, children }: { titulo: string; onCerrar: () => void; children: ReactNode }) {
+export default function HojaVentas({ titulo, ancha = false, onCerrar, children }: {
+  titulo: string
+  /** En la compu, más ancha: para fichas con tablas. */
+  ancha?: boolean
+  onCerrar: () => void
+  children: ReactNode
+}) {
   const hoja = useRef<HTMLDivElement>(null)
   const cerrar = useRef(onCerrar)
   useEffect(() => { cerrar.current = onCerrar }, [onCerrar])
@@ -32,7 +38,7 @@ export default function HojaVentas({ titulo, onCerrar, children }: { titulo: str
   }, [])
   return createPortal(
     <div className="est vt-velo" onClick={e => { if (e.target === e.currentTarget) onCerrar() }}>
-      <div ref={hoja} className="vt-hoja" role="dialog" aria-modal="true" aria-label={titulo} tabIndex={-1}>
+      <div ref={hoja} className={`vt-hoja${ancha ? ' ancha' : ''}`} role="dialog" aria-modal="true" aria-label={titulo} tabIndex={-1}>
         <h2 className="est-titulo-bloque">{titulo}</h2>
         {children}
         <div className="vt-hoja-pie"><Boton variante="primario" ancho onClick={onCerrar}>Listo</Boton></div>

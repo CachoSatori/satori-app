@@ -69,7 +69,7 @@ rollback;
 - `dias_sin_cierre` mayor que 0 no frena el pase: ese día se cierra antes de mover efectivo por una corrección.
 
 ## Pruebas
-- `318_pruebas.py` en Postgres local: 163 casos y 54 mutaciones que caen, sola y con la 317 puesta. `318_concurrencia.sh`: 5 cruces de dos conexiones.
+- `318_pruebas.py` en Postgres local: 165 casos y 55 mutaciones que caen, sola y con la 317 puesta. `318_concurrencia.sh`: 5 cruces de dos conexiones.
 - Staging, transacción descartada: casos clave sobre las tablas de verdad, con las funciones comparadas por huella. Ledger 307 al terminar.
   **Fue antes de los arreglos del 26-dic en `propina_turno_corregir` y `_propina_ajustes`** (`PC005` con el mismo electrónico, `PC009` y el pago borrado o rechazado): esas dos, con las huellas de arriba, corrieron solo en local.
 - **P2:** la previa lee un turno y busca su pago entre unas 3.100 filas de `cash_movements` (prod, solo lectura: ~90 ms en frío).
@@ -114,6 +114,11 @@ hace falta una migración nueva, con su firma, que cree las funciones y los perm
 ## Queda abierto (fuera de este pase)
 Cambiar a mano en Movimientos el monto de un pago de un día cerrado · «🗑 Eliminar» un turno con pago · escribir por la API sobre un turno cerrado ·
 dos aparatos que pagan la misma propina en el mismo segundo (ya pasaba; con más diferencia, la app lo comprueba antes de registrar).
+
+**Límites de «se pide la propina corregida»** (ejemplos ficticios, pago de ₡40.000 que después se borra o se rechaza):
+- 45.000 «Ya estaba pagado» y después 37.000 «No se recupera»: pide 37.000, aunque el equipo ya tenía 5.000. Lo anotado se suma por pago y da negativo.
+- «Ya estaba pagado» en un pago borrado y «No se recupera» en el siguiente, también borrado: no se compensan entre sí.
+- Si la plata sí salió, el pago no se borra: al cargarlo de nuevo se pide la propina corregida y a la caja le falta la diferencia (guía 6.2).
 
 ## Firma y bitácora
 Pendiente.

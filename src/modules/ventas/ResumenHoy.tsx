@@ -22,6 +22,9 @@ export const TOPE_PEDIDO_MS = 30_000
 /** Va un solo pedido a la vez. El que no volvió en este tiempo se da por perdido y recién ahí sale otro. */
 export const PEDIDO_PERDIDO_MS = 5 * 60_000
 
+/** Con la conexión que va y viene, los pedidos que dispara cada vuelta salen con este espacio: si no, uno pisa al otro. */
+export const ESPACIO_CONEXION_MS = 10_000
+
 const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
 
 /** «40 s» · «38 min» · «2 h 5 min» */
@@ -55,10 +58,15 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
   const [volviendo, setVolviendo] = useState(false)
   const turno = useRef({ pedido: 0, local, datoDe: 0, fallo: false })
   const vuelo = useRef<{ n: number; local: string; desde: number; tope: ReturnType<typeof setTimeout> } | null>(null)
+  /** Los pedidos que dispara la conexión: cuándo salió el último, desde cuándo se espera (0 = no se espera) y el que sigue. */
+  const conexion = useRef<{ ultimo: number; primero: number; luego?: ReturnType<typeof setTimeout> }>({ ultimo: 0, primero: 0 })
   const ahora = useAhora(10_000)
 
-  /** `espera`: cuánto se aguanta al pedido que ya está en vuelo antes de reemplazarlo. El vigente es siempre el último. */
-  const leer = useCallback((espera = PEDIDO_PERDIDO_MS) => {
+  /**
+   * `espera`: cuánto se aguanta al pedido que ya está en vuelo antes de reemplazarlo. El vigente es siempre el último.
+   * `desde`: desde cuándo corre el tope para avisar.
+   */
+  const leer = useCallback((espera = PEDIDO_PERDIDO_MS, desde = Date.now()) => {
     if (esperando) return
     const t = turno.current
     t.local = local
@@ -68,8 +76,8 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
     const este = ++t.pedido
     // Lo que llega tarde (de otro local, o de un pedido ya reemplazado) no pisa ni libera nada.
     const vale = () => t.local === local && este === t.pedido
-    const termino = (fallo: boolean) => { t.fallo = fallo; setFallo(fallo ? local : null); setReleyendo(false); setVolviendo(false) }
-    const tope = setTimeout(() => { if (vale()) termino(true) }, TOPE_PEDIDO_MS)
+    const termino = (fallo: boolean) => { conexion.current.primero = 0; t.fallo = fallo; setFallo(fallo ? local : null); setReleyendo(false); setVolviendo(false) }
+    const tope = setTimeout(() => { if (vale()) termino(true) }, desde + TOPE_PEDIDO_MS - Date.now())
     vuelo.current = { n: este, local, desde: Date.now(), tope }
     getSnapshotEnVivo(local as LocalId)
       .then(s => { if (vale()) { t.datoDe = Date.parse(s.generadoEn); setSnap(s); termino(false) } })
@@ -80,29 +88,45 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
       })
   }, [local, esperando])
   useEffect(() => {
-    const t = turno.current
+    const t = turno.current, c = conexion.current
     t.datoDe = 0
     t.fallo = false
     leer()
-    // Al volver a la pantalla o a tener conexión con un dato viejo, no se espera al próximo minuto. Sin conexión el pedido en
-    // vuelo ya se perdió; al volver a la pantalla se le respeta el tope.
-    const alVolver = (e: Event) => {
-      if (document.visibilityState === 'hidden' || (!t.fallo && Date.now() - t.datoDe <= DATO_VIEJO_MS)) return
+    // Al volver a la pantalla o a tener conexión con un dato viejo, no se espera al próximo minuto.
+    const noHaceFalta = () => document.visibilityState === 'hidden' || (!t.fallo && Date.now() - t.datoDe <= DATO_VIEJO_MS)
+    // Al volver a la pantalla, al pedido en vuelo se le respeta el tope.
+    const alVolver = () => {
+      if (noHaceFalta()) return
       setVolviendo(true)
-      leer(e.type === 'online' ? 0 : TOPE_PEDIDO_MS)
+      leer(TOPE_PEDIDO_MS)
+    }
+    // Sin conexión el pedido en vuelo ya se perdió: sale otro. Si la conexión va y viene, salen espaciados y el tope corre
+    // desde el primero. Con el aviso ya puesto se relee sin sacarlo, para que «Reintentar» siga a mano.
+    const alConectar = () => {
+      clearTimeout(c.luego)
+      if (noHaceFalta()) return
+      const ya = Date.now(), falta = c.ultimo + ESPACIO_CONEXION_MS - ya
+      if (falta > 0) { c.luego = setTimeout(alConectar, falta); return }
+      c.ultimo = ya
+      if (c.primero === 0) c.primero = ya
+      if (!t.fallo) setVolviendo(true)
+      leer(0, c.primero)
     }
     document.addEventListener('visibilitychange', alVolver)
-    window.addEventListener('online', alVolver)
+    window.addEventListener('online', alConectar)
     return () => {
       document.removeEventListener('visibilitychange', alVolver)
-      window.removeEventListener('online', alVolver)
+      window.removeEventListener('online', alConectar)
+      clearTimeout(c.luego)
+      c.ultimo = 0
+      c.primero = 0
       t.local = ''
       if (vuelo.current) clearTimeout(vuelo.current.tope)
       vuelo.current = null
     }
   }, [leer])
   useCadaVisible(leer, REFRESCO_HOY_MS)
-  const reintentar = () => { setReleyendo(true); leer(TOPE_PEDIDO_MS) }
+  const reintentar = () => { setReleyendo(true); leer(0) }
 
   // Lo leído vale solo para este local y la jornada en curso (a las 7:00 empieza otra).
   const s = snap && snap.local === local && snap.fecha === jornadaActualCR(new Date(ahora)) ? snap : null

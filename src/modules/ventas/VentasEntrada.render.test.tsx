@@ -414,6 +414,38 @@ describe('La lectura de hoy, cuando la red se porta mal', () => {
     expect(dice()).toContain('₡170.000')
     expect(dice()).toContain('en servicio')
   })
+  /** La conexión se corta y vuelve cada 5 s, tantas veces. */
+  const vaYViene = async (veces: number) => {
+    for (let i = 0; i < veces; i++) { await act(async () => { window.dispatchEvent(new Event('online')) }); await pasar(5_000) }
+  }
+  it('la conexión va y viene cada 5 s y la red tarda 8 s: igual termina de leer', async () => {
+    await colgadaYVuelve()
+    st.hoy.mockImplementation(() => new Promise(dar => { setTimeout(() => dar(snapshot({ ventas: [170_000] })), 8_000) }))
+    await vaYViene(2)
+    alDia()
+  })
+  it('la conexión va y viene y no llega nada: a los 30 s del primero avisa, y «Reintentar» queda a mano y es inmediato', async () => {
+    abrir()
+    await pasar(10)
+    // Escondida con un dato fresco; al volver, el dato ya es viejo.
+    await act(async () => { verPantalla('hidden') })
+    await pasar(300_000)
+    st.hoy.mockReset().mockImplementation(nunca)
+    await act(async () => { verPantalla('visible') })
+    await vaYViene(5)
+    expect(dice()).toContain('actualizando…')
+    await vaYViene(2)
+    expect(dice()).toContain('No se actualiza desde las 20:40.')
+    // Los de la conexión salieron cada 10 s, no cada 5.
+    expect(st.hoy.mock.calls.length).toBeLessThanOrEqual(5)
+    await vaYViene(4)
+    const boton = within(tarjetaHoy()).getByRole('button', { name: 'Reintentar' })
+    st.hoy.mockReset().mockImplementation(async () => snapshot({ ventas: [170_000] }))
+    await act(async () => { fireEvent.click(boton) })
+    expect(st.hoy).toHaveBeenCalledTimes(1)
+    await pasar(10)
+    expect(dice()).toContain('₡170.000')
+  })
   it('con el dato fresco, volver a la pantalla o a la conexión no pide de más', async () => {
     abrir()
     await pasar(20_000)

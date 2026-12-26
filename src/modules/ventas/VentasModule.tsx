@@ -95,6 +95,12 @@ export default function VentasModule() {
     else next.delete('v')
     setSearchParams(next)
   }
+  // «En vivo» no tiene barra de período: solo le cambia el local a la dirección, igual que la barra en las demás.
+  const elegirLocal = (local: string) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('local', local)
+    setSearchParams(next)
+  }
   // Abrir o cerrar una sección reemplaza la dirección (se puede guardar y mandar), sin sumar un paso al «Atrás».
   const tocarSeccion = (v: Tab) => {
     if (v === principal) { sec.alternarPrincipal(); return }
@@ -276,7 +282,7 @@ export default function VentasModule() {
     tiempos:      () => <VentasTiempos hist={hist} />,
     regalias:     () => <VentasRegalias />,
     internas:     () => <VentasMesasInternas />,
-    envivo:       () => <VentasEnVivo       metas={metas} localInicial={searchParams.get('local')} />,
+    envivo:       () => <VentasEnVivo       metas={metas} localInicial={searchParams.get('local')} onLocal={elegirLocal} />,
     equipo:       () => <VentasEquipo       metas={metas} />,
     salolineas:   () => <VentasSaloneroLineas />,
     icp:          () => <VentasICP          dias={allDias} pm={pm} />,

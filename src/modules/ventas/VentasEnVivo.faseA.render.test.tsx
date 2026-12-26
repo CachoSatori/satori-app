@@ -23,6 +23,7 @@ vi.mock('./ventasEnVivoDatos', async (importOriginal) => {
 })
 
 import VentasEnVivo from './VentasEnVivo'
+import { abrirSeccion } from './barraVentas.testutil'
 import {
   armarSnapshot, detallarMesasAbiertas, jornadasComparables, resumirAbiertoEstimado,
   type FilaComparable,
@@ -103,6 +104,7 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
   it('A-01: no hay ninguna cifra llamada proyección; se dice que todavía no la hay', async () => {
     render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')
+    await abrirSeccion('Canales y caja')
     expect(textoDe('kpi-sin-proyeccion')).toContain('Todavía no hay proyección de cierre')
     expect(textoDe('kpi-sin-proyeccion')).not.toMatch(/₡|\d/)
     // Ningún otro lugar de la pantalla dice «proyección» con un monto, y menos el cobrado.
@@ -122,6 +124,8 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     // En NETO (18.450 ÷ 1,23), la misma base que Cobrado y En curso; dice que es sin IVA ni servicio.
     expect(textoDe('kpi-abierto')).toContain(`≈ ${fi(15_000)}`)
     expect(textoDe('kpi-abierto')).not.toContain(fi(18_450))
+    expect(textoDe('kpi-abierto')).toContain('no es venta')
+    fireEvent.click(screen.getByRole('button', { name: 'Cómo se calcula' }))
     expect(textoDe('kpi-abierto')).toContain('sin IVA ni servicio')
     expect(textoDe('kpi-abierto')).toContain('no es venta')
     // Ni la suma cobrado + en curso ni el texto contradictorio de antes.
@@ -157,7 +161,8 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
     await screen.findByTestId('kpi-cobrado')
     const input = document.querySelector<HTMLInputElement>('input[type="date"]')!
     expect(input.value).toBe(HOY)
-    expect(textoDe('sello-en-vivo')).toContain('en vivo')
+    expect(document.querySelector('.vt-rango-txt strong')!.textContent).toBe('Hoy · mié 11 nov')
+    expect(document.querySelector('[data-bloque="ahora"] .est-pildora')!.textContent).toContain('en servicio')
     // Borrar el campo no lo deja vacío: vuelve al vivo, con la fecha del snapshot.
     fireEvent.change(input, { target: { value: '' } })
     await waitFor(() => expect(input.value).toBe(HOY))
@@ -166,6 +171,7 @@ describe('En vivo · Fase A, en servicio a media tarde', () => {
   it('N6/N12: sin textos internos en pantalla', async () => {
     render(<VentasEnVivo />)
     await screen.findByTestId('kpi-cobrado')
+    for (const s of ['Por turno', 'Ritmo por hora', 'Saloneros', 'Qué se vendió hoy', 'Canales y caja', 'Calidad del pax']) await abrirSeccion(s)
     const todo = document.body.textContent ?? ''
     for (const interno of ['§3.F', 'getDayStats', 'DiaData', 'ventasUtils', 'pos_ndf', 'cajero_login',
                            'fecha_cierra', 'CAJAS_POR_LOGIN', '«Hoy»', 'cuentas en R']) {
@@ -243,6 +249,7 @@ describe('Lo que vio el dueño a las 12:07 (en servicio, mesas abiertas, cobrado
     render(<VentasEnVivo />)
     await screen.findByTestId('rotulo-caja-abierta')
     expect(textoDe('rotulo-caja-abierta')).toContain('Tené en cuenta que alguna puede anularse')
+    fireEvent.click(screen.getByRole('button', { name: 'Cómo se calcula' }))
     expect(textoDe('kpi-cobrado')).toContain(`venta oficial ${fi(40_000)} + ${fi(7_000)} con la caja abierta`)
   })
 })
@@ -256,7 +263,7 @@ describe('En vivo · Fase A, mirando una jornada cerrada', () => {
     expect(textoDe('comp-semana-pasada')).toContain(fi(120_000))
     expect(textoDe('comp-semana-pasada')).not.toContain('hasta las')
     expect(screen.queryByTestId('comp-cierre')).toBeNull()
-    expect(screen.queryByTestId('sello-en-vivo')).toBeNull()
+    expect(document.querySelector('[data-bloque="ahora"] .est-pildora')!.textContent).toBe('servicio cerrado')
     expect(document.querySelector<HTMLInputElement>('input[type="date"]')!.value).toBe(HOY)
   })
 })

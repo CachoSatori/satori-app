@@ -11,6 +11,7 @@ import {
   cobradoAlMomento, estadoComparacion, getSnapshotEnVivo, horaCRHHMM, jornadaActualCR,
 } from './ventasEnVivoDatos'
 import { variacionPct, type LocalId, type SnapshotEnVivo } from './ventasEnVivoTypes'
+import { hace } from './haceCuanto'
 import { useAhora, useCadaVisible } from './useRelojVisible'
 
 /** Cada cuánto se vuelve a leer (la pestaña «En vivo», cada 30 s). */
@@ -24,16 +25,6 @@ export const PEDIDO_PERDIDO_MS = 5 * 60_000
 
 const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
 
-/** «40 s» · «38 min» · «2 h 5 min» */
-function lapso(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s} s`
-  const min = Math.floor(s / 60)
-  if (min < 60) return `${min} min`
-  const h = Math.floor(min / 60)
-  return min % 60 === 0 ? `${h} h` : `${h} h ${min % 60} min`
-}
-const hace = (iso: string, ahora: number) => (ahora - Date.parse(iso) < 5_000 ? 'recién' : `hace ${lapso(ahora - Date.parse(iso))}`)
 const fmtPct = (x: number) => (Math.abs(x) < 0.05 ? '0,0 %' : `${x > 0 ? '▲ +' : '▼ −'}${Math.abs(x).toFixed(1).replace('.', ',')} %`)
 
 interface Props {

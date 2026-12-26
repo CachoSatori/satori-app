@@ -16,7 +16,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { useEffect } from 'react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { pantallaDe } from '../barraVentas.testutil'
 import { baseFicticia } from './baseFicticia.fixture'
 import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
@@ -129,20 +130,30 @@ async function fichasDeEquipo(raiz: Element): Promise<Pantalla> {
   return leerComoTabla('Equipo', ['#', 'Salonero', ...columnas], filas)
 }
 const LISTA = 'ul.vt-lista'
+/** Las tablas de «En vivo» no tenían nombre: en la foto se llaman como sus columnas, en este orden. */
+const TABLAS_EN_VIVO = [
+  ['Mesa', 'Salonero', 'Canal', 'PAX', 'Abierta', 'Pedido ₡ (con IVA y serv.)', 'Prom/pax'],
+  ['Turno', 'Venta neta', '% del día', 'Tickets', 'Ticket prom.', 'PAX', 'Prom/PAX'],
+  ['Mesero', 'Ventas', '% del turno', 'Órdenes', 'Ticket prom.', 'PAX', 'Prom/PAX'],
+  ['#', 'Salonero', 'PAX', 'Ventas', 'Prom/PAX', 'Ticket/ítem', 'Beb/PAX', 'Ratio C/B', 'vs general'],
+]
 /**
  * Las listas del celular (`ListaDatos`), cada una como la tabla de antes: la fila es el nombre del renglón y cada valor lleva el
  * rótulo que tiene al lado. Los renglones de adentro (familias, productos) son filas de la misma tabla. Lo que se adelanta en
  * corto tiene que estar adentro, igual, y no se cuenta dos veces.
  */
-function listasComoTablas(raiz: Element): Pantalla[] {
-  return [...raiz.querySelectorAll(LISTA)].filter(l => !l.parentElement!.closest(LISTA)).map(lista => {
-    const columnas = [lista.getAttribute('data-columna') ?? '']
+const listasComoTablas = (raiz: Element) => listasDe(raiz, raiz)
+function listasDe(raiz: Element, donde: Element): Pantalla[] {
+  return [...donde.querySelectorAll(LISTA)].filter(l => !l.parentElement!.closest(LISTA)).map(lista => {
+    const propia = lista.getAttribute('data-columna') ?? ''
+    const columnas = [propia]
     const filas: { nombre: Node[]; datos: Map<string, Node[]> }[] = []
-    for (const li of lista.querySelectorAll('li')) {
+    for (const li of lista.querySelectorAll('li:not(.apos-detalle-productos li)')) {
       const cara = li.firstElementChild!
       expect(cara.matches('div, [aria-expanded="true"]'), `renglón sin abrir: ${cara.textContent}`).toBe(true)
       const uno = (sel: string) => [...cara.querySelectorAll(sel)]
       const datos = new Map<string, Node[]>([[uno('.rotulo')[0]?.textContent ?? ' 2', [...uno('.v > b'), ...uno('.pie')]]])
+      if (uno('.n').length > 0) datos.set('#', uno('.n'))
       if (uno('.cambio').length > 0) datos.set(' 3', uno('.cambio'))
       for (const d of li.querySelectorAll(':scope > .vt-lista-mas > dl > div')) {
         const k = d.querySelector('dt')!.textContent!
@@ -152,8 +163,13 @@ function listasComoTablas(raiz: Element): Pantalla[] {
       const adentro = [...datos.values()].flat().flatMap(n => partir(n.textContent!).cifras)
       for (const c of uno('.corto').flatMap(e => partir(e.textContent!).cifras)) expect(adentro, `en corto: ${cara.textContent}`).toContain(c)
       for (const k of datos.keys()) if (!columnas.includes(k)) columnas.push(k)
-      filas.push({ nombre: [...uno('.t > b'), ...uno('.sub')], datos })
+      // «Mesa 7» en la lista es «7» en la columna «Mesa».
+      const nombre = uno('.t > b')[0].textContent!
+      const limpio = propia && nombre.startsWith(`${propia} `) && /^\d+$/.test(nombre.slice(propia.length + 1)) ? [document.createTextNode(nombre.slice(propia.length + 1))] : uno('.t > b')
+      filas.push({ nombre: [...limpio, ...uno('.sub')], datos })
     }
+    const deEnVivo = TABLAS_EN_VIVO.find(t => raiz.querySelector('[data-bloque="ahora"]') && t.length === columnas.length && t.every(c => columnas.includes(c)))
+    if (deEnVivo) return leerComoTabla(deEnVivo.map(c => partir(c).plantilla).join(' / '), deEnVivo, filas.map(f => ({ celdas: deEnVivo.map(c => (c === propia ? f.nombre : f.datos.get(c) ?? null)) })))
     const p = leerComoTabla(lista.getAttribute('aria-label')!, columnas.map(c => (/^ \d$/.test(c) ? '' : c)),
       filas.map(f => ({ celdas: [f.nombre, ...columnas.slice(1).map(c => f.datos.get(c) ?? null)] })))
     // Sin encabezado, la tabla de antes no tenía columnas: «columna 2», «columna 3».
@@ -195,8 +211,37 @@ function revisarTitularDia(raiz: Element) {
   expect(Number(dicho[2].replace(/\D/g, '')), 'el titular es el promedio más alto').toBe(Math.max(...promedios))
 }
 
+/**
+ * «En vivo»: tres titulares repiten cifras que están adentro de la sección (o en «Ahora»). Se comprueba que digan lo mismo, cada
+ * una con su nombre, y no se cuentan de nuevo. «Saloneros» muestra una de sus tres vistas por vez: se pasa por las tres.
+ */
+const TITULARES_EN_VIVO = ['mesas', 'turnos', 'ritmo'].map(s => `[data-seccion="${s}"] .vt-seccion-cab small`).join(', ')
+const SALONEROS = '[data-vista-saloneros]'
+async function leerEnVivo(raiz: Element): Promise<Pantalla> {
+  const que = (s: string) => raiz.querySelector(`[data-seccion="${s}"] .vt-seccion-cab small`)!.textContent!
+  const abierto = raiz.querySelector('[data-hoy="abierto"]')!
+  expect(partir(que('mesas')).cifras).toEqual([partir(abierto.querySelector('.est-cifra-nota')!.textContent!).cifras[0], partir(abierto.querySelector('.est-cifra-val')!.textContent!).cifras[0]])
+  const cuerpo = raiz.querySelector('[data-seccion="turnos"] .vt-seccion-cuerpo')!
+  const turnos = [...cuerpo.querySelectorAll('tbody tr, ul.vt-lista > li')].slice(0, -1)
+    .map(f => `${(f.querySelector('td, .t > b')!.textContent!).split(' · ')[0]} ${f.querySelector('td:nth-child(2), .v > b')!.textContent}`)
+  expect(que('turnos')).toBe(turnos.join(' · '))
+  const alto = raiz.querySelector('[data-seccion="ritmo"] svg')!.getAttribute('aria-label')!
+  expect(que('ritmo')).toBe(`La hora más fuerte: ${alto.match(/a las (\S+)/)![1]}`)
+  const vistas: Pantalla[] = []
+  for (const b of [...raiz.querySelectorAll('[aria-label="Qué ver de los saloneros"] button')]) {
+    await tocar(b)
+    await abrirTodo(SALONEROS)
+    const v = raiz.querySelector(SALONEROS)!
+    vistas.push(...listasDe(raiz, v), leerPantalla(v, `${AFUERA}, ${LISTA}`))
+  }
+  expect(vistas.length).toBeGreaterThanOrEqual(3)
+  const resto = [...raiz.querySelectorAll(LISTA)].filter(l => !l.closest(SALONEROS)).flatMap(l => listasDe(raiz, l.parentElement!))
+  return juntar(leerPantalla(raiz, `${AFUERA}, ${LISTA}, ${SALONEROS}, ${TITULARES_EN_VIVO}, .vt-local, [aria-label="Jornada"]`), ...resto, ...vistas)
+}
+
 /** Una vista ya abierta, con lo que se ve al tocar puesto en su lugar. */
 async function leerVista(raiz: Element): Promise<Pantalla> {
+  if (raiz.querySelector('[data-bloque="ahora"]')) return leerEnVivo(raiz)
   revisarTitularDia(raiz)
   const sueltos = [...listasComoTablas(raiz), ...tarjetasDeRenglon(raiz), ...turnosComoTabla(raiz)]
   if (sueltos.length > 0 || raiz.querySelector(TITULAR_DIA)) {
@@ -316,7 +361,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   describe('a 390 px', () => {
     beforeAll(() => pantallaDe(390))
     afterAll(() => pantallaDe(1280))
-    it.each(CASOS.filter(([, q]) => /^tab=(equipo|productos|tiempos|regalias)(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
+    it.each(CASOS.filter(([, q]) => /^tab=(equipo|productos|tiempos|regalias|envivo)(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
       if (ACTUALIZAR) return
       const p = await leer(role, consulta)
       expect(comparar(aplanar(deLaFoto(`${role} · ${consulta}`)!), aplanar(p), EQUIVALENCIAS)).toEqual([])
@@ -352,9 +397,16 @@ const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 
 it('«En vivo» abre en el local que trae la dirección', async () => {
   if (ACTUALIZAR) return
   st.role = 'owner'
-  render(<MemoryRouter initialEntries={['/ventas?tab=envivo&local=nosara']}><VentasModule /></MemoryRouter>)
+  let url = ''
+  const Mira = () => { const l = useLocation(); useEffect(() => { url = l.pathname + l.search }); return null }
+  render(<MemoryRouter initialEntries={['/ventas?tab=envivo&local=nosara']}><VentasModule /><Mira /></MemoryRouter>)
   await quieta()
-  expect([...document.querySelectorAll('[role="group"][aria-label="Local"] [aria-pressed="true"]')].map(b => b.textContent)).toEqual(['Nosara'])
+  expect(document.querySelector<HTMLSelectElement>('select[aria-label="Local"]')!.selectedOptions[0].textContent).toBe('Nosara')
+  // Y el que se elige ahí queda en la dirección, como en las demás pestañas.
+  fireEvent.change(document.querySelector('select[aria-label="Local"]')!, { target: { value: 'santa-teresa' } })
+  await quieta()
+  expect(url).toBe('/ventas?tab=envivo&local=santa-teresa')
+  expect(document.querySelector('[data-hoy="cobrado"] .est-cifra-val')!.textContent).toMatch(/^₡/)
 })
 
 it.each(CON_BARRA)('%s abierta de un día para el otro: al volver a la pantalla, el período es el del día nuevo', async v => {

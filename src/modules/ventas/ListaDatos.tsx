@@ -13,7 +13,9 @@ export function ListaDatos({ etiqueta, columna, children }: {
   return <ul className="vt-lista" aria-label={etiqueta} data-columna={columna}>{children}</ul>
 }
 
-export function FilaDatos({ nombre, sub, corto, valor, pie, rotulo, cambio, barra, datos = [], total = false, children, ...marcas }: {
+export function FilaDatos({ puesto, nombre, sub, corto, valor, pie, rotulo, cambio, barra, datos = [], total = false, children, ...marcas }: {
+  /** El lugar en un ranking. */
+  puesto?: number
   nombre: ReactNode
   /** Lo que acompaña al nombre (lo mismo que en la primera celda de la tabla). */
   sub?: ReactNode
@@ -36,6 +38,7 @@ export function FilaDatos({ nombre, sub, corto, valor, pie, rotulo, cambio, barr
   const hayMas = datos.length > 0 || !!children
   const cara = (
     <>
+      {puesto !== undefined && <span className="n">{puesto}</span>}
       <span className="t">
         <b>{nombre}</b>
         {sub && <small className="sub">{sub}</small>}

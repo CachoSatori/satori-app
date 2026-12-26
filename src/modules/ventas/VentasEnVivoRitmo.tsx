@@ -179,7 +179,7 @@ export default function VentasEnVivoRitmo({ datos, horaActual }: Props) {
               <span>{fi(activo.monto)}</span>
               <span className="apos-tip-sec">{activo.tickets} ticket(s)</span>
             </>
-          : <span className="apos-tip-sec">Pasá el cursor por una hora para ver el detalle</span>}
+          : <span className="apos-tip-sec">Tocá una hora para ver el detalle</span>}
       </div>
     </div>
   )

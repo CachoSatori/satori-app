@@ -361,3 +361,68 @@ button.vt-nav-tab {
   .est.vt-velo { align-items: center; }
   .vt-hoja { width: 520px; border-radius: 8px; }
 }
+
+/* «En vivo» (PR 7). El día va donde las demás pestañas tienen el período. */
+.vt-periodo.dia .vt-rango { margin-top: 0; }
+.vt-periodo.dia .vt-rango-txt { cursor: default; }
+.vt-periodo.dia .vt-rango-txt label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--c-gris); }
+.vt-periodo.dia input { min-height: 32px; padding: 0 6px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font: 400 16px var(--font-sans); color: var(--c-tinta); }
+.vt-periodo.dia .est-btn { display: block; min-height: 44px; margin: 0 auto; }
+@media (min-width: 900px) { .vt-periodo.dia .est-btn { margin: 0; } }
+/* Lo que se está leyendo no se corre cuando llega un dato: lo acomoda `sinCorrer.ts`, igual en todos los navegadores. */
+.est.vt-envivo { background: transparent; overflow-anchor: none; }
+.est.vt-envivo-aviso { margin-bottom: var(--e-3); background: transparent; }
+.est.vt-envivo-aviso .est-aviso { margin: 0 0 var(--e-2); }
+.vt-envivo .vt-tarjeta .vt-tres { margin-top: 10px; }
+.vt-envivo .vt-tarjeta > .est-nota { margin-top: 8px; }
+.vt-envivo .vt-hoy-cifras > div { flex: 1 1 128px; min-width: 0; }
+.vt-envivo .vt-hoy-cifras > [data-hoy='cobrado'] { flex: 0 1 auto; }
+.est.vt-envivo .vt-ahora-pie .est-nota { margin: 0; }
+.vt-ahora-pie { display: flex; justify-content: space-between; align-items: center; gap: var(--e-2); }
+.vt-abrir-texto { flex: none; min-height: 44px; padding: 0; border: 0; background: none; font: 400 14px var(--font-sans); color: var(--c-oro-texto); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.vt-abrir-texto:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.est.vt-contra { margin-top: var(--e-5); background: transparent; }
+.vt-contra .est-nota { margin: 0 0 4px; }
+.vt-contra .apos-comp-fila { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--c-linea); border-radius: 0; background: none; }
+.vt-contra .apos-comp-fila:last-child { border-bottom: 1px solid var(--c-linea); }
+.vt-contra .apos-comp-lbl { font-size: 15px; font-weight: 600; line-height: 1.35; }
+.vt-contra .apos-comp-val { grid-row: 2; font-size: 14px; color: var(--c-gris); }
+.vt-contra .apos-delta { grid-column: 2; grid-row: 1 / 3; font-size: 16px; font-weight: 600; }
+.vt-contra .apos-delta.is-nulo { font-size: 13px; font-weight: 400; }
+/* Adentro de las secciones: sin cajas dentro de cajas y con letra que se lea de pie. */
+.vt-envivo .est-nota { margin: 0 0 8px; }
+.vt-envivo h3 { margin: 12px 0 4px; font: 600 16px/1.3 var(--font-sans); color: var(--c-tinta); }
+.vt-envivo :is(.apos-nota, .apos-revisar-nota) { max-width: 72ch; font-size: 13px; }
+.vt-envivo .apos-tabla { font-size: 14px; }
+.vt-envivo .apos-tabla th { font-size: 12px; letter-spacing: 0; text-transform: none; vertical-align: bottom; }
+.vt-envivo .apos-tabla td { border-bottom-color: var(--c-linea); }
+.vt-envivo :is(.apos-estimado small, .apos-sin-dato, .apos-estado, .apos-revisar) { font-size: 13px; }
+.vt-envivo .apos-desplegar { min-width: 44px; min-height: 44px; margin: -12px 0; padding: 0; font-size: 16px; }
+.vt-envivo .apos-detalle-productos { padding-left: 0; font-size: 14px; }
+.vt-envivo .apos-detalle > summary { display: list-item; min-height: 44px; padding: 10px 0; font-size: 14px; }
+.vt-envivo .apos-subtitulo { font-size: 15px; }
+.vt-envivo .apos-subtitulo-dato { font-size: 13px; }
+.vt-envivo .apos-abiertas-lista { margin: 4px 0 10px; }
+.vt-envivo :is(.apos-abiertas-quien, .apos-abiertas-dato) { font-size: 13px; }
+.vt-envivo .apos-barras { margin: 0; padding: 0; }
+.vt-envivo .apos-barras li { font-size: 14px; }
+.vt-envivo :is(.apos-barra-cat, .apos-barra-uds, .apos-barra-pct) { font-size: 13px; }
+.vt-envivo .apos-barra-cat { letter-spacing: 0; text-transform: none; }
+.est .vt-mesas-nota { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.vt-envivo .vt-lista .apos-delta { font-size: 14px; }
+.vt-envivo .vt-lista .v .apos-estimado { color: inherit; }
+.vt-lista .n { flex: none; width: 20px; font-size: 13px; color: var(--c-gris); }
+/* La lista de lo comandado va adentro de un renglón: no hereda su raya. */
+.vt-lista .apos-detalle-productos li { border: 0; }
+.vt-cifras-bloque { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 16px; padding: 10px 0; }
+.vt-cifras-bloque .est-cifra-val { font-size: 19px; }
+.vt-ordenar { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 8px; }
+.vt-ordenar .est-etq { flex-basis: 100%; }
+.vt-ordenar button { min-height: 44px; padding: 0 14px; border: 1px solid var(--c-linea); border-right-width: 0; background: var(--c-papel); font: 500 14px var(--font-sans); color: var(--c-gris); cursor: pointer; }
+.vt-ordenar button:last-child { border-right-width: 1px; }
+.vt-ordenar button[aria-pressed='true'] { background: var(--c-tinta); border-color: var(--c-tinta); color: var(--c-crema); }
+.vt-ordenar button:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: 2px; }
+.vt-de-quien { display: block; max-width: 320px; margin-bottom: 10px; }
+.vt-de-quien select { width: 100%; min-height: 48px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font: 400 16px var(--font-sans); color: var(--c-tinta); }
+@media (min-width: 900px) { .vt-envivo-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; } }
+@media (max-width: 380px) { .vt-ordenar button { padding: 0 10px; } }

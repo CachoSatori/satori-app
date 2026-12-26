@@ -234,6 +234,12 @@ describe('«Equipo» · tapas y postres por salonero (A-001, N5–N9)', () => {
     verGrupo('Venta')
     expect(document.querySelector('table[aria-label="Equipo"] tbody tr [data-col="venta"]')!.textContent).not.toBe('')
   })
+  it.each([[false, '3,0'], [true, '—']])('«Año», donde se piden al final: con la lectura caída = %s, la columna dice %s', async (falla, dice) => {
+    mixFalla.si = falla
+    await abrir('p=anioALaFecha')
+    verGrupo('Tapas y postres')
+    await waitFor(() => expect(document.querySelector('table[aria-label="Equipo"] tbody tr [data-col="n5"]')!.textContent).toBe(dice))
+  })
 })
 
 describe('«Equipo» · los cuatro grupos (rediseño, PR 5)', () => {

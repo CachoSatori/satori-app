@@ -21,7 +21,7 @@ import { claseCambio, fmtCambio } from './columnasEquipo'
 import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId } from './periodos'
 import { cambioPct } from './resumenV2'
-import { trasElResumen } from './resumenV2Datos'
+import { trasElResumen, type ModoLectura } from './resumenV2Datos'
 import {
   turnosSalonero,
   type FilaMesaPropia, type FilaVentaPropia, type LentesSaloneros,
@@ -217,7 +217,8 @@ export default function VentasSaloneroLineas() {
   const { periodo, local, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
   const leer = useCallback(
-    () => trasElResumen(local, periodo, () => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local)), [local, periodo])
+    (modo: ModoLectura) => trasElResumen(local, periodo, () => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local), modo),
+    [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
   const leerBases = useCallback(async () => {
     const out: Partial<Record<BaseId, { neta: number; tickets: number }>> = {}

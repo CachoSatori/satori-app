@@ -45,7 +45,7 @@ import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPerio
 import { electronicTipCrc } from './miRendimientoUtils'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import { cambioPct, type Lectura } from './resumenV2'
-import { cargarLecturaRango, cargarLecturaResumen, DIAS_PERIODO_LARGO, getLocalesVentas, trasElResumen, type LocalVentas } from './resumenV2Datos'
+import { cargarLecturaRango, cargarLecturaResumen, DIAS_PERIODO_LARGO, getLocalesVentas, YaNoSeMira, type LocalVentas } from './resumenV2Datos'
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi } from './ventasUtils'
@@ -101,6 +101,8 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
   const [datos, setDatos] = useState<Datos | null>(null)
   const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
   const [intento, setIntento] = useState(0)
+  // A-001 (mig 255 + 263): tapas y postres por salonero (N5–N9). Lectura aparte: si falla, esas columnas dicen «—».
+  const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
   const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     const p = periodo
@@ -109,28 +111,23 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     const extra = detalle
       ? Promise.all([getPropinasRango(p.desde, p.hasta, local), getAllEmployees()]).then(([t, e]) => ({ t, e }), () => ({ t: null, e: null }))
       : Promise.resolve({ t: null, e: null })
-    // En un período largo, primero el resumen y después lo demás (ver `trasElResumen`). Si el resumen falló, no se piden las líneas.
+    // En un período largo, de a una cosa por vez: el resumen (ver `trasElResumen`), las líneas y al final las tapas, que si compiten
+    // con las líneas atrasan todo y la base las corta. Lo que sigue no se pide si lo anterior falló (la pantalla ya dice que no se
+    // pudo leer) ni si el período dejó de estar a la vista.
+    const largo = p.dias > DIAS_PERIODO_LARGO
+    const siSeMira = <T,>(leer: () => Promise<T>) => (): Promise<T> => vivo ? leer() : Promise.reject(new YaNoSeMira())
+    const pedirLineas = siSeMira(() => cargarLineasPeriodo(local, p))
+    // Más de 401 días: sin columnas de tapas («—»).
+    const pedirTapas = siSeMira(async () => rangoMixValido(p.desde, p.hasta) ? getVentasMix(local, p.desde, p.hasta) : null)
     const resumen = cargarLecturaResumen(local, p)
-    const lineas = p.dias > DIAS_PERIODO_LARGO ? resumen.then(() => cargarLineasPeriodo(local, p)) : cargarLineasPeriodo(local, p)
+    const lineas = largo ? resumen.then(pedirLineas) : pedirLineas()
     Promise.all([resumen, lineas, extra])
       .then(([lectura, lineas, { t, e }]) => { if (vivo) setDatos({ clave, lectura, lineas, propinas: t, empleados: e }) })
       .catch(err => { if (vivo) setFallo({ clave, error: err }) })
+    const tapas = largo ? lineas.then(pedirTapas) : pedirTapas()
+    tapas.then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
     return () => { vivo = false }
   }, [clave, local, periodo, detalle, intento])
-
-  // A-001 (mig 255 + 263): tapas y postres por salonero (N5–N9). Lectura aparte: si falla, esas columnas dicen «—».
-  const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
-  useEffect(() => {
-    if (periodo.tipo === 'hoy') return
-    let vivo = true
-    if (!rangoMixValido(periodo.desde, periodo.hasta)) {   // más de 401 días: sin columnas de tapas («—»)
-      Promise.resolve().then(() => { if (vivo) setMix({ clave, rpc: null }) })
-      return () => { vivo = false }
-    }
-    trasElResumen(local, periodo, () => getVentasMix(local, periodo.desde, periodo.hasta))
-      .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
-    return () => { vivo = false }
-  }, [clave, local, periodo, intento])
 
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (

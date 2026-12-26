@@ -176,6 +176,17 @@ describe('ICP', () => {
     expect(faltan()).toEqual([])
   })
 
+  it('con dos bases distintas, cada una muestra su propio ICP', async () => {
+    // Misma venta por día en las tres; la propina, el doble en septiembre y la mitad en octubre de 2025.
+    st.lineas = async (_, r) => ({ dias: dias(r, 10_000), pm: {} })
+    st.propinas = (d, h) => diasEntre(d, h).map(f => turno(f, f.startsWith('2026-09') ? 2_000 : f.startsWith('2025') ? 500 : 1_000))
+    await abrir(<VentasICP />, 'p=mes&d=2026-10-10&c=ambos')
+    const bases = [...document.querySelectorAll('[data-base]')].map(b => b.textContent!)
+    expect(bases).toHaveLength(2)
+    expect(bases[0]).toMatch(/^▼ −10,0 pts vs mes anterior .*: 20[.,]0/)
+    expect(bases[1]).toMatch(/^▲ \+5,0 pts vs .*2025.*: 5[.,]0/)
+  })
+
   it('si se cae la tendencia, lo dice y el resto sigue', async () => {
     st.lineas = async (_, r) => { if (r.hasta === '2026-11-18') throw new Error('caída'); return { dias: dias(r, ventaDe(r)), pm: {} } }
     await abrir(<VentasICP />, OCT)

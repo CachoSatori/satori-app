@@ -119,8 +119,10 @@ export class SinFuncionResumen extends Error {}
 const cacheAgregado = new Map<string, Promise<ParteAgregada>>()
 let funcionAusente = false
 
+const claveTramo = (local: string, r: Rango) => `${local}|${r.desde}|${r.hasta}`
+
 function leerTramoAgregado(local: string, r: Rango): Promise<ParteAgregada> {
-  const k = `${local}|${r.desde}|${r.hasta}`
+  const k = claveTramo(local, r)
   let p = cacheAgregado.get(k)
   if (!p) {
     p = conUnReintento(async () => {
@@ -151,11 +153,26 @@ export const DIAS_PERIODO_LARGO = 62
  * Lee algo pesado de un período. Si es largo, recién cuando terminó la lectura del resumen (bien o mal). La función de la 190 suma un año
  * entero y la base la corta a los 8 s: si compite con las decenas de pedidos de facturas y líneas, no llega. En un período corto
  * lee enseguida, junto con el resumen. Usa la misma memoria por tramo que `cargarLecturaResumen`: no repite pedidos, y quien llegue primero la arranca.
+ *
+ * En un `reintento` no se vuelve a pedir el resumen, que quizás es lo que está caído: se espera solo lo que ya esté en camino. Y si
+ * mientras esperaba el período dejó de estar a la vista (`vigente`), no se lee nada.
  */
-export function trasElResumen<T>(local: string, p: PeriodoV2, leer: () => Promise<T>): Promise<T> {
+export function trasElResumen<T>(local: string, p: PeriodoV2, leer: () => Promise<T>, { reintento, vigente }: ModoLectura = PRIMERA_VEZ): Promise<T> {
   if (p.dias <= DIAS_PERIODO_LARGO || funcionAusente) return leer()
-  return Promise.allSettled(tramosDeLectura(p).flatMap(r => partirTramo(r)).map(r => leerTramoAgregado(local, r))).then(leer)
+  const tramos = tramosDeLectura(p).flatMap(r => partirTramo(r))
+  const lecturas = reintento ? tramos.map(r => cacheAgregado.get(claveTramo(local, r))) : tramos.map(r => leerTramoAgregado(local, r))
+  return Promise.allSettled(lecturas).then(() => {
+    if (!vigente()) throw new YaNoSeMira()
+    return leer()
+  })
 }
+
+/** Cómo se lee: por primera vez o porque se tocó «Reintentar», y si el período pedido sigue a la vista. */
+export interface ModoLectura { reintento: boolean; vigente: () => boolean }
+const PRIMERA_VEZ: ModoLectura = { reintento: false, vigente: () => true }
+
+/** El período cambió antes de empezar a leer. No es una falla: nadie espera esa lectura, así que no llega a la pantalla. */
+export class YaNoSeMira extends Error {}
 
 /**
  * Lo mismo para una lista cualquiera de rangos («Tiempos»: el período, sus bases y las últimas

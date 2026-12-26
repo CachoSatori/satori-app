@@ -36,7 +36,7 @@ import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPerio
 import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
 import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
-import { partirTramo, trasElResumen } from './resumenV2Datos'
+import { partirTramo, trasElResumen, type ModoLectura } from './resumenV2Datos'
 import { useLeido, usePeriodoDeArriba, type Leido } from './usePeriodoDeArriba'
 import { aggSalonero, allDates, allSaloneros, availableMonths, fi, fmtMonthLabel } from './ventasUtils'
 
@@ -96,8 +96,8 @@ export default function VentasICP() {
   const de = usePeriodoDeArriba()
   const { periodo, local, hoy, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(async () => {
-    const [d, empleados] = await Promise.all([trasElResumen(local, periodo, () => cargar(local, periodo)), getAllEmployees()])
+  const leer = useCallback(async (modo: ModoLectura) => {
+    const [d, empleados] = await Promise.all([trasElResumen(local, periodo, () => cargar(local, periodo), modo), getAllEmployees()])
     return { ...d, empleados }
   }, [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)

@@ -87,7 +87,7 @@ button.vt-nav-tab {
 .vt-cifra.principal .vt-cifra-val { color: var(--c-musgo); }
 .vt-cifra .vt2-delta { display: block; font-size: 13px; line-height: 1.5; }
 .vt-cifra-mas { padding: 6px 0 var(--e-2); border-top: 1px dashed var(--c-linea); font-size: 13px; line-height: 1.4; color: var(--c-gris); }
-.vt-cifra-mas p { margin: 0 0 6px; }
+.vt-cifra-mas p, .vt-cifra-mas > div { margin: 0 0 6px; }
 .vt-cifra-mas strong { font-weight: 600; color: var(--c-tinta); white-space: nowrap; }
 .vt-cifra-mas small { display: block; font-size: 13px; }
 @media (min-width: 900px) {
@@ -98,6 +98,8 @@ button.vt-nav-tab {
 
 .est.vt-aviso-personas { background: transparent; }
 .est.vt-aviso-personas .est-btn { display: flex; min-height: 44px; }
+/* El aviso del período, en su renglón. */
+.vt-aviso-periodo { display: block; }
 .vt-aviso-personas p { margin: 0 0 var(--e-1); }
 .vt-aviso-personas ul { margin: 0 0 var(--e-1) 1rem; }
 

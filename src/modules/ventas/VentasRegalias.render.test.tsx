@@ -64,7 +64,7 @@ describe('VentasRegalias', () => {
     expect(rt.querySelector('td:nth-child(2)')!.textContent).toBe('—')
     expect(rt.querySelector('td:nth-child(3)')!.textContent).toBe('—')
     expect(rt.querySelector('td:nth-child(4)')!.textContent).toBe(`${oct.vpp.regaliasTotales} cuentas`)
-    expect(rt.textContent).toContain('el valor servido llega con la 3.4')
+    expect(rt.textContent).toContain('el valor servido todavía no se ve acá')
     expect(rt.textContent).not.toMatch(/₡0|0,0 %/)
     expect(document.querySelector('[data-bloque="regalias-falta"]')).toBeNull()
     await abrirSeccion('Qué todavía no se ve acá')

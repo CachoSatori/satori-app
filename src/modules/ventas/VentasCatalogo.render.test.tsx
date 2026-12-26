@@ -4,6 +4,7 @@
 // vista: ventasTabs.test.ts). Estados vacío / carga / error y 390 px. Datos ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { act, render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -73,8 +74,9 @@ afterEach(cleanup)
 const lista = () => screen.getByRole('list', { name: 'Productos del catálogo' })
 const filas = () => within(lista()).getAllByRole('listitem')
 const codigos = () => filas().map(li => li.getAttribute('data-codigo'))
-let atras = () => {}
-function Atras() { const n = useNavigate(); atras = () => { void n(-1) }; return null }
+const historial = { atras: () => {} }
+const atras = () => historial.atras()
+function Atras() { const n = useNavigate(); useEffect(() => { historial.atras = () => { void n(-1) } }, [n]); return null }
 const montar = () => render(<MemoryRouter initialEntries={['/antes', '/ventas?tab=ajustes']}><VentasCatalogo /><Atras /></MemoryRouter>)
 const abrir = async () => { montar(); await screen.findByRole('list', { name: 'Productos del catálogo' }) }
 

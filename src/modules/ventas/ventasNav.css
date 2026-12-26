@@ -101,9 +101,12 @@ button.vt-nav-tab {
 .vt-aviso-personas p { margin: 0 0 var(--e-1); }
 .vt-aviso-personas ul { margin: 0 0 var(--e-1) 1rem; }
 
+/* «Día por día» usa el título del estándar, sobre el fondo de la pantalla. */
+.est.vt2-grafico { background: transparent; }
+
 /* Tabla ancha: se desliza dentro de su caja con la primera columna fija. */
 .vt-tabla-caja { overflow-x: auto; }
-.vt-tabla-caja :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
+.vt-tabla-caja :is(th, td):first-child { white-space: nowrap; position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
 .vt-tabla-caja tr { background: var(--c-papel); }
 
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */

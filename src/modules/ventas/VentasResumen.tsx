@@ -236,7 +236,7 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
             {c.id === 'personas' && <p>PAX cargado (como Contabilidad).</p>}
             {c.id === 'cuentaPromedio' && <p>{fmtNum(p.facturas)} facturas</p>}
             {c.id === 'ventaNeta' && p.ventaPorDiaAbierto !== null && (
-              <p>{fi(Math.round(p.ventaPorDiaAbierto))} por día abierto ({p.diasAbiertos} días)</p>
+              <p>{fi(Math.round(p.ventaPorDiaAbierto))} por día abierto ({p.diasAbiertos} {p.diasAbiertos === 1 ? 'día' : 'días'})</p>
             )}
           </CifraTocable>
         ))}

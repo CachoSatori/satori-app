@@ -98,10 +98,10 @@ describe('cuando la base corta por tiempo', () => {
     await cargarLecturaResumen('santa-teresa', anio())
     expect([...veces.values()].every(v => v === 2)).toBe(true)
   })
-  it('las tapas, también', async () => {
+  it('las tapas no se repiten solas: en un año no entran en el corte ni sin competencia', async () => {
     const veces = fallar(1, CORTE, 'pos_ventas_mix')
     await abrir('anioALaFecha', PANTALLAS.Equipo)
-    expect([...veces.values()]).toEqual([2])
+    expect([...veces.values()]).toEqual([1])
   })
   it('al segundo corte, el error de siempre; no queda guardado: «Reintentar» vuelve a leer y sale', async () => {
     const veces = fallar(2, CORTE)

@@ -49,7 +49,6 @@ import { cargarLecturaRango, cargarLecturaResumen, DIAS_PERIODO_LARGO, getLocale
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi } from './ventasUtils'
-import { conUnReintento } from '../../shared/api/reintentoCorte'
 import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
 import FalloLectura from './FalloLectura'
 import { conIndicadores, sumar, tapasPorSalonero, VACIO } from './mixPorPersona'
@@ -128,7 +127,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
       Promise.resolve().then(() => { if (vivo) setMix({ clave, rpc: null }) })
       return () => { vivo = false }
     }
-    trasElResumen(local, periodo, () => conUnReintento(() => getVentasMix(local, periodo.desde, periodo.hasta)))
+    trasElResumen(local, periodo, () => getVentasMix(local, periodo.desde, periodo.hasta))
       .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
     return () => { vivo = false }
   }, [clave, local, periodo, intento])

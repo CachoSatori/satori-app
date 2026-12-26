@@ -132,15 +132,14 @@ describe.each(PANTALLAS)('%s', (_, ui, dice) => {
     expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull()
   })
 
-  it('al cambiar de local se vuelve a leer: no queda lo del otro', async () => {
-    const pedidos: string[] = []
-    st.lineas = async (l, r) => { pedidos.push(l); return { dias: dias(r, l === 'nosara' ? 2_000 : 1_000), pm: {} } }
-    st.lentes = async (r, l) => { pedidos.push(l); void r; return lente(l === 'nosara' ? 2_000 : 1_000) }
+  it('al cambiar de local tampoco se sigue viendo lo del otro mientras se lee', async () => {
+    frenar(ventaDe)
     await abrir(ui, OCT)
+    await soltar(r => r.desde === '2026-10-01')
     expect(texto()).toMatch(dice.oct)
     await cambiar(`${OCT}&local=nosara`)
-    expect(pedidos).toContain('nosara')
     expect(texto()).not.toMatch(dice.oct)
+    expect(texto()).toContain('Leyendo el PoS')
   })
 })
 

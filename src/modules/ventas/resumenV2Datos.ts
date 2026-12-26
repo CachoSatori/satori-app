@@ -13,7 +13,6 @@
 // por tramo (≤ 366 días cada uno) en vez de decenas. Si la función todavía no existe en la base
 // (antes del pase a prod), se cae a la lectura de siempre por la 067, que da lo mismo.
 
-import { conUnReintento, ErrorDeBase } from '../../shared/api/reintentoCorte'
 import { supabase } from '../../shared/api/supabase'
 import { ordenarLocales } from '../../shared/utils/ordenLocales'
 import { getLineasDeTickets, getSaloneroNombres, getTicketsRango,
@@ -23,6 +22,7 @@ import { sumarDias, type PeriodoV2, type Rango } from './periodos'
 import { armarLectura, armarLecturaAgregada, type Lectura } from './resumenV2'
 import { parsearResumenAgregado, type ParteAgregada } from './resumenV2Agregado'
 import { esFuncionAusente, marcarInternas, parsearInternas, type InternaRpc } from './tiemposV2Rpc'
+import { conUnReintento, ErrorDeBase } from './reintentoCorte'
 import { PRIMERA_JORNADA_POS } from './ventasFuente'
 
 /** Los rangos que hay que leer para un período: él, sus tres bases y ayer, estirados y juntados. */

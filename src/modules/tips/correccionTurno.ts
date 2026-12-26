@@ -46,6 +46,8 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   const cerrado = p.caso === 'dia_cerrado'
   // Con un ajuste pendiente no se sabe cuánto se pagó: no se ofrece ninguna opción hasta que se resuelva en Caja.
   const frenada = p.ajustes_pendientes > 0 && (electronico !== p.electronico || diferencia !== 0)
+  // Igual que la base (PC005): lo ya ajustado es más que la propina, y el pago (o lo que queda por pagar) daría negativo.
+  const sobraAjuste = !cerrado && (electronico !== p.electronico || diferencia !== 0) && electronico < p.ajustes
   const opciones = !cerrado || diferencia === 0 || frenada ? [] : diferencia > 0 ? SUBE : BAJA
   const eleccion = opciones.some(o => o.id === v.eleccion) ? v.eleccion : null
   const pideMonto = cerrado && !frenada && diferencia > pagado
@@ -53,7 +55,7 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   const donde = p.caja.session_id ? `la Caja Diaria abierta del ${dia(p.caja.dia)}` : `la caja, con fecha de hoy (${dia(p.caja.dia)})`
 
   let enCaja: string | null = null
-  if (frenada) enCaja = null
+  if (frenada || sobraAjuste) enCaja = null
   else if (p.caso === 'sin_pago') enCaja = electronico === p.electronico ? null
     : p.ajustes ? `Este turno no está pagado en Caja. Quedan por pagar ${plata(electronico - p.ajustes)}: el resto ya se ajustó.` : 'Este turno no está pagado en Caja: ahí no cambia nada.'
   else if (!cerrado) enCaja = diferencia !== 0
@@ -67,7 +69,7 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   let falta: string | null = null
   if (frenada) falta = 'Hay una transferencia de ajuste pendiente: aprobala o rechazala primero en Caja → Pendientes.'
   else if (diferencia !== 0 && (p.pagos > 1 || p.turnos_iguales > 0)) falta = 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a abrirlo.'
-  else if (!cerrado) { if (electronico !== p.electronico && electronico < p.ajustes) falta = 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' }
+  else if (!cerrado) { if (sobraAjuste) falta = 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' }
   else if (!v.motivo.trim()) falta = 'Escribí el motivo de la corrección.'
   else if (opciones.length && !eleccion) falta = 'Elegí qué pasó con la diferencia.'
   else if (eleccion && EN_EFECTIVO.includes(eleccion) && p.caja.sin_cerrar) falta = `Falta el cierre del ${dia(p.caja.sin_cerrar)}. Hacelo primero: si no, ese conteo no va a cuadrar por esta plata.`

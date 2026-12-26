@@ -115,6 +115,30 @@ describe('día sin cerrar: ni motivo ni elección', () => {
   })
 })
 
+// Pago de 40.000; subió a 90.000 (ajuste de 50.000), bajó a 20.000 y borraron esa devolución: quedan 50.000 ajustados (vigente 90.000).
+describe('los ajustes son más que la propina: no deja guardar ni muestra un monto negativo', () => {
+  const p = (c: Partial<Previa>) => previa({ electronico: 20000, vigente: 90000, ajustes: 50000, correcciones: 1, ...c })
+  it.each(['dia_abierto', 'pendiente'] as const)('%s: con el mismo electrónico y también si cambia', caso => {
+    for (const elec of [20000, 19000]) {
+      const r = ver(p({ caso }), elec, { motivo: '' })
+      expect(r.falta).toBe('Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.')
+      expect(r.enCaja).toBeNull()
+    }
+  })
+  it('sin pago: si cambia el electrónico, tampoco; si no cambia, se corrigen las horas', () => {
+    const s = p({ caso: 'sin_pago', pago: null, vigente: null })
+    expect(ver(s, 19000)).toMatchObject({ enCaja: null, falta: expect.stringContaining('Los ajustes') })
+    expect(ver(s, 20000)).toMatchObject({ enCaja: null, falta: null })
+  })
+  it('justo lo ajustado: queda en 0 y se puede', () => {
+    expect(ver(p({ caso: 'dia_abierto' }), 50000)).toMatchObject({ enCaja: 'En Caja, el pago pasa de ₡40000 a ₡0.', falta: null })
+  })
+  it('con el día cerrado no aplica: pide elegir qué pasó con la diferencia', () => {
+    expect(ver(p({}), 20000)).toMatchObject({ diferencia: -70000, opciones: BAJA, falta: 'Elegí qué pasó con la diferencia.' })
+    expect(ver(p({}), 20000, { eleccion: 'devuelto_efectivo' })).toMatchObject({ enCaja: expect.stringContaining('Entran ₡70000'), falta: null })
+  })
+})
+
 it('después de guardar dice qué quedó en Caja', () => {
   const r = (eleccion: Eleccion | null, diferencia: number) => textoGuardado({ caso: 'dia_cerrado', eleccion, diferencia, movimiento_id: null, repetido: false }, n => `₡${n}`)
   expect(r('efectivo_hoy', 5000)).toContain('la salida de ₡5000')

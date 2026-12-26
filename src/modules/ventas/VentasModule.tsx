@@ -312,7 +312,7 @@ export default function VentasModule() {
     <>
       <AvisoFuentePos estado={fuentePos} />
       {cargandoFondo && (
-        <div style={{ margin: '0.75rem 1.5rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>
+        <div style={{ margin: '0.75rem 1.5rem', fontSize: 13, color: 'var(--c-gris)' }}>
           Cargando la historia completa del PoS… mientras tanto se ven los últimos 90 días y 2023.
         </div>
       )}

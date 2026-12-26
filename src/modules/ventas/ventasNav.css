@@ -226,31 +226,30 @@ button.vt-nav-tab {
 
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */
 .vt2-barra-fila { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
-.vt2-campo { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.7rem; color: var(--c-gris); }
+.vt2-campo { display: flex; flex-direction: column; gap: 0.15rem; font-size: 13px; color: var(--c-gris); }
 .vt2-campo select, .vt2-campo input { min-height: 44px; }
-.vt2-aviso { font-size: 0.8rem; color: var(--c-laca); margin: 0.5rem 0; }
+.vt2-aviso { font-size: 13px; color: var(--c-laca); margin: 0.5rem 0; }
 .vt2-cargando, .vt2-hoy { padding: 1.5rem 0; color: var(--c-gris); }
 .vt2-bajada { font-family: var(--font-serif); font-size: 1.05rem; margin: 0.25rem 0 1rem; }
-.vt2-delta { font-size: 0.75rem; }
+.vt2-delta { font-size: 13px; }
 .vt2-delta.sube { color: var(--c-musgo); }
 .vt2-delta.baja { color: var(--c-laca); }
 .vt2-delta.gris { color: var(--c-gris); }
 .vt2-delta-base { color: var(--c-gris); }
-.vt2-sub { display: block; font-size: 0.7rem; font-weight: normal; }
-.vt2-nota { font-size: 0.75rem; color: var(--c-gris); margin: 0.25rem 0; }
-.vt2-meta { margin: 1rem 0; }
+.vt2-sub { display: block; font-size: 13px; font-weight: normal; }
+.vt2-nota { font-size: 13px; color: var(--c-gris); margin: 0.25rem 0; }
 .vt2-grafico { margin: 1rem 0; }
-.vt2-grafico figcaption { font-size: 0.75rem; color: var(--c-gris); }
+.vt2-grafico figcaption { font-size: 13px; color: var(--c-gris); }
 .vt2-detalle { margin-top: 1rem; }
 .vt2-detalle summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
 .vt2-total td { font-weight: 700; }
 
 /* Ventas v2 · fase 2.3: «Tiempos». Solo clases vt2t-* nuevas. */
 .vt2t-bloque { margin: 1.25rem 0; }
-.vt2t-mapa { border-collapse: collapse; font-size: 0.7rem; }
+.vt2t-mapa { border-collapse: collapse; font-size: 13px; }
 .vt2t-mapa th, .vt2t-mapa td { padding: 0.2rem 0.3rem; text-align: center; min-width: 2.2rem; }
 .vt2t-mapa td { color: var(--c-tinta, inherit); }
-.vt2t-cal { display: grid; grid-template-columns: repeat(7, minmax(2.6rem, 1fr)); gap: 2px; font-size: 0.7rem; max-width: 34rem; }
+.vt2t-cal { display: grid; grid-template-columns: repeat(7, minmax(2.6rem, 1fr)); gap: 2px; font-size: 13px; max-width: 34rem; }
 .vt2t-cal .cab { font-weight: 600; text-align: center; color: var(--c-gris); }
 .vt2t-cal .dia { border: 1px solid var(--c-linea, #ddd); border-radius: 3px; padding: 0.2rem; min-height: 2.6rem; }
 .vt2t-cal .dia.mejor { outline: 2px solid var(--c-musgo); }
@@ -307,7 +306,7 @@ button.vt-nav-tab {
 /* El filtro de período (rediseño de usabilidad, dic-2026, PR 2): el mismo en las cinco pestañas, fijo arriba al bajar.
    52px = la cabecera de Ventas (.vt-module-header), que también queda fija. */
 .est.vt-periodo {
-  position: sticky; top: 52px; z-index: 90; background: var(--c-papel);
+  position: sticky; top: 52px; z-index: 90; background: var(--c-fondo);
   margin: 0 -1rem var(--e-4); padding: var(--e-2) 1rem; border-bottom: 1px solid var(--c-linea);
 }
 .vt-periodo-botones { display: grid; grid-template-columns: repeat(4, 1fr) 1.25fr; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); overflow: hidden; }
@@ -366,7 +365,7 @@ button.vt-nav-tab {
 .vt-periodo.dia .vt-rango { margin-top: 0; }
 .vt-periodo.dia .vt-rango-txt { cursor: default; }
 .vt-periodo.dia .vt-rango-txt label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--c-gris); }
-.vt-periodo.dia input { min-height: 32px; padding: 0 6px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font: 400 16px var(--font-sans); color: var(--c-tinta); }
+.vt-periodo.dia input { min-height: 44px; padding: 0 6px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); font: 400 16px var(--font-sans); color: var(--c-tinta); }
 .vt-periodo.dia .est-btn { display: block; min-height: 44px; margin: 0 auto; }
 @media (min-width: 900px) { .vt-periodo.dia .est-btn { margin: 0; } }
 /* Lo que se está leyendo no se corre cuando llega un dato: lo acomoda `sinCorrer.ts`, igual en todos los navegadores. */
@@ -438,3 +437,20 @@ button.vt-nav-tab {
 /* El buscador de «Los más vendidos» (rediseño de usabilidad, dic-2026, PR 9). */
 .est.vt-buscar { display: block; max-width: 420px; margin: var(--e-2) 0 var(--e-3); background: transparent; font: 400 14px/1.4 var(--font-sans); color: var(--c-gris); }
 .est.vt-buscar input { display: block; width: 100%; min-height: 48px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--c-linea); border-radius: var(--radio); font: 400 16px var(--font-sans); color: var(--c-tinta); }
+
+/* `.est` en todo el módulo (PR 9): fondo crema y los tamaños del estándar también en lo que todavía usa las clases de antes
+   (src/index.css): textos de 13 px o más y 44 px para tocar. */
+.vt-module .vt-content { background: transparent; }
+.vt-module :is(.vt-sl, .vt-kpi-label, .vt-kpi-sub, .vt-kpi-delta, .vt-dow-label, .vt-dow-sub, .vt-range-label, .vt-meta-label, .vt-comp-prod-tag, .vt-prod-stats, .vt-prod-tipo, .vt-empty-sub) { font-size: 13px; }
+.vt-module .vt-sl { font-size: 15px; font-weight: 600; letter-spacing: 0; color: var(--c-tinta); }
+.vt-module .vt-tbl { font-size: 14px; }
+.vt-module .vt-tbl thead th { font-size: 13px; letter-spacing: 0; }
+.vt-module :is(.vt-range-btn, .vt-period-btn, .vt-tab-btn, .tips-btn-ghost, .cash-back-btn) { min-height: 44px; font-size: 14px; letter-spacing: 0; }
+.vt-module :is(.vt-date-input, .vt-meta-input-sm) { min-height: 44px; font-size: 16px; }
+.vt-module :is(.role-badge, .cd-prefix) { font-size: 13px; }
+.vt-module .cd-monto-input { min-height: 44px; }
+.vt-module .cd-mov-del { min-width: 44px; min-height: 44px; }
+.vt-module .vt-tbl-footer td { font-size: 14px; letter-spacing: 0; }
+.vt-module .vt-period-btn { padding: 0 14px; font-family: var(--font-sans); }
+.vt-module [data-lista='mesas-internas'] { margin: 8px 0; padding: 0; list-style: none; font-size: 15px; }
+.vt-module [data-lista='mesas-internas'] li { display: flex; align-items: center; justify-content: space-between; max-width: 420px; min-height: 48px; border-bottom: 1px solid var(--c-linea); }

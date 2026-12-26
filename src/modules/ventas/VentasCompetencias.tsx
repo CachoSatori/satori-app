@@ -118,7 +118,7 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                   <div className="vt-comp-head">
                     <div>
                       <div className="vt-comp-name">{c.nombre}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', marginTop: '0.2rem' }}>
+                      <div style={{ fontSize: 13, color: 'var(--c-gris)', marginTop: '0.2rem' }}>
                         {c.inicio} → {c.fin} ·
                         <span style={{
                           marginLeft: '0.4rem',
@@ -129,7 +129,7 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                       </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <button className="tips-btn-ghost" style={{ fontSize: '0.75rem' }}
+                      <button className="tips-btn-ghost" style={{ fontSize: 13 }}
                         onClick={() => setExpandedComp(expandedComp === c.id ? null : c.id)}>
                         {expandedComp === c.id ? '▲' : '▼ Ver ranking'}
                       </button>
@@ -140,7 +140,7 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                   </div>
 
                   <div style={{ marginBottom: '0.5rem' }}>
-                    <span style={{ fontSize: '0.72rem', color: 'var(--c-gris)' }}>Premio: </span>
+                    <span style={{ fontSize: 13, color: 'var(--c-gris)' }}>Premio: </span>
                     <span style={{ fontSize: '0.82rem', color: 'var(--c-oro-texto)' }}>{c.premio}</span>
                   </div>
 
@@ -156,7 +156,7 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                   <div className="vt-progress-track">
                     <div className="vt-progress-fill" style={{ width: `${elapsed/total*100}%`, background: 'var(--vt-gold)' }} />
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)', marginTop: '0.25rem' }}>
+                  <div style={{ fontSize: 13, color: 'var(--c-gris)', marginTop: '0.25rem' }}>
                     {elapsed} / {total} días
                   </div>
 
@@ -234,7 +234,7 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                   const pts = leerCuadro(el)
                   setForm(prev => ({ ...prev, prods: prev.prods.map((x, j) => (j === i ? { ...x, pts } : x)) }))
                 })} />
-              <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>pts</span>
+              <span style={{ fontSize: 13, color: 'var(--c-gris)' }}>pts</span>
               <button className="cd-btn-remove"
                 onClick={() => setForm(p => ({ ...p, prods: p.prods.filter((_, j) => j !== i) }))}>×</button>
             </div>

@@ -186,9 +186,9 @@ function Tarjeta({ icono, titulo, color, g }: { icono: string; titulo: string; c
       </div>
       {g.prods.map(p => (
         <div key={p.nombre} style={{ display: 'flex', gap: '0.5rem', alignItems: 'baseline', padding: '0.25rem 0', borderBottom: '1px solid var(--c-linea)' }}>
-          <span style={{ flex: 1, fontSize: '0.78rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.nombre}</span>
-          <span style={{ fontSize: '0.72rem', color: 'var(--c-gris)', whiteSpace: 'nowrap' }}>{p.q} uds</span>
-          <span style={{ fontSize: '0.78rem', color, fontWeight: 600, whiteSpace: 'nowrap' }}>{fi(p.m)}</span>
+          <span style={{ flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.nombre}</span>
+          <span style={{ fontSize: 13, color: 'var(--c-gris)', whiteSpace: 'nowrap' }}>{p.q} uds</span>
+          <span style={{ fontSize: 13, color, fontWeight: 600, whiteSpace: 'nowrap' }}>{fi(p.m)}</span>
         </div>
       ))}
     </div>

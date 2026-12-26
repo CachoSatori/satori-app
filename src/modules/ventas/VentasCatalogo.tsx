@@ -169,7 +169,6 @@ export default function VentasCatalogo() {
 
   return (
     <div className="vt-section vc-catalogo">
-      <div className="vt-sl">Catálogo</div>
       <p className="vt2-nota">
         Todos los productos que el PoS facturó en este local, por código. La categoría sale de su familia del PoS; acá
         podés cambiar por producto <strong>cuántas personas rinde</strong>, la <strong>categoría</strong> y la

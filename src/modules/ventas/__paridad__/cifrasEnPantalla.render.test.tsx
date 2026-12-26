@@ -22,7 +22,7 @@ import { pantallaDe } from '../barraVentas.testutil'
 import { baseFicticia } from './baseFicticia.fixture'
 import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
 import { juntar, leerComoTabla, unirGrupos, type FilaArmada } from './comoTabla.testutil'
-import { comparar, EQUIVALENCIAS, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
+import { comparar, EQUIVALENCIAS, type Codigo, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
 
 // Jueves 17-dic-2026, 20:40 en Costa Rica: en UTC ya es viernes 18 (reloj de noche, R34).
 const AHORA = new Date('2026-12-18T02:40:00Z')
@@ -342,7 +342,7 @@ afterAll(() => {
   writeFileSync(FOTO, `{\n${filas.join(',\n')}\n}\n`)
 })
 
-const usadas = new Set<Renombre | Reparto>()
+const usadas = new Set<Renombre | Reparto | Codigo>()
 describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () => {
   it.each(CASOS)('%s · %s', async (role, consulta) => {
     const clave = `${role} · ${consulta}`
@@ -383,7 +383,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   describe('las que ahora usan el período de arriba, con los mismos días que en la foto', () => {
     beforeAll(() => { vi.setSystemTime(new Date('2026-12-19T02:40:00Z')) })
     afterAll(() => { vi.setSystemTime(AHORA) })
-    const contraLaFoto = async (v: string) => comparar(aplanar(deLaFoto(`owner · tab=equipo&v=${v}`)!), aplanar(await leer('owner', `tab=equipo&v=${v}&p=mesALaFecha`)), EQUIVALENCIAS)
+    const contraLaFoto = async (v: string) => comparar(aplanar(deLaFoto(`owner · tab=equipo&v=${v}`)!), aplanar(await leer('owner', `tab=equipo&v=${v}&p=mesALaFecha`)), EQUIVALENCIAS, usadas)
     it('Cajas y canales: igual, salvo los botones «7 días» y «15 días», que eran del filtro propio', async () => {
       if (!ACTUALIZAR) expect(await contraLaFoto('cajas')).toEqual(['«# días» dice 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 y en main era 15 | 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 | 7'])
     }, 60_000)
@@ -438,7 +438,7 @@ const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 
 
 it('ninguna equivalencia está de más (corre después de todos los casos)', () => {
   if (ACTUALIZAR) return
-  expect([...EQUIVALENCIAS.renombres, ...EQUIVALENCIAS.repartos].filter(e => !usadas.has(e))).toEqual([])
+  expect([...EQUIVALENCIAS.renombres, ...EQUIVALENCIAS.repartos, ...EQUIVALENCIAS.codigos].filter(e => !usadas.has(e))).toEqual([])
 })
 
 it('«En vivo» abre en el local que trae la dirección', async () => {
@@ -512,6 +512,22 @@ describe('la comparación muerde (puro)', () => {
     const f = { main: { f: /^# de #$/ }, ahora: { f: /^# de #$/ } }
     expect(comparar(con({ '# de #': ['3 · 5'] }), con({ '# de #': ['5 · 3'] }), { renombres: [], repartos: [{ ...f, pares: [[['f', 0], ['f', 1]], [['f', 1], ['f', 0]]] }] }).join())
       .toMatch(/reparto cruzado/)
+  })
+  describe('un código interno que sale de un texto', () => {
+    const sin = (de: Record<string, string[]>, ahora: Record<string, string[]>, c: Partial<Codigo> = {}) =>
+      comparar(con(de), con(ahora), { renombres: [], repartos: [], codigos: [{ main: /^(Nota) \(D#\)(.*)$/, ahora: '$1$2', lugar: 0, codigo: '4', ...c }] }).join('\n')
+    it('solo pierde ese número; los demás siguen, en su orden', () => {
+      expect(sin({ 'Nota (D#): # de #': ['4 · 20 · 10'] }, { 'Nota: # de #': ['20 · 10'] })).toBe('')
+      expect(sin({ 'Nota (D#)': ['llega con la 4'] }, {}, { lugar: 'todo', codigo: 'llega con la 4' })).toBe('')
+      expect(sin({ 'Nota (D#)': ['4'], a: ['1'] }, { a: ['1'] })).toBe('')
+    })
+    it.each<[string, Record<string, string[]>, Record<string, string[]>, Partial<Codigo>, RegExp]>([
+      ['era una cifra y no el código', { 'Nota (D#): #': ['7 · 20'] }, { 'Nota: #': ['20'] }, {}, /es 7, no 4/],
+      ['cambia otra cifra del texto', { 'Nota (D#): #': ['4 · 20'] }, { 'Nota: #': ['30'] }, {}, /dice 30 y en main era 20/],
+      ['se lleva dos números', { 'Nota (D#): #': ['4 · 20'] }, {}, { main: /^Nota \(D#\): #$/, ahora: 'Nota' }, /perder un solo número/],
+      ['el renglón entero traía otra cosa', { 'Nota (D#)': ['llega con la 4 · 20'] }, {}, { lugar: 'todo', codigo: 'llega con la 4' }, /es llega con la 4 · 20, no/],
+      ['pasa a un rótulo que ya existía', { 'Nota (D#): #': ['4 · 20'], 'Nota: #': ['9'] }, { 'Nota: #': ['20', '9'] }, {}, /ya existía en main/],
+    ])('%s: no pasa', (_, de, ahora, c, motivo) => { expect(sin(de, ahora, c)).toMatch(motivo) })
   })
   it('anota cuáles se usaron, para que no quede ninguna de más', () => {
     const [si, no] = [{ main: /^Ritmo$/, ahora: 'Marcha' }, { main: /^No existe$/, ahora: 'X' }]

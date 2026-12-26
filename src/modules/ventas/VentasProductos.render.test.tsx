@@ -65,7 +65,7 @@ describe('buscador (viene del «Mix» viejo)', () => {
     expect(screen.getByRole('table', { name: 'Los más vendidos' })).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'CERVÉZA' } })
     expect(screen.queryByRole('table', { name: 'Los más vendidos' })).toBeNull()
-    expect(nombres()).toEqual([`CERVEZABebidas${fi(30_000)}30${fi(1_000)}`])
+    expect(nombres()).toEqual([`CERVEZABebida${fi(30_000)}30${fi(1_000)}`])
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '31' } })
     expect(nombres()).toHaveLength(1)
     expect(nombres()[0]).toContain('SAKE')

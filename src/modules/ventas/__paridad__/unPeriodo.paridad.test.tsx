@@ -186,15 +186,15 @@ describe('el mismo rango da las mismas cifras que main', () => {
 })
 
 describe('ICP · la tendencia sigue siendo de seis meses', () => {
-  /** Las barras: mes y porcentaje del restaurante, y alto y color de cada salonero. */
+  /** Las barras: mes y porcentaje del restaurante, y alto y mes de cada salonero. */
   const barras = (html: string) => {
     const caja = document.createElement('div')
     caja.innerHTML = html
     const kpi = [...caja.querySelectorAll('.vt-kpi')].find(k => k.textContent!.startsWith('Tendencia mensual'))!
-    const chicas = [...caja.querySelectorAll('div')].filter(d => d.style.height === '32px')
+    const chicas = [...caja.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '32px' || d.dataset.barras === 'salonero')
     return {
-      restaurante: [...kpi.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '60px').flatMap(g => [...g.children].map(c => c.textContent)),
-      saloneros: Object.fromEntries(chicas.map(g => [g.previousElementSibling!.textContent!, [...g.children].map(c => `${(c.firstElementChild as HTMLElement).style.height} ${c.textContent}`)])),
+      restaurante: [...kpi.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '60px' || d.dataset.barras === 'restaurante').flatMap(g => [...g.children].map(c => c.textContent)),
+      saloneros: Object.fromEntries(chicas.map(g => [g.previousElementSibling!.textContent!, [...g.children].map(c => `${[...c.querySelectorAll('div')].find(d => d.style.height.endsWith('%'))!.style.height} ${c.textContent}`)])),
     }
   }
   it('dice lo mismo que main, con cualquier período, y lo avisa', async () => {

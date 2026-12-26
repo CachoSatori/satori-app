@@ -48,7 +48,6 @@ export default function VentasMesasInternas() {
 
   return (
     <div className="vt-section">
-      <div className="vt-sl">Mesas internas</div>
       <p className="vt2-nota">
         Mesas de uso interno (dueños, regalías, errores). Sus facturas son venta y cuentan en todo: Contabilidad, el
         Resumen, la venta por persona, la meta y «Tiempos». Esta lista sirve para dos cosas: que no aparezcan en la

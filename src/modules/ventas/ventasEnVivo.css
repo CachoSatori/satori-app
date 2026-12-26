@@ -60,16 +60,6 @@
   opacity: 0.4;
 }
 
-/* ── Barra de control ───────────────────────────────────────── */
-
-.apos-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-  margin-bottom: 1rem;
-}
-
 /* ── KPIs ───────────────────────────────────────────────────── */
 
 /* Columnas FIJAS, no `auto-fit`: son 6 tarjetas, y con `auto-fit` el ancho decide
@@ -113,7 +103,7 @@
 .apos-kpi.is-tenue { opacity: 0.6; }
 
 .apos-kpi-lbl {
-  font-size: 0.63rem;
+  font-size: 13px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--apos-muted);
@@ -131,7 +121,7 @@
 .apos-kpi.is-proyeccion .apos-kpi-val { color: var(--apos-gold-dark); }
 .apos-kpi.is-provisional .apos-kpi-val { color: var(--apos-alerta); }
 
-.apos-kpi-sub { font-size: 0.66rem; color: var(--apos-muted); }
+.apos-kpi-sub { font-size: 13px; color: var(--apos-muted); }
 
 /* ── Paneles ────────────────────────────────────────────────── */
 
@@ -158,15 +148,14 @@
 }
 
 .apos-nota {
-  font-size: 0.73rem;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--apos-muted);
   margin-bottom: 0.85rem;
   max-width: 72ch;
 }
 
-.apos-nota code,
-.apos-pie code {
+.apos-nota code {
   font-family: var(--apos-mono);
   font-size: 0.92em;
   background: var(--apos-panel);
@@ -174,7 +163,7 @@
   padding: 1px 4px;
 }
 
-.apos-vacio { font-size: 0.78rem; color: var(--apos-muted); padding: 1.5rem 0; }
+.apos-vacio { font-size: 13px; color: var(--apos-muted); padding: 1.5rem 0; }
 
 /* ── Gráfico ────────────────────────────────────────────────── */
 
@@ -185,14 +174,14 @@
 .apos-axis {
   font-family: var(--apos-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: 13px;
   fill: var(--apos-muted);
 }
 
 .apos-pico {
   font-family: var(--apos-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   fill: var(--apos-mark-fuerte);
 }
@@ -205,7 +194,7 @@
   margin-top: 0.5rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--apos-border);
-  font-size: 0.76rem;
+  font-size: 13px;
   font-family: var(--apos-mono);
   font-variant-numeric: tabular-nums;
 }
@@ -221,13 +210,13 @@
   grid-template-columns: minmax(120px, 1.3fr) minmax(60px, 2fr) auto auto auto;
   align-items: center;
   gap: 0.6rem;
-  font-size: 0.76rem;
+  font-size: 13px;
 }
 
 .apos-barra-lbl { display: flex; flex-direction: column; gap: 1px; }
 
 .apos-barra-cat {
-  font-size: 0.62rem;
+  font-size: 13px;
   font-style: normal;
   color: var(--apos-muted);
   letter-spacing: 0.05em;
@@ -268,11 +257,9 @@
 }
 
 .apos-barra-pct { font-weight: 500; color: var(--apos-mark-fuerte); }
-.apos-barra-uds { font-size: 0.7rem; color: var(--apos-muted); }
+.apos-barra-uds { font-size: 13px; color: var(--apos-muted); }
 
 /* ── Comparativa ────────────────────────────────────────────── */
-
-.apos-comp { display: grid; gap: 0.5rem; }
 
 .apos-comp-fila {
   display: grid;
@@ -282,7 +269,7 @@
   padding: 0.5rem 0.7rem;
   background: var(--apos-panel);
   border-radius: var(--apos-r-sm);
-  font-size: 0.78rem;
+  font-size: 13px;
 }
 
 .apos-comp-val {
@@ -293,7 +280,7 @@
 .apos-delta {
   font-family: var(--apos-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 0.74rem;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -309,19 +296,6 @@
   background: #fbf9f5;
 }
 
-.apos-tag-pendiente {
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--apos-alerta);
-  background: #f8ecd8;
-  border: 1px solid #e4cfa8;
-  border-radius: 999px;
-  padding: 3px 9px;
-  white-space: nowrap;
-}
-
 /* ── Tabla ──────────────────────────────────────────────────── */
 
 .apos-tabla-wrap { overflow-x: auto; }
@@ -329,13 +303,13 @@
 .apos-tabla {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.76rem;
+  font-size: 13px;
   min-width: 460px;
 }
 
 .apos-tabla th {
   text-align: left;
-  font-size: 0.62rem;
+  font-size: 13px;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--apos-muted);
@@ -353,19 +327,9 @@
 .apos-tabla .r { text-align: right; font-family: var(--apos-mono); font-variant-numeric: tabular-nums; }
 
 /* El estado va con ícono Y palabra: nunca solo color. */
-.apos-estado { font-size: 0.72rem; white-space: nowrap; }
+.apos-estado { font-size: 13px; white-space: nowrap; }
 .apos-estado.is-ok    { color: var(--apos-ok); }
 .apos-estado.is-flojo { color: var(--apos-alerta); font-weight: 600; }
-
-/* ── Pie ────────────────────────────────────────────────────── */
-
-.apos-pie {
-  font-size: 0.72rem;
-  color: var(--apos-muted);
-  line-height: 1.55;
-  max-width: 72ch;
-  margin-top: 1.2rem;
-}
 
 .apos :focus-visible {
   outline: 2px solid var(--apos-mark);
@@ -402,45 +366,6 @@
   background: #fbf7ef;
 }
 
-/* ── Selector de jornada y sello de fuente (En vivo) ───────────────────────── */
-.apos-tag-ok {
-  background: rgba(46, 160, 67, .14);
-  color: #2ea043;
-  border: 1px solid rgba(46, 160, 67, .35);
-  border-radius: 999px;
-  padding: .15rem .6rem;
-  font-size: .72rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.apos-fecha {
-  display: inline-flex;
-  align-items: center;
-  gap: .4rem;
-  font-size: .78rem;
-  opacity: .85;
-}
-.apos-fecha input {
-  font: inherit;
-  padding: .2rem .4rem;
-  border-radius: 6px;
-  border: 1px solid var(--border, #30363d);
-  background: var(--bg-input, transparent);
-  color: inherit;
-}
-.apos-btn-hoy {
-  font: inherit;
-  font-size: .75rem;
-  margin-left: .5rem;
-  padding: .2rem .6rem;
-  border-radius: 6px;
-  border: 1px solid var(--border, #30363d);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.apos-btn-hoy:hover { border-color: currentColor; }
-
 .apos-comp-fila.is-tenue { opacity: .75; }
 
 /* ── Paridad con «Hoy» ──────────────────────────────────────── */
@@ -462,8 +387,6 @@
 /* Es lo único de la pantalla que sirve para actuar AHORA, así que se distingue del
    resto de los paneles con el mismo acento que la cifra principal — y con el pulso,
    que ya significa «esto se está moviendo». */
-.apos-abiertas { border-left: 3px solid var(--apos-mark); }
-.apos-abiertas .apos-panel-hd h3 { display: flex; align-items: center; gap: 0.45rem; }
 
 .apos-abiertas-lista {
   list-style: none;
@@ -484,11 +407,11 @@
   background: var(--apos-panel);
 }
 
-.apos-abiertas-quien { font-size: 0.78rem; font-weight: 500; }
+.apos-abiertas-quien { font-size: 13px; font-weight: 500; }
 
 .apos-abiertas-dato {
   font-family: var(--apos-mono);
-  font-size: 0.7rem;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--apos-muted);
 }
@@ -527,15 +450,12 @@
   padding: .15rem .5rem;
   border: 1px dashed currentColor;
   border-radius: 999px;
-  font-size: .72rem;
+  font-size: 13px;
   letter-spacing: .02em;
   opacity: .75;
 }
-.apos-tabla-paridad td, .apos-tabla-paridad th { vertical-align: top; }
-.apos-mini { font-size: .72rem; opacity: .65; }
-.apos-fila-flag > td { background: color-mix(in srgb, #d98324 12%, transparent); }
+.apos-mini { font-size: 13px; opacity: .65; }
 .apos-fila-total > td { background: color-mix(in srgb, currentColor 7%, transparent); font-weight: 600; }
-.apos-celda-fuera { color: #b4521a; font-weight: 600; }
 
 /* ── El «—» honesto ──────────────────────────────────────────
    Un dato que el PoS todavía no manda. Se marca distinto de un cero para que nadie lo lea
@@ -556,11 +476,11 @@
   white-space: nowrap;
   cursor: help;
 }
-.apos-estimado small { font-size: 0.66rem; font-weight: 400; margin-left: 0.2em; }
+.apos-estimado small { font-size: 13px; font-weight: 400; margin-left: 0.2em; }
 
 /* El dato que el PoS no manda, dicho con palabras y chico: no un «—» que se lee como cero. */
 .apos-sin-dato {
-  font-size: 0.68rem;
+  font-size: 13px;
   font-style: italic;
   white-space: nowrap;
 }
@@ -574,7 +494,7 @@
 
 .apos-revisar {
   color: var(--apos-alerta);
-  font-size: 0.72rem;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   cursor: help;
@@ -594,7 +514,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 13px;
   line-height: 1;
   padding: 0 0.35rem 0 0;
   cursor: pointer;
@@ -624,7 +544,7 @@
   align-items: baseline;
   column-gap: 0.7em;
   row-gap: 0.1rem;
-  font-size: 0.76rem;
+  font-size: 13px;
   line-height: 1.4;
 }
 @media (max-width: 720px) {
@@ -661,7 +581,7 @@
 
 .apos-revisar-nota {
   margin: 0.5rem 0 0;
-  font-size: 0.73rem;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--apos-alerta);
   font-weight: 600;
@@ -670,6 +590,6 @@
 /* El texto crudo del `last_error` del cursor: es un mensaje de máquina, va chico. */
 .apos-mono-sm {
   font-family: var(--apos-mono);
-  font-size: 0.7rem;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }

@@ -133,6 +133,8 @@ export interface EstadoBarra {
   desde?: string
   hasta?: string
   comparar: Comparar
+  /** Lo que se cambió es el local o la comparación: el período de la dirección queda como está (si no hay, no se inventa). */
+  mismoPeriodo?: boolean
 }
 
 const RE_DIA = /^\d{4}-\d{2}-\d{2}$/
@@ -162,10 +164,12 @@ export function escribirBarra(sp: URLSearchParams, e: EstadoBarra): URLSearchPar
   const out = new URLSearchParams(sp)
   const poner = (k: string, v: string | undefined | null) => { if (v) out.set(k, v); else out.delete(k) }
   poner('local', e.local)
-  poner('p', e.tipo)
-  poner('d', e.tipo === 'rango' ? undefined : e.dia)
-  poner('desde', e.tipo === 'rango' ? e.desde : undefined)
-  poner('hasta', e.tipo === 'rango' ? e.hasta : undefined)
+  if (!e.mismoPeriodo) {
+    poner('p', e.tipo)
+    poner('d', e.tipo === 'rango' ? undefined : e.dia)
+    poner('desde', e.tipo === 'rango' ? e.desde : undefined)
+    poner('hasta', e.tipo === 'rango' ? e.hasta : undefined)
+  }
   poner('c', e.comparar === COMPARAR_POR_DEFECTO ? undefined : e.comparar)
   out.delete('a')
   out.delete('b')

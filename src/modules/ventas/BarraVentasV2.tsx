@@ -99,7 +99,7 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
             <div role="group" aria-label="Comparar con" className="vt-comparar">
               <span className="est-etq">Comparar con</span>
               {COMPARACIONES.map(c => (
-                <button key={c} type="button" className="vt-radio" aria-pressed={estado.comparar === c} onClick={() => onCambio({ ...estado, comparar: c })}>
+                <button key={c} type="button" className="vt-radio" aria-pressed={estado.comparar === c} onClick={() => onCambio({ ...estado, comparar: c, mismoPeriodo: true })}>
                   <i aria-hidden="true" /><span>{rotuloComparar(periodo, c)} <small>{comparacionCorta(periodo, basesDe(c))}</small></span>
                 </button>
               ))}

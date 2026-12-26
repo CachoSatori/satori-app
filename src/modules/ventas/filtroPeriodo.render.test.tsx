@@ -120,6 +120,20 @@ describe('el período se conserva', () => {
     expect(nav.url).not.toContain('p=')
   })
 
+  it('cambiar SOLO el local o SOLO «Comparar con» no cuenta como elegir período: «Tiempos» sigue abriendo en «Mes»', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'local-b' } })
+    await que(`resumen|${AYER}|local-b|ambos`)
+    expect(nav.url).toBe('/ventas?local=local-b')
+    tocar(/^Más/)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Período' })).getByRole('button', { name: /^Año pasado, mismas fechas/ }))
+    await que(`resumen|${AYER}|local-b|anioFechas`)
+    expect(nav.url).not.toMatch(/[?&]p=/)
+    porMenu('Tiempos')
+    await que(`tiempos|${MES}|local-b|anioFechas`)
+  })
+
   it('cambiar de local no cambia el período ni la comparación', async () => {
     abrir('/ventas?tab=equipo&p=rango&desde=2026-10-05&hasta=2026-10-20&c=anio')
     await que('equipo|2026-10-05|2026-10-20|-|anio')

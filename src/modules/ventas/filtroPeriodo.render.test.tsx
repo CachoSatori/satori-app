@@ -325,6 +325,19 @@ describe('el cajón y el «Atrás» del teléfono', () => {
     atras()
     await screen.findByText('otra pantalla')
   })
+
+  it('elegir en el cajón y seguir a «Hoy → En vivo»: «Atrás» vuelve a lo elegido, sin pasos de más', async () => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Semana')
+    elegir('Hoy → En vivo')
+    await que('envivo|santa-teresa')
+    atras()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    expect(cajon()).toBeNull()
+    atras()
+    await screen.findByText('otra pantalla')
+  })
 })
 
 describe('los botones y las fechas', () => {

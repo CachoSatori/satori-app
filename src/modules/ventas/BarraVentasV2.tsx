@@ -41,11 +41,16 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
   // elegido se le pasa ahí. Así ni se pierde lo elegido ni quedan pasos de más.
   const enElCajon = (e: EstadoBarra) => setSp(escribirBarra(sp, e), { replace: true, state })
   const elegido = useRef<string | null>(null)
+  /** Adónde se va después de cerrar el cajón («Hoy → En vivo»). */
+  const despues = useRef<URLSearchParams | null>(null)
   useLayoutEffect(() => {
     if (abierta) { elegido.current = search; return }
     const quedo = elegido.current
     elegido.current = null
     if (quedo !== null && quedo !== search) setSp(new URLSearchParams(quedo), { replace: true })
+    const sigue = despues.current
+    despues.current = null
+    if (sigue !== null) setSp(sigue)
   }, [abierta, search, setSp])
   const anterior = moverPeriodo(estado, periodo, -1)
   const sig = moverPeriodo(estado, periodo, 1)
@@ -62,12 +67,14 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
       {rotulo(t)}
     </button>
   )
-  // Se va a «En vivo» con el período de siempre en la dirección: al volver, sigue puesto.
+  // Se va a «En vivo» con el período de siempre en la dirección: al volver, sigue puesto. Primero se cierra el cajón, así lo
+  // elegido queda en el paso de abajo, que es adonde vuelve el «Atrás».
   const verHoy = () => {
     const n = new URLSearchParams(sp)
     n.set('tab', 'envivo'); n.delete('v'); n.set('local', local)
     if (n.get('p') === 'hoy') n.delete('p')
-    setSp(n, { replace: abierta })
+    despues.current = n
+    cerrar()
   }
 
   return (

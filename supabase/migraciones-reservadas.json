@@ -1273,6 +1273,12 @@
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
+    },
+    "319": {
+      "nombre": "propina_un_solo_pago",
+      "bloque": "operacion4",
+      "rama": "claude/propina-un-solo-pago",
+      "destino": "PLATA (pedido del dueño, 26-dic): la base impide dos pagos vivos (pagado o pendiente) de la misma propina de turno: mismo local y descripción, subcategoría de propinas, sin rechazar. Trigger en cash_movements (código PC009, con candado por propina) e índice único parcial desde el 21-jul-2026 (antes hay 6 repetidos, que se corrigen aparte con firma). No escribe cash_movements (I5), no toca funciones existentes, sagrados, permisos ni datos; sin pg_net. Los números 308 a 318 son de otros PR abiertos; va después de la 318 (#672). PR en borrador con firma."
     }
   },
   "omitidas": {

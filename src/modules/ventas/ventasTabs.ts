@@ -250,6 +250,12 @@ export function seccionesDe(entrada: Entrada | undefined): Tab[] {
   return (entrada?.vistas.slice(1) ?? []).sort((a, b) => ORDEN_SECCIONES.indexOf(a) - ORDEN_SECCIONES.indexOf(b))
 }
 
+/**
+ * ¿La pantalla de la pestaña también se pliega? Solo «Metas», y si la pestaña tiene otras secciones: carga los 90 días y la
+ * historia, y quien va directo a «Catálogo» o a «Mesas internas» no los necesita.
+ */
+export const principalPlegable = (principal: Tab, secciones: readonly Tab[]): boolean => principal === 'metas' && secciones.length > 0
+
 export function entradaDe(tab: Tab): Entrada {
   const e = ENTRADAS.find(x => x.vistas.includes(tab))
   if (!e) throw new Error(`Vista sin entrada: ${tab}`)

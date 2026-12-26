@@ -67,7 +67,7 @@ export default function SeccionesVentas({ vistas, abiertas, foco, titular, onAlt
               </button>
             </h2>
             {abierta && (
-              <div id={idCuerpo(v)} role="region" aria-labelledby={idBoton(v)} className="vt-seccion-cuerpo" data-vista={v}>
+              <div id={idCuerpo(v)} role="region" aria-labelledby={idBoton(v)} className="vt-seccion-cuerpo" data-pantalla={v}>
                 {children(v)}
               </div>
             )}

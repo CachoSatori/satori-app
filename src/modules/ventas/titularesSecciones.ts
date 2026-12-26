@@ -5,6 +5,7 @@ import { estadoCompetencia } from './rangosPorDefecto'
 import type { Tab } from './ventasTabs'
 
 const QUE_HAY: Partial<Record<Tab, string>> = {
+  metas:        'Meta de cada mes, margen y metas de desempeño',
   competencias: 'Ranking y premio de cada competencia',
   icp:          'Propina electrónica sobre la venta, por mes',
   cajeros:      'Venta por caja y turno, delivery y detalle por día',

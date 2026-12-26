@@ -78,8 +78,11 @@ const tocar = (n: string) => fireEvent.click(screen.getByRole('button', { name: 
 /** Se ve `vista`: como pantalla de su pestaña, o como la única sección abierta de su pestaña. */
 const seVe = (vista: string) => vi.waitFor(() => {
   const e = ENTRADAS.find(x => (x.vistas as string[]).includes(vista))!
-  expect({ pantalla: enTexto('.vt-content > [data-vista]'), abiertas: enTexto('.vt-seccion-cuerpo') })
-    .toEqual({ pantalla: [e.vistas[0]], abiertas: e.vistas[0] === vista ? [] : [vista] })
+  const suya = e.vistas[0]
+  // «Metas» se pliega: con una dirección a otra sección de «Ajustes» no se monta.
+  const plegada = suya === 'metas' && vista !== suya
+  expect({ pantalla: enTexto(`[data-pantalla="${suya}"]`), abiertas: enTexto('.vt-seccion-cuerpo').filter(v => v !== suya) })
+    .toEqual({ pantalla: plegada ? [] : [suya], abiertas: suya === vista ? [] : [vista] })
 })
 
 /** SPEC §12.2: `?tab=` viejo → dirección nueva (escrita a mano: si cambia el mapa, cae). */
@@ -148,7 +151,10 @@ describe('VentasModule · cada vista vieja sigue accesible desde su pestaña nue
     await screen.findAllByTestId('vista')
     const e = within(menu()).getByRole('tab', { name: entrada })
     if (e.getAttribute('aria-selected') !== 'true') fireEvent.click(e)
-    if (etiqueta !== entrada && etiqueta !== 'Metas') tocar(etiqueta)
+    if (etiqueta !== entrada && etiqueta !== 'Metas') {
+      if (entrada === 'Ajustes') tocar('Metas')
+      tocar(etiqueta)
+    }
     await seVe(vista)
   })
 })
@@ -296,7 +302,7 @@ describe('VentasModule · navegación', () => {
       abrir(`/ventas?tab=${e.id}`)
       await seVe(e.vistas[0])
       expect(screen.getAllByRole('tablist')).toHaveLength(1)
-      expect(secciones()).toEqual(seccionesDe(e).map(labelDe))
+      expect(secciones()).toEqual([...(e.id === 'ajustes' ? ['Metas'] : []), ...seccionesDe(e).map(labelDe)])
     }
   })
 

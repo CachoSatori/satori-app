@@ -71,7 +71,7 @@ const abrir = (url: string) =>
   render(<MemoryRouter initialEntries={[url]}><VentasModule /></MemoryRouter>)
 /** Lo que recibió una vista: por defecto, la pantalla de la pestaña; con `id`, esa vista (pantalla o sección abierta). */
 const texto = async (id?: string) => {
-  const sel = id ? `[data-vista="${id}"] > [data-testid="vista"]` : '.vt-content > [data-vista] > [data-testid="vista"]'
+  const sel = id ? `[data-pantalla="${id}"] > [data-testid="vista"]` : '.vt-content [data-pantalla] > [data-testid="vista"]'
   await waitFor(() => expect(document.querySelector(sel)).toBeTruthy())
   return document.querySelector(sel)!.textContent?.replace(/\s+/g, '')
 }

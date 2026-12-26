@@ -58,7 +58,7 @@ function Url() {
 const Pantalla = () => (useLocation().pathname === '/ventas' ? <VentasModule /> : <p>otra pantalla</p>)
 const abrir = (url: string) => render(<MemoryRouter initialEntries={[url]}><AppShell><Pantalla /></AppShell><Url /></MemoryRouter>)
 const seccion = (n: string) => screen.getByRole('button', { name: n })
-const abiertas = () => [...document.querySelectorAll('.vt-seccion-cuerpo')].map(e => e.getAttribute('data-vista'))
+const abiertas = () => [...document.querySelectorAll('.vt-seccion-cuerpo')].map(e => e.getAttribute('data-pantalla'))
 const pestana = (n: string) => within(screen.getByRole('tablist', { name: 'Vistas de Ventas' })).getByRole('tab', { name: n })
 const porMenu = (n: string) => fireEvent.click(within(screen.getAllByRole('navigation', { name: 'Menú principal' })[0]).getAllByRole('link', { name: n }).find(a => a.getAttribute('href')!.startsWith('/ventas'))!)
 const comp = (id: string, inicio: string, fin: string): Comp => ({ id, nombre: `Competencia ${id}`, tipo: 'semanal', inicio, fin, premio: 'Premio ficticio', prods: [{ name: 'POSTRE', pts: 1 }], parts: [] } as unknown as Comp)
@@ -99,6 +99,42 @@ describe('una sección cerrada no lee nada', () => {
     fireEvent.click(seccion('Mix'))
     expect(abiertas()).toEqual([])
     expect(screen.getAllByTestId('vista').map(e => e.textContent)).toEqual(['productos'])
+  })
+})
+
+describe('«Ajustes»: «Metas» no se carga si se va directo a otra sección', () => {
+  it.each([['tab=ajustes&v=catalogo', 'config'], ['tab=config', 'config'], ['tab=ajustes&v=productos', 'config'], ['tab=ajustes&v=internas', 'internas'], ['tab=internas', 'internas']])(
+    'enlace ?%s: solo esa sección; ni 90 días ni historia', async (q, v) => {
+      abrir(`/ventas?${q}`)
+      await screen.findByText(v)
+      expect(seccion('Metas').getAttribute('aria-expanded')).toBe('false')
+      expect(st.montadas).toEqual([v])
+      expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
+      expect(fuente.cargarDeFondo).not.toHaveBeenCalled()
+      // Al abrirla, sí, y la dirección no cambia.
+      const url = nav.url
+      fireEvent.click(seccion('Metas'))
+      await screen.findByText('metas')
+      expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1)
+      expect(nav.url).toBe(url)
+      expect(abiertas()).toEqual(['metas', v])
+    })
+  it.each(['owner', 'manager', 'contador'])('%s sin enlace a otra: «Metas» abierta como siempre; abrir y cerrar «Catálogo» no la toca', async r => {
+    st.role = r
+    abrir('/ventas?tab=ajustes')
+    await screen.findByText('metas')
+    if (r === 'contador') { expect(document.querySelector('.vt-seccion')).toBeNull(); return }
+    fireEvent.click(seccion('Catálogo'))
+    await screen.findByText('config')
+    fireEvent.click(seccion('Catálogo'))
+    await waitFor(() => expect(nav.url).toBe('/ventas?tab=ajustes'))
+    expect(abiertas()).toEqual(['metas'])
+  })
+  it('de un enlace a «Catálogo», «Ajustes de Ventas» en el menú vuelve a abrir «Metas»', async () => {
+    abrir('/ventas?tab=ajustes&v=catalogo')
+    await screen.findByText('config')
+    porMenu('Ajustes de Ventas')
+    await waitFor(() => expect(abiertas()).toEqual(['metas']))
   })
 })
 
@@ -238,7 +274,7 @@ describe('teclado y lector de pantalla', () => {
   it('cada sección es un título con un botón que dice si está abierta, y su contenido lleva su nombre', async () => {
     abrir('/ventas?tab=ajustes')
     await screen.findByTestId('vista')
-    expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual([expect.stringContaining('Catálogo'), expect.stringContaining('Mesas internas')])
+    expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual([expect.stringContaining('Metas'), expect.stringContaining('Catálogo'), expect.stringContaining('Mesas internas')])
     const b = seccion('Catálogo')
     expect(b.getAttribute('aria-expanded')).toBe('false')
     expect(document.getElementById(b.getAttribute('aria-describedby')!)!.textContent).toContain('rinde')

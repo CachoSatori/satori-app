@@ -115,7 +115,7 @@ interface Leido { cifras: string[]; hoy: string[] | null }
  * Dónde se lee cada vista. Desde el PR 3 del rediseño una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya.
  * La foto es de una vista por vez, así que se lee solo esa; la última prueba mira la pestaña entera.
  */
-const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content > [data-vista]')
+const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content [data-pantalla]')
 async function leer(role: string, consulta: string): Promise<Leido> {
   st.role = role
   render(<MemoryRouter initialEntries={[`/ventas?${consulta}`]}><VentasModule /></MemoryRouter>)
@@ -183,8 +183,8 @@ describe('Ventas · cifras en pantalla = las de main antes del rediseño', () =>
     st.role = 'owner'
     render(<MemoryRouter initialEntries={[`/ventas?tab=${tab}`]}><VentasModule /></MemoryRouter>)
     await quieta()
-    for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button')) { fireEvent.click(b); await quieta() }
-    expect(document.querySelectorAll('.vt-seccion-cuerpo')).toHaveLength(vistas.length - 1)
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) { fireEvent.click(b); await quieta() }
+    expect(document.querySelectorAll('.vt-content [data-pantalla]')).toHaveLength(vistas.length)
     await abrirTodo('.vt-content')
     const cifras = cifrasDe(textoDe(document.querySelector('.vt-content')!, ', .vt-seccion-cab'))
     const suma = [...new Set(vistas.flatMap(v => foto[`owner · ${v}`]))].sort()

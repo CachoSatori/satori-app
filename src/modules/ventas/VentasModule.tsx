@@ -19,7 +19,7 @@ import { useSecciones } from './useSecciones'
 import { titularDe } from './titularesSecciones'
 import './ventasNav.css'
 import {
-  type Correccion, type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, seccionesDe, CLAVE_V, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
+  type Correccion, type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, principalPlegable, seccionesDe, CLAVE_V, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
 } from './ventasTabs'
 
 // Lazy-load every tab — each becomes its own JS chunk (loaded on first access)
@@ -80,8 +80,10 @@ export default function VentasModule() {
   // La pantalla de la pestaña y, si la dirección pide otra vista de la misma entrada, la sección que tiene que abrir.
   const principal = entrada?.vistas[0] ?? tab
   const secciones = seccionesDe(entrada)
-  const { abiertas: enEstado, foco, alternar } = useSecciones(principal, tab === principal ? null : tab)
-  const abiertas = enEstado.filter(v => secciones.includes(v))
+  const plegable = principalPlegable(principal, secciones)
+  const sec = useSecciones(principal, tab === principal ? null : tab, plegable)
+  const { foco } = sec
+  const abiertas = [...(plegable && sec.principalAbierta ? [principal] : []), ...sec.abiertas.filter(v => secciones.includes(v))]
   // Cambiar de pestaña agrega una entrada al historial: «Atrás» vuelve a la pestaña anterior.
   // Los demás parámetros (la barra: local, período, comparación) se conservan.
   const quien = profile?.id ?? role
@@ -95,7 +97,8 @@ export default function VentasModule() {
   }
   // Abrir o cerrar una sección reemplaza la dirección (se puede guardar y mandar), sin sumar un paso al «Atrás».
   const tocarSeccion = (v: Tab) => {
-    const ultima = alternar(v)
+    if (v === principal) { sec.alternarPrincipal(); return }
+    const ultima = sec.alternar(v)
     const next = new URLSearchParams(searchParams)
     next.set('tab', entradaDe(v).id)
     if (ultima) next.set('v', CLAVE_V[ultima])
@@ -250,7 +253,7 @@ export default function VentasModule() {
   }
 
   // Solo lo que está a la vista pide datos: la pantalla de la pestaña y las secciones abiertas.
-  const aLaVista = [principal, ...abiertas]
+  const aLaVista = plegable ? abiertas : [principal, ...abiertas]
   const usaDias  = aLaVista.some(v => !VISTAS_SIN_DIAS.has(v))
   const usaFondo = aLaVista.some(v => VISTAS_CON_FONDO.has(v))
   useEffect(() => {
@@ -339,13 +342,13 @@ export default function VentasModule() {
 
       {completar !== null ? <TabLoader /> : (
         <div className="vt-content" role="tabpanel" id={PANEL_ID} aria-labelledby={idEntrada(entradaDe(tab).id)}>
-          <div data-vista={principal}>{pantalla(principal)}</div>
-          <SeccionesVentas key={principal} vistas={secciones} abiertas={abiertas} foco={foco}
+          {!plegable && <div data-pantalla={principal}>{pantalla(principal)}</div>}
+          <SeccionesVentas key={principal} vistas={plegable ? [principal, ...secciones] : secciones} abiertas={abiertas} foco={foco}
             titular={v => titularDe(v, baseListo && baseLlego ? comps : null, todayCR())} onAlternar={tocarSeccion}>
             {v => (
               <>
                 {!VISTAS_SIN_DIAS.has(v) && avisosDias}
-                {!VISTAS_SIN_DIAS.has(v) && avisoError}
+                {!VISTAS_SIN_DIAS.has(v) && v !== principal && avisoError}
                 {pantalla(v)}
               </>
             )}

@@ -4,12 +4,27 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { CatalogoProductosRpc } from '../../shared/api/posNdf'
 import {
-  armarCatalogo, errorNombreFamilia, esNuevo, fichaConCategoria, fichaConRinde, filtrarCatalogo, normalizarNombreFamilia,
+  armarCatalogo, errorNombreFamilia, esNuevo, fichaConCategoria, fichaConRinde, filtrarCatalogo, mensajeError, normalizarNombreFamilia,
   rotuloCategoria, FILTROS_VACIOS, ROTULO_CATEGORIA,
 } from './catalogoAjustes'
 import { CATEGORIAS } from './catalogoPos'
 
 const HOY = '2026-11-26'
+
+describe('mensajeError: qué se le dice a la persona cuando no se guardó', () => {
+  it.each([
+    ['No autorizado para este local', /^No tenés permiso/],
+    ['La categoría de este producto la fija su familia', /^La categoría de este producto la fija su familia\.$/],
+    ['Este producto no es venta: no lleva clase de mix', /no lleva clase de mix\.$/],
+    ['JWT expired', /^No se pudo guardar: puede que la sesión se haya vencido\./],
+    ['TypeError: Failed to fetch', /^No se pudo guardar: la base no contestó\. Revisá internet/],
+    ['canceling statement due to statement timeout', /^No se pudo guardar: la base no contestó\./],
+    ['null value in column "rinde" violates not-null constraint', /^No se pudo guardar\. Probá de nuevo; si sigue, avisá a la gerencia\.$/],
+  ])('%s', (deLaBase, dice) => {
+    expect(mensajeError(new Error(deLaBase))).toMatch(dice)
+    expect(mensajeError(new Error(deLaBase))).not.toMatch(/JWT|fetch|statement|column|constraint|Reintentar/)
+  })
+})
 const p = (codigo: string, nombre: string, familia: number | null, categoria: string, extra: Partial<CatalogoProductosRpc['productos'][number]> = {}) =>
   ({ codigo, nombre, familia, categoria, categoriaPropia: null, rinde: 1, vistoDesde: '2025-01-01', vistoHasta: '2026-11-20', ...extra })
 

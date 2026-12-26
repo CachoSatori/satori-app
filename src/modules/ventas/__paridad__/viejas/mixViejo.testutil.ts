@@ -2,11 +2,11 @@
 //
 // Sin cambiar una coma de la cuenta: se movieron acá para que la prueba de paridad de la 3.2
 // (`__paridad__/productos32.paridad.test.ts`) compare la «Productos» definitiva contra lo que el Mix viejo pinta.
-// El Mix viejo se retira en la 3.6 (SPEC-ventas-v2 §9) y con él este archivo.
-import type { DiasMap, ProductMap } from '../../shared/types/ventas'
+// La pantalla «Mix» se retiró en el PR 9 del rediseño (25-dic): estas cuentas quedan CONGELADAS, solo para las pruebas.
+import type { DiasMap, ProductMap } from '../../../../shared/types/ventas'
 // Caja de turno con la regla central: sin mayúsculas ni tildes, y reconoce los nombres del
 // .xls («Cajero Turno Mañana», «cajero turno tarde»), que la clave exacta dejaba afuera.
-import { esCajaDeTurno } from './baldesNoMesero'
+import { esCajaDeTurno } from '../../baldesNoMesero'
 
 export interface PMItem {
   nombre: string; tipo: string; clas: string; subcl: string

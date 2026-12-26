@@ -31,6 +31,7 @@ import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import MesesYTemporadas from './MesesYTemporadas'
 import SeccionVentas from './SeccionVentas'
+import FalloLectura from './FalloLectura'
 import { useBloques, type Bloques } from './useBloques'
 
 /** «Tiempos» abre en el mes en curso, a la fecha («Mes» en la barra): con un solo día no hay día de semana ni calendario. */
@@ -69,7 +70,9 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
 
   const clave = `${local}|${periodo.tipo}|${periodo.desde}|${periodo.hasta}|${baseA}|${baseB}`
   const [lectura, setLectura] = useState<{ clave: string; l: Lectura; turnos: FilaPromPaxRpc[] | null; tiempos: TiemposRpc | null } | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     if (periodo.tipo === 'hoy') return
     let vivo = true
@@ -84,12 +87,12 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
         const turnos = t === null && ok ? await cargarTurnos(local, periodo).catch(() => null) : null
         if (vivo) setLectura({ clave, l, turnos, tiempos: t })
       })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, periodo, quincenas, baseA, baseB])
+  }, [clave, local, periodo, quincenas, baseA, baseB, intento])
 
   const bloques = useBloques<BloqueTiempos>()
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (
     <>
@@ -115,7 +118,7 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
   return (
     <div className="vt-section">
       {barra}
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
+      {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!listo && !error && (
         <div className="vt2-cargando" role="status">
           Leyendo las ventas del PoS (el período, sus bases y las últimas 12 quincenas)…
@@ -200,7 +203,7 @@ function Contenido({ local, hist, periodo, quincenas, l, turnos, tiempos, bases,
                 </div>
               ))}
               <p className="vt-turno-total" data-fila="total-turno">TOTAL <b>{fi(d.turnos.filas[0].neta + d.turnos.filas[1].neta)}</b> · <span data-dato="pct">100 %</span></p>
-              <p className="est-nota">Todos los canales. La venta va por la hora de la factura; la venta por persona, por el turno de la caja (D4). Lo de la madrugada va a la noche.</p>
+              <p className="est-nota">Todos los canales. La venta va por la hora de la factura; la venta por persona, por el turno de la caja. Lo de la madrugada va a la noche.</p>
               {d.turnos.descuadres.length > 0 && (
                 <div className="vt2-aviso" role="status">
                   El reparto por turno no cuadra con Contabilidad en {d.turnos.descuadres.length} {d.turnos.descuadres.length === 1 ? 'día' : 'días'} ({d.turnos.descuadres.slice(0, 5).join(', ')}{d.turnos.descuadres.length > 5 ? '…' : ''}). Avisá al owner.
@@ -284,7 +287,7 @@ function Contenido({ local, hist, periodo, quincenas, l, turnos, tiempos, bases,
               </tbody>
             </table>
           </div>
-          <p className="vt2-nota">La venta es la de Contabilidad (día de la factura). La venta por persona es la de siempre (D4: el día lo pone la caja que estaba abierta); en gris, con menos de {MUESTRA_CHICA_PERSONAS} personas.</p>
+          <p className="vt2-nota">La venta es la de Contabilidad (día de la factura). La venta por persona es la de siempre (el día lo pone la caja que estaba abierta); en gris, con menos de {MUESTRA_CHICA_PERSONAS} personas.</p>
         </section>
         </SeccionVentas>
         <SeccionVentas id="quincenas" nombre="Quincenas" titular={`Las últimas ${d.quincenas.length}, cada una contra la suya`}

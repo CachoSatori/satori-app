@@ -21,7 +21,7 @@ export default function HojaVentas({ titulo, ancha = false, onCerrar, children }
     const alTeclear = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { cerrar.current(); return }
       if (e.key !== 'Tab' || !hoja.current) return
-      const enfocables = [...hoja.current.querySelectorAll<HTMLElement>('button:not([disabled]), input')]
+      const enfocables = [...hoja.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled])')]
       if (enfocables.length === 0) return
       const primero = enfocables[0], ultimo = enfocables[enfocables.length - 1], actual = document.activeElement
       const adentro = enfocables.includes(actual as HTMLElement)

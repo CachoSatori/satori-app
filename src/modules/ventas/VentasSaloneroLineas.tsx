@@ -18,9 +18,10 @@ import { useCallback } from 'react'
 
 import { nombreDePersona, type RolCodigo } from '../../shared/ndf/personasNdf'
 import { claseCambio, fmtCambio } from './columnasEquipo'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId } from './periodos'
 import { cambioPct } from './resumenV2'
+import { trasElResumen, type ModoLectura } from './resumenV2Datos'
 import {
   turnosSalonero,
   type FilaMesaPropia, type FilaVentaPropia, type LentesSaloneros,
@@ -174,8 +175,7 @@ export function BloquesLentes({ lentes, nombres }: Props) {
           Lo que cada uno <strong>comandó</strong>, línea por línea. En una factura partida cada
           quien se lleva lo suyo. <strong>Σ de todas las personas = neta del día</strong>, así que
           esta lente es exactamente aditiva: premia el upsell en mesa ajena y no castiga al dueño
-          de la mesa. El <strong>PAX propio</strong> son las unidades del artículo 677 que esa
-          persona registró.
+          de la mesa. El <strong>PAX propio</strong> son las personas que ese usuario cargó en el PoS.
         </p>
         {turnos.map(t => (
           <div key={t.turno} style={{ marginBottom: '1rem' }}>
@@ -190,7 +190,7 @@ export function BloquesLentes({ lentes, nombres }: Props) {
           <h3>Lente B · Mesa propia <span className="apos-mini">(por factura — contexto)</span></h3>
         </div>
         <p className="apos-nota">
-          Quién <strong>corrió la mesa</strong>: el dueño es quien registró el 677, y se lleva la
+          Quién <strong>corrió la mesa</strong>: el dueño es quien cargó las personas de la mesa, y se lleva la
           factura <strong>entera</strong>, incluidas las líneas que comandó otro. Sirve para el
           ticket promedio, no para el ranking — la plata del ayudante ya está en su venta propia,
           arriba.
@@ -216,7 +216,9 @@ export default function VentasSaloneroLineas() {
   const de = usePeriodoDeArriba()
   const { periodo, local, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(() => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local), [local, periodo])
+  const leer = useCallback(
+    (modo: ModoLectura) => trasElResumen(local, periodo, () => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local), modo),
+    [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
   const leerBases = useCallback(async () => {
     const out: Partial<Record<BaseId, { neta: number; tickets: number }>> = {}
@@ -229,11 +231,10 @@ export default function VentasSaloneroLineas() {
     return out
   }, [local, periodo, bases])
   const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
-  const deBase = contra.d ?? (contra.error !== null ? {} : null)
   const cambio = (cual: 'neta' | 'tickets', ahora: number, fmt: (n: number) => string) => (
-    <Contra periodo={periodo} bases={bases} valor={id => {
-      if (deBase === null) return undefined
-      const b = deBase[id]?.[cual]
+    <Contra periodo={periodo} bases={bases} fallo={contra.error !== null} valor={id => {
+      if (contra.d === null) return undefined
+      const b = contra.d[id]?.[cual]
       const x = cambioPct(ahora, b)
       return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fmt(b) }
     }} />
@@ -250,7 +251,7 @@ export default function VentasSaloneroLineas() {
             <span className="apos-tag-diag">solo lectura</span>
           </div>
           <p className="apos-nota" style={{ marginBottom: 0 }}>
-            Atribución por <strong>línea</strong> (<code>UsuarioRegistra</code>), no un mesero por
+            Atribución por <strong>línea</strong>, no un mesero por
             factura: con dos meseros en la misma mesa cada uno se lleva lo suyo, en vez de
             acreditarle todo a uno. Una fila por <strong>persona × turno</strong>; el turno lo
             define la caja que cobró (<code>111</code> / <code>222</code>), no el reloj.
@@ -262,6 +263,7 @@ export default function VentasSaloneroLineas() {
         ) : (
           <>
             <AvisoRecortado periodo={periodo} />
+            <FalloComparacion leido={contra} />
             <div className="apos-kpis">
               <div className="apos-kpi is-principal">
                 <span className="apos-kpi-lbl">Neta del período</span>

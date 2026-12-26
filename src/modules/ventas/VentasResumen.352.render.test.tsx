@@ -4,7 +4,7 @@
 // base de la barra; «Salón en detalle» que lee las líneas recién al abrirse; «🖨 Reporte» solo con «Mes»; el
 // seguimiento de la meta suma «meta por día» y «falta para la meta». Datos ficticios; reloj de noche en CR.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { FilaAgregada } from './ventasPromPaxExplicado'
 
@@ -146,6 +146,19 @@ describe('«Detalle por día» (ítem 7): «🖨 Reporte» del mes', () => {
     expect(lineas.cargarLineasDeRangos).toHaveBeenCalledWith('santa-teresa', [
       { desde: '2026-10-01', hasta: '2026-10-31' }, { desde: '2026-09-01', hasta: '2026-09-30' }, { desde: '2025-10-01', hasta: '2025-10-31' },
     ])
+  })
+
+  it('si falla, dice qué hacer sin el texto de la base, y «Reintentar» lo arma', async () => {
+    lineas.cargarLineasDeRangos.mockRejectedValueOnce(new Error('falla ficticia'))
+    abrir('p=mes&d=2026-10-01')
+    await verDetallePorDia()
+    fireEvent.click(await screen.findByRole('button', { name: '🖨 Reporte' }))
+    const aviso = (await screen.findByText('No se pudo armar el reporte.')).closest<HTMLElement>('.est-error-lectura')!
+    expect(aviso.textContent).toContain('Tocá «Reintentar». Si sigue, avisá a la gerencia.')
+    expect(document.body.textContent).not.toContain('falla ficticia')
+    fireEvent.click(within(aviso).getByRole('button', { name: 'Reintentar' }))
+    expect((await screen.findByTestId('reporte')).textContent).toBe('reporte 2026-10')
+    expect(screen.queryByText('No se pudo armar el reporte.')).toBeNull()
   })
 
   it.each(['p=ayer', 'p=semana', 'p=anioALaFecha'])('con %s no aparece', async q => {

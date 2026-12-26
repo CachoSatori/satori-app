@@ -59,7 +59,7 @@ export function leerPantalla(raiz: Element, afuera: string): Pantalla {
   const anotar = (e: Element, crudo: string) => { if (crudo.trim()) renglones.push({ e, crudo, ...partir(crudo) }) }
   const andar = (e: Element) => {
     if (e.matches(afuera)) return
-    if (e instanceof HTMLTableElement) { out.tablas.push(leerTabla(e, anotar)); return }
+    if (e instanceof HTMLTableElement) { out.tablas.push(leerTabla(e, anotar, afuera)); return }
     if (e instanceof HTMLInputElement) { if (e.type === 'text') anotar(e, `${e.getAttribute('aria-label') ?? e.name}: ${e.value}`); return }
     const suelto = [...e.childNodes].some(n => n.nodeType === 3 && (n.textContent ?? '').trim() !== '')
     let corrido = ''
@@ -101,7 +101,14 @@ function antes(rs: Renglon[], i: number): string | null {
   return null
 }
 
-function leerTabla(t: HTMLTableElement, anotar: (e: Element, s: string) => void) {
+function leerTabla(t: HTMLTableElement, anotar: (e: Element, s: string) => void, afuera: string) {
+  // Lo que queda afuera no cuenta tampoco adentro de una celda.
+  const limpia = (c: Element) => {
+    if (!c.querySelector(afuera)) return c
+    const copia = c.cloneNode(true) as Element
+    copia.querySelectorAll(afuera).forEach(x => x.remove())
+    return copia
+  }
   const encabezado = [...t.querySelectorAll('thead tr')].at(-1)
   const columnas = [...(encabezado?.children ?? [])].map(c => {
     const x = texto(c)
@@ -110,7 +117,7 @@ function leerTabla(t: HTMLTableElement, anotar: (e: Element, s: string) => void)
   })
   const nombre = t.getAttribute('aria-label') ?? (t.querySelector('caption')?.textContent ?? columnas.join(' / '))
   const filas = [...t.querySelectorAll('tr')].filter(f => !f.closest('thead')).map(f => {
-    const celdas = [...f.children]
+    const celdas = [...f.children].map(limpia)
     // La fila se llama como su primera celda con letras o fecha (antes puede haber un puesto «1» o una flecha).
     const cual = Math.max(0, celdas.findIndex(c => conLetras(primero(c))))
     const nombreFila = celdas[cual] ? primero(celdas[cual]) : ''

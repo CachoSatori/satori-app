@@ -7,6 +7,7 @@
 // Rediseño dic-2026 (PR 6): es una sección de «Productos», que pone el título y la monta (y lee) al abrirla.
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { getVentasMix, rangoMixValido, DIAS_MAX_MIX, type VentasMixRpc } from '../../shared/api/ventasMix'
+import FalloLectura from './FalloLectura'
 import { baseConFechas } from './barraVentasV2'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import { CORTO_BASE } from './cortoBase'
@@ -36,7 +37,9 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
   }), [bases, periodo])
   const clave = `${local}|${periodo.desde}|${periodo.hasta}|${aLeer.map(b => `${b.id}:${b.desde}:${b.hasta}`).join(',')}`
   const [lectura, setLectura] = useState<Lectura | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   const [turno, setTurno] = useState<FiltroTurno>('todo')
 
   const largo = !rangoMixValido(periodo.desde, periodo.hasta)
@@ -45,12 +48,12 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
     let vivo = true
     Promise.all([getVentasMix(local, periodo.desde, periodo.hasta), ...aLeer.map(b => getVentasMix(local, b.desde, b.hasta))])
       .then(([p, ...bs]) => { if (vivo) setLectura({ clave, periodo: p, bases: Object.fromEntries(aLeer.map((b, i) => [b.id, bs[i]])) }) })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
-  }, [clave, local, periodo, aLeer, largo])
+  }, [clave, local, periodo, aLeer, largo, intento])
 
   const l = lectura && lectura.clave === clave ? lectura : null
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   return (
     <section data-bloque="mix-por-persona" aria-label="Mix por persona">
       <div className="est vt-chips" role="group" aria-label="Turno del mix">
@@ -59,7 +62,7 @@ export default function MixPorPersonaBloque({ local, periodo, bases }: { local: 
         ))}
       </div>
       {largo && <p className="vt2-nota" data-testid="mix-largo">El mix por persona se mira en períodos de hasta {DIAS_MAX_MIX} días: elegí uno más corto.</p>}
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el mix: {error}</span></div>}
+      {error && <FalloLectura titulo="No se pudo leer el mix." error={error.error} onReintentar={reintentar} />}
       {!largo && !l && !error && <div className="vt2-cargando" role="status">Leyendo el mix por persona…</div>}
       {!largo && l && <Contenido l={l} turno={turno} periodo={periodo} bases={aLeer.map(b => b.id)} />}
     </section>

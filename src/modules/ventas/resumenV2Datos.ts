@@ -22,6 +22,7 @@ import { sumarDias, type PeriodoV2, type Rango } from './periodos'
 import { armarLectura, armarLecturaAgregada, type Lectura } from './resumenV2'
 import { parsearResumenAgregado, type ParteAgregada } from './resumenV2Agregado'
 import { esFuncionAusente, marcarInternas, parsearInternas, type InternaRpc } from './tiemposV2Rpc'
+import { conUnReintento, ErrorDeBase } from './reintentoCorte'
 import { PRIMERA_JORNADA_POS } from './ventasFuente'
 
 /** Los rangos que hay que leer para un período: él, sus tres bases y ayer, estirados y juntados. */
@@ -118,20 +119,22 @@ export class SinFuncionResumen extends Error {}
 const cacheAgregado = new Map<string, Promise<ParteAgregada>>()
 let funcionAusente = false
 
+const claveTramo = (local: string, r: Rango) => `${local}|${r.desde}|${r.hasta}`
+
 function leerTramoAgregado(local: string, r: Rango): Promise<ParteAgregada> {
-  const k = `${local}|${r.desde}|${r.hasta}`
+  const k = claveTramo(local, r)
   let p = cacheAgregado.get(k)
   if (!p) {
-    p = (async () => {
+    p = conUnReintento(async () => {
       const { data, error } = await (supabase as unknown as {
         rpc: (f: string, a: object) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>
       }).rpc('pos_ventas_resumen', { p_local: local, p_desde: r.desde, p_hasta: r.hasta })
       if (error) {
         if (esFuncionInexistente(error)) throw new SinFuncionResumen(error.message)
-        throw new Error(error.message)
+        throw new ErrorDeBase(error)
       }
       return parsearResumenAgregado(data)
-    })()
+    })
     p.catch(() => cacheAgregado.delete(k))
     cacheAgregado.set(k, p)
   }
@@ -142,6 +145,34 @@ function leerTramoAgregado(local: string, r: Rango): Promise<ParteAgregada> {
 export async function cargarLecturaResumen(local: string, p: PeriodoV2): Promise<Lectura> {
   return cargarLecturaDeTramos(local, tramosDeLectura(p))
 }
+
+/** Desde cuántos días un período es largo: su lectura son decenas de pedidos y tarda varios segundos. */
+export const DIAS_PERIODO_LARGO = 62
+
+/**
+ * Lee algo pesado de un período. Si es largo, recién cuando terminó la lectura del resumen (bien o mal). La función de la 190 suma un año
+ * entero y la base la corta a los 8 s: si compite con las decenas de pedidos de facturas y líneas, no llega. En un período corto
+ * lee enseguida, junto con el resumen. Usa la misma memoria por tramo que `cargarLecturaResumen`: no repite pedidos, y quien llegue primero la arranca.
+ *
+ * En un `reintento` no se vuelve a pedir el resumen, que quizás es lo que está caído: se espera solo lo que ya esté en camino. Y si
+ * mientras esperaba el período dejó de estar a la vista (`vigente`), no se lee nada.
+ */
+export function trasElResumen<T>(local: string, p: PeriodoV2, leer: () => Promise<T>, { reintento, vigente }: ModoLectura = PRIMERA_VEZ): Promise<T> {
+  if (p.dias <= DIAS_PERIODO_LARGO || funcionAusente) return leer()
+  const tramos = tramosDeLectura(p).flatMap(r => partirTramo(r))
+  const lecturas = reintento ? tramos.map(r => cacheAgregado.get(claveTramo(local, r))) : tramos.map(r => leerTramoAgregado(local, r))
+  return Promise.allSettled(lecturas).then(() => {
+    if (!vigente()) throw new YaNoSeMira()
+    return leer()
+  })
+}
+
+/** Cómo se lee: por primera vez o porque se tocó «Reintentar», y si el período pedido sigue a la vista. */
+export interface ModoLectura { reintento: boolean; vigente: () => boolean }
+const PRIMERA_VEZ: ModoLectura = { reintento: false, vigente: () => true }
+
+/** El período cambió antes de empezar a leer. No es una falla: nadie espera esa lectura, así que no llega a la pantalla. */
+export class YaNoSeMira extends Error {}
 
 /**
  * Lo mismo para una lista cualquiera de rangos («Tiempos»: el período, sus bases y las últimas
@@ -212,16 +243,16 @@ function leerInternas(local: string, r: Rango): Promise<InternaRpc[]> {
   const k = `${local}|${r.desde}|${r.hasta}`
   let p = cacheInternas.get(k)
   if (!p) {
-    p = (async () => {
+    p = conUnReintento(async () => {
       const { data, error } = await (supabase as unknown as {
         rpc: (f: string, a: object) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>
       }).rpc('pos_ventas_internas', { p_local: local, p_desde: r.desde, p_hasta: r.hasta })
       if (error) {
         if (esFuncionAusente(error, 'pos_ventas_internas')) throw new SinFuncionInternas(error.message)
-        throw new Error(error.message)
+        throw new ErrorDeBase(error)
       }
       return parsearInternas(data)
-    })()
+    })
     p.catch(() => cacheInternas.delete(k))
     cacheInternas.set(k, p)
   }

@@ -118,7 +118,7 @@ export default function VentasMetas({ dias, hist, metas, onMetasUpdated }: Props
                       background: prog.onTrack ? 'var(--vt-green)' : 'var(--vt-red)',
                     }} />
                   </div>
-                  <span style={{ color: prog.onTrack ? 'var(--vt-green)' : 'var(--vt-red)', fontSize: '0.72rem' }}>
+                  <span style={{ color: prog.onTrack ? 'var(--vt-green)' : 'var(--vt-red)', fontSize: 13 }}>
                     {prog.pct.toFixed(1)}%
                   </span>
                 </div>

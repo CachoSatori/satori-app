@@ -33,7 +33,7 @@ export { puedeEditarCompetencias, ROLES_EDITAN_COMPETENCIAS } from '../../shared
 
 export type Tab =
   | 'envivo' | 'equipo' | 'salolineas' | 'icp'
-  | 'cajeros' | 'mix' | 'menueng' | 'metas'
+  | 'cajeros' | 'metas'
   | 'competencias' | 'config' | 'resumen' | 'tiempos' | 'internas' | 'regalias' | 'productos'
 
 export interface TabDef { id: Tab; label: string; roles: string[] }
@@ -53,11 +53,9 @@ export const TABS: TabDef[] = [
   { id: 'icp',          label: 'ICP',               roles: ['owner','manager','contador'] },
   { id: 'cajeros',      label: 'Cajas y canales',   roles: ['owner','manager','contador'] },
   // Ventas v2 · 3.2 (SPEC-ventas-v2 §5.2): «Productos» definitiva, sobre el catálogo por código (mig 198). Los tres
-  // roles ven el mix (§6); la ingeniería de menú adentro, solo owner y manager (`ROLES_INGENIERIA`). «Mix» e «Ing. Menú»
-  // viejos quedan como sub-vistas hasta la 3.6, que los retira.
+  // roles ven el mix (§6); la ingeniería de menú adentro, solo owner y manager (`ROLES_INGENIERIA`).
+  // «Mix» e «Ing. Menú» viejos se retiraron en el PR 9 del rediseño (dueño, 25-dic): `RETIRADAS`.
   { id: 'productos',    label: 'Productos',         roles: ['owner','manager','contador'] },
-  { id: 'mix',          label: 'Mix',               roles: ['owner','manager','contador'] },
-  { id: 'menueng',      label: 'Ing. Menú',         roles: ['owner','manager'] },
   { id: 'metas',        label: 'Metas',             roles: ['owner','manager','contador'] },
   { id: 'competencias', label: 'Competencias',      roles: ['owner','manager','contador'] },
   // Ventas v2 · 3.1b (SPEC-3.1-catalogo §1.3, D-5 = B): «Ajustes → Productos» pasa a ser «Catálogo», mismos roles. El
@@ -87,7 +85,7 @@ export interface Entrada { id: EntradaId; label: string; vistas: Tab[] }
 export const ENTRADAS: Entrada[] = [
   { id: 'resumen',   label: 'Resumen',   vistas: ['resumen'] },
   { id: 'envivo',    label: 'En vivo',   vistas: ['envivo'] },
-  { id: 'productos', label: 'Productos', vistas: ['productos', 'mix', 'menueng'] },
+  { id: 'productos', label: 'Productos', vistas: ['productos'] },
   { id: 'equipo',    label: 'Equipo',    vistas: ['equipo', 'salolineas', 'icp', 'cajeros', 'competencias'] },
   { id: 'tiempos',   label: 'Tiempos',   vistas: ['tiempos'] },
   { id: 'regalias',  label: 'Regalías',  vistas: ['regalias'] },
@@ -101,7 +99,7 @@ export const ENTRADAS: Entrada[] = [
  */
 export const CLAVE_V: Record<Tab, string> = {
   resumen: 'resumen',
-  productos: 'productos', mix: 'mix', menueng: 'menu',
+  productos: 'productos',
   equipo: 'equipo', salolineas: 'lineas', icp: 'icp', cajeros: 'cajas',
   competencias: 'competencias',
   tiempos: 'tiempos',
@@ -118,8 +116,11 @@ export const ALIAS_V: Readonly<Partial<Record<EntradaId, Readonly<Record<string,
   ajustes: { productos: 'config' },
 }
 
-/** Las vistas retiradas en la 3.5 (su `?tab=` de antes y su `v` mientras convivieron). */
-export type Retirada = 'hoy' | 'ventas' | 'historico' | 'analisis' | 'calendario' | 'saloneros' | 'evaluacion'
+/** Las que, al llegar por un enlace viejo, lo avisan. */
+export type AvisoRetiro = 'mix' | 'menu'
+
+/** Las vistas retiradas (su `?tab=` de antes y su `v` mientras convivieron). «Ing. Menú» era `?tab=menueng` y `v=menu`. */
+export type Retirada = 'hoy' | 'ventas' | 'historico' | 'analisis' | 'calendario' | 'saloneros' | 'evaluacion' | 'mix' | 'menueng' | 'menu'
 
 /**
  * Las vistas RETIRADAS y a dónde lleva su enlace viejo: la pestaña nueva con el período de la barra que la
@@ -135,8 +136,10 @@ export type Retirada = 'hoy' | 'ventas' | 'historico' | 'analisis' | 'calendario
  *     abre «Tiempos»; `mes` sin día sería el último cerrado, como en «Ventas»).
  *   · 3.5.4: «Saloneros» abría el último día → «Equipo», «Ayer» (el «Ranking del día»).
  *   · 3.5.4: «Evaluación» abría los últimos 30 días → «Equipo», «Rango» con los 30 días que terminan ayer.
+ *   · PR 9 del rediseño (dueño, 25-dic): «Mix» e «Ing. Menú» abrían el mes en curso → «Productos», «Mes» a la fecha. Vivían
+ *     adentro de «Productos»: si la dirección ya trae el período de arriba, se respeta. Llegan con un aviso corto (`aviso`).
  */
-export const RETIRADAS: Readonly<Record<Retirada, { vista: Tab; p: TipoPeriodoV2; ultimosDias?: number; desde: readonly EntradaId[] }>> = {
+export const RETIRADAS: Readonly<Record<Retirada, { vista: Tab; p: TipoPeriodoV2; ultimosDias?: number; desde: readonly EntradaId[]; aviso?: AvisoRetiro }>> = {
   hoy:        { vista: 'resumen', p: 'ayer',         desde: ['resumen'] },
   ventas:     { vista: 'resumen', p: 'mesALaFecha',  desde: ['resumen'] },
   historico:  { vista: 'resumen', p: 'rango', ultimosDias: 30, desde: ['resumen'] },
@@ -144,6 +147,9 @@ export const RETIRADAS: Readonly<Record<Retirada, { vista: Tab; p: TipoPeriodoV2
   calendario: { vista: 'tiempos', p: 'mesALaFecha',  desde: ['tiempos'] },
   saloneros:  { vista: 'equipo',  p: 'ayer',         desde: ['equipo'] },
   evaluacion: { vista: 'equipo',  p: 'rango', ultimosDias: 30, desde: ['equipo'] },
+  mix:        { vista: 'productos', p: 'mesALaFecha', desde: ['productos'], aviso: 'mix' },
+  menueng:    { vista: 'productos', p: 'mesALaFecha', desde: ['productos'], aviso: 'menu' },
+  menu:       { vista: 'productos', p: 'mesALaFecha', desde: ['productos'], aviso: 'menu' },
 }
 
 /**
@@ -183,9 +189,10 @@ export function direccionDe(vista: Tab): Direccion {
 
 /**
  * La corrección de la dirección. `tab === null` = se limpian `tab` y `v` (abre el arranque). `p`, si
- * viene, es el período de la barra que reemplaza a una vista retirada (y se limpian `d`, `desde`, `hasta`).
+ * viene, es el período de la barra que reemplaza a una vista retirada (y se limpian `d`, `desde`, `hasta`). Con `aviso`, la
+ * pantalla nueva lo dice, y el período que ya traía la dirección se respeta.
  */
-export interface Correccion { tab: EntradaId | null; v: string | null; p?: TipoPeriodoV2; desde?: string; hasta?: string }
+export interface Correccion { tab: EntradaId | null; v: string | null; p?: TipoPeriodoV2; desde?: string; hasta?: string; aviso?: AvisoRetiro }
 
 /**
  * Qué vista abre una dirección y, si hay que corregirla, la dirección que la reemplaza (sin sumar
@@ -205,6 +212,7 @@ export function resolverDireccion(
     const r = RETIRADAS[clave]
     if (!puedeVer(role, r.vista)) return limpiar
     const corregir: Correccion = { ...direccionDe(r.vista), p: r.p }
+    if (r.aviso) corregir.aviso = r.aviso
     if (r.ultimosDias) {
       corregir.hasta = sumarDias(hoy, -1)
       corregir.desde = sumarDias(hoy, -r.ultimosDias)
@@ -243,7 +251,7 @@ export function entradasVisibles(role: string): Entrada[] {
 }
 
 /** El orden de las secciones dentro de su pestaña: lo de todos los días primero (rediseño, dic-2026, PR 3). */
-const ORDEN_SECCIONES: readonly Tab[] = ['competencias', 'icp', 'cajeros', 'salolineas', 'mix', 'menueng', 'config', 'internas']
+const ORDEN_SECCIONES: readonly Tab[] = ['competencias', 'icp', 'cajeros', 'salolineas', 'config', 'internas']
 
 /** Las secciones de una entrada ya filtrada por rol (`entradasVisibles`): todas sus vistas menos la primera. */
 export function seccionesDe(entrada: Entrada | undefined): Tab[] {
@@ -280,10 +288,9 @@ export function labelDe(tab: Tab): string {
 export const VISTAS_SIN_DIAS: ReadonlySet<Tab> = new Set<Tab>(['envivo', 'salolineas', 'resumen', 'tiempos', 'internas', 'regalias', 'equipo', 'config', 'productos', 'icp', 'cajeros'])
 
 /**
- * Vistas que pueden mirar más atrás de los 90 días (Mix → Comparar, rangos «Todo», competencias
- * viejas): al abrirse piden la historia completa del PoS (`cargarDeFondo`).
+ * Vistas que pueden mirar más atrás de los 90 días (Metas, competencias viejas): al abrirse piden la historia completa del PoS (`cargarDeFondo`).
  * Mientras llega, muestran lo mismo que antes: los 90 días + el Excel.
  */
 export const VISTAS_CON_FONDO: ReadonlySet<Tab> = new Set<Tab>([
-  'mix', 'metas', 'menueng', 'competencias',
+  'metas', 'competencias',
 ])

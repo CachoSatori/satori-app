@@ -45,11 +45,12 @@ import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPerio
 import { electronicTipCrc } from './miRendimientoUtils'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import { cambioPct, type Lectura } from './resumenV2'
-import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalVentas } from './resumenV2Datos'
+import { cargarLecturaRango, cargarLecturaResumen, DIAS_PERIODO_LARGO, getLocalesVentas, YaNoSeMira, type LocalVentas } from './resumenV2Datos'
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi } from './ventasUtils'
 import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
+import FalloLectura from './FalloLectura'
 import { conIndicadores, sumar, tapasPorSalonero, VACIO } from './mixPorPersona'
 
 const personasD4 = (v: VentaPorPersona) => v.personasCargadas + v.personasEstimadas
@@ -98,7 +99,11 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
 
   const clave = `${local}|${periodo.tipo}|${periodo.desde}|${periodo.hasta}|${detalle ? 'd' : 'r'}`
   const [datos, setDatos] = useState<Datos | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  // A-001 (mig 255 + 263): tapas y postres por salonero (N5–N9). Lectura aparte: si falla, esas columnas dicen «—».
+  const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
   useEffect(() => {
     const p = periodo
     if (p.tipo === 'hoy') return
@@ -106,25 +111,23 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     const extra = detalle
       ? Promise.all([getPropinasRango(p.desde, p.hasta, local), getAllEmployees()]).then(([t, e]) => ({ t, e }), () => ({ t: null, e: null }))
       : Promise.resolve({ t: null, e: null })
-    Promise.all([cargarLecturaResumen(local, p), cargarLineasPeriodo(local, p), extra])
+    // En un período largo, de a una cosa por vez: el resumen (ver `trasElResumen`), las líneas y al final las tapas, que si compiten
+    // con las líneas atrasan todo y la base las corta. Lo que sigue no se pide si lo anterior falló (la pantalla ya dice que no se
+    // pudo leer) ni si el período dejó de estar a la vista.
+    const largo = p.dias > DIAS_PERIODO_LARGO
+    const siSeMira = <T,>(leer: () => Promise<T>) => (): Promise<T> => vivo ? leer() : Promise.reject(new YaNoSeMira())
+    const pedirLineas = siSeMira(() => cargarLineasPeriodo(local, p))
+    // Más de 401 días: sin columnas de tapas («—»).
+    const pedirTapas = siSeMira(async () => rangoMixValido(p.desde, p.hasta) ? getVentasMix(local, p.desde, p.hasta) : null)
+    const resumen = cargarLecturaResumen(local, p)
+    const lineas = largo ? resumen.then(pedirLineas) : pedirLineas()
+    Promise.all([resumen, lineas, extra])
       .then(([lectura, lineas, { t, e }]) => { if (vivo) setDatos({ clave, lectura, lineas, propinas: t, empleados: e }) })
-      .catch(err => { if (vivo) setFallo({ clave, msg: err instanceof Error ? err.message : 'No se pudo leer el PoS' }) })
+      .catch(err => { if (vivo) setFallo({ clave, error: err }) })
+    const tapas = largo ? lineas.then(pedirTapas) : pedirTapas()
+    tapas.then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
     return () => { vivo = false }
-  }, [clave, local, periodo, detalle])
-
-  // A-001 (mig 255 + 263): tapas y postres por salonero (N5–N9). Lectura aparte: si falla, esas columnas dicen «—».
-  const [mix, setMix] = useState<{ clave: string; rpc: Awaited<ReturnType<typeof getVentasMix>> | null } | null>(null)
-  useEffect(() => {
-    if (periodo.tipo === 'hoy') return
-    let vivo = true
-    if (!rangoMixValido(periodo.desde, periodo.hasta)) {   // más de 401 días: sin columnas de tapas («—»)
-      Promise.resolve().then(() => { if (vivo) setMix({ clave, rpc: null }) })
-      return () => { vivo = false }
-    }
-    getVentasMix(local, periodo.desde, periodo.hasta)
-      .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
-    return () => { vivo = false }
-  }, [clave, local, periodo])
+  }, [clave, local, periodo, detalle, intento])
 
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (
@@ -145,15 +148,15 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     )
   }
 
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const d = datos && datos.clave === clave ? datos : null
   return (
     <div className="vt-section">
       {barra}
-      {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
+      {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!d && !error && (
         <div className="vt2-cargando" role="status">
-          Leyendo las ventas del equipo en el PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…
+          Leyendo las ventas del equipo en el PoS{periodo.dias > DIAS_PERIODO_LARGO ? ' (período largo: puede tardar unos segundos)' : ''}…
         </div>
       )}
       {d && <Contenido d={d} periodo={periodo} bases={bases} metas={metas} detalle={detalle} local={local}
@@ -276,7 +279,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
           <summary>Cómo se calcula</summary>
           {/* Un solo texto, en tres renglones: el mismo que estaba al pie de la tabla. */}
           <p className="est-nota vt-calc-texto">
-            Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
+            Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (como «Resumen»).
             «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
             persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
             período (muestra chica; 10 por día, hasta 30).{' '}
@@ -443,15 +446,17 @@ function Ficha({ f, periodo, bases, lectura, local }: {
   // El error lleva la clave de su ventana, como `doce`: al cambiar de período no queda a la vista el de la ventana
   // anterior, y `vivo` impide que una respuesta tardía de esa ventana lo reponga. Cada ficha se
   // monta de nuevo al abrirla y vuelve a leer: la caché de `cargarLecturaRango` no guarda los fallos.
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
-  const falloV = fallo && fallo.clave === claveV ? fallo.msg : null
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
+  const [intento, setIntento] = useState(0)
+  const reintentar = () => { setFallo(null); setIntento(i => i + 1) }
+  const falloV = fallo && fallo.clave === claveV ? fallo : null
   useEffect(() => {
     let vivo = true
     cargarLecturaRango(local, ventana)
       .then(l => { if (vivo) setDoce({ clave: claveV, l }) })
-      .catch(e => { if (vivo) setFallo({ clave: claveV, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave: claveV, error: e }) })
     return () => { vivo = false }
-  }, [claveV, local, ventana])
+  }, [claveV, local, ventana, intento])
   const semanas = useMemo(
     () => doce && doce.clave === claveV ? doceSemanas(doce.l.facturas, doce.l.nombres, f.nombre, periodo.hasta) : null,
     [doce, claveV, f.nombre, periodo.hasta],
@@ -510,7 +515,7 @@ function Ficha({ f, periodo, bases, lectura, local }: {
       )}
 
       <div className="vt-sl" style={{ marginTop: '1rem' }}>Venta por persona — 12 semanas que terminan el {fechasCortas({ desde: periodo.hasta, hasta: periodo.hasta }, Number(periodo.ancla.slice(0, 4)))}</div>
-      {falloV && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {falloV}</span></div>}
+      {falloV && <FalloLectura error={falloV.error} onReintentar={reintentar} />}
       {!semanas && !falloV && <div className="vt2-cargando" role="status">Leyendo las 12 semanas…</div>}
       {semanas && (
         <table className="vt-tbl" aria-label={`12 semanas de ${f.nombre}`} data-testid="doce-semanas">

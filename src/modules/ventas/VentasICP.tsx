@@ -24,20 +24,20 @@
  * de siempre (`cargarLineasPeriodo`: el PoS); las propinas, de `tip_entries` del local (`getPropinasRango`, solo lectura),
  * vinculadas por `clavesPropinaDeEmpleado`. La tendencia es siempre de los últimos seis meses.
  */
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, type ReactNode } from 'react'
 import type { Employee } from '../../shared/types/database'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { AttendanceRow } from '../../shared/api/tips'
 import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
-import { fechasDelPeriodo } from './barraVentasV2'
+import { baseConFechas, fechasDelPeriodo } from './barraVentasV2'
 import { claseCambio } from './columnasEquipo'
 import { getPropinasRango } from './equipoPropinas'
 import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPeriodo'
 import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
-import { partirTramo } from './resumenV2Datos'
-import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
+import { partirTramo, trasElResumen, type ModoLectura } from './resumenV2Datos'
+import { useLeido, usePeriodoDeArriba, type Leido } from './usePeriodoDeArriba'
 import { aggSalonero, allDates, allSaloneros, availableMonths, fi, fmtMonthLabel } from './ventasUtils'
 
 // Local normName since ventasUtils doesn't export it — keeps ICP self-contained
@@ -68,6 +68,15 @@ function icpLabel(icp: number): string {
 const propinasDe = async (local: string, r: Rango): Promise<AttendanceRow[]> =>
   (await Promise.all(partirTramo(r).map(t => getPropinasRango(t.desde, t.hasta, local)))).flat()
 
+/** En cuántos días con ventas no hay un turno de propinas cerrado: ahí el ICP sale más bajo que el real. */
+function diasSinTurnoDe(fechas: readonly string[], propinas: readonly AttendanceRow[]): number {
+  const conTurno = new Set(propinas.map(t => t.session_date))
+  return fechas.filter(f => !conTurno.has(f)).length
+}
+
+/** El ICP de cada base (`icp` null = sin turnos de propina) y a cuántos de sus días les falta el turno. */
+type IcpDeBases = Partial<Record<BaseId, { icp: ReturnType<typeof icpEquipoDelMes> | null; dias: number; sinTurno: number }>>
+
 interface Datos { lineas: LineasPeriodo; propinas: AttendanceRow[] }
 const cargar = async (local: string, r: Rango): Promise<Datos> => {
   const [lineas, propinas] = await Promise.all([cargarLineasPeriodo(local, r), propinasDe(local, r)])
@@ -80,12 +89,15 @@ function rangoTendencia(hoy: string): Rango {
   return { desde: new Date(Date.UTC(a, m - 7, 1)).toISOString().slice(0, 10), hasta: hoy }
 }
 
+/** El alto que le queda a una barra, arriba del mes: su porcentaje se cuenta sobre esto (sin él, todas salían planas). */
+const Barra = ({ children }: { children: ReactNode }) => <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', alignItems: 'flex-end' }}>{children}</div>
+
 export default function VentasICP() {
   const de = usePeriodoDeArriba()
   const { periodo, local, hoy, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(async () => {
-    const [d, empleados] = await Promise.all([cargar(local, periodo), getAllEmployees()])
+  const leer = useCallback(async (modo: ModoLectura) => {
+    const [d, empleados] = await Promise.all([trasElResumen(local, periodo, () => cargar(local, periodo), modo), getAllEmployees()])
     return { ...d, empleados }
   }, [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
@@ -93,12 +105,13 @@ export default function VentasICP() {
   const leerTendencia = useCallback(() => cargar(local, rangoTendencia(hoy)), [local, hoy])
   const tendencia = useLeido(`${local}|${hoy}`, leido.d ? leerTendencia : null)
   const leerBases = useCallback(async () => {
-    const out: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> = {}
+    const out: IcpDeBases = {}
     await Promise.all(bases.map(async id => {
       const b = periodo.bases[id]
       if (!b) return
       const { lineas, propinas } = await cargar(local, b)
-      out[id] = propinas.length > 0 ? icpEquipoDelMes(propinas, fechasDe(lineas.dias, b), lineas.dias, lineas.pm) : null
+      const fechas = fechasDe(lineas.dias, b)
+      out[id] = { icp: propinas.length > 0 ? icpEquipoDelMes(propinas, fechas, lineas.dias, lineas.pm) : null, dias: fechas.length, sinTurno: diasSinTurnoDe(fechas, propinas) }
     }))
     return out
   }, [local, periodo, bases])
@@ -109,7 +122,7 @@ export default function VentasICP() {
       <Encabezado de={de} />
       <Lectura de={de} leido={leido}>
         {d => <Contenido periodo={periodo} bases={bases} {...d} tendencia={tendencia.d} falloTendencia={tendencia.error !== null}
-          icpBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+          contra={contra} />}
       </Lectura>
     </div>
   )
@@ -119,14 +132,13 @@ export default function VentasICP() {
 const nombrePeriodo = (p: PeriodoV2) => (p.tipo === 'mes' || p.tipo === 'mesALaFecha' ? fmtMonthLabel(p.desde.slice(0, 7)) : fechasDelPeriodo(p))
 const puntos = (x: number) => (Math.abs(x) < 0.05 ? '0,0 pts' : `${x > 0 ? '▲ +' : '▼ −'}${Math.abs(x).toFixed(1).replace('.', ',')} pts`)
 
-function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: employees, tendencia, falloTendencia, icpBase }: Datos & {
+function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: employees, tendencia, falloTendencia, contra }: Datos & {
   periodo: PeriodoV2
   bases: BaseId[]
   empleados: Employee[]
   tendencia: Datos | null
   falloTendencia: boolean
-  /** `null` = todavía se lee. */
-  icpBase: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> | null
+  contra: Leido<IcpDeBases>
 }) {
   const { dias, pm } = lineas
   const fechas = useMemo(() => fechasDe(dias, periodo), [dias, periodo])
@@ -226,8 +238,12 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
 
   // Sin turnos de propina cerrados no hay ICP: decir 0 % sería falso.
   const sinPropinas = tipData.length === 0
-  const conTurno = useMemo(() => new Set(tipData.map(t => t.session_date)), [tipData])
-  const diasSinTurno = fechas.filter(f => !conTurno.has(f)).length
+  const diasSinTurno = useMemo(() => diasSinTurnoDe(fechas, tipData), [fechas, tipData])
+
+  const basesIncompletas = bases.flatMap(id => {
+    const b = contra.d?.[id]
+    return b && b.sinTurno > 0 ? [{ id, ...b }] : []
+  })
 
   if (icpData.length === 0) {
     return (
@@ -245,8 +261,16 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
           En {diasSinTurno} de {fechas.length} días con ventas no hay un turno de propinas cerrado: el ICP sale más bajo que el real.
         </AvisoSuelto>
       )}
+      {!sinPropinas && <FalloComparacion leido={contra} />}
+      {!sinPropinas && basesIncompletas.length > 0 && (
+        <AvisoSuelto tipo="atencion" titulo="Faltan propinas en la comparación.">
+          {basesIncompletas.map(({ id, icp, dias: n, sinTurno }) => icp === null
+            ? `En ${baseConFechas(periodo, id)} no hay turnos de propinas cerrados: no se puede comparar.`
+            : `En ${sinTurno} de ${n} días con ventas de ${baseConFechas(periodo, id)} no hay un turno de propinas cerrado: ese ICP sale más bajo que el real.`).join(' ')}
+        </AvisoSuelto>
+      )}
       <div className="vt-sl" style={{ marginBottom: '0.4rem' }}>Índice de Conversión de Propina</div>
-      <div style={{ fontSize: '0.72rem', color: 'var(--vt-muted)', marginBottom: '1.25rem' }}>
+      <div style={{ fontSize: 13, color: 'var(--vt-muted)', marginBottom: '1.25rem' }}>
         ICP = propina electrónica declarada (tarjeta/SINPE) / ventas netas × 100 · No incluye el 10 % de servicio ni lo cobrado del reparto · ≥13% excelente · 10-13% bueno · &lt;10% a mejorar · Barra: no aplica
       </div>
 
@@ -261,13 +285,13 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
           {!sinPropinas && <div className="vt-kpi-sub" style={{ color: icpColor(restICP) }}>
             {icpLabel(restICP)}
           </div>}
-          <div style={{ marginTop: '0.5rem', fontSize: '0.72rem', color: 'var(--c-tinta)' }}>
+          <div style={{ marginTop: '0.5rem', fontSize: 13, color: 'var(--c-tinta)' }}>
             {sinPropinas ? 'sin datos de' : fi(restPropina)} propina electrónica / {fi(restVentas)} vendido por saloneros
           </div>
           {!sinPropinas && (
-            <Contra periodo={periodo} bases={bases} valor={id => {
-              if (icpBase === null) return undefined
-              const b = icpBase[id]
+            <Contra periodo={periodo} bases={bases} fallo={contra.error !== null} valor={id => {
+              if (contra.d === null) return undefined
+              const b = contra.d[id]?.icp
               if (!b || b.ventas <= 0) return null
               const x = restICP - b.icp
               return { cambio: puntos(x), clase: claseCambio(x), base: `${b.icp.toFixed(1).replace('.', ',')} %` }
@@ -278,23 +302,23 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
         {/* Monthly trend */}
         <div className="vt-kpi">
           <div className="vt-kpi-label" style={{ marginBottom: '0.25rem' }}>Tendencia mensual</div>
-          <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', marginBottom: '0.75rem' }}>
+          <div style={{ fontSize: 13, color: 'var(--c-gris)', marginBottom: '0.75rem' }}>
             {tendencia ? 'Los últimos seis meses, el actual hasta hoy. No cambia con el período de arriba.'
               : falloTendencia ? 'No se pudo leer la tendencia.' : 'Leyendo los últimos seis meses…'}
           </div>
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', height: 60 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', height: 96 }} data-barras="restaurante">
             {monthlyICP.map(d => {
               const maxICP = Math.max(...monthlyICP.map(x => x.icp), 1)
               const h = Math.round((d.icp / maxICP) * 100)
               const [, mm] = d.ym.split('-')
               const MNAMES: Record<string, string> = { '01':'Ene','02':'Feb','03':'Mar','04':'Abr','05':'May','06':'Jun','07':'Jul','08':'Ago','09':'Sep','10':'Oct','11':'Nov','12':'Dic' }
               return (
-                <div key={d.ym} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                  <div style={{ fontSize: '0.55rem', color: icpColor(d.icp), fontWeight: 700 }}>
+                <div key={d.ym} style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                  <div style={{ fontSize: 13, color: icpColor(d.icp), fontWeight: 700 }}>
                     {d.icp > 0 ? d.icp.toFixed(1) + '%' : '—'}
                   </div>
-                  <div style={{ width: '100%', height: `${h}%`, minHeight: 2, background: icpColor(d.icp), borderRadius: 2, transition: 'height 0.3s' }} />
-                  <div style={{ fontSize: '0.6rem', color: 'var(--c-gris)' }}>{MNAMES[mm] ?? mm}</div>
+                  <Barra><div style={{ width: '100%', height: `${h}%`, minHeight: 2, background: icpColor(d.icp), borderRadius: 2, transition: 'height 0.3s' }} /></Barra>
+                  <div style={{ fontSize: 13, color: 'var(--c-gris)' }}>{MNAMES[mm] ?? mm}</div>
                 </div>
               )
             })}
@@ -329,7 +353,7 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
                 <td style={{ fontWeight: 600 }}>
                   {d.name}
                   {!d.matched && (
-                    <span style={{ fontSize: '0.62rem', color: 'var(--c-gris)', marginLeft: '0.4rem' }}
+                    <span style={{ fontSize: 13, color: 'var(--c-gris)', marginLeft: '0.4rem' }}
                       title="No se encontró este salonero en los registros de propinas">⚠</span>
                   )}
                 </td>
@@ -339,7 +363,7 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
                 </td>
                 <td className="r">
                   {d.barra ? (
-                    <span className="vt-muted" style={{ fontSize: '0.72rem' }}
+                    <span className="vt-muted" style={{ fontSize: 13 }}
                       title="Barra no tiene mesas propias: el ICP no aplica">no aplica a barra</span>
                   ) : (
                   <span style={{
@@ -355,9 +379,9 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
                 <td className="r">
                   {!d.barra && d.icp > 0 && (
                     <span style={{
-                      fontSize: '0.65rem',
+                      fontSize: 13,
                       fontWeight: 700,
-                      padding: '0.15rem 0.5rem',
+                      padding: '0.15rem 0.5rem', whiteSpace: 'nowrap',
                       borderRadius: 99,
                       background: `color-mix(in srgb, ${icpColor(d.icp)} 13%, transparent)`,
                       color: icpColor(d.icp),
@@ -424,22 +448,22 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
               const MNAMES: Record<string, string> = { '01':'E','02':'F','03':'M','04':'A','05':'M','06':'J','07':'J','08':'A','09':'S','10':'O','11':'N','12':'D' }
               return (
                 <div key={d.name} style={{ background: 'var(--c-panel)', borderRadius: 2, padding: '0.75rem 0.875rem' }}>
-                  <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--c-tinta)', marginBottom: '0.5rem' }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--c-tinta)', marginBottom: '0.5rem' }}>
                     {d.name}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'flex-end', height: 32 }}>
+                  <div style={{ display: 'flex', gap: '0.3rem', alignItems: 'flex-end', height: 56 }} data-barras="salonero">
                     {sparkData.map(s => {
                       const h = s.icp > 0 ? Math.min(100, (s.icp / 20) * 100) : 0
                       const [, mm] = s.ym.split('-')
                       return (
-                        <div key={s.ym} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-                          <div style={{ width: '100%', height: `${h}%`, minHeight: s.icp > 0 ? 2 : 0, background: icpColor(s.icp), borderRadius: 1, transition: 'height 0.3s' }} />
-                          <div style={{ fontSize: '0.5rem', color: 'var(--c-gris-claro)' }}>{MNAMES[mm] ?? mm}</div>
+                        <div key={s.ym} style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                          <Barra><div style={{ width: '100%', height: `${h}%`, minHeight: s.icp > 0 ? 2 : 0, background: icpColor(s.icp), borderRadius: 1, transition: 'height 0.3s' }} /></Barra>
+                          <div style={{ fontSize: 13, color: 'var(--c-gris)' }}>{MNAMES[mm] ?? mm}</div>
                         </div>
                       )
                     })}
                   </div>
-                  <div style={{ fontSize: '0.65rem', color: icpColor(d.icp), fontWeight: 700, marginTop: '0.3rem' }}>
+                  <div style={{ fontSize: 13, color: icpColor(d.icp), fontWeight: 700, marginTop: '0.3rem' }}>
                     {d.icp.toFixed(1)}% — {icpLabel(d.icp)}
                   </div>
                 </div>
@@ -451,7 +475,7 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
 
       {/* Info note about matching */}
       {icpData.some(d => !d.matched) && (
-        <div style={{ marginTop: '0.75rem', fontSize: '0.72rem', color: 'var(--c-gris)', display: 'flex', gap: '0.4rem' }}>
+        <div style={{ marginTop: '0.75rem', fontSize: 13, color: 'var(--c-gris)', display: 'flex', gap: '0.4rem' }}>
           <span>⚠</span>
           <span>
             Algunos saloneros no matchearon con el sistema de propinas.

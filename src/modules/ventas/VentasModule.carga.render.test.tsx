@@ -49,13 +49,11 @@ vi.mock('./VentasEnVivo',         () => vista('envivo'))
 vi.mock('./VentasEquipo',         () => vista('equipo'))
 vi.mock('./VentasSaloneroLineas', () => vista('salolineas'))
 vi.mock('./VentasProductos',      () => vista('productos'))
-vi.mock('./VentasMix',            () => vista('mix'))
 vi.mock('./VentasMetas',          () => vista('metas'))
 vi.mock('./VentasCompetencias',   () => vista('competencias'))
 vi.mock('./VentasCatalogo',       () => vista('config'))
 vi.mock('./VentasCajeros',        () => vista('cajeros'))
 vi.mock('./VentasICP',            () => vista('icp'))
-vi.mock('./VentasMenuEng',        () => vista('menueng'))
 vi.mock('./VentasResumen',        () => vista('resumen'))
 vi.mock('./VentasTiempos',        () => vista('tiempos'))
 vi.mock('./VentasMesasInternas',  () => vista('internas'))
@@ -65,7 +63,7 @@ import * as fuente from './ventasFuente'
 import VentasModule from './VentasModule'
 import { TABS, VISTAS_SIN_DIAS, VISTAS_CON_FONDO } from './ventasTabs'
 
-const CON_HIST = new Set(['mix', 'metas'])
+const CON_HIST = new Set(['metas'])
 
 const abrir = (url: string) =>
   render(<MemoryRouter initialEntries={[url]}><VentasModule /></MemoryRouter>)
@@ -158,7 +156,7 @@ describe('VentasModule · carga a pedido (A5)', () => {
     expect(fuente.cargarDeFondo).not.toHaveBeenCalled()
   })
 
-  it('de «Resumen» a «Tiempos» y a «Productos»: los 90 días y la historia se piden recién al abrir «Mix», y una sola vez (3.2: «Productos» definitiva no los pide)', async () => {
+  it('de «Resumen» a «Tiempos» y a «Productos»: los 90 días y la historia se piden recién al abrir «Competencias», y una sola vez («Productos» no los pide)', async () => {
     abrir('/ventas?tab=resumen')
     expect(await texto()).toContain('resumen|')
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
@@ -168,12 +166,15 @@ describe('VentasModule · carga a pedido (A5)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Productos' }))
     await waitFor(() => expect(screen.getByTestId('vista').textContent).toContain('productos|'))
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Mix' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Equipo' }))
+    await waitFor(() => expect(screen.getByTestId('vista').textContent).toContain('equipo|'))
+    expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Competencias' }))
     await waitFor(() => expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1))
     resolverEager()
     await waitFor(() => expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1))
-    fireEvent.click(screen.getByRole('button', { name: 'Ing. Menú' }))
-    expect(await texto('menueng')).toContain('menueng|')
+    fireEvent.click(screen.getByRole('tab', { name: 'Ajustes' }))
+    expect(await texto('metas')).toContain('metas|')
     expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1)
     expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1)
   })

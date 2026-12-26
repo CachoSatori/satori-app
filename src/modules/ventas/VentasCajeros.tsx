@@ -9,10 +9,11 @@ import {
 import { CLAVES_CAJERO_TURNO, CLAVE_CAJERO_SALON, CLAVE_SISTEMA_OTROS } from './baldesNoMesero'
 import { claseCambio, fmtCambio } from './columnasEquipo'
 import { cargarLineasPeriodo } from './lineasPeriodo'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
 import { cambioPct } from './resumenV2'
-import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
+import { trasElResumen, type ModoLectura } from './resumenV2Datos'
+import { useLeido, usePeriodoDeArriba, type Leido } from './usePeriodoDeArriba'
 import { BloquesLentes } from './VentasSaloneroLineas'
 import { getLentesDesdePos, type LentesConNombres } from './saloneroLentesDatos'
 
@@ -31,7 +32,7 @@ export default function VentasCajeros() {
   const de = usePeriodoDeArriba()
   const { periodo, local, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(() => cargarLineasPeriodo(local, periodo), [local, periodo])
+  const leer = useCallback((modo: ModoLectura) => trasElResumen(local, periodo, () => cargarLineasPeriodo(local, periodo), modo), [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
   const leerBases = useCallback(async () => {
     const out: Partial<Record<BaseId, Totales>> = {}
@@ -46,16 +47,16 @@ export default function VentasCajeros() {
     <div className="vt-section">
       <Encabezado de={de} />
       <Lectura de={de} leido={leido}>
-        {d => <Contenido key={clave} dias={d.dias} periodo={periodo} bases={bases} local={local} deBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+        {d => <Contenido key={clave} dias={d.dias} periodo={periodo} bases={bases} local={local} contra={contra} />}
       </Lectura>
     </div>
   )
 }
 
-function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
+function Contenido({ dias: diasEntrada, periodo, bases, local, contra: deBase }: {
   dias: DiasMap; periodo: PeriodoV2; bases: BaseId[]; local: string
-  /** `null` = todavía se lee. */
-  deBase: Partial<Record<BaseId, Totales>> | null
+  /** Las mismas cifras en cada base. */
+  contra: Leido<Partial<Record<BaseId, Totales>>>
 }) {
   const { desde: from, hasta: to } = periodo
   // Las cajas de turno con su clave canónica: si hay más de un nombre para el mismo turno en un día, se suman.
@@ -135,9 +136,9 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
   }, [range, dias, cajeroNames])
 
   const contra = (cual: keyof Totales, ahora: number) => (
-    <Contra periodo={periodo} bases={bases} valor={id => {
-      if (deBase === null) return undefined
-      const b = deBase[id]?.[cual]
+    <Contra periodo={periodo} bases={bases} fallo={deBase.error !== null} valor={id => {
+      if (deBase.d === null) return undefined
+      const b = deBase.d[id]?.[cual]
       const x = cambioPct(ahora, b)
       return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fi(b) }
     }} />
@@ -154,6 +155,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
   return (
     <>
       <AvisoRecortado periodo={periodo} />
+      <FalloComparacion leido={deBase} />
       <p className="vt2-nota">{range.length} días</p>
       {/* KPIs — el total son los DOS turnos y nada más */}
       <div className="vt-kpi-grid">
@@ -196,7 +198,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
               <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 800, color: 'var(--c-oro-texto)', fontSize: '0.95rem' }}>
                 {c.nombre}
               </div>
-              <div style={{ fontSize: '0.62rem', color: 'var(--c-gris)', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: 13, color: 'var(--c-gris)', marginTop: '0.15rem' }}>
                 {c.days} días · {c.ordenes} órdenes
               </div>
             </div>
@@ -208,12 +210,12 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
                   { label: 'Órdenes', val: String(c.ordenes), color: 'var(--vt-ink)' },
                 ].map(kpi => (
                   <div key={kpi.label} style={{ textAlign: 'center' }}>
-                    <div style={{ fontSize: '0.6rem', color: 'var(--c-gris)', marginBottom: '0.2rem' }}>{kpi.label}</div>
+                    <div style={{ fontSize: 13, color: 'var(--c-gris)', marginBottom: '0.2rem' }}>{kpi.label}</div>
                     <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontSize: '0.82rem', fontWeight: 700, color: kpi.color }}>{kpi.val}</div>
                   </div>
                 ))}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', padding: '0.4rem 0', borderTop: '1px solid var(--vt-border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '0.4rem 0', borderTop: '1px solid var(--vt-border)' }}>
                 <span style={{ color: 'var(--c-gris)' }}>Ticket promedio</span>
                 <strong>{fi(c.ticketProm)}</strong>
               </div>
@@ -221,7 +223,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
                   esto normalmente es 100% delivery; el resto es barra / llevar / otro. */}
               {c.total > 0 && (
                 <div style={{ marginTop: '0.5rem' }}>
-                  <div style={{ fontSize: '0.6rem', color: 'var(--c-gris)', marginBottom: '0.2rem' }}>
+                  <div style={{ fontSize: 13, color: 'var(--c-gris)', marginBottom: '0.2rem' }}>
                     Delivery {(c.delivery/c.total*100).toFixed(1)}%
                     {c.salon !== 0 && ` · Otros canales ${(c.salon/c.total*100).toFixed(1)}%`}
                   </div>
@@ -232,7 +234,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
               )}
               {/* Top 3 products */}
               {Object.entries(c.prods).sort((a,b) => b[1].m - a[1].m).slice(0,3).map(([name, v]) => (
-                <div key={name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', padding: '0.2rem 0', color: 'var(--c-gris)' }}>
+                <div key={name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '0.2rem 0', color: 'var(--c-gris)' }}>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '65%' }}>{name}</span>
                   <span style={{ fontWeight: 600, flexShrink: 0 }}>{fi(v.m)}</span>
                 </div>
@@ -252,14 +254,14 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
               <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 700, fontSize: '0.85rem' }}>
                 {CLAVE_CAJERO_SALON}
               </div>
-              <div style={{ fontSize: '0.62rem', color: 'var(--c-gris)', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: 13, color: 'var(--c-gris)', marginTop: '0.15rem' }}>
                 Venta de salón timbrada por la caja, sin mesero en la factura · quién comandó
                 se lee en la lente por línea · <strong>no suma al Total Cajeros</strong>
               </div>
             </div>
             <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 700, fontSize: '0.9rem' }}>
               {fi(cajeroSalonAgg.total)}
-              <span style={{ fontSize: '0.62rem', color: 'var(--c-gris)', fontWeight: 400 }}> · {cajeroSalonAgg.ordenes} órdenes</span>
+              <span style={{ fontSize: 13, color: 'var(--c-gris)', fontWeight: 400 }}> · {cajeroSalonAgg.ordenes} órdenes</span>
             </div>
           </div>
         </div>
@@ -273,13 +275,13 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
               <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 700, fontSize: '0.85rem' }}>
                 {CLAVE_SISTEMA_OTROS}
               </div>
-              <div style={{ fontSize: '0.62rem', color: 'var(--c-gris)', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: 13, color: 'var(--c-gris)', marginTop: '0.15rem' }}>
                 Facturas del PoS sin cajero ni mesero · <strong>no suma al Total Cajeros</strong>
               </div>
             </div>
             <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontWeight: 700, fontSize: '0.9rem' }}>
               {fi(otrosAgg.total)}
-              <span style={{ fontSize: '0.62rem', color: 'var(--c-gris)', fontWeight: 400 }}> · {otrosAgg.ordenes} órdenes</span>
+              <span style={{ fontSize: 13, color: 'var(--c-gris)', fontWeight: 400 }}> · {otrosAgg.ordenes} órdenes</span>
             </div>
           </div>
         </div>
@@ -289,10 +291,9 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
       <div className="vt-sl">Atribución por línea</div>
       <div style={{ background: 'var(--vt-paper)', border: '1px solid var(--vt-border)', borderRadius: 3, padding: '0.75rem 1rem', marginBottom: '1.5rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', maxWidth: '48rem' }}>
+          <div style={{ fontSize: 13, color: 'var(--c-gris)', maxWidth: '48rem' }}>
             Las tarjetas de arriba van por <strong>factura</strong>: la caja timbró, y la factura no
-            dice quién comandó. La lente por <strong>línea</strong> sí lo sabe
-            (<code>UsuarioRegistra</code>): con ella lo que timbró la caja en el salón se lee
+            dice quién comandó. La lente por <strong>línea</strong> sí lo sabe: con ella lo que timbró la caja en el salón se lee
             por persona. Es la misma lente de Saloneros por línea, para el mismo período.{' '}
             <strong>No se suma</strong> con las tarjetas.
           </div>
@@ -301,7 +302,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
           </button>
         </div>
         {lenteError && (
-          <div style={{ fontSize: '0.72rem', color: 'var(--c-laca)', marginTop: '0.5rem' }}>
+          <div style={{ fontSize: 13, color: 'var(--c-laca)', marginTop: '0.5rem' }}>
             <strong>No se pudo leer:</strong> {lenteError}
           </div>
         )}

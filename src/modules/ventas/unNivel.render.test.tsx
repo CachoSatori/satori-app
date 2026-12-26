@@ -31,8 +31,6 @@ function marcador(n: string) {
 vi.mock('./VentasResumen', () => marcador('resumen'))
 vi.mock('./VentasEnVivo', () => marcador('envivo'))
 vi.mock('./VentasProductos', () => marcador('productos'))
-vi.mock('./VentasMix', () => marcador('mix'))
-vi.mock('./VentasMenuEng', () => marcador('menueng'))
 vi.mock('./VentasEquipo', () => marcador('equipo'))
 vi.mock('./VentasSaloneroLineas', () => marcador('salolineas'))
 vi.mock('./VentasICP', () => marcador('icp'))
@@ -96,15 +94,19 @@ describe('una sección cerrada no lee nada', () => {
     await waitFor(() => expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1))
   })
-  it('«Productos»: abrir la pestaña no pide la historia; cerrar una sección la desmonta', async () => {
+  it('«Productos» no pide la historia ni lleva secciones viejas; cerrar una sección de «Equipo» la desmonta', async () => {
     abrir('/ventas?tab=productos')
     await screen.findByTestId('vista')
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
-    fireEvent.click(seccion('Mix'))
-    await waitFor(() => expect(st.montadas).toEqual(['productos', 'mix']))
-    fireEvent.click(seccion('Mix'))
+    expect(document.querySelector('.vt-seccion')).toBeNull()
+    cleanup(); st.montadas.length = 0
+    abrir('/ventas?tab=equipo')
+    await screen.findByTestId('vista')
+    fireEvent.click(seccion('ICP'))
+    await waitFor(() => expect(st.montadas).toEqual(['equipo', 'icp']))
+    fireEvent.click(seccion('ICP'))
     expect(abiertas()).toEqual([])
-    expect(screen.getAllByTestId('vista').map(e => e.textContent)).toEqual(['productos'])
+    expect(screen.getAllByTestId('vista').map(e => e.textContent)).toEqual(['equipo'])
   })
 })
 
@@ -236,7 +238,7 @@ describe('titulares', () => {
     await screen.findByText('1 en curso')
   })
   it('las demás van sin número: su dato no está cargado', () => {
-    for (const v of ['icp', 'cajeros', 'salolineas', 'mix', 'menueng', 'config', 'internas'] as const) {
+    for (const v of ['icp', 'cajeros', 'salolineas', 'config', 'internas'] as const) {
       expect(titularDe(v, [], HOY), v).toMatch(/^[^\d]{10,}$/)
     }
   })
@@ -251,12 +253,11 @@ describe('permisos', () => {
     expect(screen.queryByRole('button', { name: '+ Nueva' }) !== null).toBe(puede)
     expect(screen.queryByRole('button', { name: 'Eliminar Competencia a' }) !== null).toBe(puede)
   })
-  it('contador: «Productos» solo con «Mix»; «Ajustes» sin secciones', async () => {
+  it('contador: ni «Productos» ni «Ajustes» llevan secciones', async () => {
     st.role = 'contador'
     abrir('/ventas?tab=productos')
     await screen.findByTestId('vista')
-    expect(screen.queryByRole('button', { name: 'Mix' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Ing. Menú' })).toBeNull()
+    expect(document.querySelector('.vt-seccion')).toBeNull()
     fireEvent.click(pestana('Ajustes'))
     await screen.findByText('metas')
     expect(document.querySelector('.vt-seccion')).toBeNull()
@@ -320,6 +321,16 @@ describe('la fila de pestañas', () => {
       await screen.findByTestId('vista')
       expect(seVe(document.querySelector('.vt-pestanas-caja')!)).toBe(si)
       expect(seVe(document.querySelector('.shell-lateral')!)).toBe(!si)
+    })
+    it('ningún texto de menos de 12 px donde los había: «111» y «222» en Por línea, «Guardar metas» en la compu', () => {
+      const conLineas = document.createElement('style')
+      conLineas.textContent = readFileSync(join(process.cwd(), 'src/modules/ventas/ventasEnVivo.css'), 'utf8')
+      document.head.appendChild(conLineas)
+      ancho(1280)
+      const { container } = render(<div className="vt-module"><p className="apos-nota"><code>111</code></p><button className="tips-btn-teal">Guardar metas</button></div>)
+      try {
+        for (const e of container.querySelectorAll('code, button')) expect(parseFloat(getComputedStyle(e).fontSize), e.textContent!).toBeGreaterThanOrEqual(13)
+      } finally { conLineas.remove() }
     })
     it('sin el menú lateral, la fila queda también en la compu', async () => {
       ancho(1280)

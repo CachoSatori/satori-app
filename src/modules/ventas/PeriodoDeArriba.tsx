@@ -55,11 +55,18 @@ export function AvisoRecortado({ periodo }: { periodo: PeriodoV2 }) {
   return <AvisoSuelto tipo="atencion" titulo="El período está incompleto.">El PoS tiene ventas desde el 5 ene 2024: lo de antes no está sumado.</AvisoSuelto>
 }
 
-/** Contra cada base elegida arriba: el cambio y cuánto era. `valor` = `undefined` mientras se lee. */
-export function Contra({ periodo, bases, valor }: {
+/** La comparación no se pudo leer (el período sí): se dice una vez por sección, con «Reintentar» que relee solo eso. */
+export function FalloComparacion({ leido }: { leido: Leido<unknown> }) {
+  if (leido.error === null) return null
+  return <ErrorLectura titulo="No se pudo leer la comparación." reintentando={leido.releyendo} onReintentar={leido.reintentar}>{leido.error}</ErrorLectura>
+}
+
+/** Contra cada base elegida arriba: el cambio y cuánto era. `valor` = `undefined` mientras se lee; `fallo`: la lectura se cayó. */
+export function Contra({ periodo, bases, valor, fallo = false }: {
   periodo: PeriodoV2
   bases: readonly BaseId[]
   valor: (id: BaseId) => { cambio: string; clase: string; base: string } | null | undefined
+  fallo?: boolean
 }) {
   return (
     <div className="vt-contra-bases" data-comparacion>
@@ -67,7 +74,8 @@ export function Contra({ periodo, bases, valor }: {
         const v = periodo.bases[id] ? valor(id) : null
         return (
           <div key={id} data-base={id}>
-            {v === undefined ? <span className="vt2-delta-base">Leyendo la comparación…</span>
+            {fallo && periodo.bases[id] ? <span className="vt2-delta gris">no se pudo leer<span className="vt2-delta-base"> {baseConFechas(periodo, id)}</span></span>
+              : v === undefined ? <span className="vt2-delta-base">Leyendo la comparación…</span>
               : v === null ? <span className="vt2-delta gris">sin comparación<span className="vt2-delta-base"> con {baseConFechas(periodo, id)}</span></span>
               : <span className={`vt2-delta ${v.clase}`}>{v.cambio}<span className="vt2-delta-base"> vs {baseConFechas(periodo, id)}: <strong>{v.base}</strong></span></span>}
           </div>

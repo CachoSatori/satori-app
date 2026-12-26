@@ -103,6 +103,28 @@ describe('un refresco', () => {
     expect(pedidos.slice(4).map(p => p.fecha)).toEqual(['2026-11-10'])
   })
 
+  it('una jornada cerrada no se relee al volver a la pantalla ni a tener conexión; la de hoy, sí', async () => {
+    const volver = (...eventos: Event[]) => act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      eventos.forEach(e => window.dispatchEvent(e))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    render(<VentasEnVivo />)
+    await pasar(0)
+    tocar('Jornada anterior')
+    await pasar(0)
+    expect(pedidos.map(p => p.fecha)).toEqual([undefined, '2026-11-10'])
+    await pasar(20 * 60_000)                      // bien pasado el tope de dato viejo
+    await volver(new Event('online'))
+    expect(pedidos).toHaveLength(2)
+    tocar('Jornada siguiente')
+    await pasar(0)
+    const antes = pedidos.length
+    vi.setSystemTime(Date.now() + 10 * 60_000)    // el teléfono durmió: ningún refresco en el medio
+    await volver()
+    expect(pedidos.slice(antes).map(p => p.fecha)).toEqual([undefined])
+  })
+
   it.each([1280, 390])('a %i px: actualiza las cifras sin cerrar ni volver a armar nada de lo que se abrió o eligió', async w => {
     pantallaDe(w)
     render(<VentasEnVivo />)
@@ -289,6 +311,8 @@ describe('lo que no se puede callar', () => {
   })
   it.each([
     ['JWT expired', 'Puede que la sesión se haya vencido. Tocá «Reintentar»; si sigue, salí y volvé a entrar.'],
+    // El portal de una red o un servidor caído contesta una página, no datos: no es la sesión.
+    ['Unexpected token \'<\', "<!DOCTYPE "... is not valid JSON', 'La base no contestó. Revisá internet y tocá «Reintentar».'],
     ['Failed to fetch', 'La base no contestó. Revisá internet y tocá «Reintentar».'],
     ['canceling statement', 'Tocá «Reintentar». Si sigue, avisá a la gerencia.'],
   ])('falla la primera lectura con «%s»: dice qué hacer, sin el texto de la base', async (crudo, dice) => {

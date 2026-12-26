@@ -357,6 +357,18 @@ describe('La lectura de hoy, cuando la red se porta mal', () => {
     expect(dice()).toContain('en servicio')
   })
 
+  it('al volver después de un rato, lo viejo no se ve como de ahora mientras llega lo nuevo', async () => {
+    abrir()
+    await pasar(10)
+    st.hoy.mockImplementation(nunca)
+    await act(async () => { verPantalla('hidden') })
+    await pasar(10 * 60_000)
+    await act(async () => { verPantalla('visible') })
+    await pasar(100)
+    expect(dice()).toContain('No se actualiza desde las 20:40.')
+    expect(dice()).not.toMatch(/en servicio|a esta hora|%/)
+  })
+
   it('la antigüedad sale del reloj: «hace N s» avanza aunque no haya otro pedido', async () => {
     abrir()
     await pasar(10)

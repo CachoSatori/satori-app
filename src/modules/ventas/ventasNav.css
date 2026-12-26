@@ -68,6 +68,44 @@ button.vt-nav-tab {
   .vt-seccion-cuerpo { margin: 0 -1rem; }
 }
 
+/* Las secciones de adentro de una pantalla (ya tiene su margen). */
+.vt-secciones.adentro { max-width: none; margin-top: 24px; padding: 0; }
+.vt-secciones.adentro .vt-seccion-cuerpo { margin: 0; }
+
+/* Cifras que se tocan (PR 4): 2×2 en el celular, en fila en la compu. */
+.est.vt-cifras { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: var(--e-4); border-top: 1px solid var(--c-oro); border-bottom: 1px solid var(--c-linea); background: transparent; }
+.vt-cifra { min-width: 0; padding: var(--e-1) 0; }
+.vt-cifra:nth-child(odd) { padding-right: var(--e-3); }
+.vt-cifra:nth-child(even) { padding-left: var(--e-3); border-left: 1px solid var(--c-linea); }
+.vt-cifra:nth-child(n+3) { border-top: 1px solid var(--c-linea); }
+.vt-cifra > button { display: block; width: 100%; min-height: 44px; padding: var(--e-2) 0; border: 0; background: none; font-family: var(--font-sans); color: var(--c-tinta); text-align: left; cursor: pointer; }
+.vt-cifra > button:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -1px; }
+.vt-cifra .est-etq { display: flex; justify-content: space-between; align-items: center; gap: var(--e-1); }
+.vt-cifra .vt-seccion-flecha { width: 7px; height: 7px; margin-right: 3px; }
+.vt-cifra [aria-expanded='true'] .vt-seccion-flecha { transform: rotate(-135deg); }
+.vt-cifra-val { display: block; font: 600 21px/1.3 var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; white-space: nowrap; }
+.vt-cifra.principal .vt-cifra-val { color: var(--c-musgo); }
+.vt-cifra .vt2-delta { display: block; font-size: 13px; line-height: 1.5; }
+.vt-cifra-mas { padding: 6px 0 var(--e-2); border-top: 1px dashed var(--c-linea); font-size: 13px; line-height: 1.4; color: var(--c-gris); }
+.vt-cifra-mas p { margin: 0 0 6px; }
+.vt-cifra-mas strong { font-weight: 600; color: var(--c-tinta); white-space: nowrap; }
+.vt-cifra-mas small { display: block; font-size: 13px; }
+@media (min-width: 900px) {
+  .est.vt-cifras { grid-template-columns: repeat(4, 1fr); }
+  .est.vt-cifras .vt-cifra { padding: var(--e-1) var(--e-4); border-top: 0; border-left: 1px solid var(--c-linea); }
+  .est.vt-cifras .vt-cifra:first-child { padding-left: 0; border-left: 0; }
+}
+
+.est.vt-aviso-personas { background: transparent; }
+.est.vt-aviso-personas .est-btn { display: flex; min-height: 44px; }
+.vt-aviso-personas p { margin: 0 0 var(--e-1); }
+.vt-aviso-personas ul { margin: 0 0 var(--e-1) 1rem; }
+
+/* Tabla ancha: se desliza dentro de su caja con la primera columna fija. */
+.vt-tabla-caja { overflow-x: auto; }
+.vt-tabla-caja :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
+.vt-tabla-caja tr { background: var(--c-papel); }
+
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */
 .vt2-barra-fila { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
 .vt2-campo { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.7rem; color: var(--c-gris); }
@@ -83,8 +121,6 @@ button.vt-nav-tab {
 .vt2-sub { display: block; font-size: 0.7rem; font-weight: normal; }
 .vt2-nota { font-size: 0.75rem; color: var(--c-gris); margin: 0.25rem 0; }
 .vt2-meta { margin: 1rem 0; }
-.vt2-alerta { margin: 1rem 0; font-size: 0.85rem; }
-.vt2-alerta ul { margin: 0.25rem 0 0 1rem; }
 .vt2-grafico { margin: 1rem 0; }
 .vt2-grafico figcaption { font-size: 0.75rem; color: var(--c-gris); }
 .vt2-detalle { margin-top: 1rem; }

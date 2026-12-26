@@ -3,7 +3,7 @@
 // Lo que mostraba «Hoy» del salón, para el período de la barra: precio promedio por plato y por bebida,
 // bebidas por persona, relación comida/bebida, comidas y bebidas (₡ y unidades), venta de los saloneros,
 // los productos más vendidos (hasta que exista «Productos», 3.2) y el 📤 para compartir. Las cuentas son
-// las de «Hoy» (`salonDetalle.ts`). Necesita las LÍNEAS del PoS: se leen recién al abrir el desplegable
+// las de «Hoy» (`salonDetalle.ts`). Necesita las LÍNEAS del PoS: es una sección, que se monta y las lee recién al abrirla
 // (`lineasPeriodo.ts`), así abrir «Resumen» no las baja.
 // 3.2b (SPEC-ventas-v2 §4.1): «Bebidas por persona» sale del catálogo por código (`pos_ventas_productos`, mig 198):
 // bebidas VENDIDAS de salón × «rinde» ÷ las personas de salón de la venta por persona de «Resumen» (cargadas +
@@ -36,8 +36,6 @@ interface Props {
   /** El período en palabras («1 al 17 de noviembre»): va en el 📤. */
   rotulo:     string
   metas?:     Meta
-  /** Abierto al entrar (pruebas). */
-  abierto?:   boolean
   /**
    * Personas de salón del período (las de la venta por persona de «Resumen»: cargadas + estimadas, sin mesas de dueños
    * ni regalías totales) y su % estimado. Sin esto, «Bebidas por persona» muestra la cifra de antes.
@@ -48,52 +46,47 @@ interface Props {
 /** Lo que muestra la tarjeta «Bebidas por persona» (3.2b). */
 type EstadoBebidas = { estado: 'leyendo' } | { estado: 'error' } | { estado: 'listo'; b: BebidasPorPersona; r: RatioComidaBebida; pctEstimado: number }
 
-export default function SalonEnDetalle({ local, nombreLocal, periodo, rotulo, metas, abierto = false, personas = null }: Props) {
-  const [abrio, setAbrio] = useState(abierto)
+export default function SalonEnDetalle({ local, nombreLocal, periodo, rotulo, metas, personas = null }: Props) {
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
   const [lineas, setLineas] = useState<{ clave: string; l: LineasPeriodo } | null>(null)
   const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
-  // «Reintentar» (verificador #381): cerrar y abrir el desplegable no vuelve a leer (`abrio` queda en true); cada intento
-  // nuevo vuelve a pedir las líneas y el catálogo.
+  // «Reintentar» (verificador #381): cada intento nuevo vuelve a pedir las líneas y el catálogo.
   const [intento, setIntento] = useState(0)
   const reintentar = () => { setFallo(null); setBeb(null); setIntento(i => i + 1) }
   useEffect(() => {
-    if (!abrio) return
     let vivo = true
     cargarLineasPeriodo(local, periodo)
       .then(l => { if (vivo) setLineas({ clave, l }) })
       .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
     return () => { vivo = false }
-  }, [abrio, clave, local, periodo, intento])
+  }, [clave, local, periodo, intento])
 
   const [beb, setBeb] = useState<{ clave: string; e: EstadoBebidas } | null>(null)
   const totalPersonas = personas?.total ?? null
   const pctEstimado = personas?.pctEstimado ?? 0
   useEffect(() => {
-    if (!abrio || totalPersonas === null) return
+    if (totalPersonas === null) return
     let vivo = true
     getVentasProductos(local, periodo.desde, periodo.hasta)
       .then(rpc => { if (vivo) setBeb({ clave, e: { estado: 'listo', b: bebidasPorPersona(rpc, totalPersonas), r: ratioComidaBebida(rpc), pctEstimado } }) })
       .catch(() => { if (vivo) setBeb({ clave, e: { estado: 'error' } }) })
     return () => { vivo = false }
-  }, [abrio, clave, local, periodo, totalPersonas, pctEstimado, intento])
+  }, [clave, local, periodo, totalPersonas, pctEstimado, intento])
 
   const l = lineas && lineas.clave === clave ? lineas.l : null
   const error = fallo && fallo.clave === clave ? fallo.msg : null
   const bebidas: EstadoBebidas | null = totalPersonas === null ? null : beb && beb.clave === clave ? beb.e : { estado: 'leyendo' }
   return (
-    <details className="vt2-detalle" data-bloque="salon-detalle" open={abrio}
-      onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open) setAbrio(true) }}>
-      <summary>Salón en detalle (platos, bebidas y lo más vendido)</summary>
-      {abrio && error && (
+    <div data-bloque="salon-detalle">
+      {error && (
         <div className="tips-error" role="alert">
           <span>No se pudo leer el PoS: {error}</span>
           <button type="button" className="vt-period-btn" style={{ minHeight: 44 }} onClick={reintentar}>Reintentar</button>
         </div>
       )}
-      {abrio && !l && !error && <div className="vt2-cargando" role="status">Leyendo las líneas del PoS…</div>}
+      {!l && !error && <div className="vt2-cargando" role="status">Leyendo las líneas del PoS…</div>}
       {l && <Contenido l={l} periodo={periodo} rotulo={rotulo} nombreLocal={nombreLocal} metas={metas} bebidas={bebidas} onReintentar={reintentar} />}
-    </details>
+    </div>
   )
 }
 

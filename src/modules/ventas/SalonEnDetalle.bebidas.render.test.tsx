@@ -38,7 +38,7 @@ const RPC = parsearVentasProductos({
 })
 const PERIODO = { desde: '2026-10-01', hasta: '2026-10-31' }
 const abrir = (personas: { total: number; pctEstimado: number } | null) =>
-  render(<SalonEnDetalle local="santa-teresa" nombreLocal="Local A" periodo={PERIODO} rotulo="Octubre" abierto personas={personas} />)
+  render(<SalonEnDetalle local="santa-teresa" nombreLocal="Local A" periodo={PERIODO} rotulo="Octubre" personas={personas} />)
 
 let copiado = ''
 beforeEach(() => {

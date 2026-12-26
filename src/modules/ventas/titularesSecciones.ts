@@ -7,7 +7,7 @@ import type { Tab } from './ventasTabs'
 const QUE_HAY: Partial<Record<Tab, string>> = {
   metas:        'Meta de cada mes, margen y metas de desempeño',
   competencias: 'Ranking y premio de cada competencia',
-  icp:          'Propina electrónica sobre la venta, por mes',
+  icp:          'Propina electrónica sobre la venta, y su tendencia de seis meses',
   cajeros:      'Venta por caja y turno, delivery y detalle por día',
   salolineas:   'Quién comandó cada producto, no quién cerró la factura',
   mix:          'La pantalla de antes, con su propio año y mes',

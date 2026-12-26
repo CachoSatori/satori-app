@@ -14,17 +14,20 @@
 // macOS eso rompió la ruta Ventas entera una vez (ver `VentasParidad.tsx`). Acá el par es
 // `VentasSaloneroLineas.tsx` / `saloneroLentes.ts` — distintos de verdad.
 
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 
 import { nombreDePersona, type RolCodigo } from '../../shared/ndf/personasNdf'
+import { claseCambio, fmtCambio } from './columnasEquipo'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import type { BaseId } from './periodos'
+import { cambioPct } from './resumenV2'
 import {
   turnosSalonero,
   type FilaMesaPropia, type FilaVentaPropia, type LentesSaloneros,
 } from './saloneroLentes'
-import { getLentesDesdePos, type LentesConNombres } from './saloneroLentesDatos'
+import { getLentesDesdePos } from './saloneroLentesDatos'
+import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
 import { fi } from './ventasUtils'
-import { todayCR } from '../../shared/utils'
-import { haceUnaSemana } from './rangosPorDefecto'
 import './ventasEnVivo.css'
 
 const ROL_ETIQUETA: Record<RolCodigo, string> = {
@@ -205,42 +208,40 @@ export function BloquesLentes({ lentes, nombres }: Props) {
 
 // ── La pantalla ────────────────────────────────────────────────────────────────────────────
 
+/**
+ * El período, la comparación y el local son los de arriba de la pestaña (rediseño dic-2026, PR 8). Lee al abrir la sección: antes
+ * esperaba un botón «Leer», porque el rango se elegía acá.
+ */
 export default function VentasSaloneroLineas() {
-  // «Hoy» en hora de Costa Rica: la fecha UTC, desde las 18:00 CR, ya es mañana.
-  const [desde, setDesde] = useState(() => haceUnaSemana(todayCR()))
-  const [hasta, setHasta] = useState(todayCR)
-
-  /**
-   * Lo que se leyó, CON el rango con el que se leyó.
-   *
-   * El rango viaja adentro a propósito: si se mueven las fechas y no se vuelve a correr, hay
-   * que poder avisar que lo de abajo es de OTRO rango. Guardarlo aparte de los inputs es lo
-   * que evita mostrar números viejos bajo fechas nuevas.
-   */
-  const [corrida, setCorrida] = useState<
-    ({ desde: string; hasta: string } & LentesConNombres) | null
-  >(null)
-  const [cargando, setCargando] = useState(false)
-  const [error, setError]       = useState<string | null>(null)
-
-  const correr = useCallback(async () => {
-    setCargando(true)
-    setError(null)
-    try {
-      const datos = await getLentesDesdePos({ desde, hasta })
-      setCorrida({ desde, hasta, ...datos })
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setCargando(false)
-    }
-  }, [desde, hasta])
-
-  // No corre sola al montar: barrer un rango largo del PoS cuesta. El botón es el disparador.
-  const vigente = corrida !== null && corrida.desde === desde && corrida.hasta === hasta
+  const de = usePeriodoDeArriba()
+  const { periodo, local, bases } = de
+  const clave = `${local}|${periodo.desde}|${periodo.hasta}`
+  const leer = useCallback(() => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local), [local, periodo])
+  const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
+  const leerBases = useCallback(async () => {
+    const out: Partial<Record<BaseId, { neta: number; tickets: number }>> = {}
+    await Promise.all(bases.map(async id => {
+      const b = periodo.bases[id]
+      if (!b) return
+      const r = await getLentesDesdePos({ desde: b.desde, hasta: b.hasta }, local)
+      out[id] = { neta: r.lentes.netaDiaCrc, tickets: r.tickets }
+    }))
+    return out
+  }, [local, periodo, bases])
+  const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
+  const deBase = contra.d ?? (contra.error !== null ? {} : null)
+  const cambio = (cual: 'neta' | 'tickets', ahora: number, fmt: (n: number) => string) => (
+    <Contra periodo={periodo} bases={bases} valor={id => {
+      if (deBase === null) return undefined
+      const b = deBase[id]?.[cual]
+      const x = cambioPct(ahora, b)
+      return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fmt(b) }
+    }} />
+  )
 
   return (
     <div className="vt-section">
+      <Encabezado de={de} />
       <div className="apos">
 
         <div className="apos-panel">
@@ -248,55 +249,31 @@ export default function VentasSaloneroLineas() {
             <h3>Saloneros por línea</h3>
             <span className="apos-tag-diag">solo lectura</span>
           </div>
-          <p className="apos-nota">
+          <p className="apos-nota" style={{ marginBottom: 0 }}>
             Atribución por <strong>línea</strong> (<code>UsuarioRegistra</code>), no un mesero por
             factura: con dos meseros en la misma mesa cada uno se lleva lo suyo, en vez de
             acreditarle todo a uno. Una fila por <strong>persona × turno</strong>; el turno lo
             define la caja que cobró (<code>111</code> / <code>222</code>), no el reloj.
           </p>
-          <div className="apos-bar">
-            <label className="apos-fecha">
-              Desde <input type="date" value={desde} max={hasta} onChange={e => setDesde(e.target.value)} />
-            </label>
-            <label className="apos-fecha">
-              Hasta <input type="date" value={hasta} min={desde} onChange={e => setHasta(e.target.value)} />
-            </label>
-            <span className="apos-spacer" />
-            <button type="button" className="apos-btn-hoy" disabled={cargando} onClick={correr}>
-              {cargando ? 'Leyendo…' : vigente ? 'Volver a leer' : 'Leer'}
-            </button>
-          </div>
         </div>
 
-        {error && (
-          <div className="apos-panel">
-            <p className="apos-nota" style={{ marginBottom: 0 }}>
-              <strong>No se pudo leer:</strong> {error}
-            </p>
-          </div>
-        )}
-
-        {corrida && !vigente && (
-          <div className="apos-panel">
-            <p className="apos-nota" style={{ marginBottom: 0 }}>
-              <strong>Moviste el rango.</strong> Lo de abajo es de {corrida.desde} → {corrida.hasta}.
-              Tocá <strong>Leer</strong> para el rango nuevo.
-            </p>
-          </div>
-        )}
-
-        {corrida && (
+        <Lectura de={de} leido={leido}>{corrida => corrida.tickets === 0 ? (
+          <AvisoSuelto titulo="No hay facturas cerradas en el período.">Elegí otro período.</AvisoSuelto>
+        ) : (
           <>
+            <AvisoRecortado periodo={periodo} />
             <div className="apos-kpis">
               <div className="apos-kpi is-principal">
                 <span className="apos-kpi-lbl">Neta del período</span>
                 <span className="apos-kpi-val">{fi(corrida.lentes.netaDiaCrc)}</span>
-                <span className="apos-kpi-sub">{corrida.desde} → {corrida.hasta}</span>
+                <span className="apos-kpi-sub">{periodo.desde} → {periodo.hasta}</span>
+                {cambio('neta', corrida.lentes.netaDiaCrc, fi)}
               </div>
               <div className="apos-kpi">
                 <span className="apos-kpi-lbl">Facturas</span>
                 <span className="apos-kpi-val">{ent(corrida.tickets)}</span>
                 <span className="apos-kpi-sub">cerradas, en jornadas del rango</span>
+                {cambio('tickets', corrida.tickets, ent)}
               </div>
               <div className="apos-kpi">
                 <span className="apos-kpi-lbl">Descuadre líneas ↔ facturas</span>
@@ -326,7 +303,7 @@ export default function VentasSaloneroLineas() {
               </p>
             </div>
           </>
-        )}
+        )}</Lectura>
       </div>
     </div>
   )

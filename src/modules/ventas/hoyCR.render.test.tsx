@@ -13,19 +13,26 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 
 // I/O mockeada: lo que se prueba es la fecha por defecto, no la lectura de datos.
-vi.mock('./saloneroLentesDatos', () => ({ getLentesDesdePos: vi.fn() }))
-vi.mock('./ventasDiasDesdePos', () => ({ getDiasMapDesdePos: vi.fn() }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u-1', role: 'owner' } }) }))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('./resumenV2Datos', async real => ({ ...await real<object>(), getLocalesVentas: vi.fn(async () => []) }))
+vi.mock('./lineasPeriodo', () => ({ cargarLineasPeriodo: vi.fn(() => new Promise(() => {})) }))
+vi.mock('./saloneroLentesDatos', () => ({ getLentesDesdePos: vi.fn(() => new Promise(() => {})) }))
+vi.mock('./ventasDiasDesdePos', async real => ({ ...await real<object>(), getDiasMapDesdePos: vi.fn() }))
 vi.mock('../../shared/api/ventas', () => ({
   getProductMap: vi.fn(), saveComp: vi.fn(), deleteComp: vi.fn(),
 }))
 
+import { MemoryRouter } from 'react-router-dom'
+import { cargarLineasPeriodo } from './lineasPeriodo'
+import { getLentesDesdePos } from './saloneroLentesDatos'
 import VentasCajeros from './VentasCajeros'
 import VentasSaloneroLineas from './VentasSaloneroLineas'
 import VentasCompetencias from './VentasCompetencias'
 import {
   diasAtrasCR, inicioDeMesCR, haceUnMes, haceUnaSemana, estadoCompetencia, progresoCompetencia,
 } from './rangosPorDefecto'
-import type { CajeroDay, Comp, DiasMap } from '../../shared/types/ventas'
+import type { Comp } from '../../shared/types/ventas'
 
 // 30-nov-2026 en Costa Rica, en tres momentos. Entre paréntesis, la fecha UTC (la del error).
 const MOMENTOS = [
@@ -38,14 +45,6 @@ const HOY = '2026-11-30'
 
 const fechas = () =>
   [...document.querySelectorAll<HTMLInputElement>('input[type="date"]')].map(i => i.value)
-
-// Un día con caja de turno: sin ventas de caja, Cajeros muestra el vacío y no la barra de rango.
-const caj: CajeroDay = {
-  esCajero: true, total: 1_000, salon: 0, delivery: 1_000, iva: 0, serv: 0, ordenes: 1, ticketProm: 1_000, prods: [],
-}
-const DIAS_CAJA: DiasMap = {
-  '2026-11-15': { fileName: 'x', uploadedAt: '2026-11-15', saloneros: { 'Cajero turno mañana': caj } },
-}
 
 const comp = (o: Partial<Comp>): Comp => ({
   id: 'c1', nombre: 'Competencia de prueba', tipo: 'semanal', inicio: HOY, fin: HOY,
@@ -60,16 +59,15 @@ describe.each(MOMENTOS)('a las $hora del 30-nov', ({ utc }) => {
     vi.setSystemTime(new Date(utc))
   })
 
-  it('Saloneros por línea abre con los últimos 7 días, hasta el 30-nov', () => {
-    render(<VentasSaloneroLineas />)
-    expect(fechas()).toEqual(['2026-11-24', HOY])
-  })
-
-  it('Cajeros abre con noviembre (1 al 30), y «7 días» va del 23 al 30', () => {
-    render(<VentasCajeros dias={DIAS_CAJA} />)
-    expect(fechas()).toEqual(['2026-11-01', HOY])
-    fireEvent.click(screen.getByText('7 días'))
-    expect(fechas()).toEqual(['2026-11-23', HOY])
+  it('Por línea y Cajas y canales: sin período, el mes hasta el 29; «Ayer», el 29 (PR 8: el período de arriba)', () => {
+    const abrir = (ui: React.ReactElement, p: string) => { render(<MemoryRouter initialEntries={[`/ventas?tab=equipo${p}`]}>{ui}</MemoryRouter>) }
+    abrir(<VentasSaloneroLineas />, '')
+    expect(vi.mocked(getLentesDesdePos).mock.lastCall![0]).toEqual({ desde: '2026-11-01', hasta: '2026-11-29' })
+    expect(screen.getByText('1–29 nov · hasta ayer')).toBeTruthy()
+    cleanup()
+    abrir(<VentasCajeros />, '&p=ayer')
+    expect(vi.mocked(cargarLineasPeriodo).mock.lastCall![1]).toMatchObject({ desde: '2026-11-29', hasta: '2026-11-29' })
+    expect(screen.getByText('Dom 29 nov')).toBeTruthy()
   })
 
   it('Competencias: la que termina hoy sigue «En curso» y el contador no se adelanta', () => {

@@ -24,6 +24,7 @@ import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
 import { useHoyCR } from './useRelojVisible'
 import { baseConFechas, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
+import { PERIODO_DE_VISTA } from './memoriaBarra'
 import CifraTocable, { type CambioCifra } from './CifraTocable'
 import {
   claseCambio, columnaEquipo, columnasDe, fmtCambio, fmtVpp, gruposPara, lineaDe, pct1,
@@ -78,7 +79,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
   const role = profile?.role ?? ''
   const detalle = veDetalleEquipo(role)
   const [sp, setSp] = useSearchParams()
-  const estado = useMemo(() => leerBarra(sp), [sp])
+  const estado = useMemo(() => leerBarra(sp, PERIODO_DE_VISTA.equipo), [sp])
   const { tipo, dia, desde, hasta, comparar } = estado
   const hoyCR = useHoyCR()
   const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])

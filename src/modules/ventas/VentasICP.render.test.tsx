@@ -10,10 +10,14 @@ import { render, waitFor, within } from '@testing-library/react'
 import type { DiasMap, SaloneroDay } from '../../shared/types/ventas'
 
 const H = vi.hoisted(() => ({ tips: [] as unknown[], emps: [] as unknown[] }))
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u-1', role: 'owner' } }) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
-vi.mock('../../shared/api/tips', () => ({ getAttendanceHistory: vi.fn(async () => H.tips) }))
+vi.mock('./equipoPropinas', () => ({ getPropinasRango: vi.fn(async (d: string, h: string) => (H.tips as { session_date: string }[]).filter(t => t.session_date >= d && t.session_date <= h)) }))
+vi.mock('./lineasPeriodo', async real => ({ ...await real<object>(), cargarLineasPeriodo: vi.fn(async (_: string, r: { desde: string; hasta: string }) => ({ dias: r.desde <= '2026-10-07' && r.hasta >= '2026-10-07' ? DIAS : {}, pm: {} })) }))
+vi.mock('./resumenV2Datos', async real => ({ ...await real<object>(), getLocalesVentas: vi.fn(async () => [{ id: 'santa-teresa', nombre: 'Local A' }]) }))
 vi.mock('../../shared/api/admin', () => ({ getAllEmployees: vi.fn(async () => H.emps) }))
 
+import { MemoryRouter } from 'react-router-dom'
 import VentasICP from './VentasICP'
 
 const sal = (total: number): SaloneroDay => ({
@@ -41,7 +45,7 @@ describe('VentasICP', () => {
       fila('e-fo', 0, 85_000),             // barra: cobró del pool, sin propina declarada
       fila('e-aj', 8_000, 10_000),         // caja: entra al numerador del restaurante
     ]
-    const { container } = render(<VentasICP dias={DIAS} pm={{}} />)
+    const { container } = render(<MemoryRouter initialEntries={['/ventas?p=mes&d=2026-10-07']}><VentasICP /></MemoryRouter>)
     await waitFor(() => expect(container.querySelector('tbody tr')).not.toBeNull())
 
     const filas = [...container.querySelectorAll('tbody tr')]

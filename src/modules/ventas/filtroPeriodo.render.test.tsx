@@ -46,7 +46,7 @@ function ConBarra({ n, porDefecto }: { n: string; porDefecto?: TipoPeriodoV2 }) 
 const marcador = (n: string, porDefecto?: TipoPeriodoV2) => ({ default: () => <ConBarra n={n} porDefecto={porDefecto} /> })
 vi.mock('./VentasResumen', () => marcador('resumen'))
 vi.mock('./VentasProductos', () => marcador('productos'))
-vi.mock('./VentasEquipo', () => marcador('equipo'))
+vi.mock('./VentasEquipo', () => marcador('equipo', 'mesALaFecha'))
 vi.mock('./VentasRegalias', () => marcador('regalias'))
 vi.mock('./VentasTiempos', () => marcador('tiempos', 'mesALaFecha'))
 vi.mock('./VentasEnVivo', () => ({ default: ({ localInicial }: { localInicial: string | null }) => <div data-testid="vista" data-que={`envivo|${localInicial ?? '-'}`} /> }))
@@ -92,13 +92,15 @@ describe('el período se conserva', () => {
     }
   })
 
-  it('sin haber elegido nada, cada pestaña abre en lo suyo, como siempre: «Tiempos» en «Mes», el resto en «Ayer»', async () => {
+  it('sin haber elegido nada, cada pestaña abre en lo suyo, como siempre: «Tiempos» y «Equipo» en «Mes», el resto en «Ayer»', async () => {
     abrir('/ventas')
     await que(`resumen|${AYER}|-|ambos`)
     pestana('Tiempos')
     await que(`tiempos|${MES}|-|ambos`)
     porMenu('Equipo de Ventas')
-    await que(`equipo|${AYER}|-|ambos`)
+    await que(`equipo|${MES}|-|ambos`)
+    porMenu('Productos')
+    await que(`productos|${AYER}|-|ambos`)
     porMenu('Tiempos')
     await que(`tiempos|${MES}|-|ambos`)
   })
@@ -110,6 +112,8 @@ describe('el período se conserva', () => {
     await waitFor(() => expect(nav.url).toContain('p=ayer'))
     porMenu('Tiempos')
     await que(`tiempos|${AYER}|-|ambos`)
+    porMenu('Equipo de Ventas')
+    await que(`equipo|${AYER}|-|ambos`)
   })
 
   it('elegir solo el local o la comparación los hereda sin inventar un período', async () => {
@@ -210,7 +214,7 @@ describe('la memoria no pisa a la dirección', () => {
   })
 
   it.each([
-    ['tab=resumen', `resumen|${AYER}|-|ambos`], ['tab=tiempos', `tiempos|${MES}|-|ambos`], ['tab=equipo', `equipo|${AYER}|-|ambos`],
+    ['tab=resumen', `resumen|${AYER}|-|ambos`], ['tab=tiempos', `tiempos|${MES}|-|ambos`], ['tab=equipo', `equipo|${MES}|-|ambos`],
     ['tab=hoy', `resumen|${AYER}|-|ambos`], ['tab=ventas', `resumen|${MES}|-|ambos`], ['tab=calendario', `tiempos|${MES}|-|ambos`],
     ['tab=analisis', 'tiempos|2026-01-01|2026-11-17|-|ambos'], ['tab=evaluacion', 'equipo|2026-10-19|2026-11-17|-|ambos'],
     ['tab=resumen&p=mes', 'resumen|2026-10-01|2026-10-31|-|ambos'],
@@ -227,7 +231,7 @@ describe('la memoria no pisa a la dirección', () => {
     await que('resumen|2026-10-05|2026-10-11|-|ambos')
     vi.setSystemTime(new Date('2026-11-19T15:00:00Z'))   // el 19, a las 9 de la mañana
     porMenu('Equipo de Ventas')
-    await que('equipo|2026-11-18|2026-11-18|-|ambos')
+    await que('equipo|2026-11-01|2026-11-18|-|ambos')
     tocar('Mes')
     await que('equipo|2026-11-01|2026-11-18|-|ambos')
     cleanup()

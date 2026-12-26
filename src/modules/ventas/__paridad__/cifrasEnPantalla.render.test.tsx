@@ -77,7 +77,7 @@ async function abrirTodo(raiz: string) {
   }
 }
 
-const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"]'
+const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"], [data-bloque="periodo-de-arriba"], [data-comparacion]'
 /**
  * Dónde se lee cada vista. Desde el PR 3 una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya. La foto es
  * de una vista por vez, así que se lee solo esa; la prueba «con todas sus secciones» mira la pestaña entera.
@@ -259,6 +259,11 @@ async function leerVista(raiz: Element): Promise<Pantalla> {
 }
 
 /** Lee la pantalla ya montada y abierta. `revisar` mira algo más antes de desmontarla. */
+/**
+ * En main «Equipo» sin período abría en «Ayer»; desde el 25-dic (decisión del dueño), en «Mes». La foto sin período se compara con
+ * «Ayer» puesto a mano; lo que abre ahora se compara con la foto del mes (abajo).
+ */
+const comoEnMain = (consulta: string) => (/^tab=equipo(?!.*&v=)(?!.*p=)/.test(consulta) ? `${consulta}&p=ayer` : consulta)
 async function leer(role: string, consulta: string, revisar?: () => void): Promise<Pantalla> {
   st.role = role
   render(<MemoryRouter initialEntries={[`/ventas?${consulta}`]}><VentasModule /></MemoryRouter>)
@@ -291,7 +296,7 @@ function revisarMeta() {
   if (ritmo !== 100) expect(el('[data-meta="ritmo"] .est-cifra-val [data-tono]').getAttribute('data-tono')).toBe(ritmo > 100 ? 'musgo' : 'laca')
 }
 function leerHoy(): Record<string, string> {
-  const h = document.querySelector('[data-bloque="hoy"]')
+  const h = document.querySelector('[data-bloque="hoy"], [data-bloque="periodo-de-arriba"], [data-comparacion]')
   if (!h) return {}
   const de = (sel: string) => partir(h.querySelector(sel)!.textContent!)
   const cmp = h.querySelector('[data-hoy="comparacion"] strong')!
@@ -309,7 +314,7 @@ const PERIODOS = [
 ]
 const CON_BARRA = ['resumen', 'productos', 'equipo', 'tiempos', 'regalias']
 const SIN_BARRA = [
-  'tab=envivo', 'tab=productos&v=mix', 'tab=productos&v=menu', 'tab=equipo&v=lineas', 'tab=equipo&v=icp', 'tab=equipo&v=cajas',
+  'tab=envivo', 'tab=productos&v=mix', 'tab=productos&v=menu',
   'tab=equipo&v=competencias', 'tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas',
 ]
 const CASOS: [string, string][] = [
@@ -342,7 +347,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   it.each(CASOS)('%s · %s', async (role, consulta) => {
     const clave = `${role} · ${consulta}`
     const hoy: Record<string, string> = {}
-    const p = await leer(role, consulta, () => { if (!ACTUALIZAR) { revisarMeta(); Object.assign(hoy, leerHoy()) } })
+    const p = await leer(role, comoEnMain(consulta), () => { if (!ACTUALIZAR) { revisarMeta(); Object.assign(hoy, leerHoy()) } })
     if (ACTUALIZAR) { foto[clave] = p; return }
     const antes = deLaFoto(clave)
     expect(antes, 'esta vista no está en la foto').toBeDefined()
@@ -364,8 +369,38 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     afterAll(() => pantallaDe(1280))
     it.each(CASOS.filter(([, q]) => /^tab=(equipo|productos|tiempos|regalias|envivo)(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
       if (ACTUALIZAR) return
-      const p = await leer(role, consulta)
+      const p = await leer(role, comoEnMain(consulta))
       expect(comparar(aplanar(deLaFoto(`${role} · ${consulta}`)!), aplanar(p), EQUIVALENCIAS)).toEqual([])
+    }, 60_000)
+  })
+
+  it('«Equipo» sin período elegido es el mes en curso, igual que la foto de «Mes»', async () => {
+    if (!ACTUALIZAR) expect(comparar(aplanar(deLaFoto('owner · tab=equipo&p=mesALaFecha')!), aplanar(await leer('owner', 'tab=equipo')), EQUIVALENCIAS)).toEqual([])
+  }, 60_000)
+
+  // PR 8 · ICP, Cajas y canales y Por línea pasaron al período de arriba, que llega hasta ayer. En la foto miraban «el mes, con hoy»
+  // (1 al 17): se leen desde el día siguiente, cuando «Mes» son esos mismos días de la misma base.
+  describe('las que ahora usan el período de arriba, con los mismos días que en la foto', () => {
+    beforeAll(() => { vi.setSystemTime(new Date('2026-12-19T02:40:00Z')) })
+    afterAll(() => { vi.setSystemTime(AHORA) })
+    const contraLaFoto = async (v: string) => comparar(aplanar(deLaFoto(`owner · tab=equipo&v=${v}`)!), aplanar(await leer('owner', `tab=equipo&v=${v}&p=mesALaFecha`)), EQUIVALENCIAS)
+    it('Cajas y canales: igual, salvo los botones «7 días» y «15 días», que eran del filtro propio', async () => {
+      if (!ACTUALIZAR) expect(await contraLaFoto('cajas')).toEqual(['«# días» dice 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 y en main era 15 | 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 | 7'])
+    }, 60_000)
+    it('ICP: igual, salvo que sin turnos de propina ya no dice 0 %', async () => {
+      if (ACTUALIZAR) return
+      const tabla = '«# / Salonero / Ventas / Propina electrónica / ICP / Nivel / Turnos / Horas / Cobrado del reparto / Cobrado/turno / Cobrado/hora / Prom/PAX» · RESTAURANTE'
+      const dif = (await contraLaFoto('icp')).sort()
+      expect(dif.filter(d => !d.includes(tabla))).toEqual([
+        'falta: «ICP Restaurante — Diciembre 2026 › # propina electrónica / # vendido por saloneros» → ₡0 · ₡2.885.500',
+        'sobra: «ICP Restaurante — Diciembre 2026 › sin datos de propina electrónica / # vendido por saloneros» → ₡2.885.500',
+        '«ICP Restaurante — Diciembre 2026» dice — y en main era 0,0%',
+      ].sort())
+      expect(dif.filter(d => d.includes(tabla)).map(d => d.replace(/^.*» dice /, '')).sort()).toEqual(['— y en main era 0,0%', '— y en main era ₡0', '— y en main era ₡0'])
+    }, 60_000)
+    it('Por línea: la foto es de antes de tocar «Leer»; ahora lee sola (sus cifras: `unPeriodo.paridad`)', async () => {
+      if (ACTUALIZAR) return
+      expect((await contraLaFoto('lineas')).filter(d => !d.startsWith('sobra: '))).toEqual([])
     }, 60_000)
   })
 
@@ -377,7 +412,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   ])('owner · «%s» con todas sus secciones abiertas = sus vistas', async (tab, vistas) => {
     if (ACTUALIZAR) return
     st.role = 'owner'
-    render(<MemoryRouter initialEntries={[`/ventas?tab=${tab}`]}><VentasModule /></MemoryRouter>)
+    render(<MemoryRouter initialEntries={[`/ventas?${comoEnMain(`tab=${tab}`)}`]}><VentasModule /></MemoryRouter>)
     await quieta()
     for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) { fireEvent.click(b); await quieta() }
     const pantallas = [...document.querySelectorAll('.vt-content [data-pantalla]')]
@@ -385,14 +420,20 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     await abrirTodo('.vt-content')
     // Lo que hay fuera de las vistas son solo los titulares: sin eso, no queda ninguna cifra suelta.
     expect(aplanar(leerPantalla(document.querySelector('.vt-content')!, `${AFUERA}, [data-pantalla], .vt-seccion-cab`)).size).toBe(0)
+    const leidas = new Map<string, Pantalla>()
     for (const consulta of vistas) {
       const v = consulta.includes('&v=') ? new URLSearchParams(consulta).get('v')! : null
       const id = v === null ? pantallas.map(e => e.getAttribute('data-pantalla')).find(x => x === (tab === 'ajustes' ? 'metas' : tab))! : VISTA_DE[v]
       const p = await leerVista(document.querySelector(`.vt-content [data-pantalla="${id}"]`)!)
-      expect(comparar(aplanar(deLaFoto(`owner · ${consulta}`)!), aplanar(p), EQUIVALENCIAS), consulta).toEqual([])
+      // Las tres del PR 8 no están en la foto con este período: tienen que decir lo mismo que abiertas solas.
+      if (DEL_PR_8.test(consulta)) leidas.set(consulta, p)
+      else expect(comparar(aplanar(deLaFoto(`owner · ${consulta}`)!), aplanar(p), EQUIVALENCIAS), consulta).toEqual([])
     }
+    cleanup()
+    for (const [consulta, p] of leidas) expect(aplanar(p), consulta).toEqual(aplanar(await leer('owner', `${consulta}&p=ayer`)))
   }, 120_000)
 })
+const DEL_PR_8 = /v=(lineas|icp|cajas)$/
 const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 'salolineas', icp: 'icp', cajas: 'cajeros', competencias: 'competencias', catalogo: 'config', internas: 'internas' }
 
 it('ninguna equivalencia está de más (corre después de todos los casos)', () => {

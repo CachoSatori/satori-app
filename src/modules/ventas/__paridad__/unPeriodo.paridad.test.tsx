@@ -329,3 +329,34 @@ it.each(['owner', 'manager', 'contador'])('%s ve las tres, como en main', async 
     for (const n of ['ICP', 'Cajas y canales', 'Por línea']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
   } finally { cleanup(); st.role = 'owner' }
 }, 60_000)
+
+describe('sin período elegido', () => {
+  const dicen = () => [document.querySelector('.vt-periodo .vt-rango-txt strong')!.textContent, ...[...document.querySelectorAll('[data-bloque="periodo-de-arriba"] strong')].map(e => e.textContent)]
+  const abrir = async (url: string) => {
+    render(<MemoryRouter initialEntries={[url]}><VentasModule /></MemoryRouter>)
+    await quieta()
+    for (const n of ['Cajas y canales', 'Por línea']) { tocar(n); await quieta() }
+  }
+  it('«Equipo» y sus tres secciones abren en el mismo: el mes en curso, hasta ayer', async () => {
+    await abrir('/ventas?tab=equipo&v=icp')
+    expect(dicen()).toEqual(Array(4).fill('1–16 dic · hasta ayer'))
+    // La ficha también: es de la misma pantalla.
+    fireEvent.click(document.querySelector('table[aria-label="Equipo"] tbody button')!)
+    expect(screen.getByRole('dialog').textContent).toContain('1–16 dic')
+    cleanup()
+  }, 60_000)
+  it('el día 1 no hay días cerrados del mes: se ve el mes anterior entero, como en «Tiempos», y ningún cero', async () => {
+    vi.setSystemTime(new Date('2026-12-02T02:40:00Z'))   // 1-dic, 20:40 en Costa Rica
+    try {
+      render(<MemoryRouter initialEntries={['/ventas?tab=tiempos']}><VentasModule /></MemoryRouter>)
+      await quieta()
+      const tiempos = document.querySelector('.vt-periodo .vt-rango-txt strong')!.textContent
+      cleanup()
+      expect(tiempos).toBe('1–30 nov')
+      await abrir('/ventas?tab=equipo&v=icp')
+      expect(dicen()).toEqual(Array(4).fill(tiempos))
+      expect(document.querySelector('[data-pantalla="cajeros"] .vt-kpi-val')!.textContent).toMatch(/^₡[1-9]/)
+      cleanup()
+    } finally { vi.setSystemTime(AHORA) }
+  }, 60_000)
+})

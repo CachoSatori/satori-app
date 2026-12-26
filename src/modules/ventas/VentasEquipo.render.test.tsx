@@ -129,10 +129,10 @@ describe('«Equipo» · qué ve cada rol', () => {
 })
 
 describe('«Equipo» · la barra global', () => {
-  it('abre en «Ayer» (el «Ranking del día») y en Santa Teresa aunque otro local venga primero en la lista (D16)', async () => {
+  it('abre en «Mes», el mes en curso hasta ayer (dueño, 25-dic), y en Santa Teresa aunque otro local venga primero en la lista (D16)', async () => {
     await abrir()
     await waitFor(() => expect(pedidos.some(p => p.fn === 'lineas')).toBe(true))
-    expect(pedidos.filter(p => p.fn === 'lineas')).toEqual([{ fn: 'lineas', local: 'santa-teresa', desde: '2026-11-17', hasta: '2026-11-17' }])
+    expect(pedidos.filter(p => p.fn === 'lineas')).toEqual([{ fn: 'lineas', local: 'santa-teresa', desde: '2026-11-01', hasta: '2026-11-17' }])
     expect((screen.getByLabelText('Local') as HTMLSelectElement).value).toBe('santa-teresa')
   })
 

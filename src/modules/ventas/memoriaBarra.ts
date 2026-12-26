@@ -10,8 +10,9 @@ import type { Tab } from './ventasTabs'
 
 /** Las pestañas con el filtro de período, con el que abre cada una si no hay nada elegido. */
 export const PERIODO_DE_VISTA: Readonly<Partial<Record<Tab, TipoPeriodoV2>>> = {
-  resumen: PERIODO_POR_DEFECTO, productos: PERIODO_POR_DEFECTO, equipo: PERIODO_POR_DEFECTO, regalias: PERIODO_POR_DEFECTO,
-  tiempos: 'mesALaFecha',
+  resumen: PERIODO_POR_DEFECTO, productos: PERIODO_POR_DEFECTO, regalias: PERIODO_POR_DEFECTO,
+  // «Equipo», en el mes en curso (decisión del dueño, 25-dic). De acá lo leen la pantalla, su ficha y sus tres secciones.
+  tiempos: 'mesALaFecha', equipo: 'mesALaFecha',
 }
 
 /** Solo lo que la persona ELIGIÓ (lo que está escrito en la dirección). Un valor por defecto no se hereda. */
@@ -39,7 +40,7 @@ export function olvidarBarra(): void { memoria = null }
 
 /**
  * La dirección de una vista completada con lo elegido antes, o `null` si no hay nada que completar. Lo que la dirección ya
- * dice, gana. Sin período elegido cada vista abre en el suyo («Tiempos» en «Mes», el resto en «Ayer»). A «En vivo» solo le
+ * dice, gana. Sin período elegido cada vista abre en el suyo («Tiempos» y «Equipo» en «Mes», el resto en «Ayer»). A «En vivo» solo le
  * pasa el local: no tiene período.
  */
 export function completarBarra(vista: Tab, sp: URLSearchParams, quien: string, dia: string): URLSearchParams | null {

@@ -59,15 +59,15 @@ describe.each(MOMENTOS)('a las $hora del 30-nov', ({ utc }) => {
     vi.setSystemTime(new Date(utc))
   })
 
-  it('Por línea y Cajas y canales: «Ayer» es el 29 y «Mes», del 1 al 29 (PR 8: el período de arriba)', () => {
+  it('Por línea y Cajas y canales: sin período, el mes hasta el 29; «Ayer», el 29 (PR 8: el período de arriba)', () => {
     const abrir = (ui: React.ReactElement, p: string) => { render(<MemoryRouter initialEntries={[`/ventas?tab=equipo${p}`]}>{ui}</MemoryRouter>) }
     abrir(<VentasSaloneroLineas />, '')
-    expect(vi.mocked(getLentesDesdePos).mock.lastCall![0]).toEqual({ desde: '2026-11-29', hasta: '2026-11-29' })
-    expect(screen.getByText('Dom 29 nov')).toBeTruthy()
-    cleanup()
-    abrir(<VentasCajeros />, '&p=mesALaFecha')
-    expect(vi.mocked(cargarLineasPeriodo).mock.lastCall![1]).toMatchObject({ desde: '2026-11-01', hasta: '2026-11-29' })
+    expect(vi.mocked(getLentesDesdePos).mock.lastCall![0]).toEqual({ desde: '2026-11-01', hasta: '2026-11-29' })
     expect(screen.getByText('1–29 nov · hasta ayer')).toBeTruthy()
+    cleanup()
+    abrir(<VentasCajeros />, '&p=ayer')
+    expect(vi.mocked(cargarLineasPeriodo).mock.lastCall![1]).toMatchObject({ desde: '2026-11-29', hasta: '2026-11-29' })
+    expect(screen.getByText('Dom 29 nov')).toBeTruthy()
   })
 
   it('Competencias: la que termina hoy sigue «En curso» y el contador no se adelanta', () => {

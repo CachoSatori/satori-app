@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { basesDe, leerBarra, periodoDeBarra } from './barraVentasV2'
+import { PERIODO_DE_VISTA } from './memoriaBarra'
 import type { BaseId, PeriodoV2 } from './periodos'
 import { getLocalesVentas, type LocalVentas } from './resumenV2Datos'
 import { useHoyCR } from './useRelojVisible'
@@ -24,7 +25,7 @@ export function usePeriodoDeArriba(): PeriodoDeArriba {
   const { profile } = useAuth()
   const role = profile?.role ?? ''
   const [sp] = useSearchParams()
-  const { tipo, dia, desde, hasta, comparar, local: pedido } = useMemo(() => leerBarra(sp), [sp])
+  const { tipo, dia, desde, hasta, comparar, local: pedido } = useMemo(() => leerBarra(sp, PERIODO_DE_VISTA.equipo), [sp])
   const hoy = useHoyCR()
   const { periodo } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoy), [tipo, dia, desde, hasta, hoy])
   const [locales, setLocales] = useState<LocalVentas[]>([])

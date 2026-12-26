@@ -191,6 +191,8 @@ function revisarTitularDia(raiz: Element) {
   if (!dicho) { if (t) expect(partir(t.textContent!).cifras).toEqual([]); return }
   const fila = [...raiz.querySelectorAll('table[aria-label="Día de semana"] [data-dow]')].find(f => f.querySelector('td')!.firstChild!.textContent!.toLowerCase() === dicho[1])!
   expect(fila.querySelectorAll('td')[1].textContent).toBe(dicho[2])
+  const promedios = [...raiz.querySelectorAll('table[aria-label="Día de semana"] [data-dow]')].map(f => Number(f.querySelectorAll('td')[1].textContent!.replace(/\D/g, '')))
+  expect(Number(dicho[2].replace(/\D/g, '')), 'el titular es el promedio más alto').toBe(Math.max(...promedios))
 }
 
 /** Una vista ya abierta, con lo que se ve al tocar puesto en su lugar. */

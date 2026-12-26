@@ -446,6 +446,7 @@ button.vt-nav-tab {
 .vt-module .vt-tbl { font-size: 14px; }
 .vt-module .vt-tbl thead th { font-size: 13px; letter-spacing: 0; }
 .vt-module :is(.vt-range-btn, .vt-period-btn, .vt-tab-btn, .tips-btn-ghost, .cash-back-btn) { min-height: 44px; font-size: 14px; letter-spacing: 0; }
+.vt-module .tips-btn-teal { font-size: 14px; }
 .vt-module :is(.vt-date-input, .vt-meta-input-sm) { min-height: 44px; font-size: 16px; }
 .vt-module :is(.role-badge, .cd-prefix) { font-size: 13px; }
 .vt-module .cd-monto-input { min-height: 44px; }

@@ -29,15 +29,15 @@ import type { Employee } from '../../shared/types/database'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { AttendanceRow } from '../../shared/api/tips'
 import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
-import { fechasDelPeriodo } from './barraVentasV2'
+import { baseConFechas, fechasDelPeriodo } from './barraVentasV2'
 import { claseCambio } from './columnasEquipo'
 import { getPropinasRango } from './equipoPropinas'
 import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPeriodo'
 import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
-import { partirTramo } from './resumenV2Datos'
-import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
+import { partirTramo, trasElResumen } from './resumenV2Datos'
+import { useLeido, usePeriodoDeArriba, type Leido } from './usePeriodoDeArriba'
 import { aggSalonero, allDates, allSaloneros, availableMonths, fi, fmtMonthLabel } from './ventasUtils'
 
 // Local normName since ventasUtils doesn't export it — keeps ICP self-contained
@@ -68,6 +68,15 @@ function icpLabel(icp: number): string {
 const propinasDe = async (local: string, r: Rango): Promise<AttendanceRow[]> =>
   (await Promise.all(partirTramo(r).map(t => getPropinasRango(t.desde, t.hasta, local)))).flat()
 
+/** En cuántos días con ventas no hay un turno de propinas cerrado: ahí el ICP sale más bajo que el real. */
+function diasSinTurnoDe(fechas: readonly string[], propinas: readonly AttendanceRow[]): number {
+  const conTurno = new Set(propinas.map(t => t.session_date))
+  return fechas.filter(f => !conTurno.has(f)).length
+}
+
+/** El ICP de cada base (`icp` null = sin turnos de propina) y a cuántos de sus días les falta el turno. */
+type IcpDeBases = Partial<Record<BaseId, { icp: ReturnType<typeof icpEquipoDelMes> | null; dias: number; sinTurno: number }>>
+
 interface Datos { lineas: LineasPeriodo; propinas: AttendanceRow[] }
 const cargar = async (local: string, r: Rango): Promise<Datos> => {
   const [lineas, propinas] = await Promise.all([cargarLineasPeriodo(local, r), propinasDe(local, r)])
@@ -88,7 +97,7 @@ export default function VentasICP() {
   const { periodo, local, hoy, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
   const leer = useCallback(async () => {
-    const [d, empleados] = await Promise.all([cargar(local, periodo), getAllEmployees()])
+    const [d, empleados] = await Promise.all([trasElResumen(local, periodo, () => cargar(local, periodo)), getAllEmployees()])
     return { ...d, empleados }
   }, [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
@@ -96,12 +105,13 @@ export default function VentasICP() {
   const leerTendencia = useCallback(() => cargar(local, rangoTendencia(hoy)), [local, hoy])
   const tendencia = useLeido(`${local}|${hoy}`, leido.d ? leerTendencia : null)
   const leerBases = useCallback(async () => {
-    const out: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> = {}
+    const out: IcpDeBases = {}
     await Promise.all(bases.map(async id => {
       const b = periodo.bases[id]
       if (!b) return
       const { lineas, propinas } = await cargar(local, b)
-      out[id] = propinas.length > 0 ? icpEquipoDelMes(propinas, fechasDe(lineas.dias, b), lineas.dias, lineas.pm) : null
+      const fechas = fechasDe(lineas.dias, b)
+      out[id] = { icp: propinas.length > 0 ? icpEquipoDelMes(propinas, fechas, lineas.dias, lineas.pm) : null, dias: fechas.length, sinTurno: diasSinTurnoDe(fechas, propinas) }
     }))
     return out
   }, [local, periodo, bases])
@@ -112,7 +122,7 @@ export default function VentasICP() {
       <Encabezado de={de} />
       <Lectura de={de} leido={leido}>
         {d => <Contenido periodo={periodo} bases={bases} {...d} tendencia={tendencia.d} falloTendencia={tendencia.error !== null}
-          icpBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+          contra={contra} />}
       </Lectura>
     </div>
   )
@@ -122,14 +132,13 @@ export default function VentasICP() {
 const nombrePeriodo = (p: PeriodoV2) => (p.tipo === 'mes' || p.tipo === 'mesALaFecha' ? fmtMonthLabel(p.desde.slice(0, 7)) : fechasDelPeriodo(p))
 const puntos = (x: number) => (Math.abs(x) < 0.05 ? '0,0 pts' : `${x > 0 ? '▲ +' : '▼ −'}${Math.abs(x).toFixed(1).replace('.', ',')} pts`)
 
-function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: employees, tendencia, falloTendencia, icpBase }: Datos & {
+function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: employees, tendencia, falloTendencia, contra }: Datos & {
   periodo: PeriodoV2
   bases: BaseId[]
   empleados: Employee[]
   tendencia: Datos | null
   falloTendencia: boolean
-  /** `null` = todavía se lee. */
-  icpBase: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> | null
+  contra: Leido<IcpDeBases>
 }) {
   const { dias, pm } = lineas
   const fechas = useMemo(() => fechasDe(dias, periodo), [dias, periodo])
@@ -229,8 +238,12 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
 
   // Sin turnos de propina cerrados no hay ICP: decir 0 % sería falso.
   const sinPropinas = tipData.length === 0
-  const conTurno = useMemo(() => new Set(tipData.map(t => t.session_date)), [tipData])
-  const diasSinTurno = fechas.filter(f => !conTurno.has(f)).length
+  const diasSinTurno = useMemo(() => diasSinTurnoDe(fechas, tipData), [fechas, tipData])
+
+  const basesIncompletas = bases.flatMap(id => {
+    const b = contra.d?.[id]
+    return b && b.sinTurno > 0 ? [{ id, ...b }] : []
+  })
 
   if (icpData.length === 0) {
     return (
@@ -246,6 +259,14 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
       ) : diasSinTurno > 0 && (
         <AvisoSuelto tipo="atencion" titulo="Faltan propinas.">
           En {diasSinTurno} de {fechas.length} días con ventas no hay un turno de propinas cerrado: el ICP sale más bajo que el real.
+        </AvisoSuelto>
+      )}
+      {!sinPropinas && <FalloComparacion leido={contra} />}
+      {!sinPropinas && basesIncompletas.length > 0 && (
+        <AvisoSuelto tipo="atencion" titulo="Faltan propinas en la comparación.">
+          {basesIncompletas.map(({ id, icp, dias: n, sinTurno }) => icp === null
+            ? `En ${baseConFechas(periodo, id)} no hay turnos de propinas cerrados: no se puede comparar.`
+            : `En ${sinTurno} de ${n} días con ventas de ${baseConFechas(periodo, id)} no hay un turno de propinas cerrado: ese ICP sale más bajo que el real.`).join(' ')}
         </AvisoSuelto>
       )}
       <div className="vt-sl" style={{ marginBottom: '0.4rem' }}>Índice de Conversión de Propina</div>
@@ -268,9 +289,9 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
             {sinPropinas ? 'sin datos de' : fi(restPropina)} propina electrónica / {fi(restVentas)} vendido por saloneros
           </div>
           {!sinPropinas && (
-            <Contra periodo={periodo} bases={bases} valor={id => {
-              if (icpBase === null) return undefined
-              const b = icpBase[id]
+            <Contra periodo={periodo} bases={bases} fallo={contra.error !== null} valor={id => {
+              if (contra.d === null) return undefined
+              const b = contra.d[id]?.icp
               if (!b || b.ventas <= 0) return null
               const x = restICP - b.icp
               return { cambio: puntos(x), clase: claseCambio(x), base: `${b.icp.toFixed(1).replace('.', ',')} %` }

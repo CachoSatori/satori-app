@@ -99,6 +99,19 @@ describe('lo que vino de «Mix» e «Ing. Menú» (PR 9)', () => {
     expect(linea('Unidades').querySelector('strong')!.textContent).toBe('2')
   })
 
+  it('«Unidades» dice cuántas fueron en ₡0, sin el empaque ni las personas, y sin ninguna no lo dice', async () => {
+    let cero = 3
+    api.getVentasProductos.mockImplementation(async () => {
+      const r = delPeriodo(1), [gyoza, ...resto] = r.productos
+      return { ...r, productos: [{ ...gyoza, unidadesCero: cero }, ...resto, { ...gyoza, codigo: '688', nombre: 'EMPAQUE FICTICIO', familia: 19, categoria: 'pax', unidades: 9, unidadesCero: 4, montoCts: 0 }] }
+    })
+    await ver('p=mes&d=2026-10-01')
+    expect([...linea('Unidades').children].slice(0, 2).map(e => e.textContent)).toEqual(['42', '3 en ₡0'])
+    cleanup(); cero = 0
+    await ver('p=mes&d=2026-10-01')
+    expect(linea('Unidades').textContent).not.toContain('en ₡0')
+  })
+
   it('el artículo de personas (PAX) sigue en su fila, pero no suma en «Unidades» ni en el ticket, tampoco en las bases', async () => {
     api.getVentasProductos.mockImplementation(async (_l: string, desde: string) => {
       const r = delPeriodo(1), n = desde === '2026-10-01' ? 90 : 7
@@ -110,7 +123,7 @@ describe('lo que vino de «Mix» e «Ing. Menú» (PR 9)', () => {
     expect([...linea('Unidades').querySelectorAll('[data-base]')].map(b => b.textContent!.match(/\((.+)\)/)![1])).toEqual(['42', '42'])
     expect(linea('Unidades').textContent).not.toContain('en ₡0')
     expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(2_143))
-    expect(document.body.textContent).toContain('No cuenta el artículo de personas (PAX).')
+    expect(document.body.textContent).toContain('Ninguna de las dos cuenta la fila «Pax»: ni el artículo de personas ni el empaque')
   })
 
   it('en la compu, el producto dice qué parte es de su sección y su cambio', async () => {

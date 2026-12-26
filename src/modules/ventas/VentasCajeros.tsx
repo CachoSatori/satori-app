@@ -9,10 +9,11 @@ import {
 import { CLAVES_CAJERO_TURNO, CLAVE_CAJERO_SALON, CLAVE_SISTEMA_OTROS } from './baldesNoMesero'
 import { claseCambio, fmtCambio } from './columnasEquipo'
 import { cargarLineasPeriodo } from './lineasPeriodo'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
 import { cambioPct } from './resumenV2'
-import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
+import { trasElResumen } from './resumenV2Datos'
+import { useLeido, usePeriodoDeArriba, type Leido } from './usePeriodoDeArriba'
 import { BloquesLentes } from './VentasSaloneroLineas'
 import { getLentesDesdePos, type LentesConNombres } from './saloneroLentesDatos'
 
@@ -31,7 +32,7 @@ export default function VentasCajeros() {
   const de = usePeriodoDeArriba()
   const { periodo, local, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(() => cargarLineasPeriodo(local, periodo), [local, periodo])
+  const leer = useCallback(() => trasElResumen(local, periodo, () => cargarLineasPeriodo(local, periodo)), [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
   const leerBases = useCallback(async () => {
     const out: Partial<Record<BaseId, Totales>> = {}
@@ -46,16 +47,16 @@ export default function VentasCajeros() {
     <div className="vt-section">
       <Encabezado de={de} />
       <Lectura de={de} leido={leido}>
-        {d => <Contenido key={clave} dias={d.dias} periodo={periodo} bases={bases} local={local} deBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+        {d => <Contenido key={clave} dias={d.dias} periodo={periodo} bases={bases} local={local} contra={contra} />}
       </Lectura>
     </div>
   )
 }
 
-function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
+function Contenido({ dias: diasEntrada, periodo, bases, local, contra: deBase }: {
   dias: DiasMap; periodo: PeriodoV2; bases: BaseId[]; local: string
-  /** `null` = todavía se lee. */
-  deBase: Partial<Record<BaseId, Totales>> | null
+  /** Las mismas cifras en cada base. */
+  contra: Leido<Partial<Record<BaseId, Totales>>>
 }) {
   const { desde: from, hasta: to } = periodo
   // Las cajas de turno con su clave canónica: si hay más de un nombre para el mismo turno en un día, se suman.
@@ -135,9 +136,9 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
   }, [range, dias, cajeroNames])
 
   const contra = (cual: keyof Totales, ahora: number) => (
-    <Contra periodo={periodo} bases={bases} valor={id => {
-      if (deBase === null) return undefined
-      const b = deBase[id]?.[cual]
+    <Contra periodo={periodo} bases={bases} fallo={deBase.error !== null} valor={id => {
+      if (deBase.d === null) return undefined
+      const b = deBase.d[id]?.[cual]
       const x = cambioPct(ahora, b)
       return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fi(b) }
     }} />
@@ -154,6 +155,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
   return (
     <>
       <AvisoRecortado periodo={periodo} />
+      <FalloComparacion leido={deBase} />
       <p className="vt2-nota">{range.length} días</p>
       {/* KPIs — el total son los DOS turnos y nada más */}
       <div className="vt-kpi-grid">

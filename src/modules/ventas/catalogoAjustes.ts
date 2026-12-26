@@ -15,6 +15,7 @@
 import type { CatalogoAjusteRpc, CatalogoProductosRpc, FamiliaPosRpc } from '../../shared/api/posNdf'
 import { CATEGORIAS, nombreFamilia } from './catalogoPos'
 import { sumarDias } from './periodos'
+import { causaDe } from './queHacer'
 
 /** Cómo se lee cada categoría en pantalla. */
 export const ROTULO_CATEGORIA: Readonly<Record<string, string>> = {
@@ -39,13 +40,19 @@ export const POR_PAGINA = 100
 /** Quién edita «rinde» y categoría (D-7). El nombre de una familia, solo el owner (mig 204). */
 export const ROLES_EDITAN_CATALOGO: readonly string[] = ['owner', 'manager']
 
-/** El error de la base, en palabras para la persona. */
+const NO_SE_GUARDO = {
+  sesion:       'No se pudo guardar: puede que la sesión se haya vencido. Salí, volvé a entrar y probá de nuevo.',
+  sinRespuesta: 'No se pudo guardar: la base no contestó. Revisá internet y probá de nuevo.',
+  otra:         'No se pudo guardar. Probá de nuevo; si sigue, avisá a la gerencia.',
+}
+
+/** El error al guardar, en palabras para la persona: nunca el texto de la base. */
 export function mensajeError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e ?? '')
   if (/No autorizado/i.test(m)) return 'No tenés permiso para cambiar esto en este local.'
   if (/fija su familia/i.test(m)) return 'La categoría de este producto la fija su familia.'
   if (/no lleva clase de mix/i.test(m)) return 'Este producto no es venta: no lleva clase de mix.'
-  return m ? `No se pudo guardar: ${m}` : 'No se pudo guardar.'
+  return NO_SE_GUARDO[causaDe(e)]
 }
 
 /** Días hacia atrás que cuentan como «nuevo» (S9). */

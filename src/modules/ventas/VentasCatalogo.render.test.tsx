@@ -162,6 +162,14 @@ describe('owner', () => {
     expect(H.getCatalogo).toHaveBeenCalledTimes(1)
   })
 
+  it('si falla el guardado por otra cosa, lo dice en palabras simples: nunca el texto de la base', async () => {
+    H.guardar.mockRejectedValueOnce(new Error('duplicate key value violates unique constraint "pos_producto_ajustes_pkey"'))
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Categoría · CERVEZA FICTICIA'), { target: { value: 'merch' } })
+    await waitFor(() => expect(screen.getAllByRole('alert')[0].textContent).toBe('CERVEZA FICTICIA: No se pudo guardar. Probá de nuevo; si sigue, avisá a la gerencia. Quedó como estaba.'))
+    expect(document.body.textContent).not.toMatch(/duplicate|constraint|pkey/)
+  })
+
   it('no hay ningún campo de subcategoría, tipo, clasificación ni costo (D-6 = A)', async () => {
     await abrir()
     const etiquetas = [...document.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')!.toLowerCase())

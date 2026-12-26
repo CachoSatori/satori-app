@@ -45,10 +45,11 @@ import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPerio
 import { electronicTipCrc } from './miRendimientoUtils'
 import { fechasCortas, type BaseId, type PeriodoV2 } from './periodos'
 import { cambioPct, type Lectura } from './resumenV2'
-import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalVentas } from './resumenV2Datos'
+import { cargarLecturaRango, cargarLecturaResumen, DIAS_PERIODO_LARGO, getLocalesVentas, trasElResumen, type LocalVentas } from './resumenV2Datos'
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { fi } from './ventasUtils'
+import { conUnReintento } from '../../shared/api/reintentoCorte'
 import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
 import FalloLectura from './FalloLectura'
 import { conIndicadores, sumar, tapasPorSalonero, VACIO } from './mixPorPersona'
@@ -109,7 +110,10 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
     const extra = detalle
       ? Promise.all([getPropinasRango(p.desde, p.hasta, local), getAllEmployees()]).then(([t, e]) => ({ t, e }), () => ({ t: null, e: null }))
       : Promise.resolve({ t: null, e: null })
-    Promise.all([cargarLecturaResumen(local, p), cargarLineasPeriodo(local, p), extra])
+    // En un período largo, primero el resumen y después lo demás (ver `trasElResumen`). Si el resumen falló, no se piden las líneas.
+    const resumen = cargarLecturaResumen(local, p)
+    const lineas = p.dias > DIAS_PERIODO_LARGO ? resumen.then(() => cargarLineasPeriodo(local, p)) : cargarLineasPeriodo(local, p)
+    Promise.all([resumen, lineas, extra])
       .then(([lectura, lineas, { t, e }]) => { if (vivo) setDatos({ clave, lectura, lineas, propinas: t, empleados: e }) })
       .catch(err => { if (vivo) setFallo({ clave, error: err }) })
     return () => { vivo = false }
@@ -124,7 +128,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
       Promise.resolve().then(() => { if (vivo) setMix({ clave, rpc: null }) })
       return () => { vivo = false }
     }
-    getVentasMix(local, periodo.desde, periodo.hasta)
+    trasElResumen(local, periodo, () => conUnReintento(() => getVentasMix(local, periodo.desde, periodo.hasta)))
       .then(rpc => { if (vivo) setMix({ clave, rpc }) }, () => { if (vivo) setMix({ clave, rpc: null }) })
     return () => { vivo = false }
   }, [clave, local, periodo, intento])
@@ -156,7 +160,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
       {error && <FalloLectura error={error.error} onReintentar={reintentar} />}
       {!d && !error && (
         <div className="vt2-cargando" role="status">
-          Leyendo las ventas del equipo en el PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…
+          Leyendo las ventas del equipo en el PoS{periodo.dias > DIAS_PERIODO_LARGO ? ' (período largo: puede tardar unos segundos)' : ''}…
         </div>
       )}
       {d && <Contenido d={d} periodo={periodo} bases={bases} metas={metas} detalle={detalle} local={local}

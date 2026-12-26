@@ -322,6 +322,16 @@ describe('la fila de pestañas', () => {
       expect(seVe(document.querySelector('.vt-pestanas-caja')!)).toBe(si)
       expect(seVe(document.querySelector('.shell-lateral')!)).toBe(!si)
     })
+    it('ningún texto de menos de 12 px donde los había: «111» y «222» en Por línea, «Guardar metas» en la compu', () => {
+      const conLineas = document.createElement('style')
+      conLineas.textContent = readFileSync(join(process.cwd(), 'src/modules/ventas/ventasEnVivo.css'), 'utf8')
+      document.head.appendChild(conLineas)
+      ancho(1280)
+      const { container } = render(<div className="vt-module"><p className="apos-nota"><code>111</code></p><button className="tips-btn-teal">Guardar metas</button></div>)
+      try {
+        for (const e of container.querySelectorAll('code, button')) expect(parseFloat(getComputedStyle(e).fontSize), e.textContent!).toBeGreaterThanOrEqual(13)
+      } finally { conLineas.remove() }
+    })
     it('sin el menú lateral, la fila queda también en la compu', async () => {
       ancho(1280)
       render(<MemoryRouter initialEntries={['/ventas']}><VentasModule /></MemoryRouter>)

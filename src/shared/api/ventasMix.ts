@@ -13,6 +13,7 @@
 // Owner, contador y el manager de sus locales; el resto 42501. Rango ≤ 401 días (DIAS_MAX_MIX; la base corta con 22023).
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ErrorDeBase } from './reintentoCorte'
 import { supabase } from './supabase'
 
 const sb = supabase as unknown as SupabaseClient
@@ -130,6 +131,6 @@ export function rangoMixValido(desde: string, hasta: string): boolean {
 /** `pos_ventas_mix` (mig 255). Rango de días de CAJA inclusivo, hasta 401 días. */
 export async function getVentasMix(local: string, desde: string, hasta: string): Promise<VentasMixRpc> {
   const { data, error } = await sb.rpc('pos_ventas_mix', { p_local: local, p_desde: desde, p_hasta: hasta })
-  if (error) throw new Error(error.message)
+  if (error) throw new ErrorDeBase(error)
   return parsearVentasMix(data)
 }

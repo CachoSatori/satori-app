@@ -18,9 +18,10 @@ import { useCallback } from 'react'
 
 import { nombreDePersona, type RolCodigo } from '../../shared/ndf/personasNdf'
 import { claseCambio, fmtCambio } from './columnasEquipo'
-import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, FalloComparacion, Lectura } from './PeriodoDeArriba'
 import type { BaseId } from './periodos'
 import { cambioPct } from './resumenV2'
+import { trasElResumen } from './resumenV2Datos'
 import {
   turnosSalonero,
   type FilaMesaPropia, type FilaVentaPropia, type LentesSaloneros,
@@ -215,7 +216,8 @@ export default function VentasSaloneroLineas() {
   const de = usePeriodoDeArriba()
   const { periodo, local, bases } = de
   const clave = `${local}|${periodo.desde}|${periodo.hasta}`
-  const leer = useCallback(() => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local), [local, periodo])
+  const leer = useCallback(
+    () => trasElResumen(local, periodo, () => getLentesDesdePos({ desde: periodo.desde, hasta: periodo.hasta }, local)), [local, periodo])
   const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
   const leerBases = useCallback(async () => {
     const out: Partial<Record<BaseId, { neta: number; tickets: number }>> = {}
@@ -228,11 +230,10 @@ export default function VentasSaloneroLineas() {
     return out
   }, [local, periodo, bases])
   const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
-  const deBase = contra.d ?? (contra.error !== null ? {} : null)
   const cambio = (cual: 'neta' | 'tickets', ahora: number, fmt: (n: number) => string) => (
-    <Contra periodo={periodo} bases={bases} valor={id => {
-      if (deBase === null) return undefined
-      const b = deBase[id]?.[cual]
+    <Contra periodo={periodo} bases={bases} fallo={contra.error !== null} valor={id => {
+      if (contra.d === null) return undefined
+      const b = contra.d[id]?.[cual]
       const x = cambioPct(ahora, b)
       return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fmt(b) }
     }} />
@@ -261,6 +262,7 @@ export default function VentasSaloneroLineas() {
         ) : (
           <>
             <AvisoRecortado periodo={periodo} />
+            <FalloComparacion leido={contra} />
             <div className="apos-kpis">
               <div className="apos-kpi is-principal">
                 <span className="apos-kpi-lbl">Neta del período</span>

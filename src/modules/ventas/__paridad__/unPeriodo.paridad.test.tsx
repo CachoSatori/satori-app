@@ -289,7 +289,10 @@ describe('lo que no se puede calcular se avisa; nunca un cero', () => {
       expect(p.cifras.get('ICP Restaurante — Noviembre 2026')).toEqual(['—'])
       expect(p.texto).not.toContain('0.0%')
       st.propinas = 'salteadas'
-      expect((await leer(<VentasICP />, 'p=mes&d=2026-11-10')).avisos).toEqual([expect.stringMatching(/^Faltan propinas\. En 10 de 30 días con ventas/)])
+      expect((await leer(<VentasICP />, 'p=mes&d=2026-11-10')).avisos).toEqual([
+        expect.stringMatching(/^Faltan propinas\. En 10 de 30 días con ventas/),
+        expect.stringMatching(/^Faltan propinas en la comparación\. En 10 de 31 días con ventas de mes anterior \(1–31 oct\) .* En 10 de 30 días con ventas de año pasado/),
+      ])
     } finally { st.propinas = 'todas' }
   }, 60_000)
 })

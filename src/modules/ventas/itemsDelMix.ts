@@ -2,8 +2,8 @@
 // unidades y la parte de cada producto en su sección.
 //
 // No lee ni redefine nada: suma y divide lo que `mixDelPeriodo` ya entrega, con la definición de ítem y de unidad de la tabla
-// «Mix por categoría», menos el artículo de personas del PoS (categoría «pax», la misma que decide la fila «Pax»): cuenta gente, no
-// productos vendidos. El total de unidades es la suma de la columna «Unidades» (también las de ₡0); el ticket por ítem es su
+// «Mix por categoría», menos la categoría «pax» (la fila «Pax»): el artículo de personas y el empaque, que el PoS carga en la misma
+// familia. No son productos vendidos. El total de unidades es la suma de la columna «Unidades» (también las de ₡0); el ticket por ítem es su
 // «Precio por ítem» para todas las categorías juntas (vendidas × rinde, sin las de ₡0). Sin datos es `null`, nunca 0.
 import type { CategoriaV2, MixV2, ProductoV2 } from './productosV2'
 

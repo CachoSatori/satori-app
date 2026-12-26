@@ -13,6 +13,7 @@
 // por tramo (≤ 366 días cada uno) en vez de decenas. Si la función todavía no existe en la base
 // (antes del pase a prod), se cae a la lectura de siempre por la 067, que da lo mismo.
 
+import { conUnReintento, ErrorDeBase } from '../../shared/api/reintentoCorte'
 import { supabase } from '../../shared/api/supabase'
 import { ordenarLocales } from '../../shared/utils/ordenLocales'
 import { getLineasDeTickets, getSaloneroNombres, getTicketsRango,
@@ -122,16 +123,16 @@ function leerTramoAgregado(local: string, r: Rango): Promise<ParteAgregada> {
   const k = `${local}|${r.desde}|${r.hasta}`
   let p = cacheAgregado.get(k)
   if (!p) {
-    p = (async () => {
+    p = conUnReintento(async () => {
       const { data, error } = await (supabase as unknown as {
         rpc: (f: string, a: object) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>
       }).rpc('pos_ventas_resumen', { p_local: local, p_desde: r.desde, p_hasta: r.hasta })
       if (error) {
         if (esFuncionInexistente(error)) throw new SinFuncionResumen(error.message)
-        throw new Error(error.message)
+        throw new ErrorDeBase(error)
       }
       return parsearResumenAgregado(data)
-    })()
+    })
     p.catch(() => cacheAgregado.delete(k))
     cacheAgregado.set(k, p)
   }
@@ -141,6 +142,19 @@ function leerTramoAgregado(local: string, r: Rango): Promise<ParteAgregada> {
 /** Todo lo que el Resumen necesita para un período, sin facturas repetidas entre tramos. */
 export async function cargarLecturaResumen(local: string, p: PeriodoV2): Promise<Lectura> {
   return cargarLecturaDeTramos(local, tramosDeLectura(p))
+}
+
+/** Desde cuántos días un período es largo: su lectura son decenas de pedidos y tarda varios segundos. */
+export const DIAS_PERIODO_LARGO = 62
+
+/**
+ * Lee algo pesado de un período. Si es largo, recién cuando terminó la lectura del resumen (bien o mal). La función de la 190 suma un año
+ * entero y la base la corta a los 8 s: si compite con las decenas de pedidos de facturas y líneas, no llega. En un período corto
+ * lee enseguida, junto con el resumen. Usa la misma memoria por tramo que `cargarLecturaResumen`: no repite pedidos, y quien llegue primero la arranca.
+ */
+export function trasElResumen<T>(local: string, p: PeriodoV2, leer: () => Promise<T>): Promise<T> {
+  if (p.dias <= DIAS_PERIODO_LARGO || funcionAusente) return leer()
+  return Promise.allSettled(tramosDeLectura(p).flatMap(r => partirTramo(r)).map(r => leerTramoAgregado(local, r))).then(leer)
 }
 
 /**
@@ -212,16 +226,16 @@ function leerInternas(local: string, r: Rango): Promise<InternaRpc[]> {
   const k = `${local}|${r.desde}|${r.hasta}`
   let p = cacheInternas.get(k)
   if (!p) {
-    p = (async () => {
+    p = conUnReintento(async () => {
       const { data, error } = await (supabase as unknown as {
         rpc: (f: string, a: object) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>
       }).rpc('pos_ventas_internas', { p_local: local, p_desde: r.desde, p_hasta: r.hasta })
       if (error) {
         if (esFuncionAusente(error, 'pos_ventas_internas')) throw new SinFuncionInternas(error.message)
-        throw new Error(error.message)
+        throw new ErrorDeBase(error)
       }
       return parsearInternas(data)
-    })()
+    })
     p.catch(() => cacheInternas.delete(k))
     cacheInternas.set(k, p)
   }

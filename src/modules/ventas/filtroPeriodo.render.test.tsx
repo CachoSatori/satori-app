@@ -120,6 +120,20 @@ describe('el período se conserva', () => {
     expect(nav.url).not.toContain('p=')
   })
 
+  it('cambiar SOLO el local o SOLO «Comparar con» no cuenta como elegir período: «Tiempos» sigue abriendo en «Mes»', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'local-b' } })
+    await que(`resumen|${AYER}|local-b|ambos`)
+    expect(nav.url).toBe('/ventas?local=local-b')
+    tocar(/^Más/)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Período' })).getByRole('button', { name: /^Año pasado, mismas fechas/ }))
+    await que(`resumen|${AYER}|local-b|anioFechas`)
+    expect(nav.url).not.toMatch(/[?&]p=/)
+    porMenu('Tiempos')
+    await que(`tiempos|${MES}|local-b|anioFechas`)
+  })
+
   it('cambiar de local no cambia el período ni la comparación', async () => {
     abrir('/ventas?tab=equipo&p=rango&desde=2026-10-05&hasta=2026-10-20&c=anio')
     await que('equipo|2026-10-05|2026-10-20|-|anio')
@@ -250,6 +264,79 @@ describe('«Hoy» abre «En vivo»', () => {
     await que('resumen|2026-11-16|2026-11-16|-|ambos')
     tocar('Período siguiente')
     await que(`resumen|${AYER}|-|ambos`)
+  })
+})
+
+describe('el cajón y el «Atrás» del teléfono', () => {
+  const cajon = () => screen.queryByRole('dialog', { name: 'Período' })
+  const elegir = (n: string) => fireEvent.click(within(cajon()!).getByRole('button', { name: n }))
+  const sinCajon = () => waitFor(() => expect(cajon()).toBeNull())
+  /** Llega a Ventas desde otra pantalla: si sobra un paso, el «Atrás» no sale; si falta, sale de más. */
+  const entrar = async () => {
+    abrir('/caja')
+    fireEvent.click(within(barraInferior()).getByRole('link', { name: /Ventas/ }))
+    await que(`resumen|${AYER}|-|ambos`)
+  }
+  const atras = () => act(() => nav.ir(-1))
+
+  it('lo cierra y sigue en la pestaña; otro «Atrás» recién sale', async () => {
+    await entrar()
+    tocar(/^Más/)
+    expect(cajon()).not.toBeNull()
+    expect(nav.url).toBe('/ventas')
+    atras()
+    await sinCajon()
+    await que(`resumen|${AYER}|-|ambos`)
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+
+  it.each([
+    ['«Atrás»', atras],
+    ['Listo', () => elegir('Listo')],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['tocar afuera', () => fireEvent.click(document.querySelector('.vt-velo')!)],
+    ['dos toques en «Listo»', () => { const b = within(cajon()!).getByRole('button', { name: 'Listo' }); act(() => { b.click(); b.click() }) }],
+  ])('cerrarlo con %s conserva lo elegido y no deja pasos de más', async (_, cerrar) => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Temporada')
+    elegir('Semana')
+    expect(cajon()).not.toBeNull()
+    cerrar()
+    await sinCajon()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    tocar(/cambiar$/)
+    cerrar()
+    await sinCajon()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+
+  it('«Hoy → En vivo» desde el cajón: «Atrás» vuelve a la pestaña, sin el cajón', async () => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Hoy → En vivo')
+    await que('envivo|santa-teresa')
+    atras()
+    await que(`resumen|${AYER}|-|ambos`)
+    expect(cajon()).toBeNull()
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+
+  it('elegir en el cajón y seguir a «Hoy → En vivo»: «Atrás» vuelve a lo elegido, sin pasos de más', async () => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Semana')
+    elegir('Hoy → En vivo')
+    await que('envivo|santa-teresa')
+    atras()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    expect(cajon()).toBeNull()
+    atras()
+    await screen.findByText('otra pantalla')
   })
 })
 

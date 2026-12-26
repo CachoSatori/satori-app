@@ -3,15 +3,16 @@
 // qué se compara. «Más» y el renglón de fechas abren el mismo cajón, con todas las opciones de antes. «Hoy» abre «En vivo».
 // El estado vive en la URL (`barraVentasV2.ts`); este componente solo lo pinta y lo cambia. El local va aparte
 // (`PildoraLocal.tsx`).
-import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLayoutEffect, useRef } from 'react'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Aviso } from '../../shared/ui/estandar'
 import type { PeriodoV2, TipoPeriodoV2 } from './periodos'
 import {
-  ROTULO_PERIODO, basesDe, comparacionCorta, fechasDelPeriodo, moverPeriodo, periodoEnPalabras, periodoSinBases,
+  ROTULO_PERIODO, basesDe, comparacionCorta, fechasDelPeriodo, escribirBarra, moverPeriodo, periodoEnPalabras, periodoSinBases,
   rotuloComparar, tocarPeriodo, type Comparar, type EstadoBarra,
 } from './barraVentasV2'
 import HojaVentas from './HojaVentas'
+import { useFichaEnHistorial } from './useFichaEnHistorial'
 
 interface Props {
   estado:   EstadoBarra
@@ -32,7 +33,20 @@ const rotulo = (t: TipoPeriodoV2) => (t === 'anioALaFecha' ? 'Año' : ROTULO_PER
 
 export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio, sinComparar = false }: Props) {
   const [sp, setSp] = useSearchParams()
-  const [abierta, setAbierta] = useState(false)
+  const { state, search } = useLocation()
+  // El cajón es un paso del historial: el «Atrás» del teléfono lo cierra, sin salir de la pestaña.
+  const { abierta: enHistorial, abrir, cerrar } = useFichaEnHistorial('cajonPeriodo')
+  const abierta = enHistorial !== null
+  // Adentro se elige sobre ese mismo paso (se reemplaza). Al cerrarlo, de la manera que sea, se vuelve al paso de abajo: lo
+  // elegido se le pasa ahí. Así ni se pierde lo elegido ni quedan pasos de más.
+  const enElCajon = (e: EstadoBarra) => setSp(escribirBarra(sp, e), { replace: true, state })
+  const elegido = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (abierta) { elegido.current = search; return }
+    const quedo = elegido.current
+    elegido.current = null
+    if (quedo !== null && quedo !== search) setSp(new URLSearchParams(quedo), { replace: true })
+  }, [abierta, search, setSp])
   const anterior = moverPeriodo(estado, periodo, -1)
   const sig = moverPeriodo(estado, periodo, 1)
   // Después de «Ayer» viene hoy, que no es un período: tiene su botón, y abre «En vivo».
@@ -43,8 +57,8 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
   const esHoy = periodo.tipo === 'hoy'
   const otro = !esHoy && !A_LA_VISTA.includes(tipo)
 
-  const boton = (t: TipoPeriodoV2, clase: string) => (
-    <button key={t} type="button" className={clase} aria-pressed={puesto(t)} onClick={() => onCambio(tocarPeriodo(estado, periodo, t))}>
+  const boton = (t: TipoPeriodoV2, clase: string, cambiar: (e: EstadoBarra) => void) => (
+    <button key={t} type="button" className={clase} aria-pressed={puesto(t)} onClick={() => cambiar(tocarPeriodo(estado, periodo, t))}>
       {rotulo(t)}
     </button>
   )
@@ -53,21 +67,20 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
     const n = new URLSearchParams(sp)
     n.set('tab', 'envivo'); n.delete('v'); n.set('local', local)
     if (n.get('p') === 'hoy') n.delete('p')
-    setAbierta(false)
-    setSp(n)
+    setSp(n, { replace: abierta })
   }
 
   return (
     <div className="est vt-periodo" role="group" aria-label="Período y comparación">
       <div className="vt-periodo-botones">
-        {A_LA_VISTA.map(t => boton(t, 'vt-preset'))}
-        <button type="button" className="vt-preset" aria-pressed={otro} aria-haspopup="dialog" onClick={() => setAbierta(true)}>
+        {A_LA_VISTA.map(t => boton(t, 'vt-preset', onCambio))}
+        <button type="button" className="vt-preset" aria-pressed={otro} aria-haspopup="dialog" onClick={() => abrir('sí')}>
           {otro ? rotulo(tipo) : 'Más'} <span aria-hidden="true">▾</span>
         </button>
       </div>
       <div className="vt-rango">
         <button type="button" className="vt-flecha" aria-label="Período anterior" disabled={!anterior} onClick={() => anterior && onCambio(anterior)}>‹</button>
-        <button type="button" className="vt-rango-txt" aria-haspopup="dialog" onClick={() => setAbierta(true)}>
+        <button type="button" className="vt-rango-txt" aria-haspopup="dialog" onClick={() => abrir('sí')}>
           <strong>{fechasDelPeriodo(periodo)}</strong>{' '}
           {!esHoy && <small>{sinComparar ? 'Esta pantalla no compara' : comparacionCorta(periodo, basesDe(estado.comparar))} <u>cambiar</u></small>}
         </button>
@@ -76,20 +89,20 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
       {aviso && <Aviso tipo="atencion" titulo={`${aviso}.`}>Se muestra «Ayer».</Aviso>}
 
       {abierta && (
-        <HojaVentas titulo="Período" onCerrar={() => setAbierta(false)}>
+        <HojaVentas titulo="Período" onCerrar={cerrar}>
           <div className="vt-opciones" role="group" aria-label="Tipo de período">
-            {EN_EL_CAJON.map(t => boton(t, 'vt-opcion'))}
+            {EN_EL_CAJON.map(t => boton(t, 'vt-opcion', enElCajon))}
             <button type="button" className="vt-opcion" onClick={verHoy}>Hoy → En vivo</button>
           </div>
           {estado.tipo === 'rango' && (
             <div className="vt-desde-hasta">
               <label><span className="est-etq">Desde</span>
                 <input type="date" aria-label="Desde" value={estado.desde ?? ''} max={periodo.N}
-                  onChange={e => onCambio({ ...estado, desde: e.target.value || undefined })} />
+                  onChange={e => enElCajon({ ...estado, desde: e.target.value || undefined })} />
               </label>
               <label><span className="est-etq">Hasta</span>
                 <input type="date" aria-label="Hasta" value={estado.hasta ?? ''} max={periodo.N}
-                  onChange={e => onCambio({ ...estado, hasta: e.target.value || undefined })} />
+                  onChange={e => enElCajon({ ...estado, hasta: e.target.value || undefined })} />
               </label>
             </div>
           )}
@@ -99,7 +112,7 @@ export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio,
             <div role="group" aria-label="Comparar con" className="vt-comparar">
               <span className="est-etq">Comparar con</span>
               {COMPARACIONES.map(c => (
-                <button key={c} type="button" className="vt-radio" aria-pressed={estado.comparar === c} onClick={() => onCambio({ ...estado, comparar: c, mismoPeriodo: true })}>
+                <button key={c} type="button" className="vt-radio" aria-pressed={estado.comparar === c} onClick={() => enElCajon({ ...estado, comparar: c, mismoPeriodo: true })}>
                   <i aria-hidden="true" /><span>{rotuloComparar(periodo, c)} <small>{comparacionCorta(periodo, basesDe(c))}</small></span>
                 </button>
               ))}

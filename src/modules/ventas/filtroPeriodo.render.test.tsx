@@ -267,6 +267,66 @@ describe('«Hoy» abre «En vivo»', () => {
   })
 })
 
+describe('el cajón y el «Atrás» del teléfono', () => {
+  const cajon = () => screen.queryByRole('dialog', { name: 'Período' })
+  const elegir = (n: string) => fireEvent.click(within(cajon()!).getByRole('button', { name: n }))
+  const sinCajon = () => waitFor(() => expect(cajon()).toBeNull())
+  /** Llega a Ventas desde otra pantalla: si sobra un paso, el «Atrás» no sale; si falta, sale de más. */
+  const entrar = async () => {
+    abrir('/caja')
+    fireEvent.click(within(barraInferior()).getByRole('link', { name: /Ventas/ }))
+    await que(`resumen|${AYER}|-|ambos`)
+  }
+  const atras = () => act(() => nav.ir(-1))
+
+  it('lo cierra y sigue en la pestaña; otro «Atrás» recién sale', async () => {
+    await entrar()
+    tocar(/^Más/)
+    expect(cajon()).not.toBeNull()
+    expect(nav.url).toBe('/ventas')
+    atras()
+    await sinCajon()
+    await que(`resumen|${AYER}|-|ambos`)
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+
+  it.each([
+    ['«Atrás»', atras],
+    ['Listo', () => elegir('Listo')],
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['tocar afuera', () => fireEvent.click(document.querySelector('.vt-velo')!)],
+    ['dos toques en «Listo»', () => { const b = within(cajon()!).getByRole('button', { name: 'Listo' }); act(() => { b.click(); b.click() }) }],
+  ])('cerrarlo con %s conserva lo elegido y no deja pasos de más', async (_, cerrar) => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Temporada')
+    elegir('Semana')
+    expect(cajon()).not.toBeNull()
+    cerrar()
+    await sinCajon()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    tocar(/cambiar$/)
+    cerrar()
+    await sinCajon()
+    await que(`resumen|${SEMANA}|-|ambos`)
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+
+  it('«Hoy → En vivo» desde el cajón: «Atrás» vuelve a la pestaña, sin el cajón', async () => {
+    await entrar()
+    tocar(/^Más/)
+    elegir('Hoy → En vivo')
+    await que('envivo|santa-teresa')
+    atras()
+    await que(`resumen|${AYER}|-|ambos`)
+    expect(cajon()).toBeNull()
+    atras()
+    await screen.findByText('otra pantalla')
+  })
+})
+
 describe('los botones y las fechas', () => {
   it('con las flechas se llega a otro día: «Ayer» deja de estar puesto, y tocarlo vuelve a ayer', async () => {
     abrir('/ventas')

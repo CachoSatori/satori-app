@@ -5,8 +5,8 @@
 // rango, y tienen que decir lo mismo, cada cifra con su rótulo. Sin equivalencias.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router-dom'
+import { useEffect, type ReactElement } from 'react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { baseFicticia } from './baseFicticia.fixture'
 import { comparar } from './equivalencias.testutil'
 import { aplanar, leerPantalla, partir } from './loQueSeLee.testutil'
@@ -343,6 +343,21 @@ describe('sin período elegido', () => {
     // La ficha también: es de la misma pantalla.
     fireEvent.click(document.querySelector('table[aria-label="Equipo"] tbody button')!)
     expect(screen.getByRole('dialog').textContent).toContain('1–16 dic')
+    cleanup()
+  }, 60_000)
+  it('cambiar solo la comparación no fija el período en la dirección: sigue abriendo en «Mes»', async () => {
+    let url = ''
+    const Mira = () => { const l = useLocation(); useEffect(() => { url = l.search }); return null }
+    render(<MemoryRouter initialEntries={['/ventas?tab=equipo&v=cajas']}><VentasModule /><Mira /></MemoryRouter>)
+    await quieta()
+    tocar('Cambiar período')
+    const cajon = within(screen.getByRole('dialog', { name: 'Período' }))
+    fireEvent.click(cajon.getByRole('button', { name: /^Año pasado, mismas fechas/ }))
+    fireEvent.click(cajon.getByRole('button', { name: 'Listo' }))
+    await quieta()
+    expect(url).toBe('?tab=equipo&v=cajas&c=anioFechas')
+    expect(document.querySelector('[data-bloque="periodo-de-arriba"] strong')!.textContent).toBe('1–16 dic · hasta ayer')
+    expect([...document.querySelectorAll('[data-pantalla="cajeros"] .vt-kpi [data-base]')].map(b => b.getAttribute('data-base'))).toEqual(Array(3).fill('anioMismasFechas'))
     cleanup()
   }, 60_000)
   it('el día 1 no hay días cerrados del mes: se ve el mes anterior entero, como en «Tiempos», y ningún cero', async () => {

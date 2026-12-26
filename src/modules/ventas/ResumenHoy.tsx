@@ -3,25 +3,20 @@
 // pasa por las mismas funciones (`getDayStats`, `cobradoAlMomento`, `estadoComparacion`, `variacionPct`), así que dice lo
 // mismo que esa pestaña. Va aparte de la meta, que llega hasta ayer. Refresca cada 60 s y solo con la pantalla a la vista.
 // Si no pudo leer lo dice: nunca un ₡0 que no sea cierto.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { Aviso, Boton, Cifra, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import { fi, getDayStats } from './ventasUtils'
 import { diaSemana, sumarDias } from './periodos'
 import {
-  cobradoAlMomento, estadoComparacion, getSnapshotEnVivo, horaCRHHMM, jornadaActualCR,
+  cobradoAlMomento, estadoComparacion, horaCRHHMM, jornadaActualCR,
 } from './ventasEnVivoDatos'
-import { variacionPct, type LocalId, type SnapshotEnVivo } from './ventasEnVivoTypes'
+import { variacionPct } from './ventasEnVivoTypes'
 import { hace } from './haceCuanto'
 import { useAhora, useCadaVisible } from './useRelojVisible'
+import { DATO_VIEJO_MS, useSnapshotEnVivo } from './useSnapshotEnVivo'
 
 /** Cada cuánto se vuelve a leer (la pestaña «En vivo», cada 30 s). */
 export const REFRESCO_HOY_MS = 60_000
-/** Pasado esto sin un dato nuevo, lo que se ve ya no es «ahora»: se dice de qué hora es y no se compara. */
-export const DATO_VIEJO_MS = 120_000
-/** Tope de un pedido: si no contestó, se avisa. Con la red colgada un pedido no falla: no vuelve nunca. */
-export const TOPE_PEDIDO_MS = 30_000
-/** Va un solo pedido a la vez. El que no volvió en este tiempo se da por perdido y recién ahí sale otro. */
-export const PEDIDO_PERDIDO_MS = 5 * 60_000
 
 const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
 
@@ -38,50 +33,13 @@ interface Props {
 }
 
 export default function ResumenHoy({ local, nombreLocal, N, esperando = false, onVerEnVivo }: Props) {
-  const [snap, setSnap] = useState<SnapshotEnVivo | null>(null)
-  /** El local cuya última lectura falló (`null` = la última anduvo). */
-  const [fallo, setFallo] = useState<string | null>(null)
-  const [releyendo, setReleyendo] = useState(false)
-  const turno = useRef({ pedido: 0, aplicado: 0, local })
-  const vuelo = useRef<{ n: number; local: string; desde: number; tope: ReturnType<typeof setTimeout> } | null>(null)
+  const { snap, fallo, releyendo, volviendo, leer, reintentar } = useSnapshotEnVivo(esperando ? null : local)
   const ahora = useAhora(10_000)
-
-  /** `insistir` (al volver a la pantalla o tocar «Reintentar»): no espera más al que ya pasó su tope. */
-  const leer = useCallback((insistir = false) => {
-    if (esperando) return
-    const t = turno.current
-    t.local = local
-    const v = vuelo.current
-    if (v && v.local === local && Date.now() - v.desde < (insistir ? TOPE_PEDIDO_MS : PEDIDO_PERDIDO_MS)) return
-    if (v) clearTimeout(v.tope)
-    const este = ++t.pedido
-    // Lo que llega tarde (de otro local, o de un pedido más viejo que lo ya pintado) no pisa nada.
-    const vale = () => t.local === local && este > t.aplicado
-    const tope = setTimeout(() => { if (vale()) { setFallo(local); setReleyendo(false) } }, TOPE_PEDIDO_MS)
-    vuelo.current = { n: este, local, desde: Date.now(), tope }
-    getSnapshotEnVivo(local as LocalId)
-      .then(s => { if (vale()) { t.aplicado = este; setSnap(s); setFallo(null) } })
-      .catch(() => { if (vale()) { t.aplicado = este; setFallo(local) } })
-      .finally(() => {
-        clearTimeout(tope)
-        if (vuelo.current?.n === este) vuelo.current = null
-        if (t.local === local) setReleyendo(false)
-      })
-  }, [local, esperando])
-  useEffect(() => {
-    leer()
-    const t = turno.current
-    return () => {
-      t.local = ''
-      if (vuelo.current) clearTimeout(vuelo.current.tope)
-      vuelo.current = null
-    }
-  }, [leer])
   useCadaVisible(leer, REFRESCO_HOY_MS)
 
   // Lo leído vale solo para este local y la jornada en curso (a las 7:00 empieza otra).
-  const s = snap && snap.local === local && snap.fecha === jornadaActualCR(new Date(ahora)) ? snap : null
-  const fallada = fallo === local
+  const s = snap && snap.fecha === jornadaActualCR(new Date(ahora)) ? snap : null
+  const fallada = fallo !== null
   // De medianoche a las 7:00 la jornada en curso es la de AYER, que es un día que la meta ya mira.
   const deAyer = (s?.fecha ?? jornadaActualCR(new Date(ahora))) <= N
 
@@ -102,10 +60,10 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
   )
 
   if (!s) {
-    if (fallada) {
+    if (fallada && !volviendo) {
       return tarjeta(<Pildora estado="rechazado">sin datos</Pildora>, (
         <>
-          <ErrorLectura titulo="No se pudo leer lo de hoy." reintentando={releyendo} onReintentar={() => { setReleyendo(true); leer(true) }}>
+          <ErrorLectura titulo="No se pudo leer lo de hoy." reintentando={releyendo} onReintentar={reintentar}>
             La meta no depende de esto.
           </ErrorLectura>
           {ver}
@@ -129,9 +87,17 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
   // reloj, no por lo que diga el último pedido: uno colgado no avisa).
   const atrasada = fallada || ahora - Date.parse(s.generadoEn) > DATO_VIEJO_MS
   const horaDato = horaCRHHMM(s.generadoEn)
-  const atraso = atrasada && (
-    <Aviso tipo="error" titulo={`No se actualiza desde las ${horaDato}.`}>Lo que se ve es de esa hora.</Aviso>
-  )
+  // Recién se vuelve: el pedido nuevo está en camino y no hay por qué alarmar. Si llega a su tope, falla y se dice en rojo.
+  const enCamino = atrasada && (volviendo || !fallada)
+  const atraso = atrasada && (enCamino ? <span className="est-nota">Esto es de las {horaDato}.</span> : (
+    <>
+      <Aviso tipo="error" titulo={`No se actualiza desde las ${horaDato}.`}>Lo que se ve es de esa hora.</Aviso>
+      <Boton onClick={reintentar} disabled={releyendo}>{releyendo ? 'Leyendo…' : 'Reintentar'}</Boton>
+    </>
+  ))
+  const pildora = enCamino ? <Pildora estado="neutro">actualizando…</Pildora>
+    : atrasada ? <Pildora estado="rechazado">sin actualizar</Pildora>
+    : <Pildora estado="pagado"><i className="vt-pulso" aria-hidden="true" />en servicio · {hace(s.generadoEn, ahora)}</Pildora>
   const diaPasado = DIAS[diaSemana(sumarDias(s.fecha, -7))]
 
   if (poll === null && !hayVentas) {
@@ -142,7 +108,7 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
 
   if (feedViejo) {
     const hora = poll === null || s.frescura?.error ? null : horaCRHHMM(poll)
-    return tarjeta(<Pildora estado="rechazado">PoS sin conexión</Pildora>, (
+    return tarjeta(enCamino ? pildora : <Pildora estado="rechazado">PoS sin conexión</Pildora>, (
       <>
         {hayVentas && <Cifra principal etiqueta={hora ? `Cobrado hasta las ${hora}` : 'Cobrado hasta la última lectura'} valor={<span className="vt-gris">{fi(cobrado.total)}</span>} />}
         <Aviso tipo="error" titulo={s.frescura?.error ? 'La última lectura del PoS falló.' : poll === null || atrasada ? 'Sin lecturas del PoS.' : `Sin lecturas del PoS ${hace(poll, ahora)}.`}>
@@ -153,10 +119,6 @@ export default function ResumenHoy({ local, nombreLocal, N, esperando = false, o
       </>
     ))
   }
-
-  const pildora = atrasada
-    ? <Pildora estado="rechazado">sin actualizar</Pildora>
-    : <Pildora estado="pagado"><i className="vt-pulso" aria-hidden="true" />en servicio · {hace(s.generadoEn, ahora)}</Pildora>
 
   if (!hayVentas && mesas === 0) {
     const cierre = s.historico.cierreSemanaPasada ?? 0

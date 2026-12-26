@@ -17,11 +17,11 @@ import { localPorDefecto, ordenarLocales } from '../../shared/utils/ordenLocales
 import type { Meta } from '../../shared/types/ventas'
 import { dayOfWeek, fi } from './ventasUtils'
 import {
-  avisoSinVentas, estadoComparacion, getSnapshotEnVivo, horaCorteCR, horaCRHHMM, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
+  avisoSinVentas, estadoComparacion, horaCorteCR, horaCRHHMM, jornadaActualCR, jornadaDesplazada, REFRESH_MS,
 } from './ventasEnVivoDatos'
-import { LOCALES, type LocalId, type SnapshotEnVivo } from './ventasEnVivoTypes'
+import { LOCALES, type SnapshotEnVivo } from './ventasEnVivoTypes'
 import { diaSemana, fechasCortas } from './periodos'
-import { DATO_VIEJO_MS, TOPE_PEDIDO_MS } from './ResumenHoy'
+import { DATO_VIEJO_MS, queHacer, useSnapshotEnVivo } from './useSnapshotEnVivo'
 import { hace } from './haceCuanto'
 import { cuentasDelDia, META_VACIA, type DiaEnVivo } from './cuentasEnVivo'
 import { EnVivoCalidad, EnVivoCanales, EnVivoTurnos, EnVivoVendido, type VerVendido } from './EnVivoBloques'
@@ -68,47 +68,20 @@ export default function VentasEnVivo({ metas = META_VACIA, localInicial, onLocal
   // La jornada que se está mirando. Vacío = la de hoy, que es lo que prende el refresco.
   const [fecha, setFecha] = useState('')
 
-  const [leido, setLeido] = useState<{ clave: string; snap: SnapshotEnVivo } | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
-  const [releyendo, setReleyendo] = useState(false)
   const [ahora, setAhora] = useState(() => Date.now())
-  const clave = `${local}|${fecha}`
-  const turno = useRef({ pedido: 0, aplicado: 0, clave })
   const caja = useRef<HTMLDivElement>(null)
+  const pintar = useCallback((f: () => void) => sinCorrer(caja.current, f), [])
+  const { snap, fallo, releyendo, volviendo, leer, reintentar } = useSnapshotEnVivo(local, fecha, pintar)
 
   // El paso del tiempo también puede hacer aparecer un aviso arriba («Esto es de las…»).
-  const avanzarReloj = useCallback(() => sinCorrer(caja.current, () => setAhora(Date.now())), [])
+  const avanzarReloj = useCallback(() => pintar(() => setAhora(Date.now())), [pintar])
 
-  const cargar = useCallback((l: string, f: string) => {
-    const t = turno.current, k = `${l}|${f}`, este = ++t.pedido
-    t.clave = k
-    // Lo que llega tarde (de otro local u otro día, o de un pedido más viejo que lo ya pintado) no pisa nada.
-    const vale = () => t.clave === k && este > t.aplicado
-    const fallar = (msg: string) => sinCorrer(caja.current, () => setFallo({ clave: k, msg }))
-    // Con la red colgada un pedido no falla: no vuelve nunca. Pasado el tope se avisa.
-    const tope = setTimeout(() => { if (vale()) { fallar('La base no contestó.'); setReleyendo(false) } }, TOPE_PEDIDO_MS)
-    getSnapshotEnVivo(l as LocalId, f || undefined)
-      .then(snap => {
-        if (!vale()) return
-        t.aplicado = este
-        sinCorrer(caja.current, () => { setLeido({ clave: k, snap }); setFallo(null) })
-      })
-      .catch(e => { if (vale()) fallar(e instanceof Error ? e.message : '') })
-      .finally(() => { clearTimeout(tope); if (t.clave === k) setReleyendo(false) })
-  }, [])
-
-  useEffect(() => {
-    const t = turno.current
-    cargar(local, fecha)
-    return () => { t.clave = '' }
-  }, [cargar, local, fecha])
-
-  // «Siempre actualizado»: se vuelve a pedir cada 30 s. Mirando un día cerrado no hay nada que refrescar.
+  // «Siempre actualizado»: se vuelve a pedir cada 30 s, si el anterior ya volvió. Mirando un día cerrado no hay nada que refrescar.
   useEffect(() => {
     if (fecha) return
-    const id = setInterval(() => { avanzarReloj(); cargar(local, fecha) }, REFRESH_MS)
+    const id = setInterval(() => { avanzarReloj(); leer() }, REFRESH_MS)
     return () => clearInterval(id)
-  }, [avanzarReloj, cargar, local, fecha])
+  }, [avanzarReloj, leer, fecha])
 
   // El sello corre más fino que el refresco, o el texto quedaría clavado en «hace 30 s».
   useEffect(() => {
@@ -139,10 +112,7 @@ export default function VentasEnVivo({ metas = META_VACIA, localInicial, onLocal
     setVendido(v => ({ ...v, quien: '' }))
     onLocal?.(l)
   }
-  const reintentar = () => { setReleyendo(true); cargar(local, fecha) }
 
-  const snap = leido?.clave === clave ? leido.snap : null
-  const error = fallo?.clave === clave ? fallo : null
   const hoyJornada = jornadaActualCR()
   const mirada = snap?.fecha ?? (fecha || hoyJornada)
   const enUltima = mirada >= hoyJornada
@@ -164,14 +134,14 @@ export default function VentasEnVivo({ metas = META_VACIA, localInicial, onLocal
         {fecha && <Boton variante="texto" onClick={() => irA('')}>Volver a hoy</Boton>}
       </div>
 
-      <div className="est apos vt-envivo" ref={caja} aria-busy={!snap && !error}>
+      <div className="est apos vt-envivo" ref={caja} aria-busy={!snap && (!fallo || volviendo)}>
         {snap ? (
-          <Jornada {...{ snap, metas, ahora, ancho, bloques, detalle, vistaSal, orden, vendido, releyendo }}
-            fallada={error !== null} onDetalle={() => setDetalle(v => !v)} onVistaSal={setVistaSal} onOrden={setOrden}
+          <Jornada {...{ snap, metas, ahora, ancho, bloques, detalle, vistaSal, orden, vendido, releyendo, volviendo }}
+            fallada={fallo !== null} onDetalle={() => setDetalle(v => !v)} onVistaSal={setVistaSal} onOrden={setOrden}
             onVendido={setVendido} onReintentar={reintentar} />
-        ) : error ? (
+        ) : fallo && !volviendo ? (
           <ErrorLectura titulo={fecha ? 'No se pudieron leer las ventas de esa jornada.' : 'No se pudo leer lo de hoy.'} reintentando={releyendo} onReintentar={reintentar}>
-            {error.msg}
+            {queHacer(fallo.error)}
           </ErrorLectura>
         ) : (
           <div style={{ minHeight: alto }}><div className="apos-cargando"><span className="loading-mark">売</span></div></div>
@@ -192,6 +162,8 @@ interface PropsJornada {
   orden: OrdenRanking
   vendido: VerVendido
   releyendo: boolean
+  /** Se volvió a la pantalla o a la conexión: el pedido nuevo ya salió. */
+  volviendo: boolean
   /** La última lectura no llegó: lo que se ve es de la anterior. */
   fallada: boolean
   onDetalle: () => void
@@ -201,7 +173,7 @@ interface PropsJornada {
   onReintentar: () => void
 }
 
-function Jornada({ snap, metas, ahora, ancho, bloques, detalle, vistaSal, orden, vendido, releyendo, fallada, onDetalle, onVistaSal, onOrden, onVendido, onReintentar }: PropsJornada) {
+function Jornada({ snap, metas, ahora, ancho, bloques, detalle, vistaSal, orden, vendido, releyendo, volviendo, fallada, onDetalle, onVistaSal, onOrden, onVendido, onReintentar }: PropsJornada) {
   const d = cuentasDelDia(snap)
   const { cobrado, tickets } = d
   const enServicio = snap.servicioEnCurso
@@ -216,7 +188,7 @@ function Jornada({ snap, metas, ahora, ancho, bloques, detalle, vistaSal, orden,
   const atrasada = enServicio && (fallada || ahora - Date.parse(snap.generadoEn) > DATO_VIEJO_MS)
   const horaDato = horaCRHHMM(snap.generadoEn)
   // Vieja por el reloj pero sin que haya fallado nada (se vuelve a la pantalla): el pedido nuevo está por salir o en camino.
-  const enCamino = atrasada && !fallada
+  const enCamino = atrasada && (volviendo || !fallada)
   const atraso = atrasada && (enCamino ? <p className="est-nota">Esto es de las {horaDato}.</p> : (
     <div className="est vt-envivo-aviso">
       <Aviso tipo="error" titulo={`No se actualiza desde las ${horaDato}.`}>Lo que se ve es de esa hora.</Aviso>
@@ -369,7 +341,7 @@ function Ahora({ snap, d, detalle, posViejo, sinDato, horaPoll, abierto, mesas }
           <div data-hoy="abierto" data-testid="kpi-abierto">
             <Cifra etiqueta="Abierto ≈" valor={gris(abierto && abierto.mesasConTotal > 0 ? `≈ ${fi(abierto.monto)}` : '—')}
               nota={detalle
-                ? <>{mesas} {mesas === 1 ? 'mesa abierta' : 'mesas abiertas'} · ≈ estimado en neto (sin IVA ni servicio), no es venta{afuera}</>
+                ? <>{mesas} {mesas === 1 ? 'mesa abierta' : 'mesas abiertas'}{pax > 0 && ` · ${pax} pax sentados`} · ≈ estimado en neto (sin IVA ni servicio), no es venta{afuera}</>
                 : mesas === 0 && posViejo ? 'sin dato del PoS'
                 : <>{mesas} {mesas === 1 ? 'mesa' : 'mesas'}{pax > 0 && ` · ${pax} ${pax === 1 ? 'persona' : 'personas'}`}{afuera} · no es venta</>} />
           </div>
@@ -381,14 +353,7 @@ function Ahora({ snap, d, detalle, posViejo, sinDato, horaPoll, abierto, mesas }
         <Cifra etiqueta="Promedio por pax" valor={gris(stats.promPax > 0 ? fi(Math.round(stats.promPax)) : '—')}
           nota={detalle ? <>venta oficial ÷ pax · {stats.pax.toLocaleString('es-CR')} pax (artículo PAX del PoS)</> : undefined} />
       </div>
-      {detalle && enServicio && (
-        <p className="est-nota">
-          {mesas > 0 ? `${mesas} ${mesas === 1 ? 'mesa abierta' : 'mesas abiertas'}` : 'sin mesas abiertas'}
-          {pax > 0 ? ` · ${pax} pax sentados` : ''}
-          {ticketProm > 0 ? ` · ticket prom. ${fi(ticketProm)}` : ''}
-          {d.turnoEnCurso ? ` · ${d.turnoEnCurso}` : ''}
-        </p>
-      )}
+      {detalle && d.turnoEnCurso && <p className="est-nota">{d.turnoEnCurso}</p>}
     </>
   )
 }

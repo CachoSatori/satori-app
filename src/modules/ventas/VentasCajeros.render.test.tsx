@@ -12,13 +12,19 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 // arrastrar el cliente de Supabase al test de render; lo que se prueba es el cableado: que el
 // botón llame con el rango de la pantalla y que lo leído se pinte con `BloquesLentes`.
 const getLentesDesdePos = vi.fn()
+vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u-1', role: 'owner' } }) }))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('./resumenV2Datos', async real => ({ ...await real<object>(), getLocalesVentas: vi.fn(async () => [{ id: 'santa-teresa', nombre: 'Local A' }]) }))
+const st = vi.hoisted(() => ({ dias: {} as object }))
+vi.mock('./lineasPeriodo', async real => ({ ...await real<object>(), cargarLineasPeriodo: vi.fn(async (_: string, r: { desde: string; hasta: string }) => ({ dias: Object.fromEntries(Object.entries(st.dias).filter(([f]) => f >= r.desde && f <= r.hasta)), pm: {} })) }))
 vi.mock('./saloneroLentesDatos', () => ({ getLentesDesdePos: (...a: unknown[]) => getLentesDesdePos(...a) }))
 
+import { MemoryRouter } from 'react-router-dom'
 import VentasCajeros from './VentasCajeros'
 import type { CajeroDay, DiaData, DiasMap, SaloneroDay } from '../../shared/types/ventas'
 import { fi } from './ventasUtils'
 import { calcularLentes } from './saloneroLentes'
-import { todayCR } from '../../shared/utils'
+import { diasAtrasCR } from './rangosPorDefecto'
 import { RELOJES_CR, conRelojCR } from '../../test/relojCR.testutil'
 
 /**
@@ -44,7 +50,7 @@ const dia = (saloneros: Record<string, SaloneroDay | CajeroDay>): DiaData =>
   ({ fileName: 'x', uploadedAt: '2026-09-08', saloneros })
 
 /**
- * El preset por defecto es «Mes» (de Costa Rica), así que el día tiene que caer en el mes en curso CR.
+ * Se mira en «Mes» (de Costa Rica, hasta ayer), así que el día tiene que caer en el mes de ayer: el 1.º de enero es diciembre.
  * R34: se arma DESPUÉS de fijar el reloj (beforeEach), nunca a nivel de módulo con la fecha real.
  */
 let DIA_1 = ''
@@ -64,17 +70,24 @@ const armarPos = (d: string): DiasMap => ({
 
 // R34: todo el archivo corre con el reloj fijo a las 23:30 CR en las cuatro fechas de la matriz
 // (en UTC ya es el día siguiente: el 30-nov ya es diciembre y el 31-dic ya es otro año).
+/** La pantalla en «Mes» (el mes en curso, hasta ayer), con esos días. */
+async function pintar(dias: DiasMap) {
+  st.dias = dias
+  render(<MemoryRouter initialEntries={[`/ventas?tab=equipo&v=cajas&p=mesALaFecha`]}><VentasCajeros /></MemoryRouter>)
+  await waitFor(() => expect(texto()).not.toContain('Leyendo el PoS'))
+}
+
 describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
   conRelojCR(reloj)
   beforeEach(() => {
-    DIA_1 = `${todayCR().slice(0, 7)}-01`
+    DIA_1 = `${diasAtrasCR(1).slice(0, 7)}-01`
     DIAS_POS = armarPos(DIA_1)
     getLentesDesdePos.mockReset()   // la matriz corre el archivo 4 veces: las llamadas no se arrastran
   })
 
   describe('VentasCajeros · render', () => {
-    it('muestra las DOS tarjetas de turno, y ninguna tarjeta por login', () => {
-      render(<VentasCajeros dias={DIAS_POS} />)
+    it('muestra las DOS tarjetas de turno, y ninguna tarjeta por login', async () => {
+      await pintar(DIAS_POS)
       expect(screen.getAllByText('Cajero turno mañana').length).toBeGreaterThan(0)
       expect(screen.getAllByText('Cajero turno tarde').length).toBeGreaterThan(0)
       // La etiqueta del 222 nunca dice «noche».
@@ -85,8 +98,8 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
       expect(texto()).not.toContain('Salón sin mesero')
     })
 
-    it('Total Cajeros = mañana + tarde, sin «Cajero-salón», «Salón sin mesero» ni «Sistema y otros»', () => {
-      render(<VentasCajeros dias={DIAS_POS} />)
+    it('Total Cajeros = mañana + tarde, sin «Cajero-salón», «Salón sin mesero» ni «Sistema y otros»', async () => {
+      await pintar(DIAS_POS)
       expect(texto()).toContain(`Total cajeros${plano(fi(90_000))}`)   // 60.000 + 30.000
       expect(texto()).toContain(`Delivery${plano(fi(90_000))}`)
       // Ni los ₡25.000 de «Salón sin mesero» ni los ₡17.000 de «Cajero-salón» entran al total.
@@ -95,8 +108,8 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
       expect(texto()).not.toContain(`Total cajeros${plano(fi(132_000))}`)
     })
 
-    it('«Cajero-salón» tiene tarjeta propia, con su plata, y avisa que no suma al total', () => {
-      render(<VentasCajeros dias={DIAS_POS} />)
+    it('«Cajero-salón» tiene tarjeta propia, con su plata, y avisa que no suma al total', async () => {
+      await pintar(DIAS_POS)
       expect(screen.getAllByText('Cajero-salón').length).toBeGreaterThan(0)
       expect(texto()).toContain(plano(fi(17_000)))
       // No es una columna del detalle diario (que es solo mañana/tarde) ni un turno.
@@ -117,7 +130,7 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
         nombres: { '026': 'Tiburcio', '032': 'Domingo' },
         tickets: 1,
       })
-      render(<VentasCajeros dias={DIAS_POS} />)
+      await pintar(DIAS_POS)
       // Antes de tocar el botón no se lee nada: barrer el PoS cuesta.
       expect(getLentesDesdePos).not.toHaveBeenCalled()
       expect(texto()).not.toContain('Lente A')
@@ -125,12 +138,12 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
       fireEvent.click(screen.getByRole('button', { name: /leer lente por línea/i }))
       await waitFor(() => expect(texto()).toContain('Lente A'))
 
-      // Se llamó UNA vez, con el rango vigente de la pantalla (preset «Mes» → del 1 a hoy).
+      // Se llamó UNA vez, con el período y el local de arriba («Mes» → del 1 a ayer).
       expect(getLentesDesdePos).toHaveBeenCalledTimes(1)
-      const [rango] = getLentesDesdePos.mock.calls[0] as [{ desde: string; hasta: string }]
+      const [rango, local] = getLentesDesdePos.mock.calls[0] as [{ desde: string; hasta: string }, string]
       expect(rango.desde).toBe(DIA_1)
-      expect(rango.desde).toBe(`${reloj.hoy.slice(0, 7)}-01`)   // el mes de CR, no el de UTC
-      expect(rango.hasta).toBe(reloj.hoy)                       // «hoy» de CR, no el día UTC
+      expect(rango.hasta).toBe(diasAtrasCR(1, reloj.hoy))   // ayer de CR, no el del día UTC
+      expect(local).toBe('santa-teresa')
       // Y las dos personas de la factura partida aparecen, cada una con lo suyo.
       expect(texto()).toContain('Tiburcio')
       expect(texto()).toContain('Domingo')
@@ -140,24 +153,25 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
       expect(texto()).toContain('No se suma')
     })
 
-    it('«Sistema y otros» se ve, pero avisando que no suma al total', () => {
-      render(<VentasCajeros dias={DIAS_POS} />)
+    it('«Sistema y otros» se ve, pero avisando que no suma al total', async () => {
+      await pintar(DIAS_POS)
       expect(texto()).toContain('Sistema y otros')
       expect(texto()).toContain(plano(fi(5_000)))
       expect(texto()).toContain('no suma al Total Cajeros')
     })
 
-    it('sin ningún día con caja: vacío honesto y SIN mención al XLS', () => {
-      render(<VentasCajeros dias={{ [DIA_1]: dia({ TITO: sal({ total: 200_000 }) }) }} />)
-      expect(screen.getByText('Sin datos de cajeros')).toBeTruthy()
+    it('sin ningún día con caja: vacío honesto y SIN mención al XLS', async () => {
+      await pintar({ [DIA_1]: dia({ TITO: sal({ total: 200_000 }) }) })
+      expect(screen.getByText('Sin ventas de caja en el período.')).toBeTruthy()
       expect(texto()).not.toMatch(/XLS/i)
     })
 
-    it('sin datos EN EL PERÍODO: avisa del período y la barra de rango sigue en pantalla', () => {
-      // El día con caja existe, pero es de 2023: fuera del preset «Mes».
-      render(<VentasCajeros dias={{ '2023-05-04': DIAS_POS[DIA_1] }} />)
-      expect(screen.getByText('Sin ventas de caja en el período')).toBeTruthy()
-      expect(screen.getByText('Todo')).toBeTruthy()   // los presets siguen ahí
+    it('sin datos EN EL PERÍODO: avisa del período y deja cambiarlo', async () => {
+      // El día con caja existe, pero es de 2023: fuera de «Mes».
+      await pintar({ '2023-05-04': DIAS_POS[DIA_1] })
+      expect(screen.getByText('Sin ventas de caja en el período.')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Cambiar período' })).toBeTruthy()
+      expect(document.querySelectorAll('input[type="date"]')).toHaveLength(0)   // sin filtro propio
       expect(texto()).not.toMatch(/XLS/i)
     })
   })
@@ -175,15 +189,15 @@ describe.each(RELOJES_CR)('reloj fijo $hoy · $caso', reloj => {
       }),
     } })
 
-    it('Total Cajeros suma las dos cajas del Excel (no ₡0)', () => {
-      render(<VentasCajeros dias={DIAS_XLS} />)
+    it('Total Cajeros suma las dos cajas del Excel (no ₡0)', async () => {
+      await pintar(DIAS_XLS)
       expect(texto()).toContain(`Total cajeros${plano(fi(147_101))}`)   // 90.756 + 56.345
       expect(texto()).toContain(`Delivery${plano(fi(127_101))}`)        // 70.756 + 56.345
       expect(texto()).not.toContain(`Total cajeros${plano(fi(0))}`)
     })
 
-    it('las dos tarjetas de turno muestran su plata, con el nombre canónico', () => {
-      render(<VentasCajeros dias={DIAS_XLS} />)
+    it('las dos tarjetas de turno muestran su plata, con el nombre canónico', async () => {
+      await pintar(DIAS_XLS)
       expect(texto()).toContain('Cajero turno mañana')
       expect(texto()).toContain('Cajero turno tarde')
       expect(texto()).toContain(plano(fi(90_756)))

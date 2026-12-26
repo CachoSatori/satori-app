@@ -1,6 +1,6 @@
 // Lo que comparten las secciones que usan el período de arriba (rediseño de usabilidad, dic-2026, PR 8): qué período y qué local
 // se están mirando, los avisos de lo que no se puede calcular, y el cambio contra cada base.
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Aviso, ErrorLectura } from '../../shared/ui/estandar'
 import { baseConFechas, fechasDelPeriodo } from './barraVentasV2'
 import type { BaseId, PeriodoV2 } from './periodos'
@@ -9,6 +9,11 @@ import { CORTE_POS } from './ventasFuente'
 
 /** El filtro está arriba de la pestaña, fuera de la vista: se abre su mismo cajón desde acá. */
 const abrirCajon = () => document.querySelector<HTMLElement>('.vt-periodo .vt-rango-txt')?.click()
+
+/** Un aviso del estándar, en una pantalla que todavía no lo usa. */
+export function AvisoSuelto(p: ComponentProps<typeof Aviso>) {
+  return <div className="est vt-envivo-aviso"><Aviso {...p} /></div>
+}
 
 export function Encabezado({ de, children }: { de: PeriodoDeArriba; children?: ReactNode }) {
   return (
@@ -21,15 +26,15 @@ export function Encabezado({ de, children }: { de: PeriodoDeArriba; children?: R
 }
 
 /**
- * Qué se ve en vez de la pantalla cuando todavía no hay qué mostrar: «Hoy» (en curso), leyendo o error. `null` = ya se puede.
- * Nunca un cero que no sea cierto.
+ * La pantalla cuando ya se leyó; si no, qué pasa: «Hoy» (en curso), fechas sin facturas, leyendo o error. Nunca un cero que no
+ * sea cierto.
  */
-export function enVezDe(de: PeriodoDeArriba, leido: Leido<unknown>): ReactNode {
+export function Lectura<T>({ de, leido, children }: { de: PeriodoDeArriba; leido: Leido<T>; children: (d: T) => ReactNode }) {
   if (de.periodo.tipo === 'hoy') {
-    return <Aviso titulo="Hoy está en curso.">Las ventas de hoy, mientras se vende, se miran en «En vivo». Elegí «Ayer» u otro período.</Aviso>
+    return <AvisoSuelto titulo="Hoy está en curso.">Las ventas de hoy, mientras se vende, se miran en «En vivo». Elegí «Ayer» u otro período.</AvisoSuelto>
   }
   if (de.periodo.hasta < CORTE_POS) {
-    return <Aviso tipo="atencion" titulo="No hay facturas de esas fechas.">El PoS tiene ventas desde el 5 ene 2024. Elegí un período más nuevo.</Aviso>
+    return <AvisoSuelto tipo="atencion" titulo="No hay facturas de esas fechas.">El PoS tiene ventas desde el 5 ene 2024. Elegí un período más nuevo.</AvisoSuelto>
   }
   if (leido.error !== null) {
     return <ErrorLectura titulo="No se pudo leer." reintentando={leido.releyendo} onReintentar={leido.reintentar}>{leido.error}</ErrorLectura>
@@ -37,13 +42,13 @@ export function enVezDe(de: PeriodoDeArriba, leido: Leido<unknown>): ReactNode {
   if (leido.d === null) {
     return <div className="vt2-cargando" role="status">Leyendo el PoS{de.periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…</div>
   }
-  return null
+  return children(leido.d)
 }
 
 /** El período empieza antes de que haya facturas: se calcula con lo que hay, y se dice. */
 export function AvisoRecortado({ periodo }: { periodo: PeriodoV2 }) {
   if (periodo.desde >= CORTE_POS) return null
-  return <Aviso tipo="atencion" titulo="El período está incompleto.">El PoS tiene ventas desde el 5 ene 2024: lo de antes no está sumado.</Aviso>
+  return <AvisoSuelto tipo="atencion" titulo="El período está incompleto.">El PoS tiene ventas desde el 5 ene 2024: lo de antes no está sumado.</AvisoSuelto>
 }
 
 /** Contra cada base elegida arriba: el cambio y cuánto era. `valor` = `undefined` mientras se lee. */

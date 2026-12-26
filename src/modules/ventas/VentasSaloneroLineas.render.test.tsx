@@ -8,6 +8,7 @@ import { render, within } from '@testing-library/react'
 
 // La capa de I/O no hace falta: lo que se prueba acá es `BloquesLentes`, que es puro. Se mockea
 // para no arrastrar el cliente de Supabase (y sus variables de entorno) a un test de render.
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 vi.mock('./saloneroLentesDatos', () => ({ getLentesDesdePos: vi.fn() }))
 
 import { BloquesLentes } from './VentasSaloneroLineas'

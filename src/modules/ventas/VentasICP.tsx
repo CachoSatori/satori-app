@@ -25,7 +25,6 @@
  * vinculadas por `clavesPropinaDeEmpleado`. La tendencia es siempre de los últimos seis meses.
  */
 import { useCallback, useMemo } from 'react'
-import { Aviso } from '../../shared/ui/estandar'
 import type { Employee } from '../../shared/types/database'
 import { getAllEmployees } from '../../shared/api/admin'
 import type { AttendanceRow } from '../../shared/api/tips'
@@ -35,7 +34,7 @@ import { claseCambio } from './columnasEquipo'
 import { getPropinasRango } from './equipoPropinas'
 import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPeriodo'
 import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
-import { AvisoRecortado, Contra, Encabezado, enVezDe } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
 import { partirTramo } from './resumenV2Datos'
 import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
@@ -102,16 +101,16 @@ export default function VentasICP() {
       out[id] = propinas.length > 0 ? icpEquipoDelMes(propinas, fechasDe(lineas.dias, b), lineas.dias, lineas.pm) : null
     }))
     return out
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `bases` es una lista nueva en cada pintada: manda su contenido
-  }, [local, periodo, bases.join()])
+  }, [local, periodo, bases])
   const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
 
-  const espera = enVezDe(de, leido)
   return (
     <div className="vt-section">
       <Encabezado de={de} />
-      {espera ?? <Contenido periodo={periodo} bases={bases} {...leido.d!} tendencia={tendencia.d} falloTendencia={tendencia.error !== null}
-        icpBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+      <Lectura de={de} leido={leido}>
+        {d => <Contenido periodo={periodo} bases={bases} {...d} tendencia={tendencia.d} falloTendencia={tendencia.error !== null}
+          icpBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+      </Lectura>
     </div>
   )
 }
@@ -232,7 +231,7 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
 
   if (icpData.length === 0) {
     return (
-      <Aviso titulo="No hay ventas de saloneros en el período.">Sin ventas no se puede calcular el ICP. Elegí otro período.</Aviso>
+      <AvisoSuelto titulo="No hay ventas de saloneros en el período.">Sin ventas no se puede calcular el ICP. Elegí otro período.</AvisoSuelto>
     )
   }
 
@@ -240,11 +239,11 @@ function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: emplo
     <>
       <AvisoRecortado periodo={periodo} />
       {sinPropinas ? (
-        <Aviso tipo="atencion" titulo="No hay turnos de propina cerrados en el período.">El ICP no se puede calcular; las ventas sí se ven.</Aviso>
+        <AvisoSuelto tipo="atencion" titulo="No hay turnos de propina cerrados en el período.">El ICP no se puede calcular; las ventas sí se ven.</AvisoSuelto>
       ) : diasSinTurno > 0 && (
-        <Aviso tipo="atencion" titulo="Faltan propinas.">
+        <AvisoSuelto tipo="atencion" titulo="Faltan propinas.">
           En {diasSinTurno} de {fechas.length} días con ventas no hay un turno de propinas cerrado: el ICP sale más bajo que el real.
-        </Aviso>
+        </AvisoSuelto>
       )}
       <div className="vt-sl" style={{ marginBottom: '0.4rem' }}>Índice de Conversión de Propina</div>
       <div style={{ fontSize: '0.72rem', color: 'var(--vt-muted)', marginBottom: '1.25rem' }}>

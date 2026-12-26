@@ -1,7 +1,6 @@
 // Ventas · Equipo · «Cajas y canales»: venta por caja y turno. El período, la comparación y el local son los de arriba de la
 // pestaña (rediseño de usabilidad, dic-2026, PR 8); la cuenta es la de siempre (`aggCajero`).
 import { useState, useMemo, useCallback } from 'react'
-import { Aviso } from '../../shared/ui/estandar'
 import type { DiasMap } from '../../shared/types/ventas'
 import {
   aggCajero, diasConCajasDeTurno, esEntradaCajero,
@@ -10,7 +9,7 @@ import {
 import { CLAVES_CAJERO_TURNO, CLAVE_CAJERO_SALON, CLAVE_SISTEMA_OTROS } from './baldesNoMesero'
 import { claseCambio, fmtCambio } from './columnasEquipo'
 import { cargarLineasPeriodo } from './lineasPeriodo'
-import { AvisoRecortado, Contra, Encabezado, enVezDe } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
 import type { BaseId, PeriodoV2, Rango } from './periodos'
 import { cambioPct } from './resumenV2'
 import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
@@ -41,15 +40,14 @@ export default function VentasCajeros() {
       if (b) out[id] = totalesDe((await cargarLineasPeriodo(local, b)).dias, b)
     }))
     return out
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `bases` es una lista nueva en cada pintada: manda su contenido
-  }, [local, periodo, bases.join()])
+  }, [local, periodo, bases])
   const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
-  const espera = enVezDe(de, leido)
   return (
     <div className="vt-section">
       <Encabezado de={de} />
-      {espera ?? <Contenido key={clave} dias={leido.d!.dias} periodo={periodo} bases={bases} local={local}
-        deBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+      <Lectura de={de} leido={leido}>
+        {d => <Contenido key={clave} dias={d.dias} periodo={periodo} bases={bases} local={local} deBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+      </Lectura>
     </div>
   )
 }
@@ -147,9 +145,9 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
 
   if (!hayDatosEnRango) {
     return (
-      <Aviso titulo="Sin ventas de caja en el período.">
+      <AvisoSuelto titulo="Sin ventas de caja en el período.">
         No hay movimiento de caja {from === to ? `el ${fmtDate(from)}` : `entre ${fmtDate(from)} y ${fmtDate(to)}`}. Elegí otro período.
-      </Aviso>
+      </AvisoSuelto>
     )
   }
 

@@ -93,7 +93,7 @@ describe('ventasTabs · qué necesita cada vista', () => {
 })
 
 describe('VentasModule · carga a pedido (A5)', () => {
-  it.each(['envivo', 'salolineas'])('%s se pinta sin pedir ni esperar los 90 días', async id => {
+  it.each(['envivo', 'salolineas', 'icp', 'cajeros'])('%s se pinta sin pedir ni esperar los 90 días', async id => {
     abrir(`/ventas?tab=${id}`)
     expect(await texto(id)).toContain(`${id}|`)
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()

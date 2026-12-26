@@ -34,7 +34,8 @@ export function usePeriodoDeArriba(): PeriodoDeArriba {
     return () => { vivo = false }
   }, [role])
   const local = locales.length === 0 ? (pedido ?? LOCAL_POR_DEFECTO) : (localPorDefecto(locales, pedido) ?? LOCAL_POR_DEFECTO)
-  return { periodo, bases: basesDe(comparar), local, nombreLocal: locales.find(l => l.id === local)?.nombre ?? '', hoy }
+  const bases = useMemo(() => basesDe(comparar), [comparar])
+  return { periodo, bases, local, nombreLocal: locales.find(l => l.id === local)?.nombre ?? '', hoy }
 }
 
 export interface Leido<T> { d: T | null; error: string | null; releyendo: boolean; reintentar: () => void }

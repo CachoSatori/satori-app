@@ -16,10 +16,9 @@
 
 import { useCallback } from 'react'
 
-import { Aviso } from '../../shared/ui/estandar'
 import { nombreDePersona, type RolCodigo } from '../../shared/ndf/personasNdf'
 import { claseCambio, fmtCambio } from './columnasEquipo'
-import { AvisoRecortado, Contra, Encabezado, enVezDe } from './PeriodoDeArriba'
+import { AvisoRecortado, AvisoSuelto, Contra, Encabezado, Lectura } from './PeriodoDeArriba'
 import type { BaseId } from './periodos'
 import { cambioPct } from './resumenV2'
 import {
@@ -228,12 +227,9 @@ export default function VentasSaloneroLineas() {
       out[id] = { neta: r.lentes.netaDiaCrc, tickets: r.tickets }
     }))
     return out
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `bases` es una lista nueva en cada pintada: manda su contenido
-  }, [local, periodo, bases.join()])
+  }, [local, periodo, bases])
   const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
   const deBase = contra.d ?? (contra.error !== null ? {} : null)
-  const espera = enVezDe(de, leido)
-  const corrida = espera ? null : leido.d
   const cambio = (cual: 'neta' | 'tickets', ahora: number, fmt: (n: number) => string) => (
     <Contra periodo={periodo} bases={bases} valor={id => {
       if (deBase === null) return undefined
@@ -261,13 +257,9 @@ export default function VentasSaloneroLineas() {
           </p>
         </div>
 
-        {espera}
-
-        {corrida && corrida.tickets === 0 && (
-          <Aviso titulo="No hay facturas cerradas en el período.">Elegí otro período.</Aviso>
-        )}
-
-        {corrida && corrida.tickets > 0 && (
+        <Lectura de={de} leido={leido}>{corrida => corrida.tickets === 0 ? (
+          <AvisoSuelto titulo="No hay facturas cerradas en el período.">Elegí otro período.</AvisoSuelto>
+        ) : (
           <>
             <AvisoRecortado periodo={periodo} />
             <div className="apos-kpis">
@@ -311,7 +303,7 @@ export default function VentasSaloneroLineas() {
               </p>
             </div>
           </>
-        )}
+        )}</Lectura>
       </div>
     </div>
   )

@@ -78,7 +78,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('una sección cerrada no lee nada', () => {
-  it('«Equipo» abre con las cuatro cerradas: ninguna se monta ni pide los 90 días; recién al abrir «ICP», y solo «ICP»', async () => {
+  it('«Equipo» abre con las cuatro cerradas: ninguna se monta ni pide los 90 días; recién al abrir «Competencias»', async () => {
     abrir('/ventas?tab=equipo')
     await screen.findByTestId('vista')
     expect(st.montadas).toEqual(['equipo'])
@@ -88,7 +88,12 @@ describe('una sección cerrada no lee nada', () => {
     expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
     fireEvent.click(seccion('ICP'))
     await waitFor(() => expect(st.montadas).toEqual(['equipo', 'salolineas', 'icp']))
-    expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1)
+    // Desde el PR 8 «ICP» y «Cajas y canales» leen solo el período de arriba.
+    fireEvent.click(seccion('Cajas y canales'))
+    await waitFor(() => expect(st.montadas).toEqual(['equipo', 'salolineas', 'icp', 'cajeros']))
+    expect(fuente.cargarDiasEager).not.toHaveBeenCalled()
+    fireEvent.click(seccion('Competencias'))
+    await waitFor(() => expect(fuente.cargarDiasEager).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(fuente.cargarDeFondo).toHaveBeenCalledTimes(1))
   })
   it('«Productos»: abrir la pestaña no pide la historia; cerrar una sección la desmonta', async () => {

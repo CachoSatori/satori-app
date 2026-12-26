@@ -84,3 +84,49 @@ button.vt-subnav-tab.active { font-weight: 600; }
 .vt2t-cal .dia.peor { outline: 2px solid var(--c-laca); }
 .vt2t-cal .num { font-weight: 600; }
 .vt2t-meses { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+
+/* Entrada de «Resumen» (rediseño de usabilidad, dic-2026): «Meta del mes» y «Hoy, en vivo». Dentro de `.est`. */
+.est.vt-entrada { display: grid; gap: var(--e-3); margin-bottom: var(--e-4); background: transparent; }
+.vt-tarjeta {
+  min-width: 0; padding: var(--e-3) var(--e-4);
+  background: var(--c-papel); border: 1px solid var(--c-linea); border-top: 2px solid var(--c-oro); border-radius: var(--radio);
+}
+/* Hoy va aparte de la meta y se tiene que notar: borde cortado, otro color y otro fondo. */
+.vt-tarjeta.hoy { border-top: 2px dashed var(--c-musgo); background: #fbfdfc; }
+.vt-tarjeta-cab { display: flex; justify-content: space-between; align-items: center; gap: var(--e-2); min-height: 28px; margin-bottom: 6px; }
+.vt-tarjeta p { margin: 0; }
+.est .vt-tarjeta-cab .est-pildora { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.est .vt-tarjeta .est-cifra-val { margin-top: 2px; font-size: 17px; }
+.est .vt-tarjeta .est-cifra-nota { margin-top: 2px; line-height: 1.35; }
+.est .vt-tarjeta .est-cifra.principal .est-cifra-val { font-size: 34px; }
+.est .vt-tarjeta .est-cifra.principal .est-cifra-nota { font-size: 14px; }
+.est .vt-tarjeta .est-error-lectura { padding: 0; }
+.vt-tarjeta .est-aviso { margin-top: 6px; margin-bottom: 10px; }
+.vt-gris { color: var(--c-gris); }
+.vt-barra-meta { position: relative; height: 10px; margin: 10px 0 24px; background: var(--c-panel); border-radius: 5px; }
+.vt-barra-meta span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c-oro); border-radius: 5px; }
+.vt-barra-meta em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--c-tinta); }
+.vt-barra-meta em::after { content: 'tocaba'; position: absolute; top: 18px; right: -20px; font: 500 13px/1 var(--font-sans); color: var(--c-gris); }
+/* Columnas según lo que mide cada monto: con nueve cifras no se enciman. */
+.vt-tres { display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: var(--e-3); border-top: 1px solid var(--c-linea); padding-top: 10px; }
+.vt-tres > div { min-width: 0; }
+.vt-calc summary {
+  display: inline-flex; align-items: center; min-height: 44px; list-style: none; cursor: pointer;
+  font-size: 14px; color: var(--c-oro-texto); text-decoration: underline; text-underline-offset: 3px;
+}
+.vt-calc summary::-webkit-details-marker { display: none; }
+.vt-calc .est-nota + .est-nota { margin-top: var(--e-2); }
+.vt-hoy-cifras { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--e-2) var(--e-4); }
+.est .vt-tarjeta.hoy [data-hoy='cobrado'] .est-cifra-val { font-size: 30px; }
+.est .vt-tarjeta.hoy [data-hoy='abierto'] .est-cifra-val { font-size: 20px; }
+.est .vt-hoy-cmp { margin-top: 6px; font-size: 14px; color: var(--c-gris); }
+.vt-hoy-cmp strong { font-weight: 600; }
+.est .vt-hoy-vacio { font-size: 22px; font-weight: 600; color: var(--c-gris); }
+.vt-hoy-pie { display: flex; justify-content: space-between; align-items: center; gap: var(--e-2); }
+.vt-pulso { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: vt-pulso 1.6s infinite; }
+@keyframes vt-pulso { 50% { opacity: 0.25; } }
+.vt-esq { border-radius: 3px; background: linear-gradient(90deg, var(--c-panel), #ebe6da, var(--c-panel)); background-size: 200% 100%; animation: vt-esq 1.2s infinite linear; }
+@keyframes vt-esq { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .vt-pulso, .vt-esq { animation: none; } }
+@media (min-width: 900px) { .est.vt-entrada { grid-template-columns: 1.25fr 1fr; } }
+@media (max-width: 380px) { .vt-tres { gap: var(--e-2); } .est .vt-tres .est-cifra-val { font-size: 15px; } }

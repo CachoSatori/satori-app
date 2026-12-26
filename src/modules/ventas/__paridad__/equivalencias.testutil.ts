@@ -1,0 +1,133 @@
+// «Cifras en pantalla» · lo que el rediseño cambió de NOMBRE o de forma, escrito a mano y revisado.
+//
+// Mover algo de lugar no necesita nada acá. Si un PR le cambia el rótulo a una cifra, la prueba falla con «falta» (el rótulo
+// de main) y «sobra» (el nuevo): se agrega UNA línea que diga que son lo mismo, y el que revisa la lee. Nunca se rehace la
+// foto por eso. Dos maneras:
+//   · `renombre`: el mismo rótulo con otras palabras. `main` es una expresión regular sobre el rótulo de main; `ahora`, el
+//     nuevo («$1» trae lo capturado). Los valores tienen que ser iguales.
+//   · `reparto`: una pieza que se armó de otra manera (varias frases en una tarjeta). Se dice cifra por cifra dónde quedó
+//     cada una. Toda cifra de main tiene que quedar en algún lado y toda cifra nueva tiene que ser una de main.
+// Una equivalencia no puede tapar un trueque. La prueba falla si:
+//   · un renombre o un reparto no se usa en ningún caso;
+//   · un renombre junta dos rótulos en uno, o su destino ya existía en main;
+//   · un rótulo nuevo trae el nombre de otro rótulo de main, que no es de donde sale su cifra («Avance» → «Ritmo de hoy»);
+//   · en un reparto, un rótulo que sigue igual recibe la cifra de otro (o la de otro lugar de la misma frase).
+// El rótulo de cada caso se ve en el mensaje de la falla. Cómo se arma: `loQueSeLee.testutil.ts`.
+
+type Lugar = [rotulo: string, cifra: number]
+export interface Renombre { main: RegExp; ahora: string }
+export interface Reparto {
+  main: Record<string, RegExp>
+  ahora: Record<string, RegExp>
+  /** Cada cifra nueva, qué cifra de main es (o el texto fijo que tiene que ser). */
+  pares: [ahora: Lugar, main: Lugar | string][]
+}
+export interface Equivalencias { renombres: Renombre[]; repartos: Reparto[] }
+
+export const EQUIVALENCIAS: Equivalencias = {
+  renombres: [],
+  repartos: [
+    // PR 1 · «Meta del mes»: cinco tarjetas y un párrafo pasan a una tarjeta y «Cómo se calcula».
+    {
+      main: {
+        meta: /^Meta del mes$/, porDia: /^Meta del mes › # por día en promedio \(# días\)$/,
+        vendido: /^Vendido$/, avance: /^Vendido › # de la meta · # de # días$/,
+        ritmo: /^Ritmo$/, tocaba: /^Ritmo › de lo que tocaba a la fecha \(#\)\. Si sigue así, cierra en ese % de la meta$/,
+        proyeccion: /^Proyección del mes$/, abajo: /^Proyección del mes › ± # · # debajo de la meta$/, arriba: /^Proyección del mes › ± # · # sobre la meta$/,
+        falta: /^Necesario por día$/, faltan: /^Necesario por día › Faltan # para la meta · # días que faltan \(con hoy\)$/,
+        nota: /^Proyección: lo vendido más los días que faltan, .* últimas # semanas cerradas, .* No usa el día de hoy\.$/,
+      },
+      ahora: {
+        ayer: /^hasta ayer · [a-zéá]{3} #$/, dias: /^Vendido del # al #$/, vendido: /^Vendido del \d+ al \d+$/, avance: /^Vendido del \d+ al \d+ › de # · #$/,
+        ritmo: /^Ritmo$/, proyeccion: /^Proyección$/, abajo: /^Proyección › # debajo$/, arriba: /^Proyección › # arriba$/,
+        falta: /^Hace falta$/, quedan: /^Hace falta › por día · # días$/,
+        meta: /^Meta del mes: #, # por día en promedio \(# días\)\. Van # de # días\.$/,
+        tocaba: /^Ritmo: a la fecha tocaban #; si sigue así, cierra en ese % de la meta\. Faltan # para la meta, en # días que faltan \(con hoy\)\.$/,
+        nota: /^Proyección: lo vendido más los días que faltan, .* últimas # semanas cerradas, lunes a domingo\); ± #\. .* La venta de hoy no entra en ninguna de estas cifras\.$/,
+      },
+      pares: [
+        [['ayer', 0], ['avance', 1]], [['dias', 0], '1'], [['dias', 1], ['avance', 1]],
+        [['vendido', 0], ['vendido', 0]], [['avance', 0], ['meta', 0]], [['avance', 1], ['avance', 0]],
+        [['ritmo', 0], ['ritmo', 0]], [['proyeccion', 0], ['proyeccion', 0]],
+        [['abajo', 0], ['abajo', 1]], [['arriba', 0], ['arriba', 1]],
+        [['falta', 0], ['falta', 0]], [['quedan', 0], ['faltan', 1]],
+        [['meta', 0], ['meta', 0]], [['meta', 1], ['porDia', 0]], [['meta', 2], ['porDia', 1]], [['meta', 3], ['avance', 1]], [['meta', 4], ['avance', 2]],
+        [['tocaba', 0], ['tocaba', 0]], [['tocaba', 1], ['faltan', 0]], [['tocaba', 2], ['faltan', 1]],
+        [['nota', 0], ['nota', 0]], [['nota', 1], ['abajo', 0]], [['nota', 1], ['arriba', 0]],
+      ],
+    },
+  ],
+}
+
+type Mapa = Map<string, string[]>
+/** Solo las palabras, para buscar un nombre entero adentro de otro. */
+const palabras = (k: string) => ` ${(k.toLowerCase().match(/[\p{L}\p{N}#%]+/gu) ?? []).join(' ')} `
+/** Los nombres de main (lo de antes de «›») que trae el rótulo nuevo y que no estaban en ninguno de los rótulos de donde sale. */
+function nombresAjenos(nuevo: string, de: string[], main: Mapa): string[] {
+  const n = palabras(nuevo), propios = de.map(palabras)
+  const nombres = new Set([...main.keys()].map(k => k.split(' › ')[0]).filter(k => /\p{L}/u.test(k)))
+  return [...nombres].filter(k => n.includes(palabras(k)) && !propios.some(p => p.includes(palabras(k))))
+}
+/** Las diferencias, en palabras. Vacío = cada cifra sigue con su rótulo. */
+export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias, usadas: Set<Renombre | Reparto> = new Set()): string[] {
+  const out: string[] = []
+  const quedaMain = new Map(main), quedaAhora = new Map(ahora)
+  for (const r of eq.repartos) {
+    const buscar = (m: Mapa, defs: Record<string, RegExp>) => new Map(Object.entries(defs).flatMap(([id, re]) => {
+      const ks = [...m.keys()].filter(k => re.test(k))
+      if (ks.length > 1) out.push(`reparto: «${id}» le cabe a más de un rótulo: ${ks.join(' | ')}`)
+      return ks.length > 0 ? [[id, ks[0]] as const] : []
+    }))
+    const deMain = buscar(quedaMain, r.main), deAhora = buscar(quedaAhora, r.ahora)
+    // Sin ninguna pieza de las dos, el reparto no va en este caso.
+    if (deMain.size === 0) continue
+    usadas.add(r)
+    const cifras = (m: Mapa, k: string) => {
+      const vs = m.get(k)!
+      if (vs.length > 1) out.push(`«${k}» está ${vs.length} veces: ${vs.join(' | ')}`)
+      return vs[0].replace(/ \((bien|mal)\)$/, '').split(' · ')
+    }
+    const deDonde = new Map<string, string[]>()
+    const usadasMain = new Set<string>(), usadasAhora = new Set<string>()
+    for (const [[a, i], b] of r.pares) {
+      const ka = deAhora.get(a)
+      const kb = typeof b === 'string' ? null : deMain.get(b[0])
+      if (ka === undefined || kb === undefined) continue
+      const va = cifras(quedaAhora, ka)[i], vb = kb === null ? b as string : cifras(quedaMain, kb)[b[1] as number]
+      if (main.has(ka) && (kb !== ka || b[1] !== i)) out.push(`reparto cruzado: «${ka}» ya existía en main y recibe la cifra de «${kb ?? 'fijo'}»`)
+      usadasAhora.add(`${a} ${i}`)
+      if (kb !== null) deDonde.set(ka, [...(deDonde.get(ka) ?? []), kb])
+      if (kb !== null) usadasMain.add(`${b[0]} ${b[1]}`)
+      if (va !== vb) out.push(`«${ka}» dice ${va} y en main «${kb ?? 'fijo'}» era ${vb}`)
+    }
+    for (const [k, de] of deDonde) for (const x of nombresAjenos(k, de, main)) out.push(`reparto: «${k}» trae el nombre de «${x}», que en main es otra cifra`)
+    for (const [id, k] of deMain) {
+      cifras(quedaMain, k).forEach((v, i) => { if (!usadasMain.has(`${id} ${i}`)) out.push(`falta: «${k}» → ${v}`) })
+      quedaMain.delete(k)
+    }
+    for (const [id, k] of deAhora) {
+      cifras(quedaAhora, k).forEach((v, i) => { if (!usadasAhora.has(`${id} ${i}`)) out.push(`sobra: «${k}» → ${v}`) })
+      quedaAhora.delete(k)
+    }
+  }
+  const esperado: Mapa = new Map(), viene = new Map<string, string>()
+  for (const [k, vs] of quedaMain) {
+    const r = eq.renombres.find(x => x.main.test(k))
+    const nuevo = r ? k.replace(r.main, r.ahora) : k
+    if (r) {
+      usadas.add(r)
+      if (main.has(nuevo)) out.push(`renombre: «${k}» pasa a «${nuevo}», que ya existía en main`)
+      for (const x of nombresAjenos(nuevo, [k], main)) out.push(`renombre: «${k}» pasa a «${nuevo}», que trae el nombre de «${x}», que en main es otra cifra`)
+      if (viene.has(nuevo)) out.push(`renombre: «${viene.get(nuevo)}» y «${k}» quedan juntos en «${nuevo}»`)
+      viene.set(nuevo, k)
+    }
+    esperado.set(nuevo, [...(esperado.get(nuevo) ?? []), ...vs].sort())
+  }
+  for (const k of new Set([...esperado.keys(), ...quedaAhora.keys()])) {
+    const a = esperado.get(k), b = quedaAhora.get(k)
+    if (!b) out.push(`falta: «${k}» → ${a!.join(' | ')}`)
+    else if (!a) out.push(`sobra: «${k}» → ${b.join(' | ')}`)
+    else if (a.join('|') !== b.join('|')) out.push(`«${k}» dice ${b.join(' | ')} y en main era ${a.join(' | ')}`)
+  }
+  return out
+}

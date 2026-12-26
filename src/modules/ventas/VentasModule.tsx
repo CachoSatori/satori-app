@@ -8,6 +8,7 @@ import type { DiasMap, HistMap, ProductMap, Meta, Comp } from '../../shared/type
 // lo anterior al corte del PoS (2023); ver `ventasFuente.ts`.
 import { cargarDeFondo, cargarDiasEager, cargarHistEager, type EstadoPos } from './ventasFuente'
 import AvisoFuentePos from './AvisoFuentePos'
+import type { EstadoMetas } from './MetaDelMes'
 import './ventasNav.css'
 import {
   type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, labelDe, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
@@ -121,6 +122,8 @@ export default function VentasModule() {
     salMetas: {},
   })
   const [comps, setComps] = useState<Comp[]>([])
+  // «Resumen» no espera el resto de la base: pinta la entrada enseguida y la meta apenas llegan las metas.
+  const [estadoMetas, setEstadoMetas] = useState<EstadoMetas>('cargando')
 
   // ── A5 · CUÁNDO se pide cada cosa (qué se pide y cómo se calcula, igual que antes) ────────
   // Tres cargas, cada una UNA vez por entrada al módulo (o por «recargar»):
@@ -143,13 +146,18 @@ export default function VentasModule() {
     if (!baseP.current) {
       const g = gen.current
       const vigente = () => g === gen.current
+      const metasP = getMetas()
+      metasP.then(
+        m => { if (vigente()) { setMetas(m); setEstadoMetas('lista') } },
+        () => { if (vigente()) setEstadoMetas('error') },
+      )
       baseP.current = Promise.all([
         cargarHistEager(),      // `ventas_hist` antes del corte (2023); el PoS llega en el fondo
         getProductMap(),
-        getMetas(),
+        metasP,
         getComps(),
-      ]).then(([h, p, m, c]) => {
-        if (vigente()) { setHist(h); setMetas(m); setComps(c) }
+      ]).then(([h, p, , c]) => {
+        if (vigente()) { setHist(h); setComps(c) }
         return { h, p }
       })
       baseP.current
@@ -218,6 +226,7 @@ export default function VentasModule() {
     fondoP.current = null
     setError(null)
     setBaseListo(false)
+    setEstadoMetas('cargando')
     setEagerListo(false)
     setCargandoFondo(false)
     setRecarga(r => r + 1)
@@ -231,7 +240,7 @@ export default function VentasModule() {
     if (usaFondo) pedirFondo()
   }, [usaDias, usaFondo, recarga, pedirBase, pedirEager, pedirFondo])
 
-  if (!baseListo) {
+  if (!baseListo && tab !== 'resumen') {
     return (
       <div className="module-loading">
         <span className="loading-mark">売</span>
@@ -330,11 +339,11 @@ export default function VentasModule() {
               id={PANEL_ID}
               aria-labelledby={entrada && entrada.vistas.length > 1 ? idVista(tab) : idEntrada(entradaDe(tab).id)}
             >
-              {tab === 'resumen'     && <VentasResumen metas={metas} />}
+              {tab === 'resumen'     && <VentasResumen metas={metas} estadoMetas={estadoMetas} onReintentarMetas={loadAll} />}
               {tab === 'tiempos'     && <VentasTiempos hist={hist} />}
               {tab === 'regalias'    && <VentasRegalias />}
               {tab === 'internas'    && <VentasMesasInternas />}
-              {tab === 'envivo'      && <VentasEnVivo       metas={metas} />}
+              {tab === 'envivo'      && <VentasEnVivo       metas={metas} localInicial={searchParams.get('local')} />}
               {tab === 'equipo'      && <VentasEquipo       metas={metas} />}
               {tab === 'salolineas'  && <VentasSaloneroLineas />}
               {tab === 'icp'         && <VentasICP          dias={allDias} pm={pm} />}

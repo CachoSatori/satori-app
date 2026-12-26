@@ -7,6 +7,8 @@
 // 3.5.2 (SPEC §5.1 ítems 6, 7 y 10): «Qué explica el cambio» (lo de «Análisis → Prom/PAX explicado»), el
 // detalle por día con Prom/PAX, margen bruto y «🖨 Reporte» del mes (lo de «Ventas»), y «Salón en detalle»
 // (lo de «Hoy» e «Histórico»). «Hoy», «Ventas» e «Histórico» se retiraron: lo suyo está acá y en «Regalías».
+// Rediseño de usabilidad (dic-2026, PR 1): arriba, sin elegir nada, «Meta del mes» (hasta ayer) y «Hoy, en vivo». No
+// dependen del período de la barra ni se esperan entre sí.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -14,10 +16,12 @@ import { dayOfWeek, dowLabel, fi } from './ventasUtils'
 import BarraVentasV2 from './BarraVentasV2'
 import { baseConFechas, basesDe, escribirBarra, fechasDeBase, leerBarra, nombreBase, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import { BASES, fechasCortas, sumarDias, type BaseId } from './periodos'
-import { mesDe, proyectarMes, rangoDeLecturaProyeccion, type Proyeccion } from './proyeccion'
 import type { DiasMap, HistMap, Meta, ProductMap } from '../../shared/types/ventas'
 import { QueExplicaElCambio } from './VentasPromPaxExplicado'
 import SalonEnDetalle from './SalonEnDetalle'
+import MetaDelMes, { type EstadoMetas } from './MetaDelMes'
+import ResumenHoy from './ResumenHoy'
+import { useHoyCR } from './useRelojVisible'
 import { cargarLineasDeRangos } from './lineasPeriodo'
 import { cargarHistEager } from './ventasFuente'
 import { csvPorDia, margenDelMes, rangosDelReporte } from './resumenDetalle'
@@ -25,10 +29,9 @@ import {
   alertaDeAyer, avisoCalidad, bajada, cifrasDelRango, compararCifras, csvResumen, CIFRAS,
   UMBRAL_SIN_PAX_PCT, type CifrasRango, type Lectura,
 } from './resumenV2'
-import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalVentas } from './resumenV2Datos'
+import { cargarLecturaResumen, getLocalesVentas, type LocalVentas } from './resumenV2Datos'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
-import { PRIMERA_JORNADA_POS } from './ventasFuente'
 
 const casiCero = (x: number) => Math.abs(x) < 0.05
 const fmtPct = (x: number) => casiCero(x) ? '0,0 %' : `${x > 0 ? '+' : '−'}${Math.abs(x).toFixed(1).replace('.', ',')} %`
@@ -47,19 +50,28 @@ const fmtCifra = (id: string, v: number | null) =>
 // El reporte mensual imprimible (el «🖨 Reporte» de la vieja «Ventas»), sin cambios: se carga al tocarlo.
 const ReporteMensual = lazy(() => import('./ReporteMensual'))
 
-export default function VentasResumen({ metas }: { metas?: Meta } = {}) {
+interface Props {
+  metas?: Meta
+  estadoMetas?: EstadoMetas
+  onReintentarMetas?: () => void
+}
+
+export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }: Props = {}) {
   const { profile } = useAuth()
   const role = profile?.role ?? ''
   const [sp, setSp] = useSearchParams()
   const estado = useMemo(() => leerBarra(sp), [sp])
   // El período depende solo de tipo y fechas: cambiar «Comparar con» no lo rehace ni vuelve a leer.
   const { tipo, dia, desde, hasta } = estado
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
 
   const [locales, setLocales] = useState<LocalVentas[]>([])
+  const [localesListos, setLocalesListos] = useState(false)
   useEffect(() => {
     let vivo = true
     getLocalesVentas(role).then(l => { if (vivo) setLocales(l) }).catch(() => { if (vivo) setLocales([]) })
+      .finally(() => { if (vivo) setLocalesListos(true) })
     return () => { vivo = false }
   }, [role])
   // D16: el elegido en la URL si lo ve; si no, Santa Teresa; si no, el primero que ve. Antes de que lleguen los
@@ -94,16 +106,34 @@ export default function VentasResumen({ metas }: { metas?: Meta } = {}) {
     return { p, bases, alerta: alertaDeAyer(lectura.l, periodo) }
   }, [lectura, clave, periodo])
 
+  const irA = (tab: string) => {
+    const n = new URLSearchParams(sp)
+    n.set('tab', tab); n.delete('v')
+    // «En vivo» tiene su propio local por defecto: se le dice siempre cuál se está mirando.
+    if (tab === 'envivo') n.set('local', local)
+    setSp(n)
+  }
+  const nombreLocal = locales.find(l => l.id === local)?.nombre ?? local
+  // El manager puede ser de otro local: hasta saber cuál es el suyo, la entrada no lee nada.
+  const esperando = role === 'manager' && !localesListos
+  const entrada = (
+    <div className="est vt-entrada">
+      <MetaDelMes local={local} N={periodo.N} metas={metas} estadoMetas={estadoMetas} onReintentarMetas={onReintentarMetas}
+        esperando={esperando} puedeCargar={role !== 'contador'} onCargarMeta={() => irA('ajustes')} />
+      <ResumenHoy local={local} nombreLocal={nombreLocal} N={periodo.N} esperando={esperando} onVerEnVivo={() => irA('envivo')} />
+    </div>
+  )
   const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso} onCambio={cambiar} />
 
   if (periodo.tipo === 'hoy') {
     return (
       <div className="vt-section">
+        {entrada}
         {barra}
         <div className="vt2-hoy">
           Hoy está en curso y no entra en las comparaciones. El servicio de hoy, contra la misma hora, se mira en «En vivo».
           {' '}<button type="button" className="vt-period-btn active"
-            onClick={() => { const n = new URLSearchParams(sp); n.set('tab', 'envivo'); setSp(n) }}>Ir a En vivo →</button>
+            onClick={() => irA('envivo')}>Ir a En vivo →</button>
         </div>
       </div>
     )
@@ -111,6 +141,7 @@ export default function VentasResumen({ metas }: { metas?: Meta } = {}) {
 
   return (
     <div className="vt-section">
+      {entrada}
       {barra}
       {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
       {!datos && !error && (
@@ -120,8 +151,7 @@ export default function VentasResumen({ metas }: { metas?: Meta } = {}) {
       )}
       {datos && <Contenido periodo={periodo} datos={datos} bases={basesDe(estado.comparar)}
         nombres={lectura?.l.nombres ?? {}} abrirDetalle={role === 'contador'} local={local}
-        nombreLocal={locales.find(l => l.id === local)?.nombre ?? local} metas={metas}
-        meta={<MetaDelMes local={local} N={periodo.N} ancla={periodo.ancla} metas={metas} />} />}
+        nombreLocal={nombreLocal} metas={metas} />}
     </div>
   )
 }
@@ -133,13 +163,12 @@ interface ContenidoProps {
   bases: BaseId[]
   nombres: Record<string, string>
   abrirDetalle: boolean
-  meta?: React.ReactNode
   local: string
   nombreLocal: string
   metas?: Meta
 }
 
-function Contenido({ periodo, datos, bases: visibles, nombres, abrirDetalle, meta, local, nombreLocal, metas }: ContenidoProps) {
+function Contenido({ periodo, datos, bases: visibles, nombres, abrirDetalle, local, nombreLocal, metas }: ContenidoProps) {
   const { p, bases, alerta } = datos
   const cmps = visibles.map(id => ({ id, cmp: compararCifras(p, bases[id]) }))
   const valores = compararCifras(p, null)
@@ -215,8 +244,6 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abrirDetalle, met
           (umbral {UMBRAL_SIN_PAX_PCT} %). La venta por persona las estima.
         </div>
       )}
-
-      {meta}
 
       <AlertaAyer alerta={alerta} nombres={nombres} dia={periodo.N} />
 
@@ -356,87 +383,5 @@ function Grafico({ p, base, desdeBase, rotuloBase }: { p: CifrasRango; base: Cif
       </svg>
       <figcaption>Barras: venta neta por día. Línea: {rotuloBase}, alineada día por día.</figcaption>
     </figure>
-  )
-}
-
-// ── Meta del mes (SPEC §4.3, fase 2.2) ──────────────────────────────────────────────────────
-
-const MESES_LARGOS = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
-  'septiembre', 'octubre', 'noviembre', 'diciembre'] as const
-const pct0 = (x: number) => `${Math.round(x)} %`
-
-/**
- * El mes de AYER (`N`), a la fecha: lo mismo que el resto del Resumen (hoy no entra). Siempre el mes
- * en curso, sea cual sea el período elegido arriba. La meta es la de «Metas» (una por mes, del local
- * principal): en otro local no se muestra.
- */
-function MetaDelMes({ local, N, ancla, metas }: { local: string; N: string; ancla: string; metas?: Meta }) {
-  const mes = useMemo(() => mesDe(N), [N])
-  const ym = N.slice(0, 7)
-  const nombreMes = MESES_LARGOS[Number(N.slice(5, 7))]
-  const meta = metas?.restaurante?.[ym] ?? 0
-  const esPrincipal = local === LOCAL_POR_DEFECTO
-  const [r, setR] = useState<{ clave: string; p: Proyeccion } | null>(null)
-  const [fallo, setFallo] = useState<string | null>(null)
-  const clave = `${local}|${N}|${meta}`
-  useEffect(() => {
-    if (!esPrincipal || meta <= 0) return
-    let vivo = true
-    const rango = rangoDeLecturaProyeccion(mes, N)
-    cargarLecturaRango(local, rango)
-      .then(l => {
-        if (!vivo) return
-        const netaPorDia = new Map(cifrasDelRango(l, rango).dias.map(d => [d.fecha, d.ventaNeta]))
-        setR({ clave, p: proyectarMes({ meta, mes, N, netaPorDia, primerDiaConDatos: PRIMERA_JORNADA_POS }) })
-      })
-      .catch(e => { if (vivo) setFallo(e instanceof Error ? e.message : 'No se pudo leer el PoS') })
-    return () => { vivo = false }
-  }, [clave, esPrincipal, local, meta, mes, N])
-
-  const titulo = <div className="vt-sl">Meta de {nombreMes}</div>
-  if (!esPrincipal) {
-    return <div className="vt2-meta" data-bloque="meta-mes">{titulo}<p className="vt2-nota">Las metas de «Metas» son del local principal: este local todavía no tiene meta propia.</p></div>
-  }
-  if (meta <= 0) {
-    return <div className="vt2-meta" data-bloque="meta-mes">{titulo}<p className="vt2-nota">No hay meta cargada para {nombreMes}. Se carga en «Metas».</p></div>
-  }
-  if (fallo) return <div className="vt2-meta" data-bloque="meta-mes">{titulo}<p className="vt2-nota">No se pudo calcular la meta: {fallo}</p></div>
-  const p = r && r.clave === clave ? r.p : null
-  if (!p) return <div className="vt2-meta" data-bloque="meta-mes">{titulo}<p className="vt2-nota" role="status">Calculando la meta del mes…</p></div>
-  if (p.estado === 'sinDiasCerrados') {
-    return <div className="vt2-meta" data-bloque="meta-mes">{titulo}<p className="vt2-nota">{nombreMes[0].toUpperCase() + nombreMes.slice(1)} todavía no tiene días cerrados.</p></div>
-  }
-  const anio = Number(ancla.slice(0, 4))
-  const aLaFecha = p.cerrados ? fechasCortas(p.cerrados, anio) : ''
-  const cerrado = p.estado === 'mesCerrado'
-  const ritmoTxt = p.ritmo === null ? '—' : pct0(p.ritmo * 100)
-  return (
-    <div className="vt2-meta" data-bloque="meta-mes">
-      <div className="vt-sl">Meta de {nombreMes} · {cerrado ? `mes cerrado (${aLaFecha})` : `a la fecha (hasta ayer, ${aLaFecha})`}</div>
-      <div className="vt-kpi-grid">
-        <div className="vt-kpi" data-meta="meta"><div className="vt-kpi-label">Meta del mes</div><div className="vt-kpi-val">{fi(Math.round(p.meta))}</div>
-          <div className="vt-kpi-sub">{fi(Math.round(p.meta / p.diasMes))} por día en promedio ({p.diasMes} días)</div></div>
-        <div className="vt-kpi" data-meta="vendido"><div className="vt-kpi-label">Vendido</div><div className="vt-kpi-val">{fi(Math.round(p.vendido))}</div>
-          <div className="vt-kpi-sub">{pct0(p.avancePct ?? 0)} de la meta · {p.diasCerrados} de {p.diasMes} días</div></div>
-        {!cerrado && <>
-          <div className="vt-kpi" data-meta="ritmo"><div className="vt-kpi-label">Ritmo</div><div className="vt-kpi-val">{ritmoTxt}</div>
-            <div className="vt-kpi-sub">de lo que tocaba a la fecha ({fi(Math.round(p.metaALaFecha ?? 0))}). Si sigue así, cierra en ese % de la meta</div></div>
-          <div className={`vt-kpi ${p.proyeccion >= p.meta ? 'green' : ''}`} data-meta="proyeccion"><div className="vt-kpi-label">Proyección del mes</div>
-            <div className="vt-kpi-val">{fi(Math.round(p.proyeccion))}</div>
-            <div className="vt-kpi-sub">{p.ponderada ? `± ${fi(Math.round(p.rango))} · ` : ''}{p.proyeccion >= p.meta
-              ? `${fi(Math.round(p.proyeccion - p.meta))} sobre la meta` : `${fi(Math.round(p.meta - p.proyeccion))} debajo de la meta`}</div></div>
-          <div className="vt-kpi" data-meta="necesario"><div className="vt-kpi-label">Necesario por día</div>
-            <div className="vt-kpi-val">{fi(Math.round(p.necesarioPorDia ?? 0))}</div>
-            <div className="vt-kpi-sub">Faltan {fi(Math.max(0, Math.round(p.meta - p.vendido)))} para la meta · {p.diasQueFaltan} {p.diasQueFaltan === 1 ? 'día que falta' : 'días que faltan'} (con hoy)</div></div>
-        </>}
-      </div>
-      {!cerrado && (
-        <p className="vt2-nota">
-          {p.ponderada
-            ? 'Proyección: lo vendido más los días que faltan, cada uno con el peso de su día de semana (promedio de las últimas 8 semanas cerradas, lunes a domingo). El ritmo compara lo vendido con la parte de la meta que tocaba a la fecha, repartida con esos mismos pesos. El ± es lo que suele apartarse un día de lo esperado, sin contar la temporada. No usa el día de hoy.'
-            : 'Sin 8 semanas cerradas de historia para pesar los días de semana: la proyección es lineal (lo vendido por día × los días del mes) y sin ±. No usa el día de hoy.'}
-        </p>
-      )}
-    </div>
   )
 }

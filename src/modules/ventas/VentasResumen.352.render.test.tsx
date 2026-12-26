@@ -153,9 +153,9 @@ describe('«Detalle por día» (ítem 7): «🖨 Reporte» del mes', () => {
 describe('Meta del mes: lo que traía «Metas» → seguimiento (3.5.2)', () => {
   it('meta por día en promedio y lo que falta para la meta', async () => {
     abrir('p=ayer')
-    const meta = await screen.findByText((_, el) => el?.getAttribute('data-meta') === 'necesario')
+    const meta = await screen.findByText((_, el) => el?.getAttribute('data-meta') === 'falta')
     expect(meta.textContent).toMatch(/Faltan ₡[\d.]+ para la meta/)
-    expect(document.querySelector('[data-meta="meta"]')!.textContent).toContain(`₡166.667 por día en promedio (30 días)`)
+    expect(document.querySelector('[data-meta="meta"]')!.textContent).toContain('₡166.667 por día en promedio (30 días)')
   })
 })
 

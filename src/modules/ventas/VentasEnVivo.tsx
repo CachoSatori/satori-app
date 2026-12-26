@@ -152,10 +152,14 @@ const ORDEN_LABEL: Record<OrdenRanking, string> = {
  * devuelve cadena vacía, así que la pantalla se ve igual pero sin semáforo. La pestaña nunca
  * depende de que le pasen algo.
  */
-interface Props { metas?: Meta }
+interface Props {
+  metas?: Meta
+  /** El local con que abre, si se llega con uno elegido (la tarjeta «Hoy, en vivo» de «Resumen»). */
+  localInicial?: string | null
+}
 
-export default function VentasEnVivo({ metas }: Props) {
-  const [local, setLocal]     = useState<LocalId>(() => (localPorDefecto(LOCALES_ORDEN) ?? LOCALES_ORDEN[0].id) as LocalId)
+export default function VentasEnVivo({ metas, localInicial }: Props) {
+  const [local, setLocal]     = useState<LocalId>(() => (localPorDefecto(LOCALES_ORDEN, localInicial) ?? LOCALES_ORDEN[0].id) as LocalId)
   const [snap, setSnap]       = useState<SnapshotEnVivo | null>(null)
   const [error, setError]     = useState<string | null>(null)
   const [ahora, setAhora]     = useState(() => Date.now())

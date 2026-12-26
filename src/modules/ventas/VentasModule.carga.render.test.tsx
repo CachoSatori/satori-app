@@ -117,6 +117,17 @@ describe('VentasModule · carga a pedido (A5)', () => {
     expect(await texto()).toBe('equipo|dias:-|hist:-|pm:-|metas:si')
   })
 
+  it('«Resumen» se pinta sin esperar el catálogo ni el histórico (la entrada no se frena por lo que no usa); otra vista sí espera', async () => {
+    vi.mocked(fuente.cargarHistEager).mockReturnValue(new Promise(() => {}))
+    abrir('/ventas')
+    expect(await texto()).toContain('resumen|')
+    cleanup()
+    abrir('/ventas?tab=regalias')
+    await new Promise(r => setTimeout(r, 0))
+    expect(screen.queryByTestId('vista')).toBeNull()
+    vi.mocked(fuente.cargarHistEager).mockImplementation(async () => ({ xls: 1 }) as unknown as Awaited<ReturnType<typeof fuente.cargarHistEager>>)
+  })
+
   it('En vivo recibe las mismas metas de antes', async () => {
     abrir('/ventas?tab=envivo')
     expect(await texto()).toContain('metas:si')

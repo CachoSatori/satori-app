@@ -7,6 +7,10 @@
 //     nuevo («$1» trae lo capturado). Los valores tienen que ser iguales.
 //   · `reparto`: una pieza que se armó de otra manera (varias frases en una tarjeta). Se dice cifra por cifra dónde quedó
 //     cada una. Toda cifra de main tiene que quedar en algún lado y toda cifra nueva tiene que ser una de main.
+// Una equivalencia no puede tapar un trueque. La prueba falla si:
+//   · un renombre o un reparto no se usa en ningún caso;
+//   · un renombre junta dos rótulos en uno, o su destino ya existía en main;
+//   · en un reparto, un rótulo que sigue igual recibe la cifra de otro (o la de otro lugar de la misma frase).
 // El rótulo de cada caso se ve en el mensaje de la falla. Cómo se arma: `loQueSeLee.testutil.ts`.
 
 type Lugar = [rotulo: string, cifra: number]
@@ -56,7 +60,7 @@ export const EQUIVALENCIAS: Equivalencias = {
 
 type Mapa = Map<string, string[]>
 /** Las diferencias, en palabras. Vacío = cada cifra sigue con su rótulo. */
-export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias): string[] {
+export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias, usadas: Set<Renombre | Reparto> = new Set()): string[] {
   const out: string[] = []
   const quedaMain = new Map(main), quedaAhora = new Map(ahora)
   for (const r of eq.repartos) {
@@ -68,6 +72,7 @@ export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias): string[] {
     const deMain = buscar(quedaMain, r.main), deAhora = buscar(quedaAhora, r.ahora)
     // Sin ninguna pieza de las dos, el reparto no va en este caso.
     if (deMain.size === 0) continue
+    usadas.add(r)
     const cifras = (m: Mapa, k: string) => {
       const vs = m.get(k)!
       if (vs.length > 1) out.push(`«${k}» está ${vs.length} veces: ${vs.join(' | ')}`)
@@ -79,6 +84,7 @@ export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias): string[] {
       const kb = typeof b === 'string' ? null : deMain.get(b[0])
       if (ka === undefined || kb === undefined) continue
       const va = cifras(quedaAhora, ka)[i], vb = kb === null ? b as string : cifras(quedaMain, kb)[b[1] as number]
+      if (main.has(ka) && (kb !== ka || b[1] !== i)) out.push(`reparto cruzado: «${ka}» ya existía en main y recibe la cifra de «${kb ?? 'fijo'}»`)
       usadasAhora.add(`${a} ${i}`)
       if (kb !== null) usadasMain.add(`${b[0]} ${b[1]}`)
       if (va !== vb) out.push(`«${ka}» dice ${va} y en main «${kb ?? 'fijo'}» era ${vb}`)
@@ -92,10 +98,16 @@ export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias): string[] {
       quedaAhora.delete(k)
     }
   }
-  const esperado: Mapa = new Map()
+  const esperado: Mapa = new Map(), viene = new Map<string, string>()
   for (const [k, vs] of quedaMain) {
     const r = eq.renombres.find(x => x.main.test(k))
     const nuevo = r ? k.replace(r.main, r.ahora) : k
+    if (r) {
+      usadas.add(r)
+      if (main.has(nuevo)) out.push(`renombre: «${k}» pasa a «${nuevo}», que ya existía en main`)
+      if (viene.has(nuevo)) out.push(`renombre: «${viene.get(nuevo)}» y «${k}» quedan juntos en «${nuevo}»`)
+      viene.set(nuevo, k)
+    }
     esperado.set(nuevo, [...(esperado.get(nuevo) ?? []), ...vs].sort())
   }
   for (const k of new Set([...esperado.keys(), ...quedaAhora.keys()])) {

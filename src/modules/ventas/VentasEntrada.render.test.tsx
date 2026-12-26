@@ -365,8 +365,76 @@ describe('La lectura de hoy, cuando la red se porta mal', () => {
     await pasar(10 * 60_000)
     await act(async () => { verPantalla('visible') })
     await pasar(100)
+    // El pedido nuevo está en camino: sin alarma, pero tampoco como si fuera de ahora.
+    expect(dice()).toContain('actualizando…')
+    expect(dice()).toContain('Esto es de las 20:40.')
+    expect(dice()).not.toMatch(/en servicio|a esta hora|%|No se actualiza/)
+    await pasar(31_000)
     expect(dice()).toContain('No se actualiza desde las 20:40.')
-    expect(dice()).not.toMatch(/en servicio|a esta hora|%/)
+  })
+
+  /** La red se cuelga con un dato en pantalla y a los 2 min y 5 s vuelve la señal. */
+  const colgadaYVuelve = async () => {
+    abrir()
+    await pasar(10)
+    st.hoy.mockReset().mockImplementation(nunca)
+    await pasar(125_000)
+    expect(dice()).toContain('sin actualizar')
+    expect(st.hoy).toHaveBeenCalledTimes(1)
+    st.hoy.mockImplementation(async () => snapshot({ ventas: [170_000] }))
+  }
+  const alDia = () => { expect(dice()).toContain('₡170.000'); expect(dice()).toContain('en servicio'); expect(st.hoy).toHaveBeenCalledTimes(2) }
+
+  it('vuelve la señal: «Reintentar» está también con un dato en pantalla', async () => {
+    await colgadaYVuelve()
+    await act(async () => { fireEvent.click(within(tarjetaHoy()).getByRole('button', { name: 'Reintentar' })) })
+    await pasar(10)
+    alDia()
+  })
+  it('vuelve la señal: salir y volver a los 10 s ya relee', async () => {
+    await colgadaYVuelve()
+    await act(async () => { verPantalla('hidden') })
+    await pasar(10_000)
+    await act(async () => { verPantalla('visible') })
+    await pasar(10)
+    alDia()
+  })
+  it('vuelve la conexión: relee sin que nadie toque nada, aunque el pedido en vuelo sea reciente', async () => {
+    await colgadaYVuelve()
+    const buena = st.hoy.getMockImplementation()!
+    // Un pedido recién salido, todavía sin conexión: ese ya se perdió.
+    st.hoy.mockImplementation(nunca)
+    await act(async () => { verPantalla('hidden'); verPantalla('visible') })
+    await pasar(5_000)
+    expect(st.hoy).toHaveBeenCalledTimes(2)
+    st.hoy.mockImplementation(buena)
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await pasar(10)
+    expect(st.hoy).toHaveBeenCalledTimes(3)
+    expect(dice()).toContain('₡170.000')
+    expect(dice()).toContain('en servicio')
+  })
+  it('con el dato fresco, volver a la pantalla o a la conexión no pide de más', async () => {
+    abrir()
+    await pasar(20_000)
+    await act(async () => { verPantalla('hidden'); verPantalla('visible'); window.dispatchEvent(new Event('online')) })
+    expect(st.hoy).toHaveBeenCalledTimes(1)
+  })
+  it('un pedido reemplazado que contesta (o falla) tarde no libera al nuevo ni lo da por fallado', async () => {
+    const pedidos: { dar: (s: SnapshotEnVivo) => void; fallar: () => void }[] = []
+    st.hoy.mockImplementation(() => new Promise((dar, no) => { pedidos.push({ dar, fallar: () => no(new Error('tarde')) }) }))
+    abrir()
+    await pasar(31_000)
+    await act(async () => { fireEvent.click(within(tarjetaHoy()).getByRole('button', { name: 'Reintentar' })) })
+    expect(pedidos).toHaveLength(2)
+    await act(async () => { pedidos[0].fallar() })
+    // Sigue leyendo el nuevo…
+    expect(within(tarjetaHoy()).getByRole('button', { name: 'Leyendo…' })).toBeTruthy()
+    // …y sigue siendo el único: el refresco del minuto no manda otro.
+    await pasar(29_000)
+    expect(pedidos).toHaveLength(2)
+    await act(async () => { pedidos[1].dar(snapshot({ ventas: [222_000] })) })
+    expect(dice()).toContain('₡222.000')
   })
 
   it('la antigüedad sale del reloj: «hace N s» avanza aunque no haya otro pedido', async () => {

@@ -19,7 +19,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { baseFicticia } from './baseFicticia.fixture'
 import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
-import { comparar, EQUIVALENCIAS } from './equivalencias.testutil'
+import { comparar, EQUIVALENCIAS, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
 
 // Jueves 17-dic-2026, 20:40 en Costa Rica: en UTC ya es viernes 18 (reloj de noche, R34).
 const AHORA = new Date('2026-12-18T02:40:00Z')
@@ -149,6 +149,7 @@ afterAll(() => {
   writeFileSync(FOTO, `{\n${filas.join(',\n')}\n}\n`)
 })
 
+const usadas = new Set<Renombre | Reparto>()
 describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () => {
   it.each(CASOS)('%s · %s', async (role, consulta) => {
     const clave = `${role} · ${consulta}`
@@ -157,7 +158,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     if (ACTUALIZAR) { foto[clave] = p; return }
     const antes = deLaFoto(clave)
     expect(antes, 'esta vista no está en la foto').toBeDefined()
-    expect(comparar(aplanar(antes!), aplanar(p), EQUIVALENCIAS)).toEqual([])
+    expect(comparar(aplanar(antes!), aplanar(p), EQUIVALENCIAS, usadas)).toEqual([])
     if (!consulta.startsWith('tab=resumen')) return
     // «Hoy, en vivo» dice, rótulo por rótulo, lo que la pestaña «En vivo» decía en main.
     const vivo = aplanar(deLaFoto(`${role} · tab=envivo`)!)
@@ -168,6 +169,11 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
       cambio: `▲ ${semana.find(v => v.includes('%'))}`,
     })
   }, 60_000)
+})
+
+it('ninguna equivalencia está de más (corre después de todos los casos)', () => {
+  if (ACTUALIZAR) return
+  expect([...EQUIVALENCIAS.renombres, ...EQUIVALENCIAS.repartos].filter(e => !usadas.has(e))).toEqual([])
 })
 
 it('«En vivo» abre en el local que trae la dirección', async () => {
@@ -194,5 +200,26 @@ describe('la comparación muerde (puro)', () => {
   ])('%s', (_, ahora) => {
     expect(comparar(con(main), con(ahora), eq)).not.toEqual([])
   })
-})
 
+  // Las equivalencias tampoco pueden tapar un trueque.
+  const dos = con({ Ritmo: ['50%'], Avance: ['38%'] }), trocadas = con({ Ritmo: ['38%'], Avance: ['50%'] })
+  const lugares = { main: { r: /^Ritmo$/, a: /^Avance$/ }, ahora: { r: /^Ritmo$/, a: /^Avance$/ } }
+  it.each<[string, Map<string, string[]>, Equivalencias, RegExp]>([
+    ['dos renombres cruzados', trocadas, { renombres: [{ main: /^Ritmo$/, ahora: 'Avance' }, { main: /^Avance$/, ahora: 'Ritmo' }], repartos: [] }, /ya existía en main/],
+    ['un renombre que junta dos rótulos', con({ Cifra: ['38%', '50%'] }), { renombres: [{ main: /.*/, ahora: 'Cifra' }], repartos: [] }, /quedan juntos/],
+    ['un reparto cruzado', trocadas, { renombres: [], repartos: [{ ...lugares, pares: [[['r', 0], ['a', 0]], [['a', 0], ['r', 0]]] }] }, /reparto cruzado/],
+  ])('%s no pasa', (_, ahora, e, motivo) => {
+    expect(comparar(dos, ahora, e).join('\n')).toMatch(motivo)
+  })
+  it('dos cifras cambiadas de lugar en la misma frase tampoco', () => {
+    const f = { main: { f: /^# de #$/ }, ahora: { f: /^# de #$/ } }
+    expect(comparar(con({ '# de #': ['3 · 5'] }), con({ '# de #': ['5 · 3'] }), { renombres: [], repartos: [{ ...f, pares: [[['f', 0], ['f', 1]], [['f', 1], ['f', 0]]] }] }).join())
+      .toMatch(/reparto cruzado/)
+  })
+  it('anota cuáles se usaron, para que no quede ninguna de más', () => {
+    const [si, no] = [{ main: /^Ritmo$/, ahora: 'Marcha' }, { main: /^No existe$/, ahora: 'X' }]
+    const vistas = new Set<Renombre | Reparto>()
+    expect(comparar(dos, con({ Marcha: ['50%'], Avance: ['38%'] }), { renombres: [si, no], repartos: [] }, vistas)).toEqual([])
+    expect([vistas.has(si), vistas.has(no)]).toEqual([true, false])
+  })
+})

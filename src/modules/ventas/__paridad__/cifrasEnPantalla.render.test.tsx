@@ -17,8 +17,10 @@ import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { pantallaDe } from '../barraVentas.testutil'
 import { baseFicticia } from './baseFicticia.fixture'
 import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
+import { juntar, leerComoTabla, unirGrupos, type FilaArmada } from './comoTabla.testutil'
 import { comparar, EQUIVALENCIAS, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
 
 // Jueves 17-dic-2026, 20:40 en Costa Rica: en UTC ya es viernes 18 (reloj de noche, R34).
@@ -78,6 +80,65 @@ const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [
  * de una vista por vez, así que se lee solo esa; la prueba «con todas sus secciones» mira la pestaña entera.
  */
 const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content [data-pantalla]')
+const tocar = async (b: Element) => { fireEvent.click(b); await quieta() }
+const GRUPOS = '[aria-label="Columnas de la tabla"] button'
+const LISTA_EQUIPO = 'ol[aria-label="Equipo"]'
+/** «Equipo» en la compu: la tabla va en cuatro grupos de columnas; se pasa por todos y se junta. */
+async function gruposDeEquipo(raiz: Element): Promise<Pantalla> {
+  const vistas: Pantalla[] = []
+  for (const g of [...raiz.querySelectorAll(GRUPOS)]) {
+    await tocar(g)
+    const caja = raiz.querySelector('table[aria-label="Equipo"]')!.parentElement!
+    vistas.push(leerPantalla(caja, AFUERA))
+  }
+  return unirGrupos(vistas, 2)
+}
+/**
+ * «Equipo» en el celular: una lista y, al tocar, la ficha de cada persona y la del equipo. Se arma la tabla de antes: el puesto,
+ * el nombre y los días salen del renglón; las 20 cifras, de la ficha, cada una con el rótulo que tiene ahí. Lo que la ficha ya
+ * tenía (12 semanas, productos) no va: la foto no la abría.
+ */
+async function fichasDeEquipo(raiz: Element): Promise<Pantalla> {
+  const columnas: string[] = []
+  const filas: FilaArmada[] = []
+  for (const li of [...raiz.querySelectorAll(`${LISTA_EQUIPO} > li`)]) {
+    const [n, nombre, abajo, valor] = ['.n', '.t b', '.t small', '.v b'].map(s => li.querySelector(s))
+    const boton = li.querySelector('button')
+    if (!boton) { filas.push({ celdas: [[n!], [nombre!, abajo!], [valor!], [li.querySelectorAll('.v small')[1]]] }); continue }
+    await tocar(boton)
+    const hoja = document.querySelector('[role="dialog"]')!
+    expect(hoja.getAttribute('aria-label')!.toUpperCase()).toBe(nombre!.textContent!.toUpperCase())
+    const suyas = new Map([...hoja.querySelectorAll('.vt-ficha-grupo .est-cifra')].map(c =>
+      [c.querySelector('.est-etq')!.textContent!, [...c.querySelectorAll('.est-cifra-val, .est-cifra-nota')] as Node[]]))
+    // El renglón dice lo mismo que la ficha.
+    expect(suyas.get(li.querySelector('.v small')!.textContent!)?.[0].textContent ?? '—').toBe(valor!.textContent)
+    if (abajo) {
+      expect(hoja.querySelector('.vt-ficha > .est-nota')!.textContent!.endsWith(abajo.textContent!)).toBe(true)
+      if (columnas.length === 0) columnas.push(...suyas.keys())
+      expect([...suyas.keys()]).toEqual(columnas)
+      filas.push({ celdas: [[n!], [nombre!, abajo], ...columnas.map(c => suyas.get(c)!)] })
+    } else {
+      expect([...suyas.keys()].filter(c => !columnas.includes(c))).toEqual([])
+      filas.push({ colspanPrimera: 2, celdas: [[nombre!], ...columnas.map(c => suyas.get(c) ?? null)] })
+    }
+    await tocar([...hoja.querySelectorAll('button')].at(-1)!)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  }
+  return leerComoTabla('Equipo', ['#', 'Salonero', ...columnas], filas)
+}
+/** Una vista ya abierta, con lo que se ve al tocar puesto en su lugar. */
+async function leerVista(raiz: Element): Promise<Pantalla> {
+  if (raiz.querySelector(GRUPOS)) {
+    const equipo = await gruposDeEquipo(raiz)
+    return juntar(leerPantalla(raiz, `${AFUERA}, table[aria-label="Equipo"]`), equipo)
+  }
+  if (raiz.querySelector(LISTA_EQUIPO)) {
+    const equipo = await fichasDeEquipo(raiz)
+    return juntar(leerPantalla(raiz, `${AFUERA}, ${LISTA_EQUIPO}`), equipo)
+  }
+  return leerPantalla(raiz, AFUERA)
+}
+
 /** Lee la pantalla ya montada y abierta. `revisar` mira algo más antes de desmontarla. */
 async function leer(role: string, consulta: string, revisar?: () => void): Promise<Pantalla> {
   st.role = role
@@ -86,7 +147,7 @@ async function leer(role: string, consulta: string, revisar?: () => void): Promi
   const lugar = lugarDe(consulta)
   await abrirTodo(lugar)
   expect(document.querySelectorAll(lugar), 'una sola vista a la vez').toHaveLength(1)
-  const p = leerPantalla(document.querySelector(lugar)!, AFUERA)
+  const p = await leerVista(document.querySelector(lugar)!)
   revisar?.()
   cleanup()
   return p
@@ -143,6 +204,7 @@ beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AHORA)
   st.base = baseFicticia(HOY)
+  pantallaDe(1280)
 })
 afterAll(() => {
   vi.useRealTimers()
@@ -177,6 +239,17 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     })
   }, 60_000)
 
+  // En el celular hay otra pantalla (lista y ficha): tiene que decir lo mismo que la tabla de siempre.
+  describe('a 390 px', () => {
+    beforeAll(() => pantallaDe(390))
+    afterAll(() => pantallaDe(1280))
+    it.each(CASOS.filter(([, q]) => /^tab=equipo(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
+      if (ACTUALIZAR) return
+      const p = await leer(role, consulta, () => expect(document.querySelector('.vt-content table')).toBeNull())
+      expect(comparar(aplanar(deLaFoto(`${role} · ${consulta}`)!), aplanar(p), EQUIVALENCIAS)).toEqual([])
+    }, 60_000)
+  })
+
   // Con TODAS las secciones abiertas a la vez, la pestaña dice exactamente lo de sus vistas de antes, una por una.
   it.each([
     ['productos', ['tab=productos', 'tab=productos&v=mix', 'tab=productos&v=menu']],
@@ -196,7 +269,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     for (const consulta of vistas) {
       const v = consulta.includes('&v=') ? new URLSearchParams(consulta).get('v')! : null
       const id = v === null ? pantallas.map(e => e.getAttribute('data-pantalla')).find(x => x === (tab === 'ajustes' ? 'metas' : tab))! : VISTA_DE[v]
-      const p = leerPantalla(document.querySelector(`.vt-content [data-pantalla="${id}"]`)!, AFUERA)
+      const p = await leerVista(document.querySelector(`.vt-content [data-pantalla="${id}"]`)!)
       expect(comparar(aplanar(deLaFoto(`owner · ${consulta}`)!), aplanar(p), EQUIVALENCIAS), consulta).toEqual([])
     }
   }, 120_000)

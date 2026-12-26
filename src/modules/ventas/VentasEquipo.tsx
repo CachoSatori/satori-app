@@ -8,6 +8,8 @@
 //   · owner, manager y contador: propinas del período (ICP, regla 5) y, al abrir la ficha, 12 semanas (`cargarLecturaRango`).
 // Quién ve qué: los tres roles ven TODO «Equipo» —ranking, columnas de evaluación, ICP y ficha— (D18, decisión del
 // dueño 23-nov 22:35 CR: el contador igual que gerencia; `veDetalleEquipo`, SPEC §6).
+// Rediseño de usabilidad (dic-2026, PR 5): en el celular, una lista (nombre y la cifra de «Ordenar por»); en la compu, las
+// columnas en cuatro grupos. En los dos, tocar a una persona abre su ficha con todas sus cifras (`columnasEquipo.ts`).
 // Solo lectura. No arma ninguna fecha: todas salen de `periodos.ts` por la barra.
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -21,10 +23,20 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
 import { useHoyCR } from './useRelojVisible'
-import { baseConFechas, basesDe, escribirBarra, leerBarra, periodoDeBarra, rotuloBase } from './barraVentasV2'
+import { baseConFechas, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
+import CifraTocable, { type CambioCifra } from './CifraTocable'
+import {
+  claseCambio, columnaEquipo, columnasDe, fmtCambio, fmtVpp, gruposPara, lineaDe, pct1,
+  type Celda, type ColumnaEquipo, type GrupoEquipo, type PersonaEquipo, type ReglasEquipo, type TotalEquipo,
+} from './columnasEquipo'
+import HojaVentas from './HojaVentas'
+import { useBloques } from './useBloques'
+import { useAncho } from './useAncho'
+import { useFichaEnHistorial } from './useFichaEnHistorial'
+import { Cifra } from '../../shared/ui/estandar'
 import {
   armarEquipo, doceSemanas, evaluarEquipo, icpPorNombre, normNombreIcp, ordenarEquipo, ventana12Semanas, vppPorSalonero,
-  DIAS_PARA_TENDENCIA, umbralMuestraChica, type Equipo, type Evaluacion, type FilaEquipo, type IcpFila, type OrdenEquipo,
+  DIAS_PARA_TENDENCIA, umbralMuestraChica, type Equipo, type FilaEquipo, type OrdenEquipo,
 } from './equipoV2'
 import { getPropinasRango } from './equipoPropinas'
 import { ventaPorPersona, type VentaPorPersona } from './indicadores'
@@ -35,18 +47,11 @@ import { cambioPct, type Lectura } from './resumenV2'
 import { cargarLecturaRango, cargarLecturaResumen, getLocalesVentas, type LocalVentas } from './resumenV2Datos'
 import { veDetalleEquipo } from './ventasTabs'
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
-import { fi, getMeta, metaColor, ratioCBClass } from './ventasUtils'
+import { fi } from './ventasUtils'
 import { getVentasMix, rangoMixValido } from '../../shared/api/ventasMix'
-import { conIndicadores, sumar, tapasPorSalonero, VACIO, type Tapas } from './mixPorPersona'
+import { conIndicadores, sumar, tapasPorSalonero, VACIO } from './mixPorPersona'
 
-const pct1 = (x: number) => `${x.toFixed(1).replace('.', ',')} %`
-const fmtCambio = (x: number | null) => x === null ? 'sin comparación'
-  : Math.abs(x) < 0.05 ? '0,0 %' : `${x > 0 ? '▲ +' : '▼ −'}${Math.abs(x).toFixed(1).replace('.', ',')} %`
-const claseCambio = (x: number | null, chica = false) => x === null || chica || Math.abs(x) < 0.05 ? 'gris' : x > 0 ? 'sube' : 'baja'
-const fmtVpp = (v: number | null | undefined) => v === null || v === undefined ? '—' : fi(Math.round(v))
 const personasD4 = (v: VentaPorPersona) => v.personasCargadas + v.personasEstimadas
-const fmtN5 = (x: number | null | undefined) => x === null || x === undefined ? '—' : x.toFixed(1).replace('.', ',')
-const fmtPctTapa = (x: number | null | undefined) => x === null || x === undefined ? '—' : pct1(x)
 
 const ORDENES: { id: OrdenEquipo; label: string }[] = [
   { id: 'vpp', label: 'Venta por persona' },
@@ -190,7 +195,12 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
   const tapasEquipo = useMemo(() => tapas ? conIndicadores([...tapas.values()].reduce(sumar, VACIO)) : null, [tapas])
 
   const [orden, setOrden] = useState<OrdenEquipo>('vpp')
-  const [ficha, setFicha] = useState<string | null>(null)
+  const [grupo, setGrupo] = useState<GrupoEquipo>('venta')
+  /** A quién se le abrió la ficha; `EQUIPO` = la del equipo (en el celular, donde no hay fila de totales). */
+  const { abierta: ficha, abrir: abrirFicha, cerrar: cerrarFicha } = useFichaEnHistorial('fichaEquipo')
+  const ancho = useAncho()
+  const tocadas = useBloques<string>()
+  const cifra = (id: string) => ({ id, abierta: tocadas.abierta(id), onTocar: () => tocadas.alternar(id) })
   const filas = useMemo(() => ordenarEquipo(equipo.filas, orden), [equipo, orden])
   const fechasPeriodo = fechasCortas(periodo, Number(periodo.ancla.slice(0, 4)))
 
@@ -206,6 +216,23 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
     return <div className="vt2-hoy" role="status">En {fechasPeriodo} no hay ventas de saloneros en el PoS.</div>
   }
 
+  const reglas: ReglasEquipo = { metas, umbralMesas: umbralMuestraChica(periodo.dias) }
+  const persona = (f: FilaEquipo): PersonaEquipo => ({
+    f, ev: evaluacion?.get(f.nombre) ?? null, icp: icp ? icp.get(f.nombre) ?? null : undefined, tapas: tapas ? tapas.get(f.nombre) ?? null : undefined,
+  })
+  const total: TotalEquipo = { general: equipo.general, vpp: eq, tapas: tapasEquipo }
+  const cambio = (id: BaseId, actual: number | null, base: number | null, txt: string, chica = false): CambioCifra => {
+    const x = periodo.bases[id] ? cambioPct(actual, base) : null
+    return { id, cambio: fmtCambio(x), clase: claseCambio(x, chica), base: txt }
+  }
+  // Ordenar por una cifra muestra el grupo donde está: si no, la tabla queda en un orden que no se entiende.
+  const ordenar = (o: OrdenEquipo) => {
+    setOrden(o)
+    const g = columnaEquipo(o).grupo
+    if (gruposPara(detalle).some(x => x.id === g)) setGrupo(g)
+  }
+  const abierta = ficha === null ? undefined : equipo.filas.find(x => x.nombre === ficha)
+
   return (
     <>
       <p className="vt2-bajada" data-testid="equipo-bajada">
@@ -213,214 +240,208 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         {mejor && mejor.vpp?.vpp.valor != null ? ` La más alta (con muestra suficiente): ${mejor.nombre}, ${fmtVpp(mejor.vpp.vpp.valor)}.` : ''}
       </p>
 
-      <div className="vt-kpi-grid vt2-cifras">
-        <Cifra id="vpp" label="Venta por persona del equipo" valor={fmtVpp(eq.valor)} periodo={periodo}
-          cmps={cifrasBase.map(c => ({ id: c.id, actual: eq.valor, base: c.v?.valor ?? null, txt: fmtVpp(c.v?.valor), chica: personasD4(eq) < umbralMuestraChica(periodo.dias) }))}
-          sub={`Neta de salón ÷ personas de salón; incluye ${pct1(eq.pctEstimado)} estimado (como «Resumen»).`} />
-        <Cifra id="personas" label="Personas (cargadas + estimadas)" valor={personasD4(eq).toLocaleString('es-CR')} periodo={periodo}
-          cmps={cifrasBase.map(c => {
+      <div className="est vt-cifras tres">
+        <CifraTocable {...cifra('vpp')} label="Venta por persona del equipo" valor={fmtVpp(eq.valor)} principal periodo={periodo}
+          cambios={cifrasBase.map(c => cambio(c.id, eq.valor, c.v?.valor ?? null, fmtVpp(c.v?.valor), personasD4(eq) < umbralMuestraChica(periodo.dias)))}>
+          <p>Neta de salón ÷ personas de salón; incluye {pct1(eq.pctEstimado)} estimado (como «Resumen»).</p>
+        </CifraTocable>
+        <CifraTocable {...cifra('personas')} label="Personas (cargadas + estimadas)" valor={personasD4(eq).toLocaleString('es-CR')} periodo={periodo}
+          cambios={cifrasBase.map(c => {
             const b = c.v && c.v.facturasSalon > 0 ? personasD4(c.v) : null
-            return { id: c.id, actual: personasD4(eq), base: b, txt: b === null ? '—' : b.toLocaleString('es-CR') }
+            return cambio(c.id, personasD4(eq), b, b === null ? '—' : b.toLocaleString('es-CR'))
           })} />
-        <Cifra id="venta" label="Venta de saloneros" valor={fi(equipo.general.venta)} periodo={periodo} cmps={[]}
-          sub={`${fechas.length} ${fechas.length === 1 ? 'día' : 'días'} · por factura, como «Saloneros»`} />
+        <CifraTocable {...cifra('venta')} label="Venta de saloneros" valor={fi(equipo.general.venta)} periodo={periodo}>
+          <p>{fechas.length} {fechas.length === 1 ? 'día' : 'días'} · por factura, como «Saloneros»</p>
+        </CifraTocable>
       </div>
 
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', margin: '0.75rem 0' }}>
-        <label className="vt2-campo">
-          <span>Ordenar por</span>
-          <select className="date-filter" aria-label="Ordenar por" value={orden} onChange={e => setOrden(e.target.value as OrdenEquipo)}>
-            {ORDENES.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-          </select>
-        </label>
-        {detalle && <span className="vt2-sub">Tocá un salonero para ver su ficha.</span>}
+      <div className="est vt-ranking">
+        <div className="vt-ranking-cab">
+          <h2 className="est-titulo-bloque">Ranking</h2>
+          <label>
+            <span className="est-etq">Ordenar por</span>
+            <select aria-label="Ordenar por" value={orden} onChange={e => ordenar(e.target.value as OrdenEquipo)}>
+              {ORDENES.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+          </label>
+        </div>
+        {ancho
+          ? <TablaEquipo filas={filas.map(persona)} reglas={reglas} total={total} sinMesero={equipo.sinMesero} detalle={detalle}
+              grupo={grupo} onGrupo={setGrupo} abierta={ficha} onAbrir={abrirFicha} />
+          : <ListaEquipo filas={filas.map(persona)} reglas={reglas} total={total} sinMesero={equipo.sinMesero} columna={columnaEquipo(orden)}
+              abierta={ficha} onAbrir={abrirFicha} />}
+        {(detalle || !ancho) && <span className="est-nota">Tocá una persona para ver todas sus cifras{detalle ? ' y su evolución por semana' : ''}.</span>}
+        <details className="vt-calc">
+          <summary>Cómo se calcula</summary>
+          {/* Un solo texto, en tres renglones: el mismo que estaba al pie de la tabla. */}
+          <p className="est-nota vt-calc-texto">
+            Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
+            «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
+            persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
+            período (muestra chica; 10 por día, hasta 30).{' '}
+            <span>Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «cada 10 productos» = de cada 10 productos de comida
+            de sus mesas, cuántos fueron tapas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con tapa» = % de sus mesas con al
+            menos una tapa. Postres, igual: «cada 10 productos» = de cada 10 productos de comida de sus mesas, cuántos fueron postres;
+            «mesas con postre» = % de sus mesas con al menos un postre. No usan personas; en gris con menos
+            de {umbralMuestraChica(periodo.dias)} mesas.</span>
+            {detalle && <>{' '}<span>ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
+            Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
+            los 7 anteriores (hace falta {DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.</span></>}
+          </p>
+        </details>
       </div>
 
-      <div className="vt-tbl-wrap" style={{ overflowX: 'auto' }}>
-        <table className="vt-tbl" aria-label="Equipo" style={{ fontSize: '0.8rem' }}>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th style={{ textAlign: 'left' }}>Salonero</th>
-              <th className="r">Venta</th>
-              <th className="r">Personas (PAX)</th>
-              <th className="r">Venta por persona</th>
-              <th className="r">vs equipo de su turno</th>
-              <th className="r">Prom/PAX cargado</th>
-              <th className="r">Beb/PAX</th>
-              <th className="r">Comida/bebida</th>
-              <th className="r">Prom/plato</th>
-              <th className="r">Ticket/ítem</th>
-              <th className="r" title="De cada 10 productos de comida de sus mesas, cuántos fueron tapas">Tapas cada 10 productos</th>
-              <th className="r" title="Neta de tapas ÷ neta de comida de sus mesas">Tapas en su venta</th>
-              <th className="r" title="Mesas con al menos una tapa vendida">Mesas con tapa</th>
-              <th className="r" title="De cada 10 productos de comida de sus mesas, cuántos fueron postres">Postres cada 10 productos</th>
-              <th className="r" title="Mesas con al menos un postre vendido">Mesas con postre</th>
-              {detalle && <>
-                <th className="r">ICP</th>
-                <th className="r">% meta</th>
-                <th className="r">Días</th>
-                <th className="r">Consistencia</th>
-                <th className="r">Tendencia</th>
-                <th className="r">Racha</th>
-              </>}
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((f, i) => (
-              <FilaTabla key={f.nombre} f={f} i={i} metas={metas} detalle={detalle}
-                ev={evaluacion?.get(f.nombre) ?? null} icp={icp ? icp.get(f.nombre) ?? null : undefined}
-                tapas={tapas ? tapas.get(f.nombre) ?? null : undefined} umbralMesas={umbralMuestraChica(periodo.dias)}
-                abierta={ficha === f.nombre} onAbrir={() => setFicha(ficha === f.nombre ? null : f.nombre)} />
+      {abierta && (
+        <HojaVentas titulo={abierta.nombre} ancha onCerrar={cerrarFicha}>
+          <div data-testid="ficha-salonero" className="vt-ficha">
+            <span className="est-nota">{fechasPeriodo} · {lineaDe(abierta)}</span>
+            {gruposPara(detalle).map(g => (
+              <GrupoFicha key={g.id} nombre={g.nombre} cifras={columnasDe(g.id).map(c => ({ c, celda: c.celda(persona(abierta), reglas) }))} />
             ))}
-          </tbody>
-          <tfoot>
-            {equipo.sinMesero.total !== 0 && (
-              <tr data-fila="sin-mesero" style={{ color: 'var(--c-gris)', fontStyle: 'italic' }}>
-                <td>—</td>
-                <td>Salón sin mesero<span className="vt2-sub">la factura no se la acredita a nadie · no compite en el ranking · quién comandó se ve en «Por línea»</span></td>
-                <td className="r">{fi(equipo.sinMesero.total)}</td>
-                <td className="r" colSpan={detalle ? 19 : 13} style={{ textAlign: 'right' }}>{equipo.sinMesero.ordenes} órdenes</td>
-              </tr>
-            )}
-            <tr className="vt-tbl-footer" data-fila="general">
-              <td colSpan={2}>EQUIPO</td>
-              <td className="r">{fi(equipo.general.venta)}</td>
-              <td className="r">{equipo.general.personas}</td>
-              <td className="r">{fmtVpp(eq.valor)}</td>
-              <td />
-              <td className="r">{fi(equipo.general.promPax)}</td>
-              <td className="r">{equipo.general.bebPax.toFixed(2)}</td>
-              <td className={`r ${ratioCBClass(equipo.general.ratioCB)}`}>{equipo.general.ratioCB.toFixed(2)}:1</td>
-              <td />
-              <td className="r">{fi(equipo.general.ticketItem)}</td>
-              <td className="r" data-col="n5">{fmtN5(tapasEquipo?.n5)}</td>
-              <td className="r" data-col="n6">{fmtPctTapa(tapasEquipo?.n6)}</td>
-              <td className="r" data-col="n7">{fmtPctTapa(tapasEquipo?.n7)}</td>
-              <td className="r" data-col="n8">{fmtN5(tapasEquipo?.n8)}</td>
-              <td className="r" data-col="n9">{fmtPctTapa(tapasEquipo?.n9)}</td>
-              {detalle && <td colSpan={6} />}
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <div className="vt2-nota" style={{ marginTop: '0.5rem' }}>
-        Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
-        «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
-        persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
-        período (muestra chica; 10 por día, hasta 30). Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «cada 10
-        productos» = de cada 10 productos de comida de sus mesas, cuántos fueron tapas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con
-        tapa» = % de sus mesas con al menos una tapa. Postres, igual: «cada 10 productos» = de cada 10 productos de comida de sus
-        mesas, cuántos fueron postres; «mesas con postre» = % de sus mesas con al menos un postre. No usan personas; en gris con
-        menos de {umbralMuestraChica(periodo.dias)} mesas.
-        {detalle && ` ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
-        Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
-        los 7 anteriores (hace falta ${DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.`}
-      </div>
-
-      {detalle && ficha && (() => {
-        const f = equipo.filas.find(x => x.nombre === ficha)
-        return f ? <Ficha key={f.nombre} f={f} periodo={periodo} bases={bases} lectura={lectura} local={local} onCerrar={() => setFicha(null)} /> : null
-      })()}
+            {detalle && <Ficha f={abierta} periodo={periodo} bases={bases} lectura={lectura} local={local} />}
+          </div>
+        </HojaVentas>
+      )}
+      {ficha === EQUIPO && (
+        <HojaVentas titulo="Equipo" ancha onCerrar={cerrarFicha}>
+          <div data-testid="ficha-equipo" className="vt-ficha">
+            <span className="est-nota">{fechasPeriodo} · todos los saloneros</span>
+            {gruposPara(false).map(g => (
+              <GrupoFicha key={g.id} nombre={g.nombre} cifras={columnasDe(g.id).flatMap(c => c.total ? [{ c, celda: c.total(total) }] : [])} />
+            ))}
+          </div>
+        </HojaVentas>
+      )}
     </>
   )
 }
 
-function Cifra({ id, label, valor, periodo, cmps, sub }: {
-  id: string; label: string; valor: string; periodo: PeriodoV2
-  cmps: { id: BaseId; actual: number | null; base: number | null; txt: string; chica?: boolean }[]
-  sub?: string
-}) {
+const EQUIPO = '*equipo*'
+
+interface RankingProps {
+  filas: PersonaEquipo[]; reglas: ReglasEquipo; total: TotalEquipo; sinMesero: Equipo['sinMesero']
+  abierta: string | null
+  onAbrir: (quien: string) => void
+}
+
+/** Celular: una persona por renglón, con la cifra por la que se ordena. Todo lo demás, en su ficha. */
+function ListaEquipo({ filas, reglas, total, sinMesero, columna, abierta, onAbrir }: RankingProps & { columna: ColumnaEquipo }) {
+  const renglon = (quien: string, n: string, nombre: string, abajo: string | null, celda: Celda, gris = false) => (
+    <li key={quien} data-salonero={quien === EQUIPO ? undefined : quien} data-fila={quien === EQUIPO ? 'general' : undefined} data-muestra-chica={gris ? 'si' : undefined}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={abierta === quien} onClick={() => onAbrir(quien)}>
+        <span className="n">{n}</span>
+        <span className="t"><b>{nombre}</b>{abajo && <small>{abajo}</small>}</span>
+        <span className="v"><b data-col={columna.id}>{celda.txt}</b><small>{columna.nombre}</small></span>
+        <i className="vt-seccion-flecha" aria-hidden="true" />
+      </button>
+    </li>
+  )
   return (
-    <div className="vt-kpi" data-cifra={id}>
-      <div className="vt-kpi-label">{label}</div>
-      <div className="vt-kpi-val">{valor}</div>
-      {cmps.map(c => {
-        const cambio = cambioPct(c.actual, c.base)
-        return (
-          <div key={c.id} className={`vt-kpi-delta vt2-delta ${claseCambio(cambio, c.chica)}`}
-            title={periodo.bases[c.id]?.rotulo ?? periodo.motivos[c.id] ?? ''}>
-            {periodo.bases[c.id] ? fmtCambio(cambio) : `sin comparación (${periodo.motivos[c.id] ?? rotuloBase(periodo, c.id)})`}
-            {periodo.bases[c.id] && <span className="vt2-delta-base"> vs {baseConFechas(periodo, c.id)}: {c.txt}</span>}
+    <ol className="vt-lista-equipo" aria-label="Equipo">
+      {filas.map((p, i) => renglon(p.f.nombre, String(i + 1), p.f.nombre, lineaDe(p.f), columna.celda(p, reglas), p.f.muestraChica))}
+      {sinMesero.total !== 0 && (
+        <li data-fila="sin-mesero" className="quieto">
+          <span className="n">—</span>
+          <span className="t"><b>Salón sin mesero</b><small>{NOTA_SIN_MESERO}</small></span>
+          <span className="v"><b>{fi(sinMesero.total)}</b><small>Venta</small><small>{sinMesero.ordenes} órdenes</small></span>
+        </li>
+      )}
+      {renglon(EQUIPO, '', 'EQUIPO', null, columna.total?.(total) ?? { txt: '—' })}
+    </ol>
+  )
+}
+
+const NOTA_SIN_MESERO = 'la factura no se la acredita a nadie · no compite en el ranking · quién comandó se ve en «Por línea»'
+
+/** Compu: las columnas de un grupo por vez, con el nombre fijo. */
+function TablaEquipo({ filas, reglas, total, sinMesero, detalle, grupo, onGrupo, abierta, onAbrir }: RankingProps & {
+  detalle: boolean; grupo: GrupoEquipo; onGrupo: (g: GrupoEquipo) => void
+}) {
+  const cols = columnasDe(grupo)
+  const td = (c: ColumnaEquipo, celda: Celda | undefined) => (
+    <td key={c.id} className={`r ${celda?.clase ?? ''}`} data-col={c.id} style={celda?.color ? { color: celda.color } : undefined}>
+      {celda?.txt}{celda?.sub && <span className="vt2-sub">{celda.sub}</span>}
+    </td>
+  )
+  return (
+    <>
+      <div className="vt-chips" role="group" aria-label="Columnas de la tabla">
+        {gruposPara(detalle).map(g => (
+          <button key={g.id} type="button" aria-pressed={g.id === grupo} onClick={() => onGrupo(g.id)}>{g.nombre}</button>
+        ))}
+      </div>
+      <div className="vt-tabla-equipo" style={{ overflowX: 'auto' }}>
+        <table className="vt-tbl" aria-label="Equipo">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th className="fija">Salonero</th>
+              {cols.map(c => <th key={c.id} className="r" title={c.ayuda}>{c.nombre}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((p, i) => (
+              // Muestra chica: la fila entera atenuada (las celdas traen su propio color, así que no alcanza con `color`).
+              <tr key={p.f.nombre} data-salonero={p.f.nombre} data-muestra-chica={p.f.muestraChica ? 'si' : undefined}
+                className={`${detalle ? 'se-toca' : ''}${abierta === p.f.nombre ? ' tr-best' : ''}`} onClick={detalle ? () => onAbrir(p.f.nombre) : undefined}>
+                <td>{i + 1}</td>
+                <td className="fija">
+                  {detalle
+                    ? <button type="button" aria-haspopup="dialog" aria-expanded={abierta === p.f.nombre} onClick={e => { e.stopPropagation(); onAbrir(p.f.nombre) }}>{p.f.nombre}</button>
+                    : <b>{p.f.nombre}</b>}
+                  <span className="vt2-sub">{lineaDe(p.f)}</span>
+                </td>
+                {cols.map(c => td(c, c.celda(p, reglas)))}
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            {sinMesero.total !== 0 && grupo === 'venta' && (
+              <tr data-fila="sin-mesero">
+                <td>—</td>
+                <td className="fija">Salón sin mesero<span className="vt2-sub">{NOTA_SIN_MESERO}</span></td>
+                <td className="r">{fi(sinMesero.total)}</td>
+                <td className="r" colSpan={cols.length - 1}>{sinMesero.ordenes} órdenes</td>
+              </tr>
+            )}
+            {cols.some(c => c.total) && (
+              <tr className="vt-tbl-footer" data-fila="general">
+                <td colSpan={2} className="fija">EQUIPO</td>
+                {cols.map(c => td(c, c.total?.(total)))}
+              </tr>
+            )}
+          </tfoot>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function GrupoFicha({ nombre, cifras }: { nombre: string; cifras: { c: ColumnaEquipo; celda: Celda }[] }) {
+  return (
+    <section className="vt-ficha-grupo" aria-label={nombre}>
+      <h3>{nombre}</h3>
+      <div>
+        {cifras.map(({ c, celda }) => (
+          <div key={c.id} data-col={c.id}>
+            <Cifra etiqueta={c.nombre} valor={<span className={celda.clase} style={celda.color ? { color: celda.color } : undefined}>{celda.txt}</span>} nota={celda.sub} />
           </div>
-        )
-      })}
-      {sub && <div className="vt-kpi-sub">{sub}</div>}
-    </div>
+        ))}
+      </div>
+    </section>
   )
 }
 
-function FilaTabla({ f, i, metas, detalle, ev, icp, abierta, onAbrir, tapas, umbralMesas }: {
-  f: FilaEquipo; i: number; metas: Meta; detalle: boolean
-  ev: Evaluacion | null
-  /** `undefined` = no hay lectura de la 255; `null` = sin mesas de salón en el período. */
-  tapas: Tapas | null | undefined
-  umbralMesas: number
-  /** `undefined` = no se pudieron leer las propinas. */
-  icp: IcpFila | undefined
-  abierta: boolean; onAbrir: () => void
-}) {
-  // Muestra chica: la fila entera atenuada (las celdas de la tabla traen su propio color, así que no alcanza con `color`).
-  const gris = f.muestraChica ? { color: 'var(--c-gris)', opacity: 0.6 } : undefined
-  const metaPP = getMeta(metas, f.nombre, 'promPax')
-  const metaBP = getMeta(metas, f.nombre, 'bebPax')
-  const vt = f.vpp?.vsTurno ?? null
-  return (
-    <tr data-salonero={f.nombre} data-muestra-chica={f.muestraChica ? 'si' : undefined} style={gris}
-      className={abierta ? 'tr-best' : undefined}
-      onClick={detalle ? onAbrir : undefined} role={detalle ? 'button' : undefined} tabIndex={detalle ? 0 : undefined}
-      onKeyDown={detalle ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAbrir() } } : undefined}
-      aria-expanded={detalle ? abierta : undefined}>
-      <td style={{ fontWeight: 700 }}>{i + 1}</td>
-      <td>
-        <div style={{ fontWeight: 600 }}>{f.nombre}</div>
-        <div className="vt2-sub">{f.dias} {f.dias === 1 ? 'día' : 'días'} · {pct1(f.pctDelEquipo)} del equipo{f.muestraChica ? ' · muestra chica' : ''}</div>
-      </td>
-      <td className="r vt-bold" data-col="venta">{fi(f.venta)}</td>
-      <td className="r" data-col="personas">{f.personas}</td>
-      <td className="r" data-col="vpp">
-        {fmtVpp(f.vpp?.vpp.valor)}
-        {f.vpp && f.vpp.vpp.pctEstimado > 0 && <span className="vt2-sub">incluye {pct1(f.vpp.vpp.pctEstimado)} est.</span>}
-      </td>
-      <td className={`r vt2-delta ${claseCambio(vt, f.muestraChica)}`} data-col="vsTurno">{vt === null ? '—' : fmtCambio(vt)}</td>
-      <td className="r" data-col="promPax" style={gris ?? { color: metaColor(f.promPax, metaPP) }}>{fi(f.promPax)}</td>
-      <td className="r" data-col="bebPax" style={gris ?? { color: metaColor(f.bebPax, metaBP) }}>{f.bebPax.toFixed(2)}</td>
-      <td className={`r ${f.muestraChica ? '' : ratioCBClass(f.ratioCB)}`} data-col="ratioCB">{f.ratioCB.toFixed(2)}:1</td>
-      <td className="r" data-col="promPlato">{f.promPlato > 0 ? fi(f.promPlato) : '—'}</td>
-      <td className="r" data-col="ticketItem">{fi(f.ticketItem)}</td>
-      {(() => {
-        const chica = !tapas || tapas.mesas < umbralMesas
-        const st = chica && !f.muestraChica ? { color: 'var(--c-gris)' } : undefined
-        return <>
-          <td className="r" data-col="n5" style={st}>{fmtN5(tapas?.n5)}</td>
-          <td className="r" data-col="n6" style={st}>{fmtPctTapa(tapas?.n6)}</td>
-          <td className="r" data-col="n7" style={st}>{fmtPctTapa(tapas?.n7)}</td>
-          <td className="r" data-col="n8" style={st}>{fmtN5(tapas?.n8)}</td>
-          <td className="r" data-col="n9" style={st}>{fmtPctTapa(tapas?.n9)}</td>
-        </>
-      })()}
-      {detalle && <>
-        <td className="r" data-col="icp">{icp === undefined || icp === null ? '—' : icp === 'barra' ? 'no aplica' : pct1(icp.icp)}</td>
-        <td className="r" data-col="pctMeta">{ev?.pctMeta == null ? '—' : `${ev.pctMeta.toFixed(0)} %`}</td>
-        <td className="r" data-col="dias">{f.dias}</td>
-        <td className="r" data-col="consistencia">{ev ? `${ev.consistencia.toFixed(0)} %` : '—'}</td>
-        <td className="r" data-col="tendencia">{ev?.tendencia == null ? '—' : fmtCambio(ev.tendencia)}</td>
-        <td className="r" data-col="racha">{ev && ev.racha > 0 ? `${ev.racha} d` : '—'}</td>
-      </>}
-    </tr>
-  )
-}
-
-function Ficha({ f, periodo, bases, lectura, local, onCerrar }: {
-  f: FilaEquipo; periodo: PeriodoV2; bases: BaseId[]; lectura: Lectura; local: string; onCerrar: () => void
+/** Lo de siempre de la ficha: contra cada base, sus productos y sus 12 semanas (que se leen al abrirla). */
+function Ficha({ f, periodo, bases, lectura, local }: {
+  f: FilaEquipo; periodo: PeriodoV2; bases: BaseId[]; lectura: Lectura; local: string
 }) {
   const ventana = useMemo(() => ventana12Semanas(periodo.hasta), [periodo.hasta])
   const claveV = `${local}|${ventana.desde}|${ventana.hasta}`
   const [doce, setDoce] = useState<{ clave: string; l: Lectura } | null>(null)
   // El error lleva la clave de su ventana, como `doce`: al cambiar de período no queda a la vista el de la ventana
-  // anterior, y `vivo` impide que una respuesta tardía de esa ventana lo reponga. Al cambiar de salonero la ficha se
-  // monta de nuevo (`key` en el padre) y vuelve a leer: la caché de `cargarLecturaRango` no guarda los fallos.
+  // anterior, y `vivo` impide que una respuesta tardía de esa ventana lo reponga. Cada ficha se
+  // monta de nuevo al abrirla y vuelve a leer: la caché de `cargarLecturaRango` no guarda los fallos.
   const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
   const falloV = fallo && fallo.clave === claveV ? fallo.msg : null
   useEffect(() => {
@@ -442,13 +463,7 @@ function Ficha({ f, periodo, bases, lectura, local, onCerrar }: {
   const actual = f.vpp?.vpp ?? null
   const maxSem = semanas ? Math.max(1, ...semanas.map(s => Math.max(s.suya ?? 0, s.equipo ?? 0))) : 1
   return (
-    <section className="vt-panel" aria-label={`Ficha de ${f.nombre}`} data-testid="ficha-salonero"
-      style={{ marginTop: '1.25rem', padding: '1rem', background: 'var(--c-panel)', borderRadius: 2 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <div className="vt-sl">Ficha · {f.nombre}</div>
-        <button type="button" className="vt-period-btn" onClick={onCerrar} aria-label="Cerrar la ficha">✕</button>
-      </div>
-
+    <section data-bloque="ficha-de-siempre" aria-label="Contra cada base, productos y 12 semanas">
       <div className="vt-kpi-grid" style={{ marginTop: '0.5rem' }}>
         <div className="vt-kpi" data-cifra="ficha-vpp">
           <div className="vt-kpi-label">Venta por persona</div>

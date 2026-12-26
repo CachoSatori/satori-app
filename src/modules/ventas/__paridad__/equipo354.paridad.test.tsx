@@ -20,7 +20,7 @@
 // Reloj fijo DE NOCHE en CR (23:30 del 18-nov = 05:30 UTC del 19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { render, screen, cleanup } from '@testing-library/react'
+import { fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { TicketVentaRow } from '../../../shared/api/posNdf'
 import type { Meta } from '../../../shared/types/ventas'
@@ -103,10 +103,15 @@ async function abrirEquipo(q: string) {
   const r = render(<MemoryRouter initialEntries={[`/ventas?tab=equipo&${q}`]}><VentasEquipo metas={METAS} /></MemoryRouter>)
   await screen.findByRole('table', { name: 'Equipo' })
   const filas = new Map<string, Record<string, string>>()
-  for (const tr of r.container.querySelectorAll('table[aria-label="Equipo"] tbody tr')) {
-    const o: Record<string, string> = {}
-    for (const td of tr.querySelectorAll('td[data-col]')) o[td.getAttribute('data-col')!] = td.textContent ?? ''
-    filas.set(tr.getAttribute('data-salonero')!, o)
+  // PR 5 del rediseño: las columnas van en cuatro grupos; se juntan pasando por todos y se vuelve al primero.
+  const grupos = [...screen.getByRole('group', { name: 'Columnas de la tabla' }).querySelectorAll('button')]
+  for (const g of [...grupos, grupos[0]]) {
+    fireEvent.click(g)
+    for (const tr of r.container.querySelectorAll('table[aria-label="Equipo"] tbody tr')) {
+      const o = filas.get(tr.getAttribute('data-salonero')!) ?? {}
+      for (const td of tr.querySelectorAll('td[data-col]')) o[td.getAttribute('data-col')!] = td.textContent ?? ''
+      filas.set(tr.getAttribute('data-salonero')!, o)
+    }
   }
   return { r, filas }
 }
@@ -155,7 +160,7 @@ describe.each(PERIODOS)('paridad 3.5.4 · $nombre', ({ q, desde, hasta }) => {
   it('la venta por persona del equipo es la del «Resumen» (D4, misma lectura)', async () => {
     const esperado = cifrasDelRango(lectura, { desde, hasta }).vpp.valor
     await abrirEquipo(q)
-    expect(document.querySelector('[data-cifra="vpp"] .vt-kpi-val')!.textContent).toBe(esperado === null ? '—' : fi(Math.round(esperado)))
+    expect(document.querySelector('[data-cifra="vpp"] .vt-cifra-val')!.textContent).toBe(esperado === null ? '—' : fi(Math.round(esperado)))
   })
 })
 

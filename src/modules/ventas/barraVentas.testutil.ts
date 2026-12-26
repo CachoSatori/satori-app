@@ -39,3 +39,6 @@ export function tocarCifra(id: string) {
   if (b.getAttribute('aria-expanded') === 'false') fireEvent.click(b)
   return c
 }
+/** A lo ancho que se pide (el corte de listas y tablas es 900 px). */
+export const pantallaDe = (width: number) =>
+  (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 844 })

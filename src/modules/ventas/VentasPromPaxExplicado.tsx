@@ -197,6 +197,7 @@ export default function VentasPromPaxExplicado() {
 // 1 a 3 frases y, a un clic, todo lo que mostraba «Análisis → Prom/PAX explicado» (tarjetas, tablas por turno,
 // día, salonero y semana, rendimiento y mezcla, CSV y filtro de turno).
 
+// Rediseño dic-2026 (PR 4): es una sección de «Resumen», que pone el título y la monta al abrirla.
 export interface QueExplicaProps {
   local:  string
   actual: Rango
@@ -233,13 +234,11 @@ export function QueExplicaElCambio({ local, actual, base, nombreBase }: QueExpli
   const resumen = useMemo(() => (filas && base ? analizar(filas, actual, base, 'ambos', resolver) : null), [filas, actual, base, resolver])
   const conTurno = useMemo(() => (filas && base ? analizar(filas, actual, base, turno, resolver) : null), [filas, actual, base, turno, resolver])
 
-  const titulo = <div className="vt-sl">Qué explica el cambio</div>
   if (!base) {
-    return <div className="vt2-explica" data-bloque="explica">{titulo}<p className="vt2-nota">Sin comparación con {nombreBase}: no hay con qué explicar el cambio.</p></div>
+    return <div className="vt2-explica" data-bloque="explica"><p className="vt2-nota">Sin comparación con {nombreBase}: no hay con qué explicar el cambio.</p></div>
   }
   return (
     <div className="vt2-explica" data-bloque="explica">
-      {titulo}
       <p className="vt2-nota">
         Venta y venta por persona de salón contra {nombreBase}. Cuenta solo las personas cargadas (sin estimar las mesas
         sin pax), como «Prom/PAX explicado».

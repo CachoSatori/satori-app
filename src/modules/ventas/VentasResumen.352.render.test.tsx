@@ -37,6 +37,7 @@ vi.mock('./ventasFuente', async orig => ({ ...(await orig<typeof import('./venta
 vi.mock('./ReporteMensual', () => ({ default: ({ ym }: { ym: string }) => <div data-testid="reporte">reporte {ym}</div> }))
 
 import VentasResumen from './VentasResumen'
+import { abrirSeccion, verDetallePorDia } from './barraVentas.testutil'
 import { analizar } from './ventasPromPaxExplicado'
 import type { Meta } from '../../shared/types/ventas'
 
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-11-19T05:30:00Z'))
   role = 'owner'
+  posNdf.getSaloneroNombres.mockClear()
   posNdf.getPromPaxAgregado.mockReset().mockResolvedValue(FILAS)
   posNdf.getVentasProductos.mockReset().mockRejectedValue(new Error('sin catálogo en esta prueba'))
   lineas.cargarLineasPeriodo.mockReset().mockResolvedValue({ dias: {}, pm: {} })
@@ -57,6 +59,7 @@ afterEach(() => { cleanup(); vi.useRealTimers() })
 describe('«Qué explica el cambio» (ítem 6)', () => {
   it('octubre contra el mes anterior: lee el período y la base de la barra, del local, y muestra las frases del análisis', async () => {
     abrir('p=mes&d=2026-10-01&c=anterior')
+    await abrirSeccion('Qué explica el cambio')
     const frases = await screen.findByTestId('explica-frases')
     expect(posNdf.getPromPaxAgregado).toHaveBeenCalledWith('santa-teresa', '2026-09-01', '2026-10-31')
     const esperado = analizar(FILAS, { desde: '2026-10-01', hasta: '2026-10-31' }, { desde: '2026-09-01', hasta: '2026-09-30' })
@@ -69,10 +72,11 @@ describe('«Qué explica el cambio» (ítem 6)', () => {
 
   it('el título «Qué explica el cambio» aparece una sola vez, también con el detalle abierto', async () => {
     abrir('p=mes&d=2026-10-01&c=anterior')
+    await abrirSeccion('Qué explica el cambio')
     await screen.findByTestId('explica-frases')
     const det = document.querySelector('details[data-bloque="explica-detalle"]') as HTMLDetailsElement
     det.open = true
-    const titulos = () => [...document.querySelectorAll('.vt-sl')].filter(e => e.textContent === 'Qué explica el cambio').length
+    const titulos = () => [...document.querySelectorAll('.vt-sl, .vt-seccion-cab b')].filter(e => e.textContent === 'Qué explica el cambio').length
     expect(titulos()).toBe(1)
     // Con un turno elegido, sus frases van rotuladas por el turno, no con el título repetido.
     fireEvent.click(screen.getByRole('button', { name: 'Noche' }))
@@ -80,8 +84,20 @@ describe('«Qué explica el cambio» (ítem 6)', () => {
     expect(titulos()).toBe(1)
   })
 
+  it('cerrada no lee nada: ni al abrir «Resumen» ni al cambiar de período', async () => {
+    abrir('p=mes&d=2026-10-01')
+    await verDetallePorDia()
+    fireEvent.click(screen.getByRole('button', { name: 'Período anterior' }))
+    await verDetallePorDia()
+    expect(posNdf.getPromPaxAgregado).not.toHaveBeenCalled()
+    expect(posNdf.getSaloneroNombres).not.toHaveBeenCalled()
+    expect(posNdf.getVentasProductos).not.toHaveBeenCalled()
+    expect(lineas.cargarLineasPeriodo).not.toHaveBeenCalled()
+  })
+
   it('con «Año pasado, mismo día de semana» explica contra esa base', async () => {
     abrir('p=mes&d=2026-10-01&c=anio')
+    await abrirSeccion('Qué explica el cambio')
     await screen.findByTestId('explica-frases')
     expect(posNdf.getPromPaxAgregado).toHaveBeenCalledWith('santa-teresa', '2025-10-02', '2026-10-31')
   })
@@ -90,11 +106,9 @@ describe('«Qué explica el cambio» (ítem 6)', () => {
 describe('«Salón en detalle» (ítem 10)', () => {
   it('abrir «Resumen» no lee las líneas; abrir el desplegable sí, solo del período y del local', async () => {
     abrir('p=ayer')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(lineas.cargarLineasPeriodo).not.toHaveBeenCalled()
-    const det = document.querySelector('details[data-bloque="salon-detalle"]') as HTMLDetailsElement
-    det.open = true
-    fireEvent(det, new Event('toggle'))
+    await abrirSeccion('Salón en detalle')
     await waitFor(() => expect(lineas.cargarLineasPeriodo).toHaveBeenCalledWith('santa-teresa', { desde: '2026-11-17', hasta: '2026-11-17' }))
     expect(await screen.findByText('No hay ventas del PoS en este período.')).toBeTruthy()
   })
@@ -112,10 +126,8 @@ describe('3.2b · «Bebidas por persona» en «Salón en detalle»', () => {
       sin_lineas: { facturas: 0, cts: 0 }, neta_cts: 1_000_000_00,
     }))
     abrir('p=mes&d=2026-10-01')
-    await screen.findByRole('table', { name: 'Detalle por día' })
-    const det = document.querySelector('details[data-bloque="salon-detalle"]') as HTMLDetailsElement
-    det.open = true
-    fireEvent(det, new Event('toggle'))
+    await verDetallePorDia()
+    await abrirSeccion('Salón en detalle')
     const v = cifrasDelRango(armarLectura(fx.tickets, fx.lineas, {}), { desde: '2026-10-01', hasta: '2026-10-31' }).vpp
     const personas = v.personasCargadas + v.personasEstimadas
     expect(v.personasEstimadas).toBeGreaterThan(0)   // la fixture trae mesas sin pax: si se usaran solo las cargadas, cae
@@ -127,6 +139,7 @@ describe('3.2b · «Bebidas por persona» en «Salón en detalle»', () => {
 describe('«Detalle por día» (ítem 7): «🖨 Reporte» del mes', () => {
   it('con «Mes» aparece; al tocarlo lee el mes, el anterior y el del año pasado, y abre el reporte de ese mes', async () => {
     abrir('p=mes&d=2026-10-01')
+    await verDetallePorDia()
     const b = await screen.findByRole('button', { name: '🖨 Reporte' })
     fireEvent.click(b)
     expect((await screen.findByTestId('reporte')).textContent).toBe('reporte 2026-10')
@@ -137,7 +150,7 @@ describe('«Detalle por día» (ítem 7): «🖨 Reporte» del mes', () => {
 
   it.each(['p=ayer', 'p=semana', 'p=anioALaFecha'])('con %s no aparece', async q => {
     abrir(q)
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(screen.queryByRole('button', { name: '🖨 Reporte' })).toBeNull()
   })
 
@@ -145,8 +158,7 @@ describe('«Detalle por día» (ítem 7): «🖨 Reporte» del mes', () => {
     role = 'contador'
     abrir('p=mes&d=2026-10-01')
     expect(await screen.findByRole('button', { name: '🖨 Reporte' })).toBeTruthy()
-    // El `<details>` del «Detalle por día» (no el primero con la clase: ver R32).
-    expect((screen.getByRole('table', { name: 'Detalle por día' }).closest('details') as HTMLDetailsElement).open).toBe(true)
+    expect(screen.getByRole('button', { name: 'Detalle por día' }).getAttribute('aria-expanded')).toBe('true')
   })
 })
 
@@ -162,6 +174,7 @@ describe('Meta del mes: lo que traía «Metas» → seguimiento (3.5.2)', () => 
 describe('sin índice', () => {
   it('ningún texto pintado dice «índice» ni «vs anterior» a secas', async () => {
     abrir('p=mes&d=2026-10-01')
+    await abrirSeccion('Qué explica el cambio')
     await screen.findByTestId('explica-frases')
     expect(document.body.textContent).not.toMatch(/índice/i)
     expect(document.body.textContent).not.toMatch(/vs anterior\b/i)

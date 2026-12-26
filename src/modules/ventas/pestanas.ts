@@ -11,3 +11,6 @@ const HOLGURA = 4
 export function ladosConMas(e: Pick<HTMLElement, 'scrollLeft' | 'clientWidth' | 'scrollWidth'>) {
   return { izq: e.scrollLeft > HOLGURA, der: e.scrollLeft + e.clientWidth < e.scrollWidth - HOLGURA }
 }
+
+/** El botón de una sección (`SeccionVentas.tsx`). */
+export const idSeccion = (id: string) => `vt-sec-${id}`

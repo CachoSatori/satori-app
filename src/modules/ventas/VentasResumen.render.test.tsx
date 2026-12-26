@@ -5,7 +5,7 @@
 // Datos ficticios. Reloj fijo DE NOCHE en CR (23:30 del 18-nov = 05:30 UTC del 19).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useEffect } from 'react'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
 let role = 'owner'
@@ -34,7 +34,7 @@ vi.mock('./resumenV2Datos', () => ({
 }))
 
 import VentasResumen from './VentasResumen'
-import { abrirCajon, compararCon, cerrarCajon, opcionesDePeriodo } from './barraVentas.testutil'
+import { abrirCajon, abrirSeccion, compararCon, cerrarCajon, opcionesDePeriodo, tocarCifra, verDetallePorDia } from './barraVentas.testutil'
 import { armarDiasMap } from './ventasDiasDesdePos'
 import { fi, getContabilidadDays, totalesContabilidad } from './ventasUtils'
 
@@ -67,7 +67,8 @@ describe('VentasResumen', () => {
     abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')
     const tot = contabilidad(2026, 10)
     const tarjeta = await screen.findByText((_, el) => el?.getAttribute('data-cifra') === 'ventaNeta')
-    expect(tarjeta.querySelector('.vt-kpi-val')!.textContent).toBe(fi(tot.ventaNeta))
+    expect(tarjeta.querySelector('.vt-cifra-val')!.textContent).toBe(fi(tot.ventaNeta))
+    await verDetallePorDia()
     const fila = document.querySelector('[data-fila="total"]')!
     const celdas = [...fila.querySelectorAll('td')].map(td => td.textContent)
     // 3.5.2: + Prom/PAX del período (salón ÷ PAX cargado), el mismo número que la fila TOTAL de la vieja «Ventas».
@@ -80,31 +81,107 @@ describe('VentasResumen', () => {
     cerrarCajon()
     expect(document.body.textContent).toMatch(/Vas \d+ % (arriba|abajo) del mes anterior \(1–30 sep\)/)
     // Las tarjetas nombran la base con sus fechas (pedido del dueño del 18-nov), no «período anterior».
-    expect(document.querySelector('[data-cifra="ventaNeta"]')!.textContent).toContain('vs mes anterior (1–30 sep): ₡')
+    // PR 4: en corto a la vista; el nombre, las fechas y el valor de la base, al tocar la cifra.
+    expect(tarjeta.textContent).toMatch(/[▲▼] [+−]\d+,\d % anterior/)
+    expect(tarjeta.textContent).not.toContain('1–30 sep')
+    expect(tocarCifra('ventaNeta').textContent).toContain('vs mes anterior (1–30 sep): ₡')
+    tocarCifra('ventaPorPersona')
     expect(document.body.textContent).not.toMatch(/período anterior/i)
     // Personas = PAX de Contabilidad; venta por persona con su rótulo de estimadas.
-    expect(document.querySelector('[data-cifra="personas"] .vt-kpi-val')!.textContent).toBe(tot.pax.toLocaleString('es-CR'))
+    expect(document.querySelector('[data-cifra="personas"] .vt-cifra-val')!.textContent).toBe(tot.pax.toLocaleString('es-CR'))
     expect(document.querySelector('[data-cifra="ventaPorPersona"]')!.textContent).toMatch(/incluye \d+,\d % estimado/)
   })
 
-  it('por defecto «Ayer» (17-nov, el último día cerrado) y la alerta de mesas sin pax por salonero', async () => {
+  it('la flecha, el signo y el color dicen lo mismo que el valor contra su base', async () => {
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01&c=anterior')
+    await verDetallePorDia()
+    const num = (t: string) => Number(t.replace(/\D/g, ''))
+    let conCambio = 0
+    for (const id of ['ventaNeta', 'personas', 'ventaPorPersona', 'cuentaPromedio']) {
+      const c = tocarCifra(id)
+      const d = c.querySelector('.vt2-delta')!
+      if (d.classList.contains('gris')) continue
+      conCambio++
+      const sube = num(c.querySelector('.vt-cifra-val')!.textContent!) > num(c.querySelector('[data-base] strong')!.textContent!)
+      expect(d.textContent, id).toMatch(sube ? /^▲ \+/ : /^▼ −/)
+      expect(d.classList.contains(sube ? 'sube' : 'baja'), id).toBe(true)
+    }
+    expect(conCambio).toBeGreaterThan(1)
+  })
+
+  it('por defecto «Ayer» (17-nov, el último día cerrado) y un solo aviso de mesas sin personas; con «Ver cuáles», por salonero', async () => {
     abrir('/ventas?tab=resumen')
-    await screen.findByText(/Ayer \(2026-11-17\): mesas sin pax/)
-    expect(document.body.textContent).toMatch(/(se cargaron enteras|se cargó entera) desde la caja/)
+    const ver = await screen.findByRole('button', { name: 'Ver cuáles' })
+    const aviso = document.querySelectorAll('[data-bloque="alerta-ayer"]')
+    expect(aviso).toHaveLength(1)
+    expect(aviso[0].textContent).toMatch(/\d+ mesas? de ayer sin personas cargadas\./)
+    expect(document.querySelector('[data-bloque="cuales"]')).toBeNull()
+    fireEvent.click(ver)
+    const cuales = document.querySelector('[data-bloque="cuales"]')!
+    expect(cuales.textContent).toMatch(/Ayer \(2026-11-17\): mesas sin pax\s*\d+ de \d+ mesas de salón sin pax \(\d+,\d %\)/)
+    // El número del titular es el mismo del detalle.
+    expect(cuales.querySelector('p')!.textContent!.split(' ')[0]).toBe(aviso[0].querySelector('strong')!.textContent!.split(' ')[0])
+    expect(cuales.textContent).toMatch(/(se cargaron enteras|se cargó entera) desde la caja/)
+    expect(cuales.querySelectorAll('li').length).toBeGreaterThan(0)
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ tipo: 'ayer', desde: '2026-11-17' }))
   })
 
-  it('el contador abre con el detalle por día desplegado; el owner, plegado', async () => {
+  it('el contador abre con el detalle por día desplegado; el owner, plegado. Las otras dos secciones, cerradas para los dos', async () => {
+    for (const [r, si] of [['contador', 'true'], ['owner', 'false']] as const) {
+      cleanup()
+      role = r
+      abrir('/ventas?tab=resumen&p=mesALaFecha')
+      const estado = async (n: string) => (await screen.findByRole('button', { name: n })).getAttribute('aria-expanded')
+      expect(await estado('Detalle por día'), r).toBe(si)
+      expect(screen.queryByRole('table', { name: 'Detalle por día' }) !== null).toBe(r === 'contador')
+      expect(await estado('Qué explica el cambio')).toBe('false')
+      expect(await estado('Salón en detalle')).toBe('false')
+    }
+  })
+
+  it('lo que la persona abrió o cerró se mantiene al cambiar de período', async () => {
     role = 'contador'
-    abrir('/ventas?tab=resumen&p=mesALaFecha')
-    // El `<details>` del «Detalle por día», no el primero con la clase: «Qué explica el cambio» pinta otro
-    // `details.vt2-detalle` ANTES cuando termina su lectura, y según quién llegue primero la prueba fallaba (R32).
-    const detalle = (await screen.findByRole('table', { name: 'Detalle por día' })).closest('details') as HTMLDetailsElement
-    expect(detalle.open).toBe(true)
-    cleanup()
-    role = 'owner'
-    abrir('/ventas?tab=resumen&p=mesALaFecha')
-    expect(((await screen.findByRole('table', { name: 'Detalle por día' })).closest('details') as HTMLDetailsElement).open).toBe(false)
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')
+    await verDetallePorDia()
+    fireEvent.click(screen.getByRole('button', { name: 'Detalle por día' }))
+    await abrirSeccion('Qué explica el cambio')
+    fireEvent.click(screen.getByRole('button', { name: 'Período anterior' }))
+    await vi.waitFor(() => expect(ultima.url).toContain('d=2026-09'))
+    const b = await screen.findByRole('button', { name: 'Detalle por día' })
+    expect(b.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Qué explica el cambio' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('una cifra sin base lo dice en corto y, al tocarla, dice por qué', async () => {
+    abrir('/ventas?tab=resumen&p=rango&desde=2024-01-05&hasta=2024-01-10&c=anterior')
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    expect(document.querySelector('[data-cifra="ventaNeta"] button')!.textContent).toContain('sin comparación anterior')
+    expect(document.querySelector('[data-nota-base]')).toBeNull()
+    tocarCifra('ventaNeta')
+    expect(document.querySelectorAll('[data-nota-base]')).toHaveLength(1)
+    expect(document.querySelector('[data-nota-base]')!.textContent!.length).toBeGreaterThan(20)
+  })
+
+  it('en corto y al tocar dicen el mismo cambio, con el mismo color, para cada base y en el mismo orden', async () => {
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    const CORTO: Record<string, string> = { anteriorEquivalente: 'anterior', anioMismoDiaSemana: 'año pasado' }
+    for (const id of ['ventaNeta', 'personas', 'ventaPorPersona', 'cuentaPromedio']) {
+      const corto = [...document.querySelectorAll(`[data-cifra="${id}"] .vt2-delta`)].map(d => ({ t: d.textContent!, c: d.className }))
+      const largo = [...tocarCifra(id).querySelectorAll('[data-base]')]
+      expect(largo.map(d => d.getAttribute('data-base'))).toEqual(['anteriorEquivalente', 'anioMismoDiaSemana'])
+      expect(corto).toEqual(largo.map(d => ({ t: `${d.firstChild!.textContent} ${CORTO[d.getAttribute('data-base')!]}`, c: d.className })))
+    }
+  })
+
+  it('si el PoS no se puede leer, «Reintentar» vuelve a leer', async () => {
+    cargar.mockRejectedValueOnce(new Error('caída de prueba'))
+    abrir('/ventas?tab=resumen')
+    // La tarjeta «Hoy» tiene su propio aviso: se mira el del período.
+    const aviso = (await screen.findByText('caída de prueba', { exact: false })).closest<HTMLElement>('.est-error-lectura')!
+    fireEvent.click(within(aviso).getByRole('button', { name: 'Reintentar' }))
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    expect(document.body.textContent).not.toContain('caída de prueba')
   })
 
   it('«Hoy» (repuesto) no lee nada y lleva a En vivo; el Período tiene todas las opciones', async () => {
@@ -119,17 +196,17 @@ describe('VentasResumen', () => {
 
   it('períodos repuestos: «Año a la fecha» y «Temporada» leen su período', async () => {
     abrir('/ventas?tab=resumen&p=anioALaFecha')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ tipo: 'anioALaFecha', desde: '2026-01-01', hasta: '2026-11-17' }))
     cleanup(); cargar.mockClear()
     abrir('/ventas?tab=resumen&p=temporada')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ tipo: 'temporada' }))
   })
 
   it('«Comparar con» = «Año pasado, mismas fechas» (repuesta): un solo %, con su nombre y fechas, sin volver a leer', async () => {
     abrir('/ventas?tab=resumen&p=mesALaFecha')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     const llamadas = cargar.mock.calls.length
     compararCon('Año pasado, mismas fechas')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anioFechas'))
@@ -140,13 +217,14 @@ describe('VentasResumen', () => {
 
   it('«Comparar con» una sola base: cada cifra con un solo %, en la URL y sin volver a leer', async () => {
     abrir('/ventas?tab=resumen&p=mesALaFecha')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(document.querySelectorAll('[data-cifra="ventaNeta"] .vt2-delta')).toHaveLength(2)
     const llamadas = cargar.mock.calls.length
     compararCon('Mes anterior a la misma fecha')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anterior'))
     expect(document.querySelectorAll('[data-cifra="ventaNeta"] .vt2-delta')).toHaveLength(1)
-    expect(document.querySelector('[data-cifra="ventaNeta"] .vt2-delta')!.textContent).toContain('vs mes anterior a la misma fecha (1–17 oct)')
+    expect(document.querySelector('[data-cifra="ventaNeta"] .vt2-delta')!.textContent).toMatch(/ anterior$/)
+    expect(tocarCifra('ventaNeta').textContent).toContain('vs mes anterior a la misma fecha (1–17 oct)')
     expect(document.body.textContent).not.toContain('2025')
     expect(screen.queryByLabelText('Base B')).toBeNull()
     expect(cargar.mock.calls.length).toBe(llamadas)

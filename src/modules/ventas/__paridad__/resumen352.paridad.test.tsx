@@ -95,6 +95,7 @@ vi.mock('../lineasPeriodo', async orig => {
   }
 })
 
+import { abrirSeccion, tocarCifra, verDetallePorDia } from '../barraVentas.testutil'
 import VentasResumen from '../VentasResumen'
 import VentasRegalias from '../VentasRegalias'
 // La vieja «Ventas» (retirada del menú en el 3.5.2; el archivo queda hasta la 3.5.5 por el contrato de la Edge).
@@ -134,22 +135,20 @@ const abrirRegalias = (q: string) =>
   render(<MemoryRouter initialEntries={[`/ventas?tab=regalias&${q}`]}><VentasRegalias /></MemoryRouter>)
 
 async function abrirSalon() {
-  const det = document.querySelector('details[data-bloque="salon-detalle"]') as HTMLDetailsElement
-  det.open = true
-  fireEvent(det, new Event('toggle'))
+  await abrirSeccion('Salón en detalle')
   await screen.findByText('Lo más vendido del período')
 }
-const val = (sel: string) => document.querySelector(`${sel} .vt-kpi-val`)!.textContent
+const val = (sel: string) => document.querySelector(`${sel} :is(.vt-kpi-val, .vt-cifra-val)`)!.textContent
 
 describe.each(PERIODOS)('paridad 3.5.2 · $nombre', ({ q, desde, hasta }) => {
   it('«Ventas»/«Hoy» → «Resumen»: venta neta, bruta, IVA, servicio, salón, delivery, personas, Prom/PAX y facturas, al colón', async () => {
     const { dias, tot } = contabilidad(desde, hasta)
     abrirResumen(q)
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     // Cifras de arriba.
     expect(val('[data-cifra="ventaNeta"]')).toBe(fi(tot.ventaNeta))
     expect(val('[data-cifra="personas"]')).toBe(tot.pax.toLocaleString('es-CR'))
-    expect(document.querySelector('[data-cifra="cuentaPromedio"]')!.textContent).toContain(`${facturasC(desde, hasta)} facturas`)
+    expect(tocarCifra('cuentaPromedio').textContent).toContain(`${facturasC(desde, hasta)} facturas`)
     // Fila TOTAL, columna por columna (la de «Ventas» + Prom/PAX).
     const total = [...document.querySelectorAll('[data-fila="total"] td')].map(td => td.textContent)
     expect(total).toEqual(['TOTAL', '', fi(tot.ventaBruta), fi(tot.iva), fi(tot.serv), fi(tot.ventaNeta),
@@ -172,7 +171,7 @@ describe.each(PERIODOS)('paridad 3.5.2 · $nombre', ({ q, desde, hasta }) => {
     const gen = aggGeneral(f, antes.dias, antes.pm)
     const { com, beb } = mixComBeb(antes.dias, f, antes.pm)
     abrirResumen(q)
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     await abrirSalon()
     expect(val('[data-salon="ventaSaloneros"]')).toBe(fi(gen.total))           // «Ventas Salón» de «Hoy» = «Salón» de «Histórico»
     expect(val('[data-salon="promPlato"]')).toBe(fi(gen.iCom > 0 ? com / gen.iCom : 0))
@@ -202,7 +201,7 @@ describe.each(PERIODOS)('paridad 3.5.2 · $nombre', ({ q, desde, hasta }) => {
     const sal = allSaloneros(Object.fromEntries(f.map(d => [d, antes.dias[d]])))
       .map(n => aggSalonero(n, f, antes.dias, antes.pm)).sort((a, b) => b.promPax - a.promPax).slice(0, 3)
     abrirResumen(q)
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     await abrirSalon()
     fireEvent.click(screen.getByRole('button', { name: 'Compartir el resumen' }))
     await waitFor(() => expect(copiado).not.toBe(''))
@@ -245,7 +244,7 @@ describe('paridad 3.5.2 · «Ventas» del mes: margen bruto (lo de «Análisis �
   it('octubre con 30 % cargado: margen ₡ = venta bruta del mes × 30 %, al colón', async () => {
     const { tot } = contabilidad('2026-10-01', '2026-10-31')
     abrirResumen('p=mes&d=2026-10-01')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     const m = document.querySelector('[data-fila="margen"]')!.textContent!
     expect(m).toContain('30,0 %')
     expect(m).toContain(fi(tot.ventaBruta * 30 / 100))
@@ -254,11 +253,11 @@ describe('paridad 3.5.2 · «Ventas» del mes: margen bruto (lo de «Análisis �
 
   it('sin % cargado para el mes no aparece la fila de margen; con «Ayer» tampoco', async () => {
     abrirResumen('p=mes&d=2026-11-17')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(document.querySelector('[data-fila="margen"]')).toBeNull()
     cleanup()
     abrirResumen('p=ayer')
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     expect(document.querySelector('[data-fila="margen"]')).toBeNull()
   })
 })
@@ -294,7 +293,7 @@ describe('paridad 3.5.2 · «⬇ CSV por día» = el «⬇ CSV» de la vieja «V
     const viejo = await descargado(screen.getByRole('button', { name: '⬇ CSV' }))
     cleanup()
     abrirResumen(`p=mes&d=${ym}-01`)
-    await screen.findByRole('table', { name: 'Detalle por día' })
+    await verDetallePorDia()
     const nuevo = await descargado(screen.getByRole('button', { name: '⬇ CSV por día' }))
     expect(viejo.split('\n').length).toBeGreaterThan(15)
     expect(nuevo).toBe(viejo)

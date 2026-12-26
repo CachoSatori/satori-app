@@ -22,3 +22,20 @@ export function compararCon(que: string) {
   fireEvent.click(opciones().find(b => nombre(b) === que)!)
   cerrarCajon()
 }
+/** Abre una sección (rediseño dic-2026) si está cerrada; espera a que la pantalla la muestre. */
+export async function abrirSeccion(nombre: string) {
+  const b = await screen.findByRole('button', { name: nombre })
+  if (b.getAttribute('aria-expanded') === 'false') fireEvent.click(b)
+}
+/** «Resumen» terminó de leer: abre «Detalle por día» y devuelve su tabla. */
+export async function verDetallePorDia() {
+  await abrirSeccion('Detalle por día')
+  return screen.findByRole('table', { name: 'Detalle por día' })
+}
+/** Toca una cifra y devuelve su tarjeta, con las bases y las notas a la vista. */
+export function tocarCifra(id: string) {
+  const c = document.querySelector<HTMLElement>(`[data-cifra="${id}"]`)!
+  const b = c.querySelector('button')!
+  if (b.getAttribute('aria-expanded') === 'false') fireEvent.click(b)
+  return c
+}

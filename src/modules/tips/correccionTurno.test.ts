@@ -109,7 +109,7 @@ describe('día sin cerrar: ni motivo ni elección', () => {
     expect(ver(previa({ caso: 'dia_abierto' }), 45000, { motivo: '' })).toMatchObject({ falta: null, enCaja: 'En Caja, el pago pasa de ₡40000 a ₡45000.' })
   })
   it('deshicieron el cierre con 5.000 ya ajustados: 47.000 deja el pago en 42.000', () => {
-    const p = previa({ caso: 'dia_abierto', electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1 })
+    const p = previa({ caso: 'dia_abierto', electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1, ajustes_detalle: [{ id: 'c', estado: 'aprobado', monto: 5000 }] })
     expect(ver(p, 47000).enCaja).toBe('En Caja, el pago pasa de ₡40000 a ₡42000.')
     expect(ver(p, 4000).falta).toContain('Los ajustes')
   })
@@ -136,6 +136,30 @@ describe('los ajustes son más que la propina: no deja guardar ni muestra un mon
   it('con el día cerrado no aplica: pide elegir qué pasó con la diferencia', () => {
     expect(ver(p({}), 20000)).toMatchObject({ diferencia: -70000, opciones: BAJA, falta: 'Elegí qué pasó con la diferencia.' })
     expect(ver(p({}), 20000, { eleccion: 'devuelto_efectivo' })).toMatchObject({ enCaja: expect.stringContaining('Entran ₡70000'), falta: null })
+  })
+})
+
+describe('una diferencia anotada sin plata en Caja y el día sin cerrar: se frena y se pide cerrar', () => {
+  const anotado = (monto: number) => [{ id: 'c', estado: 'anotado', monto }]
+  const bajo = (c: Partial<Previa>) => previa({ electronico: 35000, vigente: 35000, ajustes: -5000, correcciones: 1, ajustes_detalle: anotado(-5000), ...c })
+  const subio = (c: Partial<Previa>) => previa({ electronico: 45000, vigente: 45000, ajustes: 5000, correcciones: 1, ajustes_detalle: anotado(5000), ...c })
+  const CERRAR = 'Cerrá primero el día y corregí ahí. Este turno tiene una diferencia anotada que no pasó por Caja (su pago es del 2026-12-20).'
+  it('día abierto, en las dos direcciones: no deja guardar y no muestra ningún monto en Caja', () => {
+    for (const [p, elecs] of [[bajo, [40000, 30000]], [subio, [40000, 50000]]] as const)
+      for (const e of elecs) expect(ver(p({ caso: 'dia_abierto' }), e, { motivo: '' })).toMatchObject({ falta: CERRAR, enCaja: null })
+  })
+  it('pago pendiente: cerrar no alcanza, primero hay que marcarlo pagado', () => {
+    const r = ver(bajo({ caso: 'pendiente' }), 40000)
+    expect(r.enCaja).toBeNull()
+    expect(r.falta).toMatch(/marcalo pagado en Caja, cerrá el día si falta y corregí ahí\. Si nunca se pagó, avisá al dueño\.$/)
+  })
+  it('solo las horas: se guarda', () => {
+    for (const caso of ['dia_abierto', 'pendiente'] as const) for (const [p, e] of [[bajo, 35000], [subio, 45000]] as const) expect(ver(p({ caso }), e, { motivo: '' })).toMatchObject({ falta: null, enCaja: null })
+  })
+  it('si además es más que la propina, manda a cerrar el día y no a Movimientos', () => { expect(ver(subio({ caso: 'dia_abierto' }), 4000).falta).toBe(CERRAR) })
+  it('con el día cerrado no frena: se elige qué pasó', () => {
+    expect(ver(bajo({}), 40000)).toMatchObject({ diferencia: 5000, opciones: SUBE, falta: 'Elegí qué pasó con la diferencia.' })
+    expect(ver(bajo({}), 40000, { eleccion: 'ya_pagado' })).toMatchObject({ falta: null, enCaja: 'En Caja no se mueve plata: solo queda anotado.' })
   })
 })
 

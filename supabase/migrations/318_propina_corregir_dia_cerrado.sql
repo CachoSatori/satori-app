@@ -18,6 +18,7 @@
 -- Escrituras en cash_movements (I5): un update (solo amount_crc de ese pago) y un insert (el ajuste). Nada más.
 -- Los ajustes se cuentan por TURNO (no por pago): si borran el pago viejo, al volver a pagarlo se descuenta lo ya ajustado.
 -- Con un ajuste todavía pendiente no se guarda otra diferencia: primero se aprueba o se rechaza.
+-- Con el día sin cerrar y una diferencia anotada sin plata («ya estaba pagado», «no se recupera») tampoco: se cierra el día y se corrige ahí.
 -- NO toca: la cuenta del cierre, cierres sellados, sagrados, datos viejos ni funciones que ya existen. Sin pg_net.
 -- Vuelta atrás: scripts/sql/318_rollback.sql. Pruebas: scripts/sql/318_pruebas.py y 318_concurrencia.sh.
 
@@ -361,6 +362,15 @@ begin
   end if;
   if v_dif <> 0 and ((v_antes->>'pagos')::int > 1 or (v_antes->>'turnos_iguales')::int > 0) then
     raise exception 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a intentar.' using errcode = 'PC005';
+  end if;
+
+  -- Lo anotado sin movimiento no es plata que salió o entró por Caja: restarlo del pago lo dejaría en un monto que nadie pagó.
+  -- Con el día cerrado sí se resuelve (se elige qué pasó, y el pago no se toca). Va antes que el freno de abajo: acá no hay ajuste que borrar.
+  if v_caso in ('pendiente', 'dia_abierto') and v_dif <> 0 and v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]' then
+    if v_caso = 'pendiente' then
+      raise exception 'Este turno tiene una diferencia anotada que no pasó por Caja, y su pago está pendiente. Si ya se pagó, marcalo pagado en Caja, cerrá el día si falta y corregí ahí. Si nunca se pagó, avisá al dueño.' using errcode = 'PC009';
+    end if;
+    raise exception 'Cerrá primero el día y corregí ahí. Este turno tiene una diferencia anotada que no pasó por Caja (su pago es del %).', v_antes#>>'{pago,dia}' using errcode = 'PC009';
   end if;
 
   -- Lo que queda por pagar (o el pago que se cambia) es el electrónico menos lo ya ajustado: nunca menos que cero.

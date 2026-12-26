@@ -234,6 +234,40 @@ select pg_temp.r('G08 resuelto en Movimientos (borran también el ajuste de 50.0
     format('(select 1 from public.delete_movement_cascade(%L, %L))', (pg_temp.aj('g5', 'a')).id, 'ficticio'))) = 'ACEPTÓ'
   and pg_temp.corr('g5', 'e', 10000, null, null) @> '{"caso": "dia_abierto", "diferencia": -20000}' and pg_temp.pago('g5') = 20000 and pg_temp.vig('g5') = 20000);
 
+-- ── K · una diferencia anotada sin plata y el día sin cerrar: se frena y se pide cerrar (decisión del dueño, 26-dic) ──
+create function pg_temp.reabre(p text) returns text language sql as $f$ select pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('public.deshacer_cierre_dia(%L::date)', pg_temp.dia(p)))) $f$;
+create function pg_temp.cierra(p text) returns text language plpgsql as $f$ begin insert into public.cash_cierres_dia (session_date, tipo, manager, location_id) values (pg_temp.dia(p), 'completo', 'Ficticio', 'p318z'); return 'ACEPTÓ'; end $f$;
+create function pg_temp.igual(p text, p_id text, p_elec numeric) returns boolean language sql set work_mem = '4MB' as $f$
+  select pg_temp.pago(p) = 40000 and pg_temp.elec(p) = p_elec and pg_temp.mueve(p) = 0 and not exists (select 1 from public.propina_correcciones where id = pg_temp.k(p || p_id)) $f$;
+select pg_temp.arma('k1', 'cerrado'); select pg_temp.arma('k2', 'cerrado'); select pg_temp.marca('k1'); select pg_temp.marca('k2');
+select pg_temp.corr('k1', 'a', 25000, 'no_se_recupera'); select pg_temp.corr('k2', 'a', 35000, 'ya_pagado');
+select pg_temp.r('K01 «no se recupera» −5.000 y el cierre deshecho: ni volver a 40.000 (quedaba en 45.000) ni bajar más', pg_temp.reabre('k1') = 'ACEPTÓ' and pg_temp.previa('MA', 'k1')->>'caso' = 'dia_abierto'
+  and pg_temp.err(pg_temp.corr('k1', 'b', 30000, null, null)) = 'PC009' and pg_temp.err(pg_temp.corr('k1', 'b', 20000, null, null)) = 'PC009' and pg_temp.igual('k1', 'b', 35000), 'pago ' || pg_temp.pago('k1'));
+select pg_temp.r('K02 «ya estaba pagado» +5.000 y el cierre deshecho: ni volver a 40.000 (quedaba en 35.000) ni subir más', pg_temp.reabre('k2') = 'ACEPTÓ' and pg_temp.previa('MA', 'k2')->>'caso' = 'dia_abierto'
+  and pg_temp.err(pg_temp.corr('k2', 'b', 30000, null, null)) = 'PC009' and pg_temp.err(pg_temp.corr('k2', 'b', 40000, null, null)) = 'PC009' and pg_temp.igual('k2', 'b', 45000), 'pago ' || pg_temp.pago('k2'));
+select pg_temp.r('K03 el mensaje dice qué hacer y de qué día es el pago', x->>'error' = 'PC009:Cerrá primero el día y corregí ahí. Este turno tiene una diferencia anotada que no pasó por Caja (su pago es del ' || pg_temp.dia('k1') || ').', x::text)
+  from (select pg_temp.corr('k1', 'b', 30000, null, null) x) q;
+select pg_temp.r('K04 solo las horas (sin diferencia) sí se guarda, y el pago no cambia', pg_temp.corr('k1', 'h', 25000, null, null) @> '{"caso": "dia_abierto", "diferencia": 0}' and pg_temp.corr('k2', 'h', 35000, null, null) @> '{"caso": "dia_abierto", "diferencia": 0}'
+  and pg_temp.pago('k1') = 40000 and pg_temp.pago('k2') = 40000);
+select pg_temp.r('K05 la salida sirve: con el día cerrado se vuelve a 40.000, sin plata nueva y con el pago en 40.000', pg_temp.cierra('k1') = 'ACEPTÓ' and pg_temp.cierra('k2') = 'ACEPTÓ'
+  and pg_temp.corr('k1', 'c', 30000, 'ya_pagado') @> '{"caso": "dia_cerrado", "diferencia": 5000}' and pg_temp.corr('k2', 'c', 30000, 'no_se_recupera') @> '{"caso": "dia_cerrado", "diferencia": -5000}'
+  and pg_temp.igual('k1', 'b', 40000) and pg_temp.igual('k2', 'b', 40000) and pg_temp.vig('k1') = 40000 and pg_temp.vig('k2') = 40000);
+select pg_temp.arma('k3', 'cerrado'); select pg_temp.corr('k3', 'a', 25000, 'no_se_recupera'); update public.cash_movements set status = 'pendiente' where id = pg_temp.k('k3/p');
+select pg_temp.r('K06 con el pago «Pendiente» y el día YA cerrado no manda a cerrar: dice marcarlo pagado', pg_temp.previa('MA', 'k3')->>'caso' = 'pendiente' and x->>'error' like 'PC009:%marcalo pagado en Caja, cerrá el día si falta%avisá al dueño.'
+  and pg_temp.pago('k3') = 40000 and pg_temp.elec('k3') = 35000 and pg_temp.corr('k3', 'h', 25000, null, null) @> '{"caso": "pendiente", "diferencia": 0}', x::text) from (select pg_temp.corr('k3', 'b', 30000, null, null) x) q;
+update public.cash_movements set status = 'aprobado', method = 'Transferencia', caja_origen = 'Banco' where id = pg_temp.k('k3/p');  -- = aprobacionPropinaFields()
+select pg_temp.r('K07 marcado pagado, ya se corrige con el día cerrado', pg_temp.corr('k3', 'c', 30000, 'ya_pagado') @> '{"caso": "dia_cerrado", "diferencia": 5000}' and pg_temp.pago('k3') = 40000);
+select pg_temp.arma('k4', 'cerrado'); select pg_temp.corr('k4', 'a', 80000, 'ya_pagado', p_conf => true); select pg_temp.corr('k4', 'b', 10000, 'devuelto_efectivo');
+delete from public.cash_movements where client_op_id = pg_temp.k('k4b');
+select pg_temp.r('K08 lo anotado es más que la propina: manda a cerrar el día y no a Movimientos, donde no hay ajuste que borrar; cerrado, se resuelve', pg_temp.reabre('k4') = 'ACEPTÓ' and pg_temp.previa('MA', 'k4') @> '{"ajustes": 50000, "electronico": 20000}'
+  and pg_temp.err(pg_temp.corr('k4', 'c', 10000, null, null)) = 'PC009' and pg_temp.pago('k4') = 40000 and pg_temp.cierra('k4') = 'ACEPTÓ'
+  and pg_temp.corr('k4', 'd', 10000, 'no_se_recupera') @> '{"diferencia": -70000}' and pg_temp.vig('k4') = 20000 and pg_temp.pago('k4') = 40000);
+select pg_temp.arma('k5', 'cerrado'); select pg_temp.corr('k5', 'a', 80000, 'ya_pagado', p_conf => true); delete from public.cash_movements where id = pg_temp.k('k5/p');
+select pg_temp.r('K09 con el pago borrado y «ya estaba pagado» 50.000, no se baja de ahí', pg_temp.previa('MA', 'k5')->>'caso' = 'sin_pago' and pg_temp.err(pg_temp.corr('k5', 'b', 30000, null, null)) = 'PC005' and pg_temp.elec('k5') = 90000);
+select pg_temp.arma('k6', 'cerrado');
+select pg_temp.r('K10 borde: electrónico = ajustes en Caja (50.000): se guarda y el pago queda en 0', pg_temp.sobra('k6', 'dia_abierto') like '% dia_abierto 20000 50000'
+  and pg_temp.corr('k6', 'c', 40000, null, null) @> '{"caso": "dia_abierto", "diferencia": -40000}' and pg_temp.pago('k6') = 0 and pg_temp.vig('k6') = 50000);
+
 -- ── C · otro aparato cambió algo después de que se vio ──
 create function pg_temp.pisado(p text, p_sql text, p_elige text default 'efectivo_hoy') returns text language plpgsql as $f$
 declare h text := pg_temp.previa('MA', p)->>'huella'; begin execute p_sql; return pg_temp.err(pg_temp.corr(p, 'q' || md5(p_sql), 35000, p_elige, p_huella => h)); end $f$;
@@ -417,7 +451,7 @@ end $f$;
 create function pg_temp.fc() returns text language sql as $$ select 'public.propina_turno_corregir(uuid,uuid,text,jsonb,uuid[],jsonb,text,text,boolean)' $$;
 create function pg_temp.fa() returns text language sql as $$ select 'public._propina_ajustes(uuid)' $$;
 create function pg_temp.fe() returns text language sql as $$ select 'public._propina_correccion_estado(uuid)' $$;
-do $x$ declare i int; begin for i in 1..43 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
+do $x$ declare i int; begin for i in 1..48 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
 create function pg_temp.mixto_arma(p text) returns boolean language plpgsql as $f$ begin
   update public.tip_sessions set shift_type = 'AM' where id = pg_temp.k(p);
   update public.cash_movements set description = 'Propinas turno ' || pg_temp.dia(p) || ' Mediodía' where id = pg_temp.k(p || '/p');
@@ -489,6 +523,14 @@ select pg_temp.mutar('X42 los ajustes mayores frenan solo si cambia el electrón
   $$pg_temp.sobra('x42', 'dia_abierto') is not null and pg_temp.err(pg_temp.corr('x42', 'c', 10000, null, null)) = 'PC005'$$);
 select pg_temp.mutar('X43 ídem, solo mira el día abierto', pg_temp.fc(), $$v_caso <> 'dia_cerrado' and (v_elec <> v_elec_a or v_dif <> 0) and v_elec <$$, $$v_caso = 'dia_abierto' and (v_elec <> v_elec_a or v_dif <> 0) and v_elec <$$,
   $$pg_temp.sobra('x43', 'pendiente') is not null and pg_temp.err(pg_temp.corr('x43', 'c', 10000, null, null)) = 'PC005'$$);
+create function pg_temp.anota(p text, p_a numeric, p_elige text) returns boolean language sql as $f$ select pg_temp.corr(p, 'a', p_a, p_elige) @> '{"estado": "listo"}' and pg_temp.reabre(p) = 'ACEPTÓ' $f$;
+select pg_temp.mutar('X44 sin el freno de lo anotado', pg_temp.fc(), $$v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]'$$, 'false', $$pg_temp.anota('x44', 25000, 'no_se_recupera') and pg_temp.err(pg_temp.corr('x44', 'b', 30000, null, null)) = 'PC009'$$);
+select pg_temp.mutar('X45 lo anotado frena también las horas', pg_temp.fc(), $$and v_dif <> 0 and v_antes->'ajustes_detalle'$$, $$and v_antes->'ajustes_detalle'$$, $$pg_temp.anota('x45', 35000, 'ya_pagado') and pg_temp.corr('x45', 'b', 35000, null, null) @> '{"diferencia": 0}'$$);
+select pg_temp.mutar('X46 lo anotado frena solo con el día abierto', pg_temp.fc(), $$v_caso in ('pendiente', 'dia_abierto') and v_dif <> 0$$, $$v_caso = 'dia_abierto' and v_dif <> 0$$,
+  $$pg_temp.anota('x46', 25000, 'no_se_recupera') and pg_temp.hace(format('update public.cash_movements set status = ''pendiente'' where id = %L', pg_temp.k('x46/p'))) and pg_temp.err(pg_temp.corr('x46', 'b', 30000, null, null)) = 'PC009'$$);
+select pg_temp.mutar('X47 cualquier ajuste con plata también manda a cerrar', pg_temp.fc(), $$v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]'$$, $$(v_antes->>'correcciones')::int > 0$$, $$pg_temp.anota('x47', 35000, 'efectivo_hoy') and pg_temp.corr('x47', 'b', 37000, null, null) @> '{"diferencia": 2000}'$$);
+select pg_temp.mutar('X48 el borde: frena cuando el pago queda en 0', pg_temp.fc(), $$and v_elec < (v_antes->>'ajustes')::numeric then$$, $$and v_elec <= (v_antes->>'ajustes')::numeric then$$,
+  $$pg_temp.sobra('x48', 'dia_abierto') is not null and pg_temp.corr('x48', 'c', 40000, null, null) @> '{"diferencia": -40000}'$$);
 insert into _r318 (caso, ok, detalle) select 'MUT ' || mut || ' → cae', cae, det from _m318;
 
 -- ── vuelta atrás ──

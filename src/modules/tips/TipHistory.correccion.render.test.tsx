@@ -43,6 +43,16 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup() })
 
+it('día sin cerrar con una diferencia anotada: «Guardar» gris, dice que cierre el día y no muestra un monto', async () => {
+  H.previa.mockImplementation(async () => cerrado({ caso: 'dia_abierto', electronico: 35000, vigente: 35000, ajustes: -5000, correcciones: 1, ajustes_detalle: [{ id: 'c', estado: 'anotado', monto: -5000 }] }))
+  await abrir(); await screen.findByRole('button', { name: /Guardar cambios/ })
+  poner(0, 30000)
+  expect((await screen.findByTestId('falta-correccion')).textContent).toContain('Cerrá primero el día y corregí ahí.')
+  expect(guardar().disabled).toBe(true)
+  expect(document.body.textContent).not.toMatch(/En Caja, el pago/)
+  expect(H.corregir).not.toHaveBeenCalled()
+})
+
 describe('día cerrado', () => {
   it('sube 5.000: muestra pagado, corresponde y diferencia; ninguna opción marcada; pide motivo y elección', async () => {
     await abrir(); await screen.findByTestId('correccion-cerrada')

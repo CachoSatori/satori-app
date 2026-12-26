@@ -30,6 +30,8 @@ export interface Previa {
   /** Ajustes que todavía pueden terminar pagados o rechazados: mientras haya uno, no se corrige otra diferencia. */
   ajustes_pendientes: number
   monto_pendiente: number
+  /** `anotado`: diferencia registrada sin movimiento de Caja («ya estaba pagado», «no se recupera»). */
+  ajustes_detalle: Array<{ id: string; estado: string; monto: number }>
   /** Lo pagado hasta hoy: el pago, más o menos lo ya ajustado. */
   vigente: number | null
   caja: { session_id: string | null; dia: string; sin_cerrar: string | null }

@@ -89,7 +89,7 @@ async function quieta() {
   for (let i = 0; i < 4000 && igual < 6; i++) {
     await respirar()
     const ahora = document.body.innerHTML
-    const cargando = st.base!.enVuelo() > 0 || /Cargando datos…|Leyendo/.test(document.body.textContent!)
+    const cargando = st.base!.enVuelo() > 0 || document.querySelector('.loading-mark, .vt2-cargando, [aria-busy="true"]') !== null || /Cargando datos…|Leyendo/.test(document.body.textContent!)
     igual = !cargando && ahora === antes ? igual + 1 : 0
     antes = ahora
   }
@@ -229,7 +229,10 @@ describe('la comparación de arriba', () => {
     expect(Object.keys(bases)).toEqual(['ICP Restaurante · anteriorEquivalente'])
     const oct = (await leer(<ICPVieja dias={todo.dias} pm={todo.pm} mes="2026-10" />)).cifras.get('ICP Restaurante — Octubre 2026')![0]
     expect(bases['ICP Restaurante · anteriorEquivalente'].valor).toBe(oct)
-    expect(bases['ICP Restaurante · anteriorEquivalente'].texto).toMatch(/pts vs mes anterior \(1–31 oct\)/)
+    const [ahora, antes] = [cifras.get('ICP Restaurante — Noviembre 2026')![0], oct].map(x => Number(x.replace(',', '.').replace('%', '')))
+    const dice = bases['ICP Restaurante · anteriorEquivalente'].texto.match(/^([▲▼]) ([+−])([\d,]+) pts vs mes anterior \(1–31 oct\)/)!
+    expect(dice.slice(1, 3)).toEqual(ahora > antes ? ['▲', '+'] : ['▼', '−'])
+    expect(Math.abs(Number(dice[3].replace(',', '.')) - Math.abs(ahora - antes))).toBeLessThan(0.11)   // los dos están redondeados
     expect(cifras.has('ICP Restaurante — Noviembre 2026')).toBe(true)
   }, 60_000)
   it('Por línea: neta y facturas; si la base no existe, lo dice', async () => {
@@ -281,14 +284,24 @@ describe('lo que no se puede calcular se avisa; nunca un cero', () => {
   }, 60_000)
 })
 
-it('el local es el de arriba: ventas, propinas y lentes se piden de ese local', async () => {
+it.each<[string, ReactElement, boolean]>([
+  ['ICP', <VentasICP />, false], ['Cajas y canales, con la lente', <VentasCajeros />, true], ['Por línea', <VentasSaloneroLineas />, false],
+])('%s · el local es el de arriba: ventas, propinas y lentes se piden de ese local', async (_, ui, lente) => {
+  limpiarCacheLineas()
   const con = st.base!.fetch, urls: string[] = []
-  st.base = { ...st.base!, fetch: ((e, i) => { urls.push(`${e instanceof Request ? e.url : String(e)} ${String(i?.body ?? '')}`); return con(e, i) }) as typeof fetch }
+  st.base = { ...st.base!, fetch: ((e, i) => {
+    // Nosara no tiene ventas en la base ficticia: se le prestan las de Santa Teresa, para llegar a leer todo.
+    const url = e instanceof Request ? e.url : String(e), cuerpo = String(i?.body ?? '')
+    urls.push(`${url} ${cuerpo}`)
+    const aca = (x: string) => x.replaceAll('nosara', 'santa-teresa')
+    return con(aca(url), { ...i, ...(i?.body ? { body: aca(cuerpo) } : {}) })
+  }) as typeof fetch }
   try {
-    for (const ui of [<VentasICP />, <VentasCajeros />, <VentasSaloneroLineas />]) await leer(ui, 'p=mes&d=2026-11-10&local=nosara')
+    const p = await leer(ui, 'p=mes&d=2026-11-10&local=nosara', lente ? () => tocar('Leer lente por línea') : undefined)
+    expect(p.texto).toMatch(/₡/)
   } finally { st.base = { ...st.base!, fetch: con } }
-  const deLocal = urls.filter(u => /pos_ndf_tickets|tip_sessions/.test(u))
-  expect(deLocal.length).toBeGreaterThan(2)
+  const deLocal = urls.filter(u => /pos_ventas_tickets_rango|pos_ndf_tickets|tip_sessions/.test(u))
+  expect(deLocal.length).toBeGreaterThan(1)
   expect(deLocal.filter(u => !u.includes('nosara'))).toEqual([])
 }, 60_000)
 

@@ -118,7 +118,9 @@ describe('VentasResumen', () => {
     expect(document.querySelector('[data-bloque="cuales"]')).toBeNull()
     fireEvent.click(ver)
     const cuales = document.querySelector('[data-bloque="cuales"]')!
-    expect(cuales.textContent).toMatch(/Ayer \(2026-11-17\): \d+ de \d+ mesas de salón sin personas \(\d+,\d %\)/)
+    expect(cuales.textContent).toMatch(/Ayer \(2026-11-17\): mesas sin pax\s*\d+ de \d+ mesas de salón sin pax \(\d+,\d %\)/)
+    // El número del titular es el mismo del detalle.
+    expect(cuales.querySelector('p')!.textContent!.split(' ')[0]).toBe(aviso[0].querySelector('strong')!.textContent!.split(' ')[0])
     expect(cuales.textContent).toMatch(/(se cargaron enteras|se cargó entera) desde la caja/)
     expect(cuales.querySelectorAll('li').length).toBeGreaterThan(0)
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ tipo: 'ayer', desde: '2026-11-17' }))
@@ -153,9 +155,23 @@ describe('VentasResumen', () => {
   it('una cifra sin base lo dice en corto y, al tocarla, dice por qué', async () => {
     abrir('/ventas?tab=resumen&p=rango&desde=2024-01-05&hasta=2024-01-10&c=anterior')
     await screen.findByRole('button', { name: 'Detalle por día' })
-    const c = tocarCifra('ventaNeta')
-    expect(c.querySelector('button')!.textContent).toContain('sin comparación anterior')
-    expect(c.querySelector('[data-base]')!.textContent!.length).toBeGreaterThan(20)
+    expect(document.querySelector('[data-cifra="ventaNeta"] button')!.textContent).toContain('sin comparación anterior')
+    expect(document.querySelector('[data-nota-base]')).toBeNull()
+    tocarCifra('ventaNeta')
+    expect(document.querySelectorAll('[data-nota-base]')).toHaveLength(1)
+    expect(document.querySelector('[data-nota-base]')!.textContent!.length).toBeGreaterThan(20)
+  })
+
+  it('en corto y al tocar dicen el mismo cambio, con el mismo color, para cada base y en el mismo orden', async () => {
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    const CORTO: Record<string, string> = { anteriorEquivalente: 'anterior', anioMismoDiaSemana: 'año pasado' }
+    for (const id of ['ventaNeta', 'personas', 'ventaPorPersona', 'cuentaPromedio']) {
+      const corto = [...document.querySelectorAll(`[data-cifra="${id}"] .vt2-delta`)].map(d => ({ t: d.textContent!, c: d.className }))
+      const largo = [...tocarCifra(id).querySelectorAll('[data-base]')]
+      expect(largo.map(d => d.getAttribute('data-base'))).toEqual(['anteriorEquivalente', 'anioMismoDiaSemana'])
+      expect(corto).toEqual(largo.map(d => ({ t: `${d.firstChild!.textContent} ${CORTO[d.getAttribute('data-base')!]}`, c: d.className })))
+    }
   })
 
   it('si el PoS no se puede leer, «Reintentar» vuelve a leer', async () => {

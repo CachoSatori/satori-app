@@ -22,6 +22,7 @@ import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/pe
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { baseConFechas, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import CifraTocable, { type CambioCifra } from './CifraTocable'
 import {
@@ -29,6 +30,7 @@ import {
   type Celda, type ColumnaEquipo, type GrupoEquipo, type PersonaEquipo, type ReglasEquipo, type TotalEquipo,
 } from './columnasEquipo'
 import HojaVentas from './HojaVentas'
+import { useBloques } from './useBloques'
 import { useAncho } from './useAncho'
 import { useFichaEnHistorial } from './useFichaEnHistorial'
 import { Cifra } from '../../shared/ui/estandar'
@@ -78,7 +80,8 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
   const [sp, setSp] = useSearchParams()
   const estado = useMemo(() => leerBarra(sp), [sp])
   const { tipo, dia, desde, hasta, comparar } = estado
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
   const bases = basesDe(comparar)
 
   const [locales, setLocales] = useState<LocalVentas[]>([])
@@ -126,7 +129,7 @@ export default function VentasEquipo({ metas }: { metas: Meta }) {
   const barra = (
     <>
       <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
-      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
     </>
   )
 
@@ -196,6 +199,8 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
   /** A quién se le abrió la ficha; `EQUIPO` = la del equipo (en el celular, donde no hay fila de totales). */
   const { abierta: ficha, abrir: abrirFicha, cerrar: cerrarFicha } = useFichaEnHistorial('fichaEquipo')
   const ancho = useAncho()
+  const tocadas = useBloques<string>()
+  const cifra = (id: string) => ({ id, abierta: tocadas.abierta(id), onTocar: () => tocadas.alternar(id) })
   const filas = useMemo(() => ordenarEquipo(equipo.filas, orden), [equipo, orden])
   const fechasPeriodo = fechasCortas(periodo, Number(periodo.ancla.slice(0, 4)))
 
@@ -236,16 +241,16 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
       </p>
 
       <div className="est vt-cifras tres">
-        <CifraTocable id="vpp" label="Venta por persona del equipo" valor={fmtVpp(eq.valor)} principal periodo={periodo}
+        <CifraTocable {...cifra('vpp')} label="Venta por persona del equipo" valor={fmtVpp(eq.valor)} principal periodo={periodo}
           cambios={cifrasBase.map(c => cambio(c.id, eq.valor, c.v?.valor ?? null, fmtVpp(c.v?.valor), personasD4(eq) < umbralMuestraChica(periodo.dias)))}>
           <p>Neta de salón ÷ personas de salón; incluye {pct1(eq.pctEstimado)} estimado (como «Resumen»).</p>
         </CifraTocable>
-        <CifraTocable id="personas" label="Personas (cargadas + estimadas)" valor={personasD4(eq).toLocaleString('es-CR')} periodo={periodo}
+        <CifraTocable {...cifra('personas')} label="Personas (cargadas + estimadas)" valor={personasD4(eq).toLocaleString('es-CR')} periodo={periodo}
           cambios={cifrasBase.map(c => {
             const b = c.v && c.v.facturasSalon > 0 ? personasD4(c.v) : null
             return cambio(c.id, personasD4(eq), b, b === null ? '—' : b.toLocaleString('es-CR'))
           })} />
-        <CifraTocable id="venta" label="Venta de saloneros" valor={fi(equipo.general.venta)} periodo={periodo}>
+        <CifraTocable {...cifra('venta')} label="Venta de saloneros" valor={fi(equipo.general.venta)} periodo={periodo}>
           <p>{fechas.length} {fechas.length === 1 ? 'día' : 'días'} · por factura, como «Saloneros»</p>
         </CifraTocable>
       </div>
@@ -268,25 +273,21 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
         {(detalle || !ancho) && <span className="est-nota">Tocá una persona para ver todas sus cifras{detalle ? ' y su evolución por semana' : ''}.</span>}
         <details className="vt-calc">
           <summary>Cómo se calcula</summary>
-          <p className="est-nota">
+          {/* Un solo texto, en tres renglones: el mismo que estaba al pie de la tabla. */}
+          <p className="est-nota vt-calc-texto">
             Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
             «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
             persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
-            período (muestra chica; 10 por día, hasta 30).
-          </p>
-          <p className="est-nota">
-            Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «cada 10 productos» = de cada 10 productos de comida
+            período (muestra chica; 10 por día, hasta 30).{' '}
+            <span>Tapas (de la caja, sin dueños, regalías totales ni menú cerrado): «cada 10 productos» = de cada 10 productos de comida
             de sus mesas, cuántos fueron tapas; «en su venta» = neta de tapas ÷ neta de comida; «mesas con tapa» = % de sus mesas con al
             menos una tapa. Postres, igual: «cada 10 productos» = de cada 10 productos de comida de sus mesas, cuántos fueron postres;
-            «mesas con postre» = % de sus mesas con al menos un postre. No usan personas; en gris con menos de {umbralMuestraChica(periodo.dias)} mesas.
+            «mesas con postre» = % de sus mesas con al menos un postre. No usan personas; en gris con menos
+            de {umbralMuestraChica(periodo.dias)} mesas.</span>
+            {detalle && <>{' '}<span>ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
+            Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
+            los 7 anteriores (hace falta {DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.</span></>}
           </p>
-          {detalle && (
-            <p className="est-nota">
-              ICP = propina electrónica declarada ÷ neta de sus mesas (sin el 10 % de servicio; barra: no aplica).
-              Consistencia = % de sus días sobre el Prom/PAX del restaurante ese día. Tendencia = últimos 7 días trabajados contra
-              los 7 anteriores (hace falta {DIAS_PARA_TENDENCIA} días trabajados en el período). Racha = días seguidos sobre su meta de Prom/PAX.
-            </p>
-          )}
         </details>
       </div>
 

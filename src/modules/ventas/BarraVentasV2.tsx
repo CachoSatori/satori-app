@@ -16,6 +16,8 @@ import HojaVentas from './HojaVentas'
 interface Props {
   estado:   EstadoBarra
   periodo:  PeriodoV2
+  /** El local que se está mirando: «Hoy → En vivo» abre en ese. */
+  local:    string
   aviso?:   string | null
   onCambio: (e: EstadoBarra) => void
   /** La pantalla no compara («Regalías» hasta la 3.4): sin «Comparar con» y sin bases. */
@@ -28,7 +30,7 @@ const EN_EL_CAJON: readonly TipoPeriodoV2[] = ['ayer', 'semana', 'quincena', 'me
 const COMPARACIONES: readonly Comparar[] = ['ambos', 'anterior', 'anio', 'anioFechas']
 const rotulo = (t: TipoPeriodoV2) => (t === 'anioALaFecha' ? 'Año' : ROTULO_PERIODO[t])
 
-export default function BarraVentasV2({ estado, periodo, aviso, onCambio, sinComparar = false }: Props) {
+export default function BarraVentasV2({ estado, periodo, local, aviso, onCambio, sinComparar = false }: Props) {
   const [sp, setSp] = useSearchParams()
   const [abierta, setAbierta] = useState(false)
   const anterior = moverPeriodo(estado, periodo, -1)
@@ -49,7 +51,7 @@ export default function BarraVentasV2({ estado, periodo, aviso, onCambio, sinCom
   // Se va a «En vivo» con el período de siempre en la dirección: al volver, sigue puesto.
   const verHoy = () => {
     const n = new URLSearchParams(sp)
-    n.set('tab', 'envivo'); n.delete('v')
+    n.set('tab', 'envivo'); n.delete('v'); n.set('local', local)
     if (n.get('p') === 'hoy') n.delete('p')
     setAbierta(false)
     setSp(n)

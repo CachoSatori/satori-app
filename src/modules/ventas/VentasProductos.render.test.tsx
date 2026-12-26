@@ -184,7 +184,8 @@ describe('VentasProductos', () => {
   it('error: lo avisa y no pinta números', async () => {
     api.getVentasProductos.mockRejectedValue(new Error('No autorizado para este local'))
     abrir('p=mes&d=2026-10-01')
-    expect((await screen.findByRole('alert')).textContent).toContain('No autorizado para este local')
+    expect((await screen.findByRole('alert')).textContent).toContain('No se pudo leer el PoS. Tocá «Reintentar»')
+    expect(document.body.textContent).not.toContain('No autorizado')
     expect(screen.queryByRole('table', { name: 'Mix por categoría' })).toBeNull()
   })
 

@@ -464,3 +464,4 @@ button.vt-nav-tab {
 .vt2-subtitulo { margin: 12px 0 4px; font: 600 15px/1.4 var(--font-sans); color: var(--c-tinta); }
 .vt-retiro { margin: 0; padding: 10px 1.5rem 0; font-size: 14px; color: var(--c-gris); }
 @media (max-width: 760px) { .vt-retiro { padding: 10px 1rem 0; } }
+.vt-tbl .vt-de-seccion { white-space: nowrap; }

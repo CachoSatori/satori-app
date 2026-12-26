@@ -15,6 +15,8 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getVentasProductos, type VentasProductosRpc } from '../../shared/api/posNdf'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { baseConFechas, basesALeer, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import { fechasCortas, type BaseId } from './periodos'
 import { getLocalesVentas, type LocalVentas } from './resumenV2Datos'
@@ -48,7 +50,8 @@ export default function VentasProductos() {
   const [sp, setSp] = useSearchParams()
   const estado = useMemo(() => leerBarra(sp), [sp])
   const { tipo, dia, desde, hasta } = estado
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
   const canalUrl = sp.get('canal')
   const canal: CanalProductos = esCanal(canalUrl) ? canalUrl : 'todos'
 
@@ -96,8 +99,13 @@ export default function VentasProductos() {
     setSp(n)
   }
 
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso}
-    onCambio={e => setSp(escribirBarra(sp, e))} />
+  const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
+  const barra = (
+    <>
+      <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
+    </>
+  )
 
   if (periodo.tipo === 'hoy') {
     return (

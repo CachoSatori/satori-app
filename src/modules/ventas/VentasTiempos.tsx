@@ -12,6 +12,8 @@ import type { HistMap } from '../../shared/types/ventas'
 import type { FilaPromPaxRpc } from '../../shared/api/posNdf'
 import { fi } from './ventasUtils'
 import BarraVentasV2 from './BarraVentasV2'
+import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { basesALeer, basesDe, conArticulo, nombreBase, escribirBarra, leerBarra, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import { estimadorPorNeta, ventaPorPersona } from './indicadores'
 import type { BaseId, PeriodoV2 } from './periodos'
@@ -45,7 +47,8 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
   const estado = useMemo(() => leerBarra(sp, PERIODO_TIEMPOS), [sp])
   const { tipo, dia, desde, hasta, comparar } = estado
   const [baseA, baseB] = basesALeer(comparar)
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
   const quincenas = useMemo(() => ultimasQuincenas(periodo), [periodo])
 
   const [locales, setLocales] = useState<LocalVentas[]>([])
@@ -82,8 +85,13 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
   }, [clave, local, periodo, quincenas, baseA, baseB])
 
   const error = fallo && fallo.clave === clave ? fallo.msg : null
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} locales={locales} aviso={aviso}
-    onCambio={e => setSp(escribirBarra(sp, e))} />
+  const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
+  const barra = (
+    <>
+      <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
+    </>
+  )
 
   if (periodo.tipo === 'hoy') {
     return (

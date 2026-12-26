@@ -58,6 +58,7 @@ vi.mock('./tiemposV2Datos', () => ({
   getLocalesVentas: vi.fn(async () => [{ id: 'santa-teresa', nombre: 'Local A' }]),
 }))
 
+import { abrirCajon, cajon, cerrarCajon, comparacionPuesta, compararCon, opcionesDeComparar, opcionesDePeriodo, periodoPuesto } from './barraVentas.testutil'
 import VentasTiempos from './VentasTiempos'
 import { armarDiasMap } from './ventasDiasDesdePos'
 import { fi, getContabilidadDays, totalesContabilidad } from './ventasUtils'
@@ -112,10 +113,11 @@ describe('VentasTiempos', () => {
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2026-11-01', hasta: '2026-11-17' }]))
     expect(tiempos).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ desde: '2026-11-01', hasta: '2026-11-17' }))
     // Barra simple: «Mes» elegido, «Los dos» por defecto, con el nombre concreto de cada base.
-    expect((screen.getByLabelText('Período') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Mes')
-    const cmp = screen.getByLabelText('Comparar con') as HTMLSelectElement
-    expect(cmp.selectedOptions[0].textContent).toBe('Los dos')
-    expect([...cmp.options].map(o => o.textContent)).toEqual(['Mes anterior a la misma fecha', 'Año pasado, mismo día de semana', 'Año pasado, mismas fechas', 'Los dos'])
+    expect(periodoPuesto()).toEqual(['Mes'])
+    abrirCajon()
+    expect(comparacionPuesta()).toEqual(['Los dos'])
+    expect(opcionesDeComparar()).toEqual(['Los dos', 'Mes anterior a la misma fecha', 'Año pasado, mismo día de semana', 'Año pasado, mismas fechas'])
+    cerrarCajon()
     expect(screen.queryByLabelText('Base B')).toBeNull()
     expect(document.body.textContent).not.toMatch(/Índice/)
   })
@@ -163,13 +165,13 @@ describe('VentasTiempos', () => {
     // lectura antes de contar; así lo que se compara es solo lo que dispara el cambio de «Comparar con».
     await vi.waitFor(() => expect(cargar).toHaveBeenCalledWith('santa-teresa', [{ desde: CORTE_HIST, hasta: '2026-11-17' }]))
     const llamadas = cargar.mock.calls.length
-    fireEvent.change(screen.getByLabelText('Comparar con'), { target: { value: 'anterior' } })
+    compararCon('Mes anterior a la misma fecha')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anterior'))
     // La URL cambia antes del redibujo: se espera a que quede una sola columna y no se cuenta de inmediato.
     await vi.waitFor(() => {
       expect(document.querySelectorAll('[data-dow="0"] [data-vs]')).toHaveLength(1)
       expect(document.querySelector('[data-quincena="2026-11-01"] [data-vs="anioMismoDiaSemana"]')).toBeNull()
-      expect(document.body.textContent).not.toContain('contra el año pasado')
+      expect(screen.getByRole('group', { name: 'Período y comparación' }).textContent).not.toContain('2025')
     })
     expect(cargar.mock.calls.length).toBe(llamadas)
   })
@@ -177,7 +179,7 @@ describe('VentasTiempos', () => {
   it('«Comparar con» = «Año pasado, mismas fechas» (repuesta): lee esa base y la muestra sola', async () => {
     abrir('/ventas?tab=tiempos')
     await screen.findByRole('table', { name: 'Día de semana' })
-    fireEvent.change(screen.getByLabelText('Comparar con'), { target: { value: 'anioFechas' } })
+    compararCon('Año pasado, mismas fechas')
     await vi.waitFor(() => expect(ultima.url).toContain('c=anioFechas'))
     await vi.waitFor(() => {
       expect(document.querySelector('[data-dow="0"] [data-vs="anioMismasFechas"]')).not.toBeNull()
@@ -186,7 +188,7 @@ describe('VentasTiempos', () => {
     // Con alguna llamada, no con la ÚLTIMA: mientras se lee la base nueva el contenido se desmonta y, al volver,
     // «Meses y temporadas» lee sus años de nuevo (de la memoria por tramo); esa lectura puede quedar última o no.
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2025-11-01', hasta: '2025-11-17' }]))
-    expect(document.body.textContent).toContain('contra el año pasado, mismas fechas (1–17 nov 2025)')
+    expect(document.body.textContent).toContain('1–17 nov · hasta ayer vs 1–17 nov 2025')
     expect(document.querySelector('[data-dow="0"] [data-vs="anioMismasFechas"]')!.textContent).toBe('—') // el fixture no tiene 2025
   })
 
@@ -194,11 +196,11 @@ describe('VentasTiempos', () => {
     abrir('/ventas?tab=tiempos&p=anioALaFecha')
     await screen.findByRole('table', { name: 'Día de semana' })
     expect(cargar).toHaveBeenCalledWith('santa-teresa', expect.arrayContaining([{ desde: '2026-01-01', hasta: '2026-11-17' }]))
-    expect((screen.getByLabelText('Período') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Año a la fecha')
+    expect(periodoPuesto()).toEqual(['Año'])
     cleanup(); cargar.mockClear()
     abrir('/ventas?tab=tiempos&p=temporada')
     await screen.findByRole('table', { name: 'Día de semana' })
-    expect((screen.getByLabelText('Período') as HTMLSelectElement).selectedOptions[0].textContent).toBe('Temporada')
+    expect(periodoPuesto()).toEqual(['Temporada'])
     expect(cargar).toHaveBeenCalled()
     expect(document.body.textContent).toMatch(/temporada anterior/)
   })
@@ -206,10 +208,10 @@ describe('VentasTiempos', () => {
   it('una sola barra: Período con todas las opciones; Desde y Hasta solo con Rango', async () => {
     abrir('/ventas?tab=tiempos')
     await screen.findByRole('table', { name: 'Día de semana' })
-    expect([...(screen.getByLabelText('Período') as HTMLSelectElement).options].map(o => o.textContent))
-      .toEqual(['Hoy', 'Ayer', 'Semana', 'Quincena', 'Mes', 'Año a la fecha', 'Temporada', 'Rango'])
+    abrirCajon()
+    expect(opcionesDePeriodo()).toEqual(['Ayer', 'Semana', 'Quincena', 'Mes', 'Año', 'Temporada', 'Rango', 'Hoy → En vivo'])
     expect(screen.queryByLabelText('Desde')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Período'), { target: { value: 'rango' } })
+    fireEvent.click(cajon().getByRole('button', { name: 'Rango' }))
     await vi.waitFor(() => expect(ultima.url).toContain('p=rango'))
     await vi.waitFor(() => {
       expect(screen.getByLabelText('Desde')).toBeTruthy()

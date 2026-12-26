@@ -114,7 +114,7 @@ describe('«Tiempos» → «Meses y temporadas»', () => {
     await screen.findByRole('table', { name: 'Mes por mes' })
     const orden = [...document.querySelectorAll('[data-bloque]')].map(e => e.getAttribute('data-bloque'))
     expect(orden).toEqual(['dia-semana', 'hora-turno', 'sentados', 'quincenas', 'meses', 'calendario'])
-    expect(seccion().querySelector('[data-nota="temporadas"]')!.textContent).toContain('elegí «Temporada» en el «Período» de arriba')
+    expect(seccion().querySelector('[data-nota="temporadas"]')!.textContent).toContain('elegí «Temporada» en «Más», arriba')
   })
   it('«Por trimestre»: un año sin días en ese trimestre dice «—», nunca «₡0» (como «Mes por mes»)', async () => {
     await abrir()

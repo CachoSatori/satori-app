@@ -197,7 +197,7 @@ function Cuerpo({ mt, vpp }: { mt: MesesTemporadas; vpp: Map<number, VentaPorPer
         ))}
       </div>
       <p className="vt2-nota" data-nota="temporadas">
-        Por temporada (alta, baja de mayo, media, baja de septiembre): elegí «Temporada» en el «Período» de arriba. Compara
+        Por temporada (alta, baja de mayo, media, baja de septiembre): elegí «Temporada» en «Más», arriba. Compara
         contra la temporada anterior y contra el mismo tramo del año pasado.
       </p>
     </>

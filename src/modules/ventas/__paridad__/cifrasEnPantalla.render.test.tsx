@@ -184,6 +184,23 @@ it('«En vivo» abre en el local que trae la dirección', async () => {
   expect([...document.querySelectorAll('[role="group"][aria-label="Local"] [aria-pressed="true"]')].map(b => b.textContent)).toEqual(['Nosara'])
 })
 
+it.each(CON_BARRA)('%s abierta de un día para el otro: al volver a la pantalla, el período es el del día nuevo', async v => {
+  if (ACTUALIZAR) return
+  st.role = 'owner'
+  const fechas = () => document.querySelector('.vt-rango-txt strong')!.textContent
+  const ver = (estado: string) => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: estado }); document.dispatchEvent(new Event('visibilitychange')) }
+  render(<MemoryRouter initialEntries={[`/ventas?tab=${v}&p=ayer`]}><VentasModule /></MemoryRouter>)
+  await quieta()
+  expect(fechas()).toBe('Mié 16 dic')
+  try {
+    act(() => ver('hidden'))
+    vi.setSystemTime(new Date('2026-12-18T18:00:00Z'))   // mediodía del 18
+    act(() => ver('visible'))
+    await quieta()
+    expect(fechas()).toBe('Jue 17 dic')
+  } finally { vi.setSystemTime(AHORA) }
+}, 60_000)
+
 describe('la comparación muerde (puro)', () => {
   const main = { a: ['5', '₡10'], b: ['₡20'], 'Proyección › # debajo': ['₡3'] }
   const con = (o: Record<string, string[]>) => new Map(Object.entries(o))

@@ -28,6 +28,7 @@ vi.mock('./lineasPeriodo', async orig => ({
   cargarLineasPeriodo: (l: string, r: { desde: string; hasta: string }) => cargarLineas(l, r),
 }))
 
+import { abrirCajon } from './barraVentas.testutil'
 import VentasRegalias from './VentasRegalias'
 import { cifrasDelRango } from './resumenV2'
 import { calcularPeriodo } from './periodos'
@@ -73,9 +74,10 @@ describe('VentasRegalias', () => {
   it('la barra no ofrece «Comparar con» (la pantalla no compara) ni nombra bases', async () => {
     abrir('p=mes&d=2026-10-01')
     await screen.findByRole('table', { name: 'Regalías por tipo' })
-    expect(screen.getByLabelText('Período')).toBeTruthy()
-    expect(screen.queryByLabelText('Comparar con')).toBeNull()
-    expect(document.querySelector('.vt2-barra-palabras')!.textContent).not.toMatch(/contra/)
+    expect(screen.getByRole('group', { name: 'Período y comparación' }).textContent).toContain('Esta pantalla no compara')
+    const c = abrirCajon()
+    expect(c.queryByRole('group', { name: 'Comparar con' })).toBeNull()
+    expect(document.querySelector('[data-nota="en-palabras"]')!.textContent).not.toMatch(/contra/)
   })
 
   it('cada % nombra su base y sus fechas; ninguna palabra «índice»', async () => {

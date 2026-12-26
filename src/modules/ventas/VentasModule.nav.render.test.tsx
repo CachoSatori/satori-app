@@ -42,6 +42,7 @@ vi.mock('./VentasMesasInternas',  () => vista('internas'))
 vi.mock('./VentasRegalias',       () => vista('regalias'))
 
 import VentasModule from './VentasModule'
+import { olvidarBarra } from './memoriaBarra'
 import { TABS, ENTRADAS, CLAVE_V, entradasVisibles, labelDe, type Tab } from './ventasTabs'
 
 const ultima = { url: '', tipo: '' }
@@ -79,7 +80,7 @@ const REDIRECCION: Record<string, string> = {
   metas: '/ventas?tab=ajustes', config: '/ventas?tab=ajustes&v=catalogo', internas: '/ventas?tab=ajustes&v=internas',
 }
 
-beforeEach(() => { cleanup(); role = 'owner'; ultima.url = ''; ultima.tipo = '' })
+beforeEach(() => { cleanup(); olvidarBarra(); role = 'owner'; ultima.url = ''; ultima.tipo = '' })
 
 describe('VentasModule · 3.5.1 menú y arranque', () => {
   it.each(['owner', 'manager', 'contador'])('%s sin ?tab= abre «Resumen» y no escribe nada en la URL', async r => {

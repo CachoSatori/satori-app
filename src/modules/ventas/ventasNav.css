@@ -87,7 +87,7 @@ button.vt-nav-tab {
 .vt-cifra.principal .vt-cifra-val { color: var(--c-musgo); }
 .vt-cifra .vt2-delta { display: block; font-size: 13px; line-height: 1.5; }
 .vt-cifra-mas { padding: 6px 0 var(--e-2); border-top: 1px dashed var(--c-linea); font-size: 13px; line-height: 1.4; color: var(--c-gris); }
-.vt-cifra-mas p { margin: 0 0 6px; }
+.vt-cifra-mas p, .vt-cifra-mas > div { margin: 0 0 6px; }
 .vt-cifra-mas strong { font-weight: 600; color: var(--c-tinta); white-space: nowrap; }
 .vt-cifra-mas small { display: block; font-size: 13px; }
 @media (min-width: 900px) {
@@ -140,7 +140,6 @@ button.vt-nav-tab {
 .vt-lista-mas dd small { font-weight: 400; }
 .vt-lista-mas dd .vt2-delta { font-size: 14px; }
 .vt-lista-mas .vt-lista { margin-top: 6px; }
-.vt-solo-lector { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .vt-cifras.tres .vt-cifra.principal { grid-column: 1 / -1; padding: var(--e-1) 0; border-left: 0; border-bottom: 1px solid var(--c-linea); }
 .vt-cifras.tres .vt-cifra:nth-child(2) { padding: var(--e-1) var(--e-3) var(--e-1) 0; border-left: 0; }
@@ -173,6 +172,7 @@ button.vt-nav-tab {
 .vt-lista-equipo [data-muestra-chica] b { color: var(--c-gris); font-weight: 500; }
 .vt-lista-equipo [data-fila='general'] { border-bottom: 0; }
 .est.vt-chips { background: transparent; }
+.vt-calc-texto span { display: block; margin-top: 8px; }
 .vt-chips { display: flex; flex-wrap: wrap; gap: var(--e-2); margin-bottom: var(--e-3); }
 .vt-chips button { min-height: 44px; padding: 0 16px; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-papel); font: 500 14px var(--font-sans); color: var(--c-gris); cursor: pointer; }
 .vt-chips button[aria-pressed='true'] { border-color: var(--c-tinta); color: var(--c-tinta); font-weight: 600; }
@@ -203,6 +203,8 @@ button.vt-nav-tab {
 
 .est.vt-aviso-personas { background: transparent; }
 .est.vt-aviso-personas .est-btn { display: flex; min-height: 44px; }
+/* El aviso del período, en su renglón. */
+.vt-aviso-periodo { display: block; }
 .vt-aviso-personas p { margin: 0 0 var(--e-1); }
 .vt-aviso-personas ul { margin: 0 0 var(--e-1) 1rem; }
 
@@ -266,7 +268,7 @@ button.vt-nav-tab {
 .vt-tarjeta.hoy { border-top: 2px dashed var(--c-musgo); background: #fbfdfc; }
 .vt-tarjeta-cab { display: flex; justify-content: space-between; align-items: center; gap: var(--e-2); min-height: 28px; margin-bottom: 6px; }
 .vt-tarjeta p { margin: 0; }
-.vt-tarjeta .vt-tarjeta-cab .est-pildora { display: inline-flex; align-items: center; gap: 6px; }
+.est .vt-tarjeta-cab .est-pildora { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .est .vt-tarjeta .est-cifra-val { margin-top: 2px; font-size: 17px; }
 .est .vt-tarjeta .est-cifra-nota { margin-top: 2px; line-height: 1.35; }
 .est .vt-tarjeta .est-cifra.principal .est-cifra-val { font-size: 34px; }
@@ -277,8 +279,9 @@ button.vt-nav-tab {
 .vt-barra-meta { position: relative; height: 10px; margin: 10px 0 24px; background: var(--c-panel); border-radius: 5px; }
 .vt-barra-meta span { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c-oro); border-radius: 5px; }
 .vt-barra-meta em { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--c-tinta); }
-.vt-barra-meta em::after { content: 'tocaba'; position: absolute; top: 18px; right: -20px; font: 500 12px/1 var(--font-sans); color: var(--c-gris); }
-.vt-tres { display: grid; grid-template-columns: 0.85fr 1.1fr 1fr; gap: var(--e-3); border-top: 1px solid var(--c-linea); padding-top: 10px; }
+.vt-barra-meta em::after { content: 'tocaba'; position: absolute; top: 18px; right: -20px; font: 500 13px/1 var(--font-sans); color: var(--c-gris); }
+/* Columnas según lo que mide cada monto: con nueve cifras no se enciman. */
+.vt-tres { display: grid; grid-template-columns: auto auto auto; justify-content: space-between; gap: var(--e-3); border-top: 1px solid var(--c-linea); padding-top: 10px; }
 .vt-tres > div { min-width: 0; }
 .vt-calc summary {
   display: inline-flex; align-items: center; min-height: 44px; list-style: none; cursor: pointer;
@@ -299,6 +302,7 @@ button.vt-nav-tab {
 @keyframes vt-esq { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .vt-pulso, .vt-esq { animation: none; } }
 @media (min-width: 900px) { .est.vt-entrada { grid-template-columns: 1.25fr 1fr; } }
+@media (max-width: 380px) { .vt-tres { gap: var(--e-2); } .est .vt-tres .est-cifra-val { font-size: 15px; } }
 
 /* El filtro de período (rediseño de usabilidad, dic-2026, PR 2): el mismo en las cinco pestañas, fijo arriba al bajar.
    52px = la cabecera de Ventas (.vt-module-header), que también queda fija. */

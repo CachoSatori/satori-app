@@ -134,7 +134,7 @@ describe('VentasRegalias', () => {
       expect(filas.map(f => f.getAttribute('data-regalia'))).toEqual([...tabla.keys()])
       for (const f of filas) {
         fireEvent.click(f.querySelector('button')!)
-        const suya = { [f.querySelector('.v .vt-solo-lector')!.textContent!]: f.querySelector('.v b')!.textContent!,
+        const suya = { [f.querySelector('.v .rotulo')!.textContent!]: f.querySelector('.v b')!.textContent!,
           ...Object.fromEntries([...f.querySelectorAll('dl > div')].map(d => [d.querySelector('dt')!.textContent!, d.querySelector('dd')!.textContent!])) }
         expect(suya).toEqual(tabla.get(f.getAttribute('data-regalia')!))
       }

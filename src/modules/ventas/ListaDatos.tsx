@@ -4,17 +4,27 @@ import { useState, type ReactNode } from 'react'
 
 export interface Dato { rotulo: string; valor: ReactNode }
 
-export function ListaDatos({ etiqueta, children }: { etiqueta: string; children: ReactNode }) {
-  return <ul className="vt-lista" aria-label={etiqueta}>{children}</ul>
+export function ListaDatos({ etiqueta, columna, children }: {
+  etiqueta: string
+  /** Cómo se llama la columna del nombre en la tabla de la compu (no se ve; la usa «cifras en pantalla»). */
+  columna?: string
+  children: ReactNode
+}) {
+  return <ul className="vt-lista" aria-label={etiqueta} data-columna={columna}>{children}</ul>
 }
 
-export function FilaDatos({ nombre, sub, valor, rotulo, bajo, barra, datos = [], total = false, children, ...marcas }: {
+export function FilaDatos({ nombre, sub, corto, valor, pie, rotulo, cambio, barra, datos = [], total = false, children, ...marcas }: {
   nombre: ReactNode
+  /** Lo que acompaña al nombre (lo mismo que en la primera celda de la tabla). */
   sub?: ReactNode
-  /** La cifra principal y su rótulo; `bajo` lo reemplaza a la vista (el rótulo queda para el lector de pantalla). */
+  /** Un adelanto de `datos`, para no tener que abrir: siempre repite cifras que están adentro con su rótulo entero. */
+  corto?: ReactNode
+  /** La cifra principal, lo que la acompaña en su celda, y su rótulo (sin rótulo si la tabla no lleva encabezado). */
   valor: ReactNode
-  rotulo: string
-  bajo?: ReactNode
+  pie?: ReactNode
+  rotulo?: string
+  /** Otra cifra a la vista que en la tabla va en su propia columna, sin encabezado («Suben y bajan»). */
+  cambio?: ReactNode
   /** Parte del total, de 0 a 1. */
   barra?: number
   datos?: Dato[]
@@ -28,13 +38,15 @@ export function FilaDatos({ nombre, sub, valor, rotulo, bajo, barra, datos = [],
     <>
       <span className="t">
         <b>{nombre}</b>
-        {sub && <small>{sub}</small>}
+        {sub && <small className="sub">{sub}</small>}
+        {cambio && <small className="cambio">{cambio}</small>}
+        {corto && <small className="corto">{corto}</small>}
         {barra !== undefined && <i className="vt-barrita" aria-hidden="true"><i style={{ width: `${Math.min(100, Math.max(0, barra * 100))}%` }} /></i>}
       </span>
       <span className="v">
-        {bajo && <span className="vt-solo-lector">{rotulo}</span>}
         <b>{valor}</b>
-        <small>{bajo ?? rotulo}</small>
+        {pie && <small className="pie">{pie}</small>}
+        {rotulo && <small className="rotulo">{rotulo}</small>}
       </span>
     </>
   )

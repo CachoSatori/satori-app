@@ -107,7 +107,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
       {m.muestraChica && <div className="vt2-aviso" role="note">Menos de {MESAS_MUESTRA_CHICA} mesas en el período: muestra chica, en gris.</div>}
 
       {!ancho ? (
-        <ListaDatos etiqueta="Mix por persona">
+        <ListaDatos etiqueta="Mix por persona" columna="Clase">
           {clases.map(c => {
             const cmps = bases.map(id => {
               const b = mb[id]?.clases.find(x => x.clase === c.clase)?.porPersona ?? null
@@ -115,7 +115,7 @@ function Contenido({ l, turno, periodo, bases }: { l: Lectura; turno: FiltroTurn
             })
             return (
               <FilaDatos key={c.clase} data-clase={c.clase} nombre={rotuloClase(c.clase)}
-                sub={cmps[0] && !cmps[0].no && <><span className={`vt2-delta ${claseCambio(cmps[0].x, gris)}`}>{cambio(cmps[0].x)}</span> {CORTO_BASE[cmps[0].id]}</>}
+                corto={cmps[0] && !cmps[0].no && <><span className={`vt2-delta ${claseCambio(cmps[0].x, gris)}`}>{cambio(cmps[0].x)}</span> {CORTO_BASE[cmps[0].id]}</>}
                 valor={<span style={gris ? { color: 'var(--c-gris)' } : undefined}>{dec(c.porPersona)}</span>} rotulo="Por persona"
                 datos={[
                   ...cmps.map(({ id, b, x, no }) => ({

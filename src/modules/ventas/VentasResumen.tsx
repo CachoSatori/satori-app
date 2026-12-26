@@ -17,9 +17,10 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import { dayOfWeek, dowLabel, fi } from './ventasUtils'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
-import { baseConFechas, basesDe, escribirBarra, fechasDeBase, leerBarra, nombreBase, periodoDeBarra } from './barraVentasV2'
+import { baseConFechas, basesDe, escribirBarra, fechasDeBase, leerBarra, nombreBase, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import CifraTocable from './CifraTocable'
 import SeccionVentas from './SeccionVentas'
+import { useBloques } from './useBloques'
 import { Aviso, Boton, ErrorLectura } from '../../shared/ui/estandar'
 import { BASES, fechasCortas, sumarDias, type BaseId } from './periodos'
 import type { DiasMap, HistMap, Meta, ProductMap } from '../../shared/types/ventas'
@@ -116,7 +117,13 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     return { p, bases, alerta: alertaDeAyer(lectura.l, periodo) }
   }, [lectura, clave, periodo])
 
-  const irA = (tab: string) => { const n = new URLSearchParams(sp); n.set('tab', tab); n.delete('v'); setSp(n) }
+  const irA = (tab: string) => {
+    const n = new URLSearchParams(sp)
+    n.set('tab', tab); n.delete('v')
+    // «En vivo» tiene su propio local por defecto: se le dice siempre cuál se está mirando.
+    if (tab === 'envivo') n.set('local', local)
+    setSp(n)
+  }
   const nombreLocal = locales.find(l => l.id === local)?.nombre ?? local
   // El manager puede ser de otro local: hasta saber cuál es el suyo, la entrada no lee nada.
   const esperando = role === 'manager' && !localesListos
@@ -130,7 +137,7 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     </div>
     </>
   )
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+  const barra = <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
 
   if (periodo.tipo === 'hoy') {
     return (
@@ -187,6 +194,7 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
   const baseGrafico = visibles[visibles.length - 1]
   const enFrase = (id: BaseId) => ({ id, cifras: bases[id], nombre: { ...nombreBase(periodo, id), fechas: fechasDeBase(periodo, id) } })
   const calidad = avisoCalidad(p)
+  const tocadas = useBloques<string>()
   // «Qué explica el cambio» contra la primera base elegida (con «Los dos», el período anterior).
   const baseExplica = periodo.bases[visibles[0]]
   const esMes = periodo.tipo === 'mes' || periodo.tipo === 'mesALaFecha'
@@ -217,7 +225,8 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
 
       <div className="est vt-cifras">
         {CIFRAS.map((c, i) => (
-          <CifraTocable key={c.id} id={c.id} label={c.label} valor={fmtCifra(c.id, valores[i].valor)} principal={c.id === 'ventaNeta'} periodo={periodo} notasDeBase
+          <CifraTocable key={c.id} id={c.id} label={c.label} valor={fmtCifra(c.id, valores[i].valor)} principal={c.id === 'ventaNeta'} periodo={periodo}
+            abierta={tocadas.abierta(c.id)} onTocar={() => tocadas.alternar(c.id)}
             cambios={cmps.map(({ id, cmp: todas }) => {
               const cmp = todas[i]
               const gris = cmp.cambio === null || cmp.muestraChica || casiCero(cmp.cambio)
@@ -236,11 +245,20 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
             {c.id === 'personas' && <p>PAX cargado (como Contabilidad).</p>}
             {c.id === 'cuentaPromedio' && <p>{fmtNum(p.facturas)} facturas</p>}
             {c.id === 'ventaNeta' && p.ventaPorDiaAbierto !== null && (
-              <p>{fi(Math.round(p.ventaPorDiaAbierto))} por día abierto ({p.diasAbiertos} {p.diasAbiertos === 1 ? 'día' : 'días'})</p>
+              <p>{fi(Math.round(p.ventaPorDiaAbierto))} por día abierto ({p.diasAbiertos} días)</p>
             )}
           </CifraTocable>
         ))}
       </div>
+
+      {/* Lo que hay que saber de cada base (por qué falta, o que los largos difieren): una vez, con cualquier cifra abierta. */}
+      {CIFRAS.some(c => tocadas.abierta(c.id)) && visibles.map(id => (!periodo.bases[id] || periodo.bases[id]?.notaLargo || periodo.bases[id]?.nota) && (
+        <div key={id} className="vt2-nota" data-nota-base={id}>
+          {rotuloBase(periodo, id)}: {periodo.bases[id]
+            ? [periodo.bases[id]!.notaLargo, periodo.bases[id]!.nota].filter(Boolean).join(' · ')
+            : periodo.motivos[id]}
+        </div>
+      ))}
 
       <AvisoPersonas calidad={calidad} alerta={alerta} nombres={nombres} dia={periodo.N} />
 
@@ -360,19 +378,21 @@ function AvisoPersonas({ calidad, alerta, nombres, dia }: {
     <div className="est vt-aviso-personas" data-bloque="alerta-ayer">
       <Aviso tipo={mal ? 'atencion' : 'info'} titulo={sinPax > 0
         ? `${sinPax === 1 ? '1 mesa' : `${sinPax} mesas`} de ayer sin personas cargadas.`
-        : calidad.supera ? 'Dato incompleto.' : 'Todas las mesas de salón de ayer tienen personas cargadas.'}>
-        {calidad.supera && `En el período, ${pct1(calidad.pctSinPax)} % de las mesas de salón no tienen personas (umbral ${UMBRAL_SIN_PAX_PCT} %). `}
-        {mal && 'La venta por persona las estima.'}
+        : calidad.supera ? 'Faltan personas por cargar en el período.' : 'Todas las mesas de salón de ayer tienen personas cargadas.'}>
+        {calidad.supera
+          ? <span className="vt-aviso-periodo">Dato incompleto: {pct1(calidad.pctSinPax)} % de las mesas de salón del período no tienen pax (umbral {UMBRAL_SIN_PAX_PCT} %). La venta por persona las estima.</span>
+          : mal && 'La venta por persona las estima.'}
         {hayDetalle && (
           <Boton variante="texto" aria-expanded={abierto} onClick={() => setAbierto(a => !a)}>{abierto ? 'Ocultar' : sinPax > 0 ? 'Ver cuáles' : 'Ver el detalle'}</Boton>
         )}
         {hayDetalle && abierto && (
           <div data-bloque="cuales">
+            <div className="vt-sl">Ayer ({dia}): mesas sin pax</div>
             <p>
-              Ayer ({dia}): {sinPax === 0
-                ? 'todas las mesas de salón tienen personas.'
-                : `${sinPax} de ${facturasSalon} mesas de salón sin personas (${pct1(pct)} %).`}
-              {' '}{desdeCaja > 0 && `${desdeCaja === 1 ? '1 mesa se cargó entera' : `${desdeCaja} mesas se cargaron enteras`} desde la caja (sin salonero)${alerta.sinSalonero.sinPax > 0 ? `, ${alerta.sinSalonero.sinPax} sin personas` : ''}.`}
+              {sinPax === 0
+                ? 'Todas las mesas de salón de ayer tienen pax.'
+                : `${sinPax} de ${facturasSalon} mesas de salón sin pax (${pct1(pct)} %).`}
+              {' '}{desdeCaja > 0 && `${desdeCaja === 1 ? '1 mesa se cargó entera' : `${desdeCaja} mesas se cargaron enteras`} desde la caja (sin salonero)${alerta.sinSalonero.sinPax > 0 ? `, ${alerta.sinSalonero.sinPax} sin pax` : ''}.`}
               {alerta.mesasInternas > 0 && ` No cuenta ${alerta.mesasInternas === 1 ? '1 factura de mesa interna' : `${alerta.mesasInternas} facturas de mesas internas`} (Ajustes): ahí no se cargan personas.`}
             </p>
             {conFalta.length > 0 && (

@@ -294,13 +294,13 @@ describe('VentasTiempos', () => {
     const t = ['mañana', 'noche'].map(id => {
       const e = document.querySelector(`[data-turno="${id}"]`)!
       expect(e.querySelector('.est-etq')!.textContent).toBe('Venta neta')
-      expect(e.querySelector('[data-dato="vpp"]')!.textContent).toMatch(/^Venta por persona (₡[\d.]+|—)$/)
-      const pct = e.querySelector('[data-dato="pct"]')!.textContent!
+      expect(e.querySelector('[data-dato="vpp"]')!.parentElement!.textContent).toMatch(/^Venta por persona (₡[\d.]+|—)$/)
+      const pct = e.querySelector('[data-dato="pct"]')!.parentElement!.textContent!
       expect(pct).toMatch(/^\d+,\d % de la venta$/)
       expect(parseFloat(e.querySelector<HTMLElement>('.vt-barrita i')!.style.width)).toBeCloseTo(parseFloat(pct.replace(',', '.')), 0)
       return { neta: num(e.querySelector('[data-dato="neta"]')!.textContent!), pct: Number(pct.replace(',', '.').split(' ')[0]) }
     })
-    expect(document.querySelector('[data-turno="mañana"]')!.textContent).toContain('Mediodíahasta las 16:59')
+    expect(document.querySelector('[data-turno="mañana"]')!.textContent).toContain('Mediodía (hasta las 16:59)')
     const total = num(document.querySelector('[data-fila="total-turno"] b')!.textContent!)
     expect(t[0].neta + t[1].neta).toBe(total)
     for (const x of t) expect(Math.abs(x.pct - x.neta / total * 100)).toBeLessThan(0.06)

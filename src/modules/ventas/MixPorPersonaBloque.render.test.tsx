@@ -64,7 +64,7 @@ describe('«Mix por persona»', () => {
       render(<MixPorPersonaBloque local="santa-teresa" periodo={periodo} bases={['anteriorEquivalente']} />)
       const li = (await screen.findByRole('list', { name: 'Mix por persona' })).querySelector('li[data-clase="tapa"]')!
       expect(li.querySelector('.v')!.textContent).toBe('0,40Por persona')
-      expect(li.querySelector('.t small')!.textContent).toBe('▲ +60,0 % anterior')
+      expect(li.querySelector('.t .corto')!.textContent).toBe('▲ +60,0 % anterior')
       fireEvent.click(li.querySelector('button')!)
       const datos = [...li.querySelectorAll('dl > div')].map(d => d.textContent)
       expect(datos[0]).toMatch(/^vs .+\(.+\)▲ \+60,0 %antes 0,25$/)

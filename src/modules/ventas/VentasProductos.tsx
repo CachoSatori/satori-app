@@ -19,6 +19,7 @@ import { useAuth } from '../../shared/hooks/useAuth'
 import { getVentasProductos, type VentasProductosRpc } from '../../shared/api/posNdf'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { baseConFechas, basesALeer, basesDe, escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import { fechasCortas, type BaseId } from './periodos'
 import { getLocalesVentas, type LocalVentas } from './resumenV2Datos'
@@ -57,7 +58,8 @@ export default function VentasProductos() {
   const [sp, setSp] = useSearchParams()
   const estado = useMemo(() => leerBarra(sp), [sp])
   const { tipo, dia, desde, hasta } = estado
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
   const canalUrl = sp.get('canal')
   const canal: CanalProductos = esCanal(canalUrl) ? canalUrl : 'todos'
 
@@ -110,7 +112,7 @@ export default function VentasProductos() {
   const barra = (
     <>
       <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
-      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
     </>
   )
 
@@ -296,9 +298,9 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
               {lista.length === 0 ? <div className="vt2-nota">Ninguno.</div> : !ancho ? (
                 <ListaDatos etiqueta={titulo}>
                   {lista.map(m => (
-                    <FilaDatos key={m.clave} nombre={m.nombre} sub={<>{rotuloCategoria(m.categoria)} · antes {colones(m.baseCts)}</>}
-                      valor={colones(m.actualCts)} rotulo="Venta"
-                      bajo={<span className={`vt2-delta ${m.deltaCts > 0 ? 'sube' : 'baja'}`}>{m.deltaCts > 0 ? '+' : '−'}{colones(Math.abs(m.deltaCts))}</span>} />
+                    <FilaDatos key={m.clave} nombre={m.nombre} sub={rotuloCategoria(m.categoria)}
+                      valor={colones(m.actualCts)} pie={<>antes {colones(m.baseCts)}</>}
+                      cambio={<span className={`vt2-delta ${m.deltaCts > 0 ? 'sube' : 'baja'}`}>{m.deltaCts > 0 ? '+' : '−'}{colones(Math.abs(m.deltaCts))}</span>} />
                   ))}
                 </ListaDatos>
               ) : (
@@ -335,9 +337,9 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
             mientras tanto el margen con los costos cargados a mano sigue en «Ing. Menú».
           </p>
           {!ancho ? (
-            <ListaDatos etiqueta="Popularidad de comida">
+            <ListaDatos etiqueta="Popularidad de comida" columna="Plato">
               {pop.productos.map(p => (
-                <FilaDatos key={p.clave} data-popular={p.popular ? 'si' : 'no'} nombre={p.nombre} sub={<>{p.incluido && 'incluido (₡0) · '}Popular: {p.popular ? 'Sí' : 'No'}</>}
+                <FilaDatos key={p.clave} data-popular={p.popular ? 'si' : 'no'} nombre={p.nombre} sub={p.incluido && 'incluido (₡0)'} corto={<>Popular: {p.popular ? 'Sí' : 'No'}</>}
                   valor={num(p.servidas)} rotulo="Servidas" datos={[{ rotulo: '% de unidades', valor: pct(p.participacionUnidades) }]} />
               ))}
             </ListaDatos>
@@ -364,7 +366,7 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
         <SeccionVentas id="mas-vendidos" nombre="Los más vendidos" titular="Venta, unidades y precio por ítem"
           abierta={bloques.abierta('mas-vendidos')} onAlternar={() => bloques.alternar('mas-vendidos')}>
           {!ancho ? (
-            <ListaDatos etiqueta="Los más vendidos">
+            <ListaDatos etiqueta="Los más vendidos" columna="Producto">
               {top.map(p => (
                 <FilaDatos key={`${p.clave}|${p.categoria}`} nombre={p.nombre} sub={rotuloCategoria(p.categoria)} valor={colones(p.montoCts)} rotulo="Venta"
                   datos={[{ rotulo: 'Unidades', valor: num(p.unidades) }, { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) }]} />
@@ -388,12 +390,12 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
       </div>
           )}
         </SeccionVentas>
-        <SeccionVentas id="sin-ventas" nombre="Sin ventas en el período" titular={sin.length === 0 ? 'Todos los productos activos vendieron' : `${sin.length} ${sin.length === 1 ? 'producto' : 'productos'}`}
+        <SeccionVentas id="sin-ventas" nombre="Sin ventas en el período" titular={`${sin.length} ${sin.length === 1 ? 'producto' : 'productos'}`}
           abierta={bloques.abierta('sin-ventas')} onAlternar={() => bloques.alternar('sin-ventas')}>
           <div data-bloque="sin-ventas">
           <p className="vt2-nota">Productos de la carta vistos en el PoS desde 90 días antes de {fechas} que no vendieron nada en el período.</p>
           {sin.length === 0 ? <div className="vt2-nota">Todos los productos activos vendieron.</div> : !ancho ? (
-            <ListaDatos etiqueta="Sin ventas en el período">
+            <ListaDatos etiqueta="Sin ventas en el período" columna="Producto">
               {sin.map(s => <FilaDatos key={s.codigo} nombre={s.nombre} sub={<>{rotuloCategoria(s.categoria)} · {s.familiaNombre}</>} valor={s.vistoHasta} rotulo="Última vez" />)}
             </ListaDatos>
           ) : (
@@ -474,27 +476,29 @@ function MixEnLista({ mix, mixBases, bases, periodo }: {
 }) {
   const parte = (cts: number) => (mix.netaCts ? pct(cts / mix.netaCts) : '—')
   return (
-    <ListaDatos etiqueta="Mix por categoría">
+    <ListaDatos etiqueta="Mix por categoría" columna="Categoría">
       {mix.categorias.map(c => {
         const cambios = bases.map(id => ({ id, p: cambioEnPuntos(mix, mixBases[id], c.categoria) }))
         return (
           <FilaDatos key={c.categoria} data-categoria={c.categoria} nombre={c.rotulo} barra={c.participacion}
-            sub={<>{pct(c.participacion)} de la venta{cambios[0] && <> · <span className={`vt2-delta ${claseDelta(cambios[0].p)}`}>{puntos(cambios[0].p)}</span> {CORTO_BASE[cambios[0].id]}</>}</>}
+            corto={<>{pct(c.participacion)} de la venta{cambios[0] && <> · <span className={`vt2-delta ${claseDelta(cambios[0].p)}`}>{puntos(cambios[0].p)}</span> {CORTO_BASE[cambios[0].id]}</>}</>}
             valor={colones(c.montoCts)} rotulo="Venta"
             datos={[
+              { rotulo: '% de la venta', valor: pct(c.participacion) },
               ...cambios.map(({ id, p }) => ({ rotulo: `vs ${baseConFechas(periodo, id)}`, valor: <span className={`vt2-delta ${claseDelta(p)}`}>{puntos(p)}</span> })),
               { rotulo: 'Unidades', valor: <>{num(c.unidades)}{c.unidadesCero > 0 && <small>{num(c.unidadesCero)} incluidas en ₡0</small>}</> },
               { rotulo: 'Precio por ítem', valor: c.precioItemCts === null ? 'incluido' : colones(c.precioItemCts) },
             ]}>
             <ListaDatos etiqueta={`Familias de ${c.rotulo}`}>
               {c.familias.map(f => (
-                <FilaDatos key={f.familia ?? 'sin'} data-familia={String(f.familia ?? 'sin')} nombre={f.nombre} sub={`${parte(f.montoCts)} de la venta`}
-                  valor={colones(f.montoCts)} rotulo="Venta" datos={[{ rotulo: 'Unidades', valor: num(f.unidades) }]}>
+                <FilaDatos key={f.familia ?? 'sin'} data-familia={String(f.familia ?? 'sin')} nombre={f.nombre} corto={`${parte(f.montoCts)} de la venta`}
+                  valor={colones(f.montoCts)} rotulo="Venta" datos={[{ rotulo: '% de la venta', valor: parte(f.montoCts) }, { rotulo: 'Unidades', valor: num(f.unidades) }]}>
                   <ListaDatos etiqueta={`Productos de ${f.nombre}`}>
                     {f.productos.map(p => (
                       <FilaDatos key={p.clave} data-producto={p.codigo ?? p.nombre} nombre={p.nombre}
-                        sub={<>{parte(p.montoCts)} de la venta{p.rinde > 1 && ` · rinde ${p.rinde}`}</>} valor={colones(p.montoCts)} rotulo="Venta"
+                        sub={p.rinde > 1 && `rinde ${p.rinde}`} corto={`${parte(p.montoCts)} de la venta`} valor={colones(p.montoCts)} rotulo="Venta"
                         datos={[
+                          { rotulo: '% de la venta', valor: parte(p.montoCts) },
                           { rotulo: 'Unidades', valor: <>{num(p.unidades)}{p.unidadesCero > 0 && <small>{num(p.unidadesCero)} en ₡0</small>}</> },
                           { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) },
                         ]} />
@@ -507,10 +511,11 @@ function MixEnLista({ mix, mixBases, bases, periodo }: {
         )
       })}
       {mix.sinDetalleCts !== 0 && (
-        <FilaDatos data-categoria="sin-detalle" nombre="Facturas sin detalle" sub={<>{parte(mix.sinDetalleCts)} de la venta · facturas que llegaron sin líneas: su valor servido</>}
+        <FilaDatos data-categoria="sin-detalle" nombre="Facturas sin detalle" sub="facturas que llegaron sin líneas: su valor servido"
+          corto={`${parte(mix.sinDetalleCts)} de la venta`} datos={[{ rotulo: '% de la venta', valor: parte(mix.sinDetalleCts) }]}
           valor={colones(mix.sinDetalleCts)} rotulo="Venta" />
       )}
-      <FilaDatos total data-categoria="total" nombre="Venta neta" sub={mix.netaCts ? '100,0 % de la venta' : '—'}
+      <FilaDatos total data-categoria="total" nombre="Venta neta" datos={[{ rotulo: '% de la venta', valor: mix.netaCts ? '100,0 %' : '—' }]}
         valor={<span data-testid="productos-neta">{colones(mix.netaCts)}</span>} rotulo="Venta" />
     </ListaDatos>
   )

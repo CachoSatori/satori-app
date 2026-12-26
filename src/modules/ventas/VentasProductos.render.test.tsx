@@ -164,7 +164,7 @@ describe('VentasProductos', () => {
     afterEach(() => { cleanup(); pantallaDe(1024) })
     /** Rótulo → valor de un renglón ya abierto (solo lo suyo, no lo de los renglones de adentro). */
     const leer = (li: Element) => ({
-      [li.querySelector('.v small')!.textContent!]: li.querySelector('.v b')!.textContent!,
+      [li.querySelector('.v .rotulo')!.textContent!]: li.querySelector('.v b')!.textContent!,
       ...Object.fromEntries([...li.querySelectorAll(':scope > .vt-lista-mas > dl > div')].map(d => [d.querySelector('dt')!.textContent!, d.querySelector('dd')!.textContent!])),
     })
     it('mix por categoría: categoría → familia → producto al tocar, con los rótulos y valores de la tabla', async () => {
@@ -181,13 +181,13 @@ describe('VentasProductos', () => {
       const li = lista.querySelector('li[data-categoria="comida"]')!
       expect(li.querySelector('.t small')!.textContent).toMatch(new RegExp(`^${comida[1]} de la venta · [+−]?\\d+,\\d pts anterior$`))
       fireEvent.click(li.querySelector('button')!)
-      expect(leer(li)).toEqual(Object.fromEntries(cab.slice(2).map((c, i) => [c, comida[i + 2]])))
+      expect(leer(li)).toEqual(Object.fromEntries(cab.slice(1).map((c, i) => [c, comida[i + 1]])))
       const fam = li.querySelector('li[data-familia]')!
       fireEvent.click(fam.querySelector('button')!)
       const prod = fam.querySelector('li[data-producto="10"]')!
       fireEvent.click(prod.querySelector('button')!)
       expect(prod.querySelector('.t b')!.textContent).toBe('GYOZA')
-      expect(leer(prod)).toEqual({ Venta: fi(100_000), Unidades: '10', 'Precio por ítem': fi(10_000) })
+      expect(leer(prod)).toEqual({ Venta: fi(100_000), '% de la venta': comida[1], Unidades: '10', 'Precio por ítem': fi(10_000) })
       expect(screen.getByTestId('productos-neta').textContent).toBe(fi(140_000))
     })
     it('«Los más vendidos», «Suben y bajan» y «Sin ventas», también en lista', async () => {

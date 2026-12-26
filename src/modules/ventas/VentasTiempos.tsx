@@ -15,6 +15,7 @@ import type { FilaPromPaxRpc } from '../../shared/api/posNdf'
 import { fi } from './ventasUtils'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { basesALeer, basesDe, conArticulo, nombreBase, escribirBarra, leerBarra, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import { estimadorPorNeta, ventaPorPersona } from './indicadores'
 import type { BaseId, PeriodoV2 } from './periodos'
@@ -50,7 +51,8 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
   const estado = useMemo(() => leerBarra(sp, PERIODO_TIEMPOS), [sp])
   const { tipo, dia, desde, hasta, comparar } = estado
   const [baseA, baseB] = basesALeer(comparar)
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
   const quincenas = useMemo(() => ultimasQuincenas(periodo), [periodo])
 
   const [locales, setLocales] = useState<LocalVentas[]>([])
@@ -92,7 +94,7 @@ export default function VentasTiempos({ hist = SIN_HIST }: { hist?: HistMap } = 
   const barra = (
     <>
       <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
-      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
     </>
   )
 
@@ -187,17 +189,17 @@ function Contenido({ local, hist, periodo, quincenas, l, turnos, tiempos, bases,
               {d.turnos.filas.map(t => (
                 <div key={t.turno} className="vt-turno" data-turno={t.turno}>
                   <div className="vt-turno-cab">
-                    <span><b>{t.turno === 'mañana' ? 'Mediodía' : 'Noche'}</b><span className="est-nota">{t.turno === 'mañana' ? 'hasta las 16:59' : 'desde las 17:00'}</span></span>
+                    <span data-dato="turno"><b>{t.turno === 'mañana' ? 'Mediodía' : 'Noche'}</b>{' '}<span className="est-nota">{t.turno === 'mañana' ? '(hasta las 16:59)' : '(desde las 17:00)'}</span></span>
                     <span className="v"><span className="est-etq">Venta neta</span><b data-dato="neta">{fi(t.neta)}</b></span>
                   </div>
                   <i className="vt-barrita" aria-hidden="true"><i style={{ width: `${Math.min(100, Math.max(0, t.pct))}%` }} /></i>
                   <div className="vt-turno-pie">
-                    <span data-dato="pct">{t.pct.toFixed(1).replace('.', ',')} % de la venta</span>
-                    <span data-dato="vpp">Venta por persona <b>{fmtVpp(t.vpp.valor)}</b></span>
+                    <span><b data-dato="pct">{t.pct.toFixed(1).replace('.', ',')} %</b> de la venta</span>
+                    <span>Venta por persona <b data-dato="vpp">{fmtVpp(t.vpp.valor)}</b></span>
                   </div>
                 </div>
               ))}
-              <p className="vt-turno-total" data-fila="total-turno">TOTAL <b>{fi(d.turnos.filas[0].neta + d.turnos.filas[1].neta)}</b> · 100 %</p>
+              <p className="vt-turno-total" data-fila="total-turno">TOTAL <b>{fi(d.turnos.filas[0].neta + d.turnos.filas[1].neta)}</b> · <span data-dato="pct">100 %</span></p>
               <p className="est-nota">Todos los canales. La venta va por la hora de la factura; la venta por persona, por el turno de la caja (D4). Lo de la madrugada va a la noche.</p>
               {d.turnos.descuadres.length > 0 && (
                 <div className="vt2-aviso" role="status">

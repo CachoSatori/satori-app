@@ -107,6 +107,8 @@ create trigger trg_propina_correcciones_vistas_sin_truncate before truncate on p
 -- ── 2a. Lo ya ajustado de un turno ─────────────────────────────────────────────────────────────
 -- Cuenta el movimiento VIVO, como está ahora: borrado o rechazado = 0; si le cambian el monto o el tipo a mano, vale lo nuevo.
 -- Lo registrado sin plata («ya estaba pagado», «no se recupera») cuenta por la diferencia anotada.
+-- Si el pago al que se le anotó ya no está (borrado o rechazado), lo que no se recuperaba se va con él: se vuelve a pagar la propina
+-- corregida. Se mira el neto de ESE pago: bajar con «no se recupera» y volver con «ya estaba pagado» queda en nada, no en +.
 create function public._propina_ajustes(p_session uuid)
 returns table (cuantos integer, suma numeric, pendientes integer, suma_pendiente numeric, detalle jsonb)
 language sql stable security definer set search_path = public, pg_temp as $f$
@@ -115,12 +117,14 @@ language sql stable security definer set search_path = public, pg_temp as $f$
          coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'estado', x.estado, 'monto', x.monto) order by x.id), '[]'::jsonb)
     from (select c.id,
                  case when c.movimiento_id is null then 'anotado' else coalesce(m.status, 'borrado') end as estado,
-                 case when c.movimiento_id is null then c.diferencia
+                 case when c.movimiento_id is null then
+                           case when v.id is not null or sum(c.diferencia) filter (where c.movimiento_id is null) over (partition by c.pago_id) >= 0 then c.diferencia else 0 end
                       when m.id is null or m.status = 'rechazado' then 0
                       when m.movement_type = 'ingreso' then -m.amount_crc
                       when m.movement_type like 'egreso%' then m.amount_crc
                       else 0 end as monto
             from public.propina_correcciones c left join public.cash_movements m on m.id = c.movimiento_id
+            left join public.cash_movements v on v.id = c.pago_id and v.status <> 'rechazado'
            where c.tip_session_id = p_session and c.eleccion is not null) x $f$;
 
 -- ── 2. Cómo está el turno y su pago (una sola fuente para la pantalla y para guardar) ───────────
@@ -287,11 +291,11 @@ begin
     return jsonb_build_object('estado', 'listo', 'repetido', true, 'caso', v_ya.caso, 'diferencia', v_ya.diferencia, 'eleccion', v_ya.eleccion, 'movimiento_id', v_ya.movimiento_id);
   end if;
 
-  -- El pago del turno y los ajustes anteriores, bloqueados ANTES de leer cómo está todo.
+  -- El pago del turno, los pagos y los ajustes anteriores, bloqueados ANTES de leer cómo está todo.
   v_antes := public._propina_correccion_estado(p_session);
   perform 1 from public.cash_movements m
     where m.id = nullif(v_antes#>>'{pago,id}', '')::uuid
-       or m.id in (select c.movimiento_id from public.propina_correcciones c where c.tip_session_id = p_session)
+       or m.id in (select unnest(array[c.movimiento_id, c.pago_id]) from public.propina_correcciones c where c.tip_session_id = p_session)
     order by m.id for update;
   v_antes := public._propina_correccion_estado(p_session);
   if md5(v_antes::text) <> p_huella then
@@ -366,9 +370,9 @@ begin
 
   -- Lo anotado sin movimiento no es plata que salió o entró por Caja: restarlo del pago lo dejaría en un monto que nadie pagó.
   -- Con el día cerrado sí se resuelve (se elige qué pasó, y el pago no se toca). Va antes que el freno de abajo: acá no hay ajuste que borrar.
-  if v_caso in ('pendiente', 'dia_abierto') and v_dif <> 0 and v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]' then
+  if v_caso in ('pendiente', 'dia_abierto') and v_dif <> 0 and (select coalesce(sum((a->>'monto')::numeric), 0) from jsonb_array_elements(v_antes->'ajustes_detalle') a where a->>'estado' = 'anotado') <> 0 then
     if v_caso = 'pendiente' then
-      raise exception 'Este turno tiene una diferencia anotada que no pasó por Caja, y su pago está pendiente. Si ya se pagó, marcalo pagado en Caja, cerrá el día si falta y corregí ahí. Si nunca se pagó, avisá al dueño.' using errcode = 'PC009';
+      raise exception 'Este turno tiene una diferencia anotada que no pasó por Caja, y su pago está pendiente. Si ya se pagó, marcalo pagado en Caja, cerrá el día si falta y corregí ahí. Si nunca se pagó, rechazalo en Caja y corregí de nuevo.' using errcode = 'PC009';
     end if;
     raise exception 'Cerrá primero el día y corregí ahí. Este turno tiene una diferencia anotada que no pasó por Caja (su pago es del %).', v_antes#>>'{pago,dia}' using errcode = 'PC009';
   end if;

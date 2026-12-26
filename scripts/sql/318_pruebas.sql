@@ -253,7 +253,7 @@ select pg_temp.r('K05 la salida sirve: con el día cerrado se vuelve a 40.000, s
   and pg_temp.corr('k1', 'c', 30000, 'ya_pagado') @> '{"caso": "dia_cerrado", "diferencia": 5000}' and pg_temp.corr('k2', 'c', 30000, 'no_se_recupera') @> '{"caso": "dia_cerrado", "diferencia": -5000}'
   and pg_temp.igual('k1', 'b', 40000) and pg_temp.igual('k2', 'b', 40000) and pg_temp.vig('k1') = 40000 and pg_temp.vig('k2') = 40000);
 select pg_temp.arma('k3', 'cerrado'); select pg_temp.corr('k3', 'a', 25000, 'no_se_recupera'); update public.cash_movements set status = 'pendiente' where id = pg_temp.k('k3/p');
-select pg_temp.r('K06 con el pago «Pendiente» y el día YA cerrado no manda a cerrar: dice marcarlo pagado', pg_temp.previa('MA', 'k3')->>'caso' = 'pendiente' and x->>'error' like 'PC009:%marcalo pagado en Caja, cerrá el día si falta%avisá al dueño.'
+select pg_temp.r('K06 con el pago «Pendiente» y el día YA cerrado no manda a cerrar: dice marcarlo pagado', pg_temp.previa('MA', 'k3')->>'caso' = 'pendiente' and x->>'error' like 'PC009:%marcalo pagado en Caja, cerrá el día si falta%rechazalo en Caja y corregí de nuevo.'
   and pg_temp.pago('k3') = 40000 and pg_temp.elec('k3') = 35000 and pg_temp.corr('k3', 'h', 25000, null, null) @> '{"caso": "pendiente", "diferencia": 0}', x::text) from (select pg_temp.corr('k3', 'b', 30000, null, null) x) q;
 update public.cash_movements set status = 'aprobado', method = 'Transferencia', caja_origen = 'Banco' where id = pg_temp.k('k3/p');  -- = aprobacionPropinaFields()
 select pg_temp.r('K07 marcado pagado, ya se corrige con el día cerrado', pg_temp.corr('k3', 'c', 30000, 'ya_pagado') @> '{"caso": "dia_cerrado", "diferencia": 5000}' and pg_temp.pago('k3') = 40000);
@@ -267,6 +267,46 @@ select pg_temp.r('K09 con el pago borrado y «ya estaba pagado» 50.000, no se b
 select pg_temp.arma('k6', 'cerrado');
 select pg_temp.r('K10 borde: electrónico = ajustes en Caja (50.000): se guarda y el pago queda en 0', pg_temp.sobra('k6', 'dia_abierto') like '% dia_abierto 20000 50000'
   and pg_temp.corr('k6', 'c', 40000, null, null) @> '{"caso": "dia_abierto", "diferencia": -40000}' and pg_temp.pago('k6') = 0 and pg_temp.vig('k6') = 50000);
+
+create function pg_temp.rompe(p_sql text) returns text language plpgsql as $f$ begin execute p_sql; return 'ACEPTÓ'; exception when others then return sqlstate; end $f$;
+create function pg_temp.hace(p_sql text) returns boolean language sql as $f$ select pg_temp.rompe(p_sql) = 'ACEPTÓ' $f$;
+-- ── L · el pago se borró o se rechazó: se pide la propina corregida (decisión del dueño, 26-dic) ──
+-- por_pagar = lo que muestra «Propinas por pagar» al cajero (electrónico − propina_ajustes_desde); tiene que ser lo mismo que dice la previa.
+create function pg_temp.por_pagar(p text) returns numeric language sql set work_mem = '4MB' as $f$ select case when pg_temp.previa('MA', p)->>'caso' = 'sin_pago'
+  and (pg_temp.previa('MA', p)->>'ajustes')::numeric = coalesce(pg_temp.resta('CA', p), 0) then pg_temp.elec(p) - coalesce(pg_temp.resta('CA', p), 0) end $f$;
+create function pg_temp.quita(p text, p_como text default 'borrado') returns text language plpgsql as $f$ declare v uuid; begin
+  select id into v from public.cash_movements where description = 'Propinas turno ' || pg_temp.dia(p) || ' Noche' and status <> 'rechazado';
+  if p_como = 'borrado' then return pg_temp.err(pg_temp.como(pg_temp.k('MA'), format('(select 1 from public.delete_movement_cascade(%L, %L))', v, 'ficticio'))); end if;
+  update public.cash_movements set status = p_como where id = v; return 'ACEPTÓ'; end $f$;
+create function pg_temp.paga(p text) returns numeric language sql as $f$
+  insert into public.cash_movements (created_by, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id, created_at)
+    values (pg_temp.k('CA'), 'egreso_personal', pg_temp.por_pagar(p), 'Propinas turno ' || pg_temp.dia(p) || ' Noche', 'Propinas por turno', 'Efectivo', 'Registradora', 'aprobado', 'p318z', pg_temp.dia(p) + time '18:00') returning amount_crc $f$;
+create function pg_temp.sola(p text, p_id text, p_a numeric) returns boolean language sql as $f$ select pg_temp.corr(p, p_id, p_a) @> '{"estado": "listo", "diferencia": 0}' $f$;  -- solo horas: no aparece una diferencia
+select pg_temp.arma('l' || i, 'cerrado') from generate_series(1, 12) i;
+create function pg_temp.l_vuelve(p text, p_como text) returns text language plpgsql as $f$ declare v text := ''; begin
+  perform pg_temp.corr(p, 'a', 25000, 'no_se_recupera'); perform pg_temp.quita(p, p_como); v := round(pg_temp.por_pagar(p))::text;
+  v := v || ' ' || pg_temp.err(pg_temp.corr(p, 'b', 30000, null, null)) || ' ' || round(pg_temp.por_pagar(p)) || ' ' || round(pg_temp.paga(p)) || ' ' || round(pg_temp.vig(p)) || ' ' || pg_temp.sola(p, 'c', 30000);
+  return v; end $f$;
+select pg_temp.r('L01 «no se recupera» y borran el pago: pide 35.000; vuelven a 40.000: pide 40.000 (pedía 45.000); pagado, no aparece otra diferencia', x = '35000 ACEPTÓ 40000 40000 40000 true', x) from (select pg_temp.l_vuelve('l1', 'borrado') x) q;
+select pg_temp.r('L02 ídem con el pago rechazado', x = '35000 ACEPTÓ 40000 40000 40000 true', x) from (select pg_temp.l_vuelve('l2', 'rechazado') x) q;
+select pg_temp.r('L03 «no se recupera», borran el pago y pagan los 35.000 que pide: queda en paz', pg_temp.corr('l3', 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita('l3') = 'ACEPTÓ' and pg_temp.paga('l3') = 35000 and pg_temp.vig('l3') = 35000 and pg_temp.sola('l3', 'b', 25000));
+select pg_temp.r('L04 bajó con «no se recupera» y volvió con «ya estaba pagado»; borran el pago: pide 40.000, no 35.000', pg_temp.corr('l4', 'a', 25000, 'no_se_recupera') is not null and pg_temp.corr('l4', 'b', 30000, 'ya_pagado') is not null
+  and pg_temp.quita('l4') = 'ACEPTÓ' and pg_temp.por_pagar('l4') = 40000);
+select pg_temp.r('L05 al revés («ya estaba pagado» y después «no se recupera»): también 40.000', pg_temp.corr('l5', 'a', 35000, 'ya_pagado') is not null and pg_temp.corr('l5', 'b', 30000, 'no_se_recupera') is not null
+  and pg_temp.quita('l5', 'rechazado') = 'ACEPTÓ' and pg_temp.por_pagar('l5') = 40000);
+select pg_temp.r('L06 «ya estaba pagado» se sigue descontando: 45.000 − 5.000', pg_temp.corr('l6', 'a', 35000, 'ya_pagado') is not null and pg_temp.quita('l6') = 'ACEPTÓ' and pg_temp.por_pagar('l6') = 40000 and pg_temp.paga('l6') = 40000 and pg_temp.sola('l6', 'b', 35000));
+select pg_temp.r('L07 un ajuste con movimiento se sigue contando: devolvieron 5.000 en efectivo, se pagan 40.000 y quedan 35.000', pg_temp.corr('l7', 'a', 25000, 'devuelto_efectivo') is not null and pg_temp.quita('l7') = 'ACEPTÓ'
+  and pg_temp.paga('l7') = 40000 and pg_temp.vig('l7') = 35000 and pg_temp.sola('l7', 'b', 25000));
+select pg_temp.r('L08 pendiente que nunca se pagó: frena; rechazado, se corrige y pide 40.000', pg_temp.corr('l8', 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita('l8', 'pendiente') = 'ACEPTÓ' and pg_temp.err(pg_temp.corr('l8', 'b', 30000, null, null)) = 'PC009'
+  and pg_temp.quita('l8', 'rechazado') = 'ACEPTÓ' and pg_temp.corr('l8', 'c', 30000, null, null) @> '{"caso": "sin_pago"}' and pg_temp.por_pagar('l8') = 40000);
+select pg_temp.r('L09 dos pagos seguidos, «no se recupera» en cada uno: cada baja se va con el suyo', pg_temp.corr('l9', 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita('l9') = 'ACEPTÓ' and pg_temp.paga('l9') = 35000
+  and pg_temp.corr('l9', 'b', 20000, 'no_se_recupera') @> '{"caso": "dia_cerrado", "diferencia": -5000}' and pg_temp.vig('l9') = 30000 and pg_temp.quita('l9') = 'ACEPTÓ' and pg_temp.por_pagar('l9') = 30000 and pg_temp.paga('l9') = 30000 and pg_temp.sola('l9', 'c', 20000));
+select pg_temp.r('L10 dos pagos: la baja del primero (borrado) no se compensa con lo «ya pagado» del segundo (vivo)', pg_temp.corr('l10', 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita('l10') = 'ACEPTÓ' and pg_temp.paga('l10') = 35000
+  and pg_temp.corr('l10', 'b', 30000, 'ya_pagado') @> '{"diferencia": 5000}' and pg_temp.vig('l10') = 40000 and pg_temp.sola('l10', 'c', 30000) and pg_temp.quita('l10') = 'ACEPTÓ' and pg_temp.por_pagar('l10') = 35000);
+select pg_temp.r('L11 el pago rechazado vuelve a «Pagado»: lo anotado vuelve a contar', pg_temp.corr('l11', 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita('l11', 'rechazado') = 'ACEPTÓ' and pg_temp.por_pagar('l11') = 35000
+  and pg_temp.hace(format('update public.cash_movements set status = ''aprobado'' where id = %L', pg_temp.k('l11/p'))) and pg_temp.vig('l11') = 35000);
+select pg_temp.r('L12 lo anotado se compensó (neto 0) y reabren: no frena, y 42.000 deja el pago en 42.000', pg_temp.corr('l12', 'a', 25000, 'no_se_recupera') is not null and pg_temp.corr('l12', 'b', 30000, 'ya_pagado') is not null and pg_temp.reabre('l12') = 'ACEPTÓ'
+  and pg_temp.corr('l12', 'c', 32000, null, null) @> '{"caso": "dia_abierto", "diferencia": 2000}' and pg_temp.pago('l12') = 42000);
 
 -- ── C · otro aparato cambió algo después de que se vio ──
 create function pg_temp.pisado(p text, p_sql text, p_elige text default 'efectivo_hoy') returns text language plpgsql as $f$
@@ -331,7 +371,6 @@ select pg_temp.r('P04 nadie escribe el rastro por la API, ni corre las funciones
     unnest(array['public.propina_correcciones', 'public.propina_correcciones_vistas']) t, unnest(array['insert', 'update', 'delete', 'truncate']) a)
   and not has_table_privilege('anon', 'public.propina_correcciones', 'select') and not has_table_privilege('authenticated', 'public.propina_correcciones_vistas', 'select')
   and (select bool_and(not has_function_privilege(r, p.oid, 'execute')) and count(*) = 10 from pg_proc p, unnest(array['anon', 'authenticated']) r where p.pronamespace = 'public'::regnamespace and p.proname like '\_propina\_%'));
-create function pg_temp.rompe(p_sql text) returns text language plpgsql as $f$ begin execute p_sql; return 'ACEPTÓ'; exception when others then return sqlstate; end $f$;
 select pg_temp.r('P05 ni la base lo edita ni lo borra', pg_temp.rompe('update public.propina_correcciones set motivo = ''x''') = '42501' and pg_temp.rompe('delete from public.propina_correcciones') = '42501'
   and pg_temp.rompe('truncate public.propina_correcciones cascade') = '42501');
 select pg_temp.r('P06 search_path fijo en todas las funciones nuevas', (select bool_and(coalesce(array_to_string(proconfig, ',') like '%search_path=public, pg_temp%', false)) from pg_proc
@@ -451,7 +490,7 @@ end $f$;
 create function pg_temp.fc() returns text language sql as $$ select 'public.propina_turno_corregir(uuid,uuid,text,jsonb,uuid[],jsonb,text,text,boolean)' $$;
 create function pg_temp.fa() returns text language sql as $$ select 'public._propina_ajustes(uuid)' $$;
 create function pg_temp.fe() returns text language sql as $$ select 'public._propina_correccion_estado(uuid)' $$;
-do $x$ declare i int; begin for i in 1..48 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
+do $x$ declare i int; begin for i in 1..54 loop perform pg_temp.arma('x' || i, case when i = 13 then 'abierto' else 'cerrado' end); end loop; end $x$;
 create function pg_temp.mixto_arma(p text) returns boolean language plpgsql as $f$ begin
   update public.tip_sessions set shift_type = 'AM' where id = pg_temp.k(p);
   update public.cash_movements set description = 'Propinas turno ' || pg_temp.dia(p) || ' Mediodía' where id = pg_temp.k(p || '/p');
@@ -488,7 +527,6 @@ select pg_temp.mutar('X19 efectivo con un día anterior sin cerrar', pg_temp.fc(
 update public.cash_sessions set status = 'open' where id = pg_temp.k('ayer2');
 select pg_temp.mutar('X20 no va a la caja abierta', pg_temp.fc(), $$(v_caja->>'session_id')::uuid$$, 'null', $$pg_temp.corr('x20', 'a', 35000, 'efectivo_hoy') is not null and (pg_temp.aj('x20', 'a')).session_id = pg_temp.k('ayer2')$$);
 delete from public.cash_sessions where id = pg_temp.k('ayer2');
-create function pg_temp.hace(p_sql text) returns boolean language sql as $f$ select pg_temp.rompe(p_sql) = 'ACEPTÓ' $f$;
 select pg_temp.mutar('X21 deja corregir con un ajuste pendiente (H1)', pg_temp.fc(), $$(v_antes->>'ajustes_pendientes')::int > 0$$, 'false', $$pg_temp.corr('x21', 'a', 35000, 'transferencia') is not null and pg_temp.err(pg_temp.corr('x21', 'b', 30000, 'no_se_recupera')) = 'PC008'$$);
 select pg_temp.mutar('X22 el freno del pendiente también corta lo que no mueve plata', pg_temp.fc(), 'and (v_elec <> v_elec_a or v_dif <> 0) then', 'then', $$pg_temp.corr('x22', 'a', 35000, 'transferencia') is not null and pg_temp.corr('x22', 'b', 35000) @> '{"diferencia": 0}'$$);
 select pg_temp.mutar('X23 el freno mira solo el día cerrado', pg_temp.fc(), $$and (v_elec <> v_elec_a or v_dif <> 0) then$$, $$and v_caso = 'dia_cerrado' and (v_elec <> v_elec_a or v_dif <> 0) then$$,
@@ -524,13 +562,22 @@ select pg_temp.mutar('X42 los ajustes mayores frenan solo si cambia el electrón
 select pg_temp.mutar('X43 ídem, solo mira el día abierto', pg_temp.fc(), $$v_caso <> 'dia_cerrado' and (v_elec <> v_elec_a or v_dif <> 0) and v_elec <$$, $$v_caso = 'dia_abierto' and (v_elec <> v_elec_a or v_dif <> 0) and v_elec <$$,
   $$pg_temp.sobra('x43', 'pendiente') is not null and pg_temp.err(pg_temp.corr('x43', 'c', 10000, null, null)) = 'PC005'$$);
 create function pg_temp.anota(p text, p_a numeric, p_elige text) returns boolean language sql as $f$ select pg_temp.corr(p, 'a', p_a, p_elige) @> '{"estado": "listo"}' and pg_temp.reabre(p) = 'ACEPTÓ' $f$;
-select pg_temp.mutar('X44 sin el freno de lo anotado', pg_temp.fc(), $$v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]'$$, 'false', $$pg_temp.anota('x44', 25000, 'no_se_recupera') and pg_temp.err(pg_temp.corr('x44', 'b', 30000, null, null)) = 'PC009'$$);
-select pg_temp.mutar('X45 lo anotado frena también las horas', pg_temp.fc(), $$and v_dif <> 0 and v_antes->'ajustes_detalle'$$, $$and v_antes->'ajustes_detalle'$$, $$pg_temp.anota('x45', 35000, 'ya_pagado') and pg_temp.corr('x45', 'b', 35000, null, null) @> '{"diferencia": 0}'$$);
+select pg_temp.mutar('X44 sin el freno de lo anotado', pg_temp.fc(), $$(select coalesce(sum((a->>'monto')::numeric), 0) from jsonb_array_elements(v_antes->'ajustes_detalle') a where a->>'estado' = 'anotado') <> 0$$, 'false', $$pg_temp.anota('x44', 25000, 'no_se_recupera') and pg_temp.err(pg_temp.corr('x44', 'b', 30000, null, null)) = 'PC009'$$);
+select pg_temp.mutar('X45 lo anotado frena también las horas', pg_temp.fc(), $$and v_dif <> 0 and (select coalesce$$, $$and (select coalesce$$, $$pg_temp.anota('x45', 35000, 'ya_pagado') and pg_temp.corr('x45', 'b', 35000, null, null) @> '{"diferencia": 0}'$$);
 select pg_temp.mutar('X46 lo anotado frena solo con el día abierto', pg_temp.fc(), $$v_caso in ('pendiente', 'dia_abierto') and v_dif <> 0$$, $$v_caso = 'dia_abierto' and v_dif <> 0$$,
   $$pg_temp.anota('x46', 25000, 'no_se_recupera') and pg_temp.hace(format('update public.cash_movements set status = ''pendiente'' where id = %L', pg_temp.k('x46/p'))) and pg_temp.err(pg_temp.corr('x46', 'b', 30000, null, null)) = 'PC009'$$);
-select pg_temp.mutar('X47 cualquier ajuste con plata también manda a cerrar', pg_temp.fc(), $$v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]'$$, $$(v_antes->>'correcciones')::int > 0$$, $$pg_temp.anota('x47', 35000, 'efectivo_hoy') and pg_temp.corr('x47', 'b', 37000, null, null) @> '{"diferencia": 2000}'$$);
+select pg_temp.mutar('X47 cualquier ajuste con plata también manda a cerrar', pg_temp.fc(), $$(select coalesce(sum((a->>'monto')::numeric), 0) from jsonb_array_elements(v_antes->'ajustes_detalle') a where a->>'estado' = 'anotado') <> 0$$, $$(v_antes->>'correcciones')::int > 0$$, $$pg_temp.anota('x47', 35000, 'efectivo_hoy') and pg_temp.corr('x47', 'b', 37000, null, null) @> '{"diferencia": 2000}'$$);
 select pg_temp.mutar('X48 el borde: frena cuando el pago queda en 0', pg_temp.fc(), $$and v_elec < (v_antes->>'ajustes')::numeric then$$, $$and v_elec <= (v_antes->>'ajustes')::numeric then$$,
   $$pg_temp.sobra('x48', 'dia_abierto') is not null and pg_temp.corr('x48', 'c', 40000, null, null) @> '{"diferencia": -40000}'$$);
+create function pg_temp.pide(p text, p_como text default 'borrado') returns numeric language sql as $f$ select case when pg_temp.corr(p, 'a', 25000, 'no_se_recupera') is not null and pg_temp.quita(p, p_como) = 'ACEPTÓ' then pg_temp.por_pagar(p) end $f$;
+select pg_temp.mutar('X49 lo que no se recupera sigue contando sin su pago', pg_temp.fa(), $$v.id is not null or sum(c.diferencia) filter (where c.movimiento_id is null) over (partition by c.pago_id) >= 0$$, 'true', $$pg_temp.pide('x49') = 35000$$);
+select pg_temp.mutar('X50 ignora «no se recupera» a secas, sin mirar el neto', pg_temp.fa(), $$v.id is not null or sum(c.diferencia) filter (where c.movimiento_id is null) over (partition by c.pago_id) >= 0$$, $$v.id is not null or c.diferencia >= 0$$,
+  $$pg_temp.corr('x50', 'a', 25000, 'no_se_recupera') is not null and pg_temp.corr('x50', 'b', 30000, 'ya_pagado') is not null and pg_temp.quita('x50') = 'ACEPTÓ' and pg_temp.por_pagar('x50') = 40000$$);
+select pg_temp.mutar('X51 el neto mezcla los pagos', pg_temp.fa(), 'over (partition by c.pago_id)', 'over ()', $$pg_temp.pide('x51') = 35000 and pg_temp.paga('x51') = 35000 and pg_temp.corr('x51', 'b', 30000, 'ya_pagado') is not null and pg_temp.vig('x51') = 40000$$);
+select pg_temp.mutar('X52 un pago rechazado cuenta como vivo', pg_temp.fa(), $$ and v.status <> 'rechazado'$$, '', $$pg_temp.pide('x52', 'rechazado') = 35000$$);
+select pg_temp.mutar('X53 sin su pago, tampoco descuenta lo «ya pagado»', pg_temp.fa(), $$v.id is not null or sum(c.diferencia) filter (where c.movimiento_id is null) over (partition by c.pago_id) >= 0$$, 'v.id is not null', $$pg_temp.corr('x53', 'a', 35000, 'ya_pagado') is not null and pg_temp.quita('x53') = 'ACEPTÓ' and pg_temp.por_pagar('x53') = 40000$$);
+select pg_temp.mutar('X54 lo anotado frena aunque se haya compensado', pg_temp.fc(), $$(select coalesce(sum((a->>'monto')::numeric), 0) from jsonb_array_elements(v_antes->'ajustes_detalle') a where a->>'estado' = 'anotado') <> 0$$, $$v_antes->'ajustes_detalle' @> '[{"estado": "anotado"}]'$$,
+  $$pg_temp.corr('x54', 'a', 25000, 'no_se_recupera') is not null and pg_temp.corr('x54', 'b', 30000, 'ya_pagado') is not null and pg_temp.reabre('x54') = 'ACEPTÓ' and pg_temp.corr('x54', 'c', 32000, null, null) @> '{"diferencia": 2000}'$$);
 insert into _r318 (caso, ok, detalle) select 'MUT ' || mut || ' → cae', cae, det from _m318;
 
 -- ── vuelta atrás ──

@@ -101,6 +101,11 @@ it('sin pago pero con ajustes: dice cuánto queda por pagar, y no deja bajar de 
   expect(ver(p, 47000).enCaja).toContain('Quedan por pagar ₡42000')
   expect(ver(p, 4000).falta).toContain('Los ajustes')
 })
+it('sin pago: lo que no se recuperaba ya no cuenta (la base manda 0) y se paga la propina corregida; una devolución en efectivo sí', () => {
+  const s = (c: Partial<Previa>) => previa({ caso: 'sin_pago', pago: null, vigente: null, electronico: 35000, correcciones: 1, ...c })
+  expect(ver(s({ ajustes: 0, ajustes_detalle: [{ id: 'c', estado: 'anotado', monto: 0 }] }), 40000)).toMatchObject({ falta: null, enCaja: 'Este turno no está pagado en Caja: ahí no cambia nada.' })
+  expect(ver(s({ ajustes: -5000 }), 36000).enCaja).toBe('Este turno no está pagado en Caja. Quedan por pagar ₡41000: incluye ₡5000 de una corrección anterior.')
+})
 
 describe('día sin cerrar: ni motivo ni elección', () => {
   it('sin pago', () => { expect(ver(previa({ caso: 'sin_pago', pago: null, vigente: null }), 45000, { motivo: '' })).toMatchObject({ cerrado: false, diferencia: 0, falta: null, enCaja: 'Este turno no está pagado en Caja: ahí no cambia nada.' }) })
@@ -151,7 +156,12 @@ describe('una diferencia anotada sin plata en Caja y el día sin cerrar: se fren
   it('pago pendiente: cerrar no alcanza, primero hay que marcarlo pagado', () => {
     const r = ver(bajo({ caso: 'pendiente' }), 40000)
     expect(r.enCaja).toBeNull()
-    expect(r.falta).toMatch(/marcalo pagado en Caja, cerrá el día si falta y corregí ahí\. Si nunca se pagó, avisá al dueño\.$/)
+    expect(r.falta).toMatch(/marcalo pagado en Caja, cerrá el día si falta y corregí ahí\. Si nunca se pagó, rechazalo en Caja y corregí de nuevo\.$/)
+  })
+  it('lo anotado se compensó (−5.000 y +5.000): no frena y dice el monto', () => {
+    const p = previa({ caso: 'dia_abierto', correcciones: 2, ajustes_detalle: [...anotado(-5000), ...anotado(5000)] })
+    expect(ver(p, 42000)).toMatchObject({ falta: null, enCaja: 'En Caja, el pago pasa de ₡40000 a ₡42000.' })
+    expect(ver({ ...p, ajustes_detalle: [...anotado(-0.3), ...anotado(0.1), ...anotado(0.2)] }, 42000).falta).toBeNull()
   })
   it('solo las horas: se guarda', () => {
     for (const caso of ['dia_abierto', 'pendiente'] as const) for (const [p, e] of [[bajo, 35000], [subio, 45000]] as const) expect(ver(p({ caso }), e, { motivo: '' })).toMatchObject({ falta: null, enCaja: null })

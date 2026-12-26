@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # 318 · dos conexiones a la vez: el mismo pedido dos veces deja UN movimiento; dos encargados sobre el mismo turno, uno solo guarda;
-# sellar el cierre del día espera a la corrección y la corrección ve el cierre; un ajuste que cambia en el medio se ve. Solo base local descartable; nunca staging ni prod.
+# sellar el cierre del día espera a la corrección y la corrección ve el cierre; un ajuste o un pago viejo que cambia en el medio se ve. Solo base local descartable; nunca staging ni prod.
 #   PGHOST=/socket bash scripts/sql/318_concurrencia.sh <base con la 318>
 set -euo pipefail
 B=${1:?base local}; case "${PGHOST:-}" in /*) ;; *) echo 'solo un socket local'; exit 1;; esac
 q() { psql -XqAt -v ON_ERROR_STOP=1 -d "$B" -c "$1"; }
 U=00000000-0000-4000-8000-0000000031; A=${U}0a; T=${U}01; S=${U}02; M=${U}03
-q "insert into auth.users (id) values ('$A'); update public.profiles set role = 'owner', is_active = true where id = '$A';
+q "insert into auth.users (id, raw_user_meta_data) values ('$A', '{\"full_name\": \"Ana Ficticia\"}'); update public.profiles set role = 'owner', is_active = true where id = '$A';
 insert into public.locations (id, name) values ('p318k', 'Local Ficticio K') on conflict do nothing;
 insert into public.employees (id, full_name, role, is_active, location_id) values ('$A', 'Ana Ficticia', 'salonero', true, 'p318k')" >/dev/null
 arma() { q "delete from public.cash_cierres_dia where location_id = 'p318k'; delete from public.cash_movements where location_id = 'p318k'; delete from public.cash_sessions where location_id = 'p318k'; delete from public.tip_sessions where location_id = 'p318k';
@@ -40,4 +40,10 @@ q "$(corr "$(q 'select gen_random_uuid()')" 35000 "'efectivo_hoy'")" >/dev/null;
 ( psql -XqAt -d "$B" -c "begin; update public.cash_movements set status = 'rechazado' where location_id = 'p318k' and subcategory = 'Ajuste de propinas'; select pg_sleep(1); commit" >"$D/a" 2>&1 ) & sleep 0.3
 q "$(corr "$(q 'select gen_random_uuid()')" 37000 "'efectivo_hoy'")" >"$D/b" 2>&1 || true; wait
 [ "$(n)" = 1 ] && grep -q 'otro aparato' "$D/b" && echo 'OK 4: cambian un ajuste en el medio, no guarda' || { echo 'FALLA 4'; cat "$D"/*; exit 1; }
+# 5) mientras devuelven a «Pagado» un pago rechazado que tenía algo anotado, llega otra corrección: espera, lo ve y no guarda
+arma 1998-01-05; q "insert into public.cash_cierres_dia (session_date, tipo, location_id) values ('1998-01-05', 'completo', 'p318k')"; H=$(huella)
+q "$(corr "$(q 'select gen_random_uuid()')" 25000 "'no_se_recupera'")" >/dev/null; q "update public.cash_movements set status = 'rechazado' where id = '$M'"; H=$(huella)
+( psql -XqAt -d "$B" -c "begin; update public.cash_movements set status = 'aprobado' where id = '$M'; select pg_sleep(1); commit" >"$D/a" 2>&1 ) & sleep 0.3
+q "$(corr "$(q 'select gen_random_uuid()')" 30000 null)" >"$D/b" 2>&1 || true; wait
+[ "$(q "select count(*) from public.propina_correcciones where turno_fecha = '1998-01-05'")" = 1 ] && grep -q 'otro aparato' "$D/b" && echo 'OK 5: vuelve un pago rechazado en el medio, no guarda' || { echo 'FALLA 5'; cat "$D"/*; exit 1; }
 rm -rf "$D"

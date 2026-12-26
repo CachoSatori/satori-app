@@ -48,8 +48,8 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   const frenada = p.ajustes_pendientes > 0 && (electronico !== p.electronico || diferencia !== 0)
   // Igual que la base (PC005): lo ya ajustado es más que la propina, y el pago (o lo que queda por pagar) daría negativo.
   const sobraAjuste = !cerrado && (electronico !== p.electronico || diferencia !== 0) && electronico < p.ajustes
-  // Igual que la base (PC009): con el día sin cerrar, lo anotado sin plata en Caja no se puede restar del pago.
-  const anotado = !cerrado && diferencia !== 0 && p.ajustes_detalle.some(a => a.estado === 'anotado')
+  // Igual que la base (PC009): con el día sin cerrar, lo anotado sin plata en Caja no se puede restar del pago (si se compensó, no hay nada que restar).
+  const anotado = !cerrado && diferencia !== 0 && Math.round(p.ajustes_detalle.reduce((s, a) => a.estado === 'anotado' ? s + a.monto : s, 0) * 100) !== 0
   const opciones = !cerrado || diferencia === 0 || frenada ? [] : diferencia > 0 ? SUBE : BAJA
   const eleccion = opciones.some(o => o.id === v.eleccion) ? v.eleccion : null
   const pideMonto = cerrado && !frenada && diferencia > pagado
@@ -59,7 +59,7 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   let enCaja: string | null = null
   if (frenada || anotado || sobraAjuste) enCaja = null
   else if (p.caso === 'sin_pago') enCaja = electronico === p.electronico ? null
-    : p.ajustes ? `Este turno no está pagado en Caja. Quedan por pagar ${plata(electronico - p.ajustes)}: el resto ya se ajustó.` : 'Este turno no está pagado en Caja: ahí no cambia nada.'
+    : p.ajustes ? `Este turno no está pagado en Caja. Quedan por pagar ${plata(electronico - p.ajustes)}: ${p.ajustes > 0 ? 'el resto ya se ajustó' : `incluye ${plata(-p.ajustes)} de una corrección anterior`}.` : 'Este turno no está pagado en Caja: ahí no cambia nada.'
   else if (!cerrado) enCaja = diferencia !== 0
     ? `En Caja, el pago${p.caso === 'pendiente' ? ' pendiente' : ''} pasa de ${plata(p.pago!.monto)} a ${plata(electronico - p.ajustes)}.` : null
   else if (diferencia === 0) enCaja = 'En Caja no cambia nada.'
@@ -72,7 +72,7 @@ export function revisar(p: Previa, electronico: number, v: { motivo: string; ele
   if (frenada) falta = 'Hay una transferencia de ajuste pendiente: aprobala o rechazala primero en Caja → Pendientes.'
   else if (diferencia !== 0 && (p.pagos > 1 || p.turnos_iguales > 0)) falta = 'Ese día y turno está repetido en Caja o en Propinas, y no se sabe qué pago corregir. Dejá uno solo y volvé a abrirlo.'
   else if (anotado) falta = p.caso === 'pendiente'
-    ? 'Este turno tiene una diferencia anotada que no pasó por Caja, y su pago está pendiente. Si ya se pagó, marcalo pagado en Caja, cerrá el día si falta y corregí ahí. Si nunca se pagó, avisá al dueño.'
+    ? 'Este turno tiene una diferencia anotada que no pasó por Caja, y su pago está pendiente. Si ya se pagó, marcalo pagado en Caja, cerrá el día si falta y corregí ahí. Si nunca se pagó, rechazalo en Caja y corregí de nuevo.'
     : `Cerrá primero el día y corregí ahí. Este turno tiene una diferencia anotada que no pasó por Caja (su pago es del ${dia(p.pago!.dia)}).`
   else if (!cerrado) { if (sobraAjuste) falta = 'Los ajustes que ya se pagaron en Caja son más que esta propina. Revisalos primero en Movimientos.' }
   else if (!v.motivo.trim()) falta = 'Escribí el motivo de la corrección.'

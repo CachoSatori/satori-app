@@ -16,7 +16,8 @@
 //   · un renombre junta dos rótulos en uno, o su destino ya existía en main;
 //   · un rótulo nuevo trae el nombre de otro rótulo de main, que no es de donde sale su cifra («Avance» → «Ritmo de hoy»);
 //   · en un reparto, un rótulo que sigue igual recibe la cifra de otro (o la de otro lugar de la misma frase). Sí puede quedarse
-//     con una repetida: se declara también la suya, y las dos tienen que ser iguales.
+//     con una repetida: se declara también la suya, y las dos tienen que ser iguales;
+//   · la que sale por repetida es «—», 0 o ₡0: dos vacíos son siempre iguales y taparían una cifra que se perdió.
 // El rótulo de cada caso se ve en el mensaje de la falla. Cómo se arma: `loQueSeLee.testutil.ts`.
 
 type Lugar = [rotulo: string, cifra: number]
@@ -133,6 +134,8 @@ export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias, usadas: Set
     }
     const deDonde = new Map<string, string[]>()
     const usadasMain = new Set<string>(), usadasAhora = new Set<string>()
+    /** De qué cifras de main sale cada una de ahora: si son dos, una sale por repetida. */
+    const fuentes = new Map<string, number>()
     for (const [[a, i], b] of r.pares) {
       const ka = deAhora.get(a)
       const kb = typeof b === 'string' ? null : deMain.get(b[0])
@@ -143,6 +146,11 @@ export function comparar(main: Mapa, ahora: Mapa, eq: Equivalencias, usadas: Set
       usadasAhora.add(`${a} ${i}`)
       if (kb !== null) deDonde.set(ka, [...(deDonde.get(ka) ?? []), kb])
       if (kb !== null) usadasMain.add(`${b[0]} ${b[1]}`)
+      if (kb !== null) {
+        const n = (fuentes.get(`${a} ${i}`) ?? 0) + 1
+        fuentes.set(`${a} ${i}`, n)
+        if (n === 2 && /^[−-]?(—|₡?0(,0+)?%?)$/.test(va)) out.push(`reparto: en «${ka}» sale por repetida una cifra vacía (${va})`)
+      }
       if (va !== vb) out.push(`«${ka}» dice ${va} y en main «${kb ?? 'fijo'}» era ${vb}`)
     }
     for (const [k, de] of deDonde) for (const x of nombresAjenos(k, de, main)) out.push(`reparto: «${k}» trae el nombre de «${x}», que en main es otra cifra`)

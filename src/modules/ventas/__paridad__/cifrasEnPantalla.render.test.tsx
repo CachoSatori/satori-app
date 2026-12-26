@@ -531,8 +531,11 @@ describe('la comparación muerde (puro)', () => {
   })
   it('una cifra repetida puede salir si la que queda es la suya y es igual; si no es igual, no', () => {
     const rep = { main: { r: /^Ritmo$/, x: /^Repite #$/ }, ahora: { r: /^Ritmo$/ }, pares: [[['r', 0], ['r', 0]], [['r', 0], ['x', 0]]] } satisfies Reparto
-    const con2 = (x: string) => comparar(con({ Ritmo: ['50%'], 'Repite #': [x] }), con({ Ritmo: ['50%'] }), { renombres: [], repartos: [rep] })
+    const con2 = (x: string, suya = '50%') => comparar(con({ Ritmo: [suya], 'Repite #': [x] }), con({ Ritmo: [suya] }), { renombres: [], repartos: [rep] })
     expect(con2('50%')).toEqual([])
+    // Dos vacíos son iguales sin ser la misma cifra: así se podía esconder una que se perdió.
+    for (const vacia of ['—', '₡0', '0', '0,0%']) expect(con2(vacia, vacia).join(), vacia).toMatch(/sale por repetida una cifra vacía/)
+    expect(con2('₡10', '₡10')).toEqual([])
     expect(con2('38%').join()).toMatch(/dice 50% y en main «Repite #» era 38%/)
   })
   it('dos cifras cambiadas de lugar en la misma frase tampoco', () => {

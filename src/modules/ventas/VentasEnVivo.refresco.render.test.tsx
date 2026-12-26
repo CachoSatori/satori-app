@@ -233,6 +233,7 @@ describe('el local y la jornada', () => {
     // Un día cerrado no se pone viejo.
     await pasar(10 * 60_000)
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(texto('.vt-envivo')).not.toContain('Esto es de las')
     tocar('Volver a hoy')
     await pasar(0)
     expect([dia(), pildora()]).toEqual(['Hoy · mié 11 nov', 'en servicio · recién'])

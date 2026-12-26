@@ -2,6 +2,7 @@
 //
 // En vivo · durante el servicio (rediseño de usabilidad, dic-2026, PR 7): un refresco no cierra ni mueve nada; si falla o el PoS
 // se cae, se avisa como en «Hoy, en vivo» y lo que se veía sigue; las secciones, los locales y las jornadas.
+import type { ReactElement } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SnapshotEnVivo } from './ventasEnVivoTypes'
@@ -21,7 +22,8 @@ vi.mock('./ventasEnVivoDatos', async importOriginal => ({
 }))
 
 import VentasEnVivo from './VentasEnVivo'
-import ResumenHoy, { TOPE_PEDIDO_MS } from './ResumenHoy'
+import ResumenHoy from './ResumenHoy'
+import { TOPE_PEDIDO_MS } from './useSnapshotEnVivo'
 import { pantallaDe } from './barraVentas.testutil'
 import { armarSnapshot, detallarMesasAbiertas, resumirAbiertoEstimado } from './ventasEnVivoDatos'
 import { fi } from './ventasUtils'
@@ -151,12 +153,133 @@ describe('un refresco', () => {
   it('un pedido viejo que llega tarde no pisa al nuevo', async () => {
     h.contestar = null
     render(<VentasEnVivo />)
-    await pasar(30_000)
+    await pasar(TOPE_PEDIDO_MS)
+    tocar('Reintentar')
     await act(async () => { pedidos[1].ok(snap({ cobrado: 60_000 })) })
     await act(async () => { pedidos[0].ok(snap({ cobrado: 10_000 })) })
     expect(cobrado()).toBe(fi(60_000))
     await act(async () => { pedidos[0].mal(new Error('x')) })
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('con la red mala, un solo pedido a la vez (como «Hoy, en vivo»)', () => {
+  it('colgada 4 minutos: no se apilan pedidos; «Reintentar» pide enseguida', async () => {
+    h.contestar = null
+    render(<VentasEnVivo />)
+    await pasar(4 * 60_000)
+    expect(pedidos).toHaveLength(1)
+    h.contestar = () => snap()
+    tocar('Reintentar')
+    await pasar(0)
+    expect(pedidos).toHaveLength(2)
+    expect(cobrado()).toBe(fi(40_000))
+  })
+  it('vuelve la conexión: relee sin tocar nada', async () => {
+    render(<VentasEnVivo />)
+    await pasar(0)
+    h.contestar = null
+    await pasar(3 * 60_000)
+    expect([pildora(), pedidos.length]).toEqual(['sin actualizar', 2])
+    h.contestar = () => snap({ cobrado: 41_000 })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await pasar(0)
+    expect([pildora(), cobrado()]).toEqual(['en servicio · recién', fi(41_000)])
+  })
+  it('lecturas que tardan 35 s: está en rojo lo mismo que «Hoy, en vivo»', async () => {
+    const enRojo = async (pantalla: ReactElement) => {
+      h.contestar = () => snap()
+      const una = render(pantalla)
+      await pasar(0)
+      h.contestar = () => new Promise(ok => { setTimeout(() => ok(snap()), 35_000) })
+      let rojo = 0
+      for (let s = 0; s < 600; s++) { await pasar(1_000); if (texto('.est-pildora') === 'sin actualizar') rojo++ }
+      una.unmount()
+      return rojo / 600
+    }
+    const hoy = await enRojo(<ResumenHoy local="santa-teresa" nombreLocal="Santa Teresa" N="2026-11-10" onVerEnVivo={() => {}} />)
+    const vivo = await enRojo(<VentasEnVivo />)
+    expect(Math.abs(vivo - hoy)).toBeLessThan(0.01)
+    expect(vivo).toBeLessThan(0.1)
+  })
+})
+
+describe('lo que no se puede callar', () => {
+  it('un dato viejo por el reloj, sin que nada haya fallado: dice de qué hora es', async () => {
+    render(<VentasEnVivo />)
+    await pasar(0)
+    h.contestar = null
+    vi.setSystemTime(Date.now() + 10 * 60_000)   // el aparato estuvo dormido
+    await pasar(5_000)
+    expect(pildora()).toBe('actualizando…')
+    expect(texto('.vt-envivo')).toContain('Esto es de las 15:30.')
+  })
+  it('mesas de otra jornada: se avisa arriba de la lista', async () => {
+    h.contestar = () => ({ ...snap(), mesasJornadaAnterior: 2 })
+    render(<VentasEnVivo />)
+    await pasar(0)
+    expect(screen.getByRole('status').textContent).toBe('⚠ 2 mesas llevan abiertas desde una jornada anterior — revisar en el PoS')
+  })
+  it.each([1280, 390])('a %i px, una mesa sin total dice «sin total», nunca ₡0', async w => {
+    pantallaDe(w)
+    h.contestar = () => {
+      const s = snap()
+      return { ...s, mesasDetalle: s.mesasDetalle!.map(m => ({ ...m, montoEstimado: null })) }
+    }
+    render(<VentasEnVivo />)
+    await pasar(0)
+    const mesas = texto('[data-seccion="mesas"] .vt-seccion-cuerpo')!
+    expect(mesas).toContain('sin total')
+    expect(mesas).not.toContain('₡0')
+  })
+  it('si los turnos no suman el neto del día, el titular lo dice sin abrir la sección', async () => {
+    const titular = () => texto('[data-seccion="turnos"] .vt-seccion-cab small')
+    render(<VentasEnVivo />)
+    await pasar(0)
+    expect(titular()).not.toContain('no cuadra')
+    h.contestar = () => {
+      const s = snap(), [uno, ...otros] = s.turnos!.turnos
+      return { ...s, turnos: { ...s.turnos!, turnos: [{ ...uno, neto: uno.neto + 1_000 }, ...otros] } }
+    }
+    await pasar(30_000)
+    expect(titular()).toContain('⚠ no cuadra con el neto del día')
+  })
+  it('un refresco no cambia el salonero elegido ni el orden del ranking', async () => {
+    render(<VentasEnVivo />)
+    await pasar(0)
+    tocar('Saloneros'); tocar('Qué se vendió hoy')
+    tocar('PAX')
+    const quien = () => document.querySelector<HTMLSelectElement>('.vt-de-quien select')!
+    const uno = quien().options[1].value
+    fireEvent.change(quien(), { target: { value: uno } })
+    h.contestar = () => snap({ cobrado: 55_000 })
+    await pasar(30_000)
+    expect(cobrado()).toBe(fi(55_000))
+    expect([quien().value, boton('PAX').getAttribute('aria-pressed')]).toEqual([uno, 'true'])
+  })
+  it('«Cómo se calcula» no repite mesas ni ticket promedio; las personas sentadas siguen', async () => {
+    render(<VentasEnVivo />)
+    await pasar(0)
+    tocar('Cómo se calcula')
+    const ahora = texto('[data-bloque="ahora"]')!
+    expect(ahora.match(/1 mesa abierta/g)).toHaveLength(1)
+    expect(ahora).toContain('1 mesa abierta · 2 pax sentados · ≈ estimado')
+    expect(ahora.split(fi(40_000))).toHaveLength(2 + 1)   // «Cobrado» y «Ticket promedio», con una sola cuenta: ninguno de más
+    expect(ahora).not.toContain('ticket prom.')
+    expect(ahora).toContain('Mañana · almuerzo')
+  })
+  it.each([
+    ['JWT expired', 'Puede que la sesión se haya vencido. Tocá «Reintentar»; si sigue, salí y volvé a entrar.'],
+    ['Failed to fetch', 'La base no contestó. Revisá internet y tocá «Reintentar».'],
+    ['canceling statement', 'Tocá «Reintentar». Si sigue, avisá a la gerencia.'],
+  ])('falla la primera lectura con «%s»: dice qué hacer, sin el texto de la base', async (crudo, dice) => {
+    h.contestar = () => new Error(crudo)
+    render(<VentasEnVivo />)
+    await pasar(0)
+    const aviso = screen.getByRole('alert').textContent!
+    expect(aviso).toContain('No se pudo leer lo de hoy.')
+    expect(aviso).toContain(dice)
+    expect(aviso).not.toContain(crudo)
   })
 })
 

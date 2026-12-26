@@ -461,6 +461,12 @@ describe('la comparación muerde (puro)', () => {
   ])('%s no pasa', (_, ahora, e, motivo) => {
     expect(comparar(dos, ahora, e).join('\n')).toMatch(motivo)
   })
+  it('una cifra repetida puede salir si la que queda es la suya y es igual; si no es igual, no', () => {
+    const rep = { main: { r: /^Ritmo$/, x: /^Repite #$/ }, ahora: { r: /^Ritmo$/ }, pares: [[['r', 0], ['r', 0]], [['r', 0], ['x', 0]]] } satisfies Reparto
+    const con2 = (x: string) => comparar(con({ Ritmo: ['50%'], 'Repite #': [x] }), con({ Ritmo: ['50%'] }), { renombres: [], repartos: [rep] })
+    expect(con2('50%')).toEqual([])
+    expect(con2('38%').join()).toMatch(/dice 50% y en main «Repite #» era 38%/)
+  })
   it('dos cifras cambiadas de lugar en la misma frase tampoco', () => {
     const f = { main: { f: /^# de #$/ }, ahora: { f: /^# de #$/ } }
     expect(comparar(con({ '# de #': ['3 · 5'] }), con({ '# de #': ['5 · 3'] }), { renombres: [], repartos: [{ ...f, pares: [[['f', 0], ['f', 1]], [['f', 1], ['f', 0]]] }] }).join())

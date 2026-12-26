@@ -258,7 +258,8 @@ describe('estados', () => {
   it('error: lo avisa y «Reintentar» vuelve a pedir', async () => {
     H.getCatalogo.mockRejectedValueOnce(new Error('falla ficticia'))
     montar()
-    expect((await screen.findByRole('alert')).textContent).toContain('No se pudo leer el catálogo (falla ficticia)')
+    expect((await screen.findByRole('alert')).textContent).toBe('No se pudo leer el catálogo. Tocá «Reintentar». Si sigue, avisá a la gerencia.')
+    expect(document.body.textContent).not.toContain('falla ficticia')
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
     await screen.findByRole('list', { name: 'Productos del catálogo' })
     expect(H.getCatalogo).toHaveBeenCalledTimes(2)

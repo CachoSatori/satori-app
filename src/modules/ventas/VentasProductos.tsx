@@ -298,7 +298,8 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
         {canal !== 'todos' && ' Con un canal elegido no entran las facturas sin detalle.'}
       </p><p className="est-nota">
         El ticket por ítem es ese precio para todas las categorías juntas, sin las facturas sin detalle. «Unidades» suma su columna:
-        también lo que va incluido sin cobrar y lo que el PoS carga como Pax (personas) y Dueños; no las regalías ni el consumo del personal.
+        también lo que va incluido sin cobrar y lo que el PoS carga como Dueños; no las regalías ni el consumo del personal. No cuenta el
+        artículo de personas (PAX).
       </p></details>
       {mix.fueraDeVenta.some(f => f.montoCts > 0 || f.unidades > 0) && (
         <p className="vt2-nota" data-bloque="fuera-de-venta">

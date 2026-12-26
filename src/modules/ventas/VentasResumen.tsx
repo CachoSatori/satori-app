@@ -334,13 +334,13 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
 function ReporteDelMes({ local, ym, metas }: { local: string; ym: string; metas?: Meta }) {
   const [abierto, setAbierto] = useState(false)
   const [d, setD] = useState<{ ym: string; dias: DiasMap; hist: HistMap; pm: ProductMap } | null>(null)
-  const [fallo, setFallo] = useState<string | null>(null)
+  const [fallo, setFallo] = useState<{ error: unknown } | null>(null)
   useEffect(() => {
     if (!abierto) return
     let vivo = true
     Promise.all([cargarLineasDeRangos(local, rangosDelReporte(ym)), cargarHistEager()])
       .then(([l, hist]) => { if (vivo) setD({ ym, dias: l.dias, hist, pm: l.pm }) })
-      .catch(e => { if (vivo) { setFallo(e instanceof Error ? e.message : 'No se pudo leer el PoS'); setAbierto(false) } })
+      .catch(e => { if (vivo) { setFallo({ error: e }); setAbierto(false) } })
     return () => { vivo = false }
   }, [abierto, local, ym])
   const listo = abierto && d && d.ym === ym
@@ -349,7 +349,7 @@ function ReporteDelMes({ local, ym, metas }: { local: string; ym: string; metas?
       <button type="button" className="tips-btn-teal" style={{ fontSize: '0.8rem' }} onClick={() => { setFallo(null); setAbierto(true) }} disabled={abierto && !listo}>
         {abierto && !listo ? 'Armando el reporte…' : '🖨 Reporte'}
       </button>
-      {fallo && <span className="vt2-nota" role="alert">No se pudo armar el reporte: {fallo}</span>}
+      {fallo && <FalloLectura titulo="No se pudo armar el reporte." error={fallo.error} onReintentar={() => { setFallo(null); setAbierto(true) }} />}
       {listo && metas && (
         <Suspense fallback={null}>
           <ReporteMensual ym={ym} dias={d.dias} hist={d.hist} pm={d.pm} metas={metas} onClose={() => setAbierto(false)} />

@@ -2,7 +2,8 @@
 // unidades y la parte de cada producto en su sección.
 //
 // No lee ni redefine nada: suma y divide lo que `mixDelPeriodo` ya entrega, con la definición de ítem y de unidad de la tabla
-// «Mix por categoría». El total de unidades es la suma de su columna «Unidades» (también las de ₡0); el ticket por ítem es su
+// «Mix por categoría», menos el artículo de personas del PoS (categoría «pax», la misma que decide la fila «Pax»): cuenta gente, no
+// productos vendidos. El total de unidades es la suma de la columna «Unidades» (también las de ₡0); el ticket por ítem es su
 // «Precio por ítem» para todas las categorías juntas (vendidas × rinde, sin las de ₡0). Sin datos es `null`, nunca 0.
 import type { CategoriaV2, MixV2, ProductoV2 } from './productosV2'
 
@@ -14,7 +15,7 @@ export interface ItemsDelMix {
 }
 
 export function itemsDelMix(mix: MixV2 | null): ItemsDelMix {
-  const cats = mix?.categorias ?? []
+  const cats = (mix?.categorias ?? []).filter(c => c.categoria !== 'pax')
   const suma = (de: (c: CategoriaV2) => number) => cats.reduce((s, c) => s + de(c), 0)
   const items = suma(c => c.itemsVendidos)
   return {

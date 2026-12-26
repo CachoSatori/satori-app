@@ -26,12 +26,13 @@ import {
 } from './catalogoAjustes'
 import { rotuloClase } from './mixPorPersona'
 import HojaVentas from './HojaVentas'
+import FalloLectura from './FalloLectura'
 import { useAncho } from './useAncho'
 import { useFichaEnHistorial } from './useFichaEnHistorial'
 import './ventasCatalogo.css'
 
 /** Lo leído, con el local y la vuelta a la que corresponde: lo de otro local (o de antes de «Reintentar») no se muestra. */
-type Leido = { local: string; vuelta: number } & ({ tipo: 'error'; msg: string } | { tipo: 'listo'; rpc: CatalogoProductosRpc })
+type Leido = { local: string; vuelta: number } & ({ tipo: 'error'; error: unknown } | { tipo: 'listo'; rpc: CatalogoProductosRpc })
 type Estado = { tipo: 'cargando' } | { tipo: 'sinLocal' } | Leido
 
 const REGLA_RINDE = { entero: true, min: RINDE_MIN, max: RINDE_MAX } as const
@@ -76,7 +77,7 @@ export default function VentasCatalogo() {
     const v = vuelta
     getCatalogoProductos(local)
       .then(rpc => { if (vivo) setLeido({ local, vuelta: v, tipo: 'listo', rpc }) })
-      .catch(e => { if (vivo) setLeido({ local, vuelta: v, tipo: 'error', msg: e instanceof Error ? e.message : 'No se pudo leer el catálogo' }) })
+      .catch(e => { if (vivo) setLeido({ local, vuelta: v, tipo: 'error', error: e }) })
     return () => { vivo = false }
   }, [local, locales, sinLocales, recarga, vuelta])
 
@@ -190,12 +191,7 @@ export default function VentasCatalogo() {
 
       {estado.tipo === 'cargando' && <div className="vt2-cargando" role="status">Leyendo el catálogo…</div>}
       {estado.tipo === 'sinLocal' && <div className="vt2-aviso" role="alert">No tenés ningún local asignado: pedile al dueño que te asigne uno.</div>}
-      {estado.tipo === 'error' && (
-        <div className="vt2-aviso" role="alert">
-          No se pudo leer el catálogo ({estado.msg}).{' '}
-          <button type="button" className="vt-period-btn" onClick={reintentar}>Reintentar</button>
-        </div>
-      )}
+      {estado.tipo === 'error' && <FalloLectura titulo="No se pudo leer el catálogo." error={estado.error} onReintentar={reintentar} />}
 
       {rpc && (
         <>

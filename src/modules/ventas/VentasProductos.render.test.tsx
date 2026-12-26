@@ -99,6 +99,20 @@ describe('lo que vino de «Mix» e «Ing. Menú» (PR 9)', () => {
     expect(linea('Unidades').querySelector('strong')!.textContent).toBe('2')
   })
 
+  it('el artículo de personas (PAX) sigue en su fila, pero no suma en «Unidades» ni en el ticket, tampoco en las bases', async () => {
+    api.getVentasProductos.mockImplementation(async (_l: string, desde: string) => {
+      const r = delPeriodo(1), n = desde === '2026-10-01' ? 90 : 7
+      return { ...r, productos: [...r.productos, { ...r.productos[0], codigo: '677', nombre: 'PAX', familia: 19, categoria: 'pax', unidades: n, unidadesCero: n, montoCts: 0 }] }
+    })
+    await ver('p=mes&d=2026-10-01')
+    expect(document.querySelector('tr[data-categoria="pax"]')!.textContent).toContain('90')
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('42')
+    expect([...linea('Unidades').querySelectorAll('[data-base]')].map(b => b.textContent!.match(/\((.+)\)/)![1])).toEqual(['42', '42'])
+    expect(linea('Unidades').textContent).not.toContain('en ₡0')
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(2_143))
+    expect(document.body.textContent).toContain('No cuenta el artículo de personas (PAX).')
+  })
+
   it('en la compu, el producto dice qué parte es de su sección y su cambio', async () => {
     await ver('p=mes&d=2026-10-01')
     const tabla = screen.getByRole('table', { name: 'Mix por categoría' })

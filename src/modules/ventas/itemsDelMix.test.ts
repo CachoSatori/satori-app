@@ -15,6 +15,12 @@ describe('itemsDelMix', () => {
   it('la venta de las facturas sin detalle no entra en el ticket', () => {
     expect(itemsDelMix(mix([cat('comida', 10_000, 1, 0, 1)], 90_000)).ticketCts).toBe(10_000)
   })
+  it('el artículo de personas (PAX) no es un producto: no entra en las unidades, en las de ₡0 ni en el ticket, aunque trajera plata', () => {
+    const sin = itemsDelMix(mix([cat('comida', 20_000, 3, 1, 2)]))
+    expect(itemsDelMix(mix([cat('comida', 20_000, 3, 1, 2), cat('pax', 0, 50, 50, 0)]))).toEqual(sin)
+    expect(itemsDelMix(mix([cat('comida', 20_000, 3, 1, 2), cat('pax', 9_000, 50, 0, 50)]))).toEqual(sin)
+    expect(itemsDelMix(mix([cat('pax', 0, 50, 50, 0)]))).toEqual({ unidades: null, unidadesCero: 0, ticketCts: null })
+  })
   it('sin datos es null, nunca 0', () => {
     for (const m of [null, mix([]), mix([], 5_000)]) expect(itemsDelMix(m)).toEqual({ unidades: null, unidadesCero: 0, ticketCts: null })
     expect(itemsDelMix(mix([cat('comida', 0, 3, 3, 0)])).ticketCts).toBeNull()       // todo en ₡0

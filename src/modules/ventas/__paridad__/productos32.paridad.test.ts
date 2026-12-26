@@ -162,11 +162,11 @@ describe('paridad 3.2 — «Productos» contra «Resumen» y contra el «Mix» v
 
   // PR 9 del rediseño: el ticket por ítem y las unidades que «Productos» recibió del «Mix» viejo. No se ajustan para que coincidan:
   // la diferencia es la definición, y está contada acá, producto por producto.
-  it('PR 9 · unidades = las del Mix viejo + solo lo que el Mix viejo no contaba (merch, extras, menú especial, dueños, PAX y D-3)', () => {
+  it('PR 9 · unidades = las del Mix viejo + solo lo que el Mix viejo no contaba (merch, extras, menú especial, dueños y D-3); el PAX, en ninguno', () => {
     const { viejo, nuevo } = caminos(false, true)
     const u = (c: string) => cat(nuevo, c)!.unidades
-    expect(u('pax')).toBe(5)                                      // el artículo PAX cuenta personas, en ₡0
-    const afuera = ['menu_especial', 'extras', 'merch', 'duenos', 'pax'].reduce((n, c) => n + u(c), 0)
+    expect(u('pax')).toBe(5)                                      // está en su fila de la tabla, y ni el Mix viejo ni esto lo suman
+    const afuera = ['menu_especial', 'extras', 'merch', 'duenos'].reduce((n, c) => n + u(c), 0)
     const deD3 = 2 + 3 + 4                                        // los códigos 304, 519 y 700
     expect(itemsDelMix(nuevo).unidades).toBe(viejo.totUn + afuera + deD3)
     // Regalías, personal e ingredientes no entran en ninguno de los dos.
@@ -176,7 +176,7 @@ describe('paridad 3.2 — «Productos» contra «Resumen» y contra el «Mix» v
   it('PR 9 · ticket por ítem = (total del Mix viejo + esa venta) ÷ (sus unidades + esas unidades − todas las de ₡0)', () => {
     const { viejo, nuevo } = caminos(false, true)
     const x = itemsDelMix(nuevo)
-    expect(x.unidadesCero).toBe(2 + 4 + 5)                        // la bebida invitada, los pasos del menú y el PAX
+    expect(x.unidadesCero).toBe(2 + 4)                            // la bebida invitada y los pasos del menú
     expect(x.ticketCts).toBe(Math.round(nuevo.netaCts / (x.unidades! - x.unidadesCero)))
     // La misma cuenta, solo con lo que miraba el Mix viejo, da su ticket.
     const deSiempre = ['comida', 'bebida'].flatMap(c => cat(nuevo, c)!.familias.flatMap(f => f.productos)).filter(p => !['304', '519', '700'].includes(p.codigo!))

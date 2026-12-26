@@ -73,13 +73,13 @@ describe('B3 · Ventas en el menú', () => {
     }
   })
 
-  it.each(['owner', 'manager', 'contador'])('%s: 3.5.2, el menú lateral muestra las siete entradas de Ventas (con «Regalías»)', role => {
+  it.each(['owner', 'manager', 'contador'])('%s: 3.5.2, el menú lateral muestra las siete entradas de Ventas (con «Regalías»; «En vivo» segunda desde el 25-dic)', role => {
     const ventas = menuPara(role).find(g => g.id === 'ventas')!
     ventas.items = ventas.items.filter(i => i.moduloId === 'dashboard')
-    expect(ventas.items.map(i => i.label)).toEqual(['Resumen', 'Productos', 'Equipo de Ventas', 'Tiempos', 'Regalías', 'En vivo', 'Ajustes de Ventas'])
+    expect(ventas.items.map(i => i.label)).toEqual(['Resumen', 'En vivo', 'Productos', 'Equipo de Ventas', 'Tiempos', 'Regalías', 'Ajustes de Ventas'])
     expect(ventas.items.map(i => i.to)).toEqual([
-      '/ventas?tab=resumen', '/ventas?tab=productos', '/ventas?tab=equipo', '/ventas?tab=tiempos',
-      '/ventas?tab=regalias', '/ventas?tab=envivo', '/ventas?tab=ajustes',
+      '/ventas?tab=resumen', '/ventas?tab=envivo', '/ventas?tab=productos', '/ventas?tab=equipo',
+      '/ventas?tab=tiempos', '/ventas?tab=regalias', '/ventas?tab=ajustes',
     ])
   })
 

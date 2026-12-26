@@ -41,11 +41,11 @@ describe('AppShell', () => {
     }
     // Dueño, 23-nov (#331): la entrada de Ventas es «Equipo de Ventas», no se confunde con el grupo «Equipo».
     expect(within(nav).getByRole('link', { name: /Equipo de Ventas/ }).getAttribute('href')).toBe('/ventas?tab=equipo')
-    // 3.5.2: Ventas abre en sus siete entradas, la primera «Resumen»; «Regalías» después de «Tiempos».
+    // 3.5.2: Ventas abre en sus siete entradas, la primera «Resumen»; «Regalías» después de «Tiempos» y, desde el 25-dic, «En vivo» segunda.
     const ventas = within(nav).getAllByRole('link').filter(a => a.getAttribute('href')?.startsWith('/ventas'))
     expect(ventas.map(a => a.getAttribute('href'))).toEqual([
-      '/ventas?tab=resumen', '/ventas?tab=productos', '/ventas?tab=equipo', '/ventas?tab=tiempos',
-      '/ventas?tab=regalias', '/ventas?tab=envivo', '/ventas?tab=ajustes',
+      '/ventas?tab=resumen', '/ventas?tab=envivo', '/ventas?tab=productos', '/ventas?tab=equipo',
+      '/ventas?tab=tiempos', '/ventas?tab=regalias', '/ventas?tab=ajustes',
     ])
     expect(within(nav).queryByRole('link', { name: /^.?Hoy$/ })).toBeNull()
     expect(within(nav).getByRole('link', { name: /Admin/ })).toBeTruthy()

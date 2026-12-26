@@ -5,6 +5,7 @@
 // entradas (con «Regalías»), «Resumen» sin sub-pestañas y «Hoy», «Ventas» e «Histórico» retiradas. Desde el 3.5.3:
 // «Tiempos» sin sub-pestañas; «Análisis» y «Calendario» retiradas (abren «Tiempos» con su período). Desde el 3.5.4:
 // «Saloneros» y «Evaluación» retiradas, juntas en «Equipo» (que el contador también ve completa: D18, dueño 23-nov 22:35).
+// Rediseño dic-2026, PR 3: sin sub-pestañas; las demás vistas de cada pestaña son secciones (más en unNivel.render.test.tsx).
 // Las vistas se reemplazan por marcadores: acá se prueba la navegación, no el contenido.
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest'
 import { useEffect } from 'react'
@@ -43,7 +44,7 @@ vi.mock('./VentasRegalias',       () => vista('regalias'))
 
 import VentasModule from './VentasModule'
 import { olvidarBarra } from './memoriaBarra'
-import { TABS, ENTRADAS, CLAVE_V, entradasVisibles, labelDe, type Tab } from './ventasTabs'
+import { TABS, ENTRADAS, CLAVE_V, entradasVisibles, seccionesDe, labelDe, type Tab } from './ventasTabs'
 
 const ultima = { url: '', tipo: '' }
 function Url() {
@@ -70,7 +71,19 @@ function abrir(url: string, antes: string[] = []) {
 }
 
 const menu = () => screen.getByRole('tablist', { name: 'Vistas de Ventas' })
-const subMenu = (entrada: string) => screen.getByRole('tablist', { name: `Vistas de ${entrada}` })
+const enTexto = (sel: string) => [...document.querySelectorAll(`${sel} [data-testid="vista"]`)].map(e => e.textContent)
+/** Las secciones de la pestaña (rediseño dic-2026, PR 3: antes, sub-pestañas), en orden. */
+const secciones = () => [...document.querySelectorAll('.vt-seccion-cab button')].map(b => b.getAttribute('aria-label'))
+const tocar = (n: string) => fireEvent.click(screen.getByRole('button', { name: n }))
+/** Se ve `vista`: como pantalla de su pestaña, o como la única sección abierta de su pestaña. */
+const seVe = (vista: string) => vi.waitFor(() => {
+  const e = ENTRADAS.find(x => (x.vistas as string[]).includes(vista))!
+  const suya = e.vistas[0]
+  // «Metas» se pliega: con una dirección a otra sección de «Ajustes» no se monta.
+  const plegada = suya === 'metas' && vista !== suya
+  expect({ pantalla: enTexto(`[data-pantalla="${suya}"]`), abiertas: enTexto('.vt-seccion-cuerpo').filter(v => v !== suya) })
+    .toEqual({ pantalla: plegada ? [] : [suya], abiertas: suya === vista ? [] : [vista] })
+})
 
 /** SPEC §12.2: `?tab=` viejo → dirección nueva (escrita a mano: si cambia el mapa, cae). */
 const REDIRECCION: Record<string, string> = {
@@ -86,25 +99,25 @@ describe('VentasModule · 3.5.1 menú y arranque', () => {
   it.each(['owner', 'manager', 'contador'])('%s sin ?tab= abre «Resumen» y no escribe nada en la URL', async r => {
     role = r
     abrir('/ventas')
-    expect((await screen.findByTestId('vista')).textContent).toBe('resumen')
+    await seVe('resumen')
     expect(ultima.url).toBe('/ventas')
   })
 
-  it.each(['owner', 'manager', 'contador'])('%s ve siete botones: Resumen · Productos · Equipo · Tiempos · Regalías · En vivo · Ajustes', async r => {
+  it.each(['owner', 'manager', 'contador'])('%s ve siete botones: Resumen · En vivo · Productos · Equipo · Tiempos · Regalías · Ajustes', async r => {
     role = r
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     expect(within(menu()).getAllByRole('tab').map(t => t.textContent)).toEqual(
-      ['Resumen', 'Productos', 'Equipo', 'Tiempos', 'Regalías', 'En vivo', 'Ajustes'],
+      ['Resumen', 'En vivo', 'Productos', 'Equipo', 'Tiempos', 'Regalías', 'Ajustes'],
     )
   })
 
   it('3.5.2 y 3.5.3: ni «Resumen» ni «Tiempos» tienen botones al lado («Calendario» y «Análisis» se retiraron)', async () => {
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     expect(screen.queryByRole('tablist', { name: 'Vistas de Resumen' })).toBeNull()
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Tiempos' }))
-    await vi.waitFor(() => expect(screen.getByTestId('vista').textContent).toBe('tiempos'))
+    await seVe('tiempos')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos'))
     expect(screen.queryByRole('tablist', { name: 'Vistas de Tiempos' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Calendario' })).toBeNull()
@@ -114,15 +127,15 @@ describe('VentasModule · 3.5.1 menú y arranque', () => {
   it.each(['owner', 'manager', 'contador'])('%s: «Regalías» abre su pantalla (el contador también, D7)', async r => {
     role = r
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Regalías' }))
-    await vi.waitFor(() => expect(screen.getByTestId('vista').textContent).toBe('regalias'))
+    await seVe('regalias')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=regalias'))
   })
 
   it('«En vivo» no lleva sub-pestañas', async () => {
     abrir('/ventas?tab=envivo')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     expect(screen.queryByRole('tablist', { name: /Vistas de En vivo/ })).toBeNull()
   })
 })
@@ -134,12 +147,14 @@ describe('VentasModule · cada vista vieja sigue accesible desde su pestaña nue
   it.each(casos)('%s: «%s» → «%s»', async (r, entrada, etiqueta, vista) => {
     role = r
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     const e = within(menu()).getByRole('tab', { name: entrada })
     if (e.getAttribute('aria-selected') !== 'true') fireEvent.click(e)
-    const sub = screen.queryByRole('tablist', { name: `Vistas de ${entrada}` })
-    if (sub) fireEvent.click(within(sub).getByRole('tab', { name: etiqueta }))
-    await vi.waitFor(() => expect(screen.getByTestId('vista').textContent).toBe(vista))
+    if (etiqueta !== entrada && etiqueta !== 'Metas') {
+      if (entrada === 'Ajustes') tocar('Metas')
+      tocar(etiqueta)
+    }
+    await seVe(vista)
   })
 })
 
@@ -150,7 +165,7 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
     role = r
     abrir(`/ventas?tab=${viejo}`, ['/'])
     const ve = TABS.find(t => t.id === viejo)!.roles.includes(r)
-    expect((await screen.findByTestId('vista')).textContent).toBe(ve ? viejo : 'resumen')
+    await seVe(ve ? viejo : 'resumen')
     const esperada = !ve ? '/ventas' : (REDIRECCION[viejo] ?? `/ventas?tab=${viejo}`)
     await vi.waitFor(() => expect(ultima.url).toBe(esperada))
     if (ultima.url !== `/ventas?tab=${viejo}`) expect(ultima.tipo).toBe('REPLACE')
@@ -166,7 +181,7 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
   it('la redirección conserva el local de la barra', async () => {
     abrir('/ventas?tab=icp&local=local-b&p=mes')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&local=local-b&p=mes&v=icp'))
-    expect((await screen.findByTestId('vista')).textContent).toBe('icp')
+    await seVe('icp')
   })
 
   // 3.5.2 (SPEC §12.2, D15) y 3.5.3: las retiradas abren su pestaña nueva con el período que las reemplaza, para los
@@ -199,7 +214,7 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
       abrir(`/ventas?${q}`, ['/'])
       await vi.waitFor(() => expect(ultima.url).toBe(a))
       expect(ultima.tipo).toBe('REPLACE')
-      expect((await screen.findByTestId('vista')).textContent).toBe(new URL(a, 'http://x').searchParams.get('tab'))
+      await seVe(new URL(a, 'http://x').searchParams.get('tab')!)
     })
 
   it('una retirada con un día de otro período: queda el local, cambia el período y se limpia el día', async () => {
@@ -218,14 +233,14 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
   ])('%s con ?tab=%s: se limpia de la URL y abre «Resumen»', async (r, t) => {
     role = r
     abrir(`/ventas?tab=${t}`)
-    expect((await screen.findByTestId('vista')).textContent).toBe('resumen')
+    await seVe('resumen')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas'))
   })
 
   it('contador con la dirección nueva de una sub-vista que no ve (Productos → Ing. Menú): abre «Resumen»', async () => {
     role = 'contador'
     abrir('/ventas?tab=productos&v=menu')
-    expect((await screen.findByTestId('vista')).textContent).toBe('resumen')
+    await seVe('resumen')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas'))
   })
 
@@ -233,7 +248,7 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
     'D18 ampliada (dueño 23-nov ~23:50): el contador abre ?tab=equipo&v=%s sin corrección', async (v, vista) => {
       role = 'contador'
       abrir(`/ventas?tab=equipo&v=${v}`)
-      expect((await screen.findByTestId('vista')).textContent).toBe(vista)
+      await seVe(vista)
       expect(ultima.url).toBe(`/ventas?tab=equipo&v=${v}`)
     })
 })
@@ -241,80 +256,87 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
 describe('VentasModule · navegación', () => {
   it('tocar una entrada abre su primera vista y deja la entrada en la URL', async () => {
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Productos' }))
     // 3.2: la entrada abre «Productos» definitiva; «Mix» e «Ing. Menú» viejos quedan como sub-vistas hasta la 3.6.
-    expect((await screen.findByTestId('vista')).textContent).toBe('productos')
+    await seVe('productos')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos'))
-    fireEvent.click(within(subMenu('Productos')).getByRole('tab', { name: 'Ing. Menú' }))
-    expect((await screen.findByTestId('vista')).textContent).toBe('menueng')
+    expect(secciones()).toEqual(['Mix', 'Ing. Menú'])
+    tocar('Ing. Menú')
+    await seVe('menueng')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=menu'))
-    fireEvent.click(within(subMenu('Productos')).getByRole('tab', { name: 'Mix' }))
+    tocar('Mix')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=mix'))
-    fireEvent.click(within(subMenu('Productos')).getByRole('tab', { name: 'Productos' }))
+    expect(enTexto('.vt-seccion-cuerpo')).toEqual(['mix', 'menueng'])
+    tocar('Mix')
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=menu'))
+    tocar('Ing. Menú')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos'))
+    await seVe('productos')
   })
 
-  it('contador: «Equipo» abre «Equipo» (completa; D18, dueño 23-nov 22:35 y ~23:50) y ve las cinco sub-vistas', async () => {
+  it('contador: «Equipo» abre «Equipo» (completa; D18, dueño 23-nov 22:35 y ~23:50) y ve sus cuatro secciones, cerradas', async () => {
     role = 'contador'
     abrir('/ventas')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Equipo' }))
-    expect((await screen.findByTestId('vista')).textContent).toBe('equipo')
+    await seVe('equipo')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo'))
-    expect(within(subMenu('Equipo')).getAllByRole('tab').map(t => t.textContent)).toEqual(['Equipo', 'Por línea', 'ICP', 'Cajas y canales', 'Competencias'])
+    expect(secciones()).toEqual(['Competencias', 'ICP', 'Cajas y canales', 'Por línea'])
+    expect(enTexto('.vt-seccion-cuerpo')).toEqual([])
   })
 
   it('criterio 10: la barra se conserva al pasar de Resumen a Equipo y a Tiempos', async () => {
     abrir('/ventas?tab=resumen&p=mes&local=local-b')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Equipo' }))
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&p=mes&local=local-b'))
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Tiempos' }))
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos&p=mes&local=local-b'))
   })
 
-  it('cada entrada con más de una vista tiene sub-pestañas', async () => {
-    for (const e of ENTRADAS.filter(x => x.vistas.length > 1)) {
+  it('un solo nivel: ninguna entrada lleva sub-pestañas; sus demás vistas son secciones cerradas', async () => {
+    for (const e of ENTRADAS) {
       cleanup()
       abrir(`/ventas?tab=${e.id}`)
-      await screen.findByTestId('vista')
-      expect(within(subMenu(e.label)).getAllByRole('tab').map(t => t.textContent)).toEqual(e.vistas.map(labelDe))
+      await seVe(e.vistas[0])
+      expect(screen.getAllByRole('tablist')).toHaveLength(1)
+      expect(secciones()).toEqual([...(e.id === 'ajustes' ? ['Metas'] : []), ...seccionesDe(e).map(labelDe)])
     }
   })
 
   // ── A7 · ARIA, teclado e historial ────────────────────────────────────────────────────
   it('cada pestaña controla el panel y el panel la nombra', async () => {
     abrir(`/ventas?tab=equipo&v=${CLAVE_V.icp}`)
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     const panel = screen.getByRole('tabpanel')
     for (const t of screen.getAllByRole('tab')) expect(t.getAttribute('aria-controls')).toBe(panel.id)
-    const activa = screen.getByRole('tab', { name: 'ICP' })
+    const activa = screen.getByRole('tab', { name: 'Equipo' })
     expect(activa.getAttribute('aria-selected')).toBe('true')
     expect(panel.getAttribute('aria-labelledby')).toBe(activa.id)
   })
 
   it('flecha derecha e izquierda se mueven entre entradas', async () => {
     abrir('/ventas?tab=envivo')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     const vivo = within(menu()).getByRole('tab', { name: 'En vivo' })
     vivo.focus()
     fireEvent.keyDown(vivo, { key: 'ArrowRight' })
-    expect((await screen.findByTestId('vista')).textContent).toBe('metas')
-    const ajustes = within(menu()).getByRole('tab', { name: 'Ajustes' })
-    expect(document.activeElement).toBe(ajustes)
-    fireEvent.keyDown(ajustes, { key: 'ArrowLeft' })
-    await vi.waitFor(() => expect(screen.getByTestId('vista').textContent).toBe('envivo'))
+    await seVe('productos')
+    const productos = within(menu()).getByRole('tab', { name: 'Productos' })
+    expect(document.activeElement).toBe(productos)
+    fireEvent.keyDown(productos, { key: 'ArrowLeft' })
+    await seVe('envivo')
   })
 
   it('cambiar de pestaña deja una entrada en el historial: Atrás vuelve a la anterior', async () => {
     abrir('/ventas?tab=equipo&v=icp')
-    await screen.findByTestId('vista')
+    await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Productos' }))
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos'))
     nav.atras()
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&v=icp'))
-    expect((await screen.findByTestId('vista')).textContent).toBe('icp')
+    await seVe('icp')
   })
 
   it('la vista que abre cada dirección nueva es la misma para el owner', async () => {
@@ -322,7 +344,7 @@ describe('VentasModule · navegación', () => {
     for (const [q, vista] of casos) {
       cleanup()
       abrir(`/ventas?${q}`)
-      expect((await screen.findByTestId('vista')).textContent).toBe(vista)
+      await seVe(vista)
       expect(ultima.url).toBe(`/ventas?${q}`)
     }
   })

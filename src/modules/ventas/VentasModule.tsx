@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, Suspense, lazy, type KeyboardEvent } from 'react'
+import { useState, useEffect, useCallback, useRef, Suspense, lazy, type ReactNode } from 'react'
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getProductMap, getMetas, getComps } from '../../shared/api/ventas'
@@ -11,9 +11,15 @@ import AvisoFuentePos from './AvisoFuentePos'
 import type { EstadoMetas } from './MetaDelMes'
 import { completarBarra, recordarBarra } from './memoriaBarra'
 import { todayCR } from '../../shared/utils'
+import { ENTRADA_LABEL } from '../../shared/layout/modulos'
+import PestanasVentas from './PestanasVentas'
+import { PANEL_ID, idEntrada } from './pestanas'
+import SeccionesVentas from './SeccionesVentas'
+import { useSecciones } from './useSecciones'
+import { titularDe } from './titularesSecciones'
 import './ventasNav.css'
 import {
-  type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, labelDe, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
+  type Correccion, type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, principalPlegable, seccionesDe, CLAVE_V, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
 } from './ventasTabs'
 
 // Lazy-load every tab — each becomes its own JS chunk (loaded on first access)
@@ -40,29 +46,19 @@ const VentasRegalias     = lazy(() => import('./VentasRegalias'))
 // Ventas v2 · 3.5.4: junta «Saloneros» y «Evaluación», con la barra global; lee lo suyo para el período.
 const VentasEquipo       = lazy(() => import('./VentasEquipo'))
 
-/** Ids de ARIA: cada pestaña controla el mismo panel de contenido. */
-const PANEL_ID = 'vt-panel'
-const idEntrada = (id: string) => `vt-tab-${id}`
-const idVista   = (id: string) => `vt-subtab-${id}`
-
-/**
- * Flechas izquierda/derecha (e Inicio/Fin) dentro de un `role="tablist"`: mueven el foco a la
- * pestaña vecina y la activan, como un clic. Solo teclado; no cambia qué abre cada pestaña.
- */
-function moverConFlechas(e: KeyboardEvent<HTMLDivElement>) {
-  const teclas = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
-  if (!teclas.includes(e.key)) return
-  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
-  const actual = tabs.indexOf(document.activeElement as HTMLButtonElement)
-  if (actual < 0 || tabs.length === 0) return
-  e.preventDefault()
-  const n = tabs.length
-  const destino = e.key === 'Home' ? 0
-    : e.key === 'End' ? n - 1
-    : e.key === 'ArrowRight' ? (actual + 1) % n
-    : (actual - 1 + n) % n
-  tabs[destino].focus()
-  tabs[destino].click()
+/** La dirección con la corrección aplicada; lo demás (local, comparación) queda como estaba. */
+function corregirDireccion(sp: URLSearchParams, c: Correccion): URLSearchParams {
+  const next = new URLSearchParams(sp)
+  if (c.tab) next.set('tab', c.tab)
+  else next.delete('tab')
+  if (c.v) next.set('v', c.v)
+  else next.delete('v')
+  if (c.p) {
+    next.set('p', c.p)
+    next.delete('d'); next.delete('desde'); next.delete('hasta')
+    if (c.desde && c.hasta) { next.set('desde', c.desde); next.set('hasta', c.hasta) }
+  }
+  return next
 }
 
 export default function VentasModule() {
@@ -78,7 +74,16 @@ export default function VentasModule() {
   const [searchParams, setSearchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
   const vParam   = searchParams.get('v')
-  const tab = resolverDireccion(role, tabParam, vParam).vista
+  const { vista: tab, corregir } = resolverDireccion(role, tabParam, vParam)
+  const entradas  = entradasVisibles(role)
+  const entrada   = entradas.find(e => e.id === entradaDe(tab).id)
+  // La pantalla de la pestaña y, si la dirección pide otra vista de la misma entrada, la sección que tiene que abrir.
+  const principal = entrada?.vistas[0] ?? tab
+  const secciones = seccionesDe(entrada)
+  const plegable = principalPlegable(principal, secciones)
+  const sec = useSecciones(principal, tab === principal ? null : tab, plegable)
+  const { foco } = sec
+  const abiertas = [...(plegable && sec.principalAbierta ? [principal] : []), ...sec.abiertas.filter(v => secciones.includes(v))]
   // Cambiar de pestaña agrega una entrada al historial: «Atrás» vuelve a la pestaña anterior.
   // Los demás parámetros (la barra: local, período, comparación) se conservan.
   const quien = profile?.id ?? role
@@ -90,36 +95,36 @@ export default function VentasModule() {
     else next.delete('v')
     setSearchParams(next)
   }
+  // Abrir o cerrar una sección reemplaza la dirección (se puede guardar y mandar), sin sumar un paso al «Atrás».
+  const tocarSeccion = (v: Tab) => {
+    if (v === principal) { sec.alternarPrincipal(); return }
+    const ultima = sec.alternar(v)
+    const next = new URLSearchParams(searchParams)
+    next.set('tab', entradaDe(v).id)
+    if (ultima) next.set('v', CLAVE_V[ultima])
+    else next.delete('v')
+    setSearchParams(next, { replace: true })
+  }
   // Una dirección sin el período (el menú lateral y la barra inferior: `/ventas?tab=…`) se completa con el que se
   // estaba mirando, sin sumar un paso al «Atrás». Solo al navegar adentro de la app (PUSH): una carga nueva o el «Atrás»
   // abren exactamente lo que dice la dirección.
   const navegacion = useNavigationType()
-  const porCompletar = role && navegacion === 'PUSH' ? completarBarra(tab, searchParams, quien, todayCR()) : null
-  const completar = porCompletar?.toString() ?? null
-  useEffect(() => {
-    if (completar !== null) { setSearchParams(new URLSearchParams(completar), { replace: true }); return }
-    if (role) recordarBarra(tab, searchParams, quien, todayCR())
-  }, [completar, role, tab, searchParams, quien, setSearchParams])
   // Redirección: la dirección vieja o inválida se corrige sin entrada nueva en el historial.
   // Se espera a tener el rol, para no tocar un `tab` válido mientras carga el perfil.
+  const corregida = role && corregir ? corregirDireccion(searchParams, corregir) : null
+  // Las dos cosas van en un solo paso: por separado, la corrección pisaba el período recién completado.
+  const completar = (role && navegacion === 'PUSH'
+    ? completarBarra(principal, corregida ?? searchParams, quien, todayCR())?.toString() : null) ?? null
+  const destino = completar ?? corregida?.toString() ?? null
   useEffect(() => {
-    if (!role) return
-    const { corregir } = resolverDireccion(role, tabParam, vParam)
-    if (!corregir) return
-    const next = new URLSearchParams(searchParams)
-    if (corregir.tab) next.set('tab', corregir.tab)
-    else next.delete('tab')
-    if (corregir.v) next.set('v', corregir.v)
-    else next.delete('v')
-    if (corregir.p) {
-      next.set('p', corregir.p)
-      next.delete('d'); next.delete('desde'); next.delete('hasta')
-      if (corregir.desde && corregir.hasta) { next.set('desde', corregir.desde); next.set('hasta', corregir.hasta) }
-    }
-    setSearchParams(next, { replace: true })
-  }, [role, tabParam, vParam, searchParams, setSearchParams])
-  const entradas  = entradasVisibles(role)
-  const entrada   = entradas.find(e => e.id === entradaDe(tab).id)
+    if (destino !== null) { setSearchParams(new URLSearchParams(destino), { replace: true }); return }
+    if (role) recordarBarra(principal, searchParams, quien, todayCR())
+  }, [destino, role, principal, searchParams, quien, setSearchParams])
+  // Al pasar a otra pestaña (o al volver a tocarla en el menú) se empieza de arriba. Con «Atrás» lo acomoda el navegador.
+  useEffect(() => {
+    if (foco && !foco.vista && navegacion !== 'POP') window.scrollTo(0, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo cuando se pide: `navegacion` se lee de ese momento
+  }, [foco])
   const [error, setError]   = useState<string | null>(null)
 
   const [dias,     setDias]     = useState<DiasMap>({})
@@ -152,6 +157,8 @@ export default function VentasModule() {
   const [recarga,    setRecarga]    = useState(0)
   const [baseListo,  setBaseListo]  = useState(false)
   const [eagerListo, setEagerListo] = useState(false)
+  /** La base llegó bien alguna vez: un «recargar» (Competencias) ya no desarma la pestaña entera. */
+  const [baseLlego, setBaseLlego] = useState(false)
 
   const msg = (e: unknown) => e instanceof Error ? e.message : 'Error cargando datos'
 
@@ -170,7 +177,7 @@ export default function VentasModule() {
         metasP,
         getComps(),
       ]).then(([h, p, , c]) => {
-        if (vigente()) { setHist(h); setComps(c) }
+        if (vigente()) { setHist(h); setComps(c); setBaseLlego(true) }
         return { h, p }
       })
       baseP.current
@@ -245,21 +252,68 @@ export default function VentasModule() {
     setRecarga(r => r + 1)
   }
 
-  const usaDias  = !VISTAS_SIN_DIAS.has(tab)
-  const usaFondo = VISTAS_CON_FONDO.has(tab)
+  // Solo lo que está a la vista pide datos: la pantalla de la pestaña y las secciones abiertas.
+  const aLaVista = plegable ? abiertas : [principal, ...abiertas]
+  const usaDias  = aLaVista.some(v => !VISTAS_SIN_DIAS.has(v))
+  const usaFondo = aLaVista.some(v => VISTAS_CON_FONDO.has(v))
   useEffect(() => {
     pedirBase()
     if (usaDias) pedirEager()
     if (usaFondo) pedirFondo()
   }, [usaDias, usaFondo, recarga, pedirBase, pedirEager, pedirFondo])
 
-  if (!baseListo && tab !== 'resumen') {
+  if (!baseListo && !baseLlego && principal !== 'resumen') {
     return (
       <div className="module-loading">
         <span className="loading-mark">売</span>
       </div>
     )
   }
+
+  const allDias = Object.keys(diasFull).length > 0 ? diasFull : dias
+  const pantallas: Record<Tab, () => ReactNode> = {
+    resumen:      () => <VentasResumen metas={metas} estadoMetas={estadoMetas} onReintentarMetas={loadAll} />,
+    tiempos:      () => <VentasTiempos hist={hist} />,
+    regalias:     () => <VentasRegalias />,
+    internas:     () => <VentasMesasInternas />,
+    envivo:       () => <VentasEnVivo       metas={metas} localInicial={searchParams.get('local')} />,
+    equipo:       () => <VentasEquipo       metas={metas} />,
+    salolineas:   () => <VentasSaloneroLineas />,
+    icp:          () => <VentasICP          dias={allDias} pm={pm} />,
+    cajeros:      () => <VentasCajeros      dias={allDias} />,
+    productos:    () => <VentasProductos />,
+    mix:          () => <VentasMix          dias={allDias} pm={pm} hist={hist} />,
+    menueng:      () => <VentasMenuEng      dias={allDias} pm={pm} />,
+    metas:        () => <VentasMetas        dias={allDias} hist={hist} metas={metas} onMetasUpdated={setMetas} />,
+    competencias: () => <VentasCompetencias dias={allDias} pm={pm} comps={comps} onRefresh={loadAll} role={role} />,
+    config:       () => <VentasCatalogo />,
+  }
+  // Cada pantalla espera lo suyo por separado: abrir una sección no tapa lo que ya se está leyendo.
+  const pantalla = (v: Tab) => (
+    <Suspense fallback={<TabLoader />}>
+      {!VISTAS_SIN_DIAS.has(v) && !eagerListo ? <TabLoader /> : pantallas[v]()}
+    </Suspense>
+  )
+  const avisoError = error && (
+    <div className="tips-error" style={{ margin: '0.75rem 1.5rem' }}>
+      <span>{error}</span>
+      <button onClick={() => setError(null)}>✕</button>
+    </div>
+  )
+  // La historia completa llega en segundo plano (P2-perf). Sin este aviso, las vistas que la usan (Mix → Comparar,
+  // Metas…) parecen "mal" (sin 2024 en adelante) hasta que el PoS entra.
+  const avisosDias = (
+    <>
+      <AvisoFuentePos estado={fuentePos} />
+      {cargandoFondo && (
+        <div style={{ margin: '0.75rem 1.5rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>
+          Cargando la historia completa del PoS… mientras tanto se ven los últimos 90 días y 2023.
+        </div>
+      )}
+    </>
+  )
+  // Los avisos de esos datos van donde se usan: arriba quedarían fuera de la vista de quien mira una sección.
+  const avisosEnSeccion = abiertas.some(v => !VISTAS_SIN_DIAS.has(v))
 
   return (
     <div className="vt-module">
@@ -272,6 +326,8 @@ export default function VentasModule() {
             SATORI
           </div>
           {role && <span className="role-badge">{role}</span>}
+          {/* En la compu, sin la fila de pestañas, dice en cuál se está; en el celular lo dice la pestaña marcada. */}
+          {entrada && <h1 className="vt-titulo">{ENTRADA_LABEL[entrada.id] ?? entrada.label}</h1>}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <button className="cash-back-btn" style={{ borderColor: 'var(--c-linea)', color: 'var(--c-gris)' }}
@@ -279,99 +335,26 @@ export default function VentasModule() {
         </div>
       </div>
 
-      {/* Menú de Ventas: entradas y, si la entrada agrupa varias vistas, sub-pestañas */}
-      <div className="vt-nav-tabs" role="tablist" aria-label="Vistas de Ventas" onKeyDown={moverConFlechas}>
-        {entradas.map(e => {
-          const activa = e.id === entrada?.id
-          return (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activa}
-              aria-controls={PANEL_ID}
-              id={idEntrada(e.id)}
-              tabIndex={activa ? 0 : -1}
-              key={e.id}
-              className={`vt-nav-tab ${activa ? 'active' : ''}`}
-              style={activa ? { borderBottomColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : {}}
-              onClick={() => { if (!activa) setTab(e.vistas[0]) }}
-            >
-              {e.label}
-            </button>
-          )
-        })}
-      </div>
+      <PestanasVentas entradas={entradas} activa={entrada?.id} onElegir={e => setTab(e.vistas[0])} />
 
-      {entrada && entrada.vistas.length > 1 && (
-        <div className="vt-subnav" role="tablist" aria-label={`Vistas de ${entrada.label}`} onKeyDown={moverConFlechas}>
-          {entrada.vistas.map(v => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === v}
-              aria-controls={PANEL_ID}
-              id={idVista(v)}
-              tabIndex={tab === v ? 0 : -1}
-              key={v}
-              className={`vt-subnav-tab ${tab === v ? 'active' : ''}`}
-              style={tab === v ? { borderColor: 'var(--c-oro)', color: 'var(--c-oro-texto)' } : {}}
-              onClick={() => setTab(v)}
-            >
-              {labelDe(v)}
-            </button>
-          ))}
-        </div>
-      )}
+      {!avisosEnSeccion && avisosDias}
+      {avisoError}
 
-      <AvisoFuentePos estado={fuentePos} />
-
-      {/* La historia completa llega en segundo plano (P2-perf). Sin este aviso, las vistas que la
-          usan (Mix → Comparar, Metas…) parecen "mal" (sin 2024 en adelante) hasta que el PoS entra. */}
-      {cargandoFondo && (
-        <div style={{ margin: '0.75rem 1.5rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>
-          Cargando la historia completa del PoS… mientras tanto se ven los últimos 90 días y 2023.
-        </div>
-      )}
-
-      {error && (
-        <div className="tips-error" style={{ margin: '0.75rem 1.5rem' }}>
-          <span>{error}</span>
-          <button onClick={() => setError(null)}>✕</button>
-        </div>
-      )}
-
-      {/* Content — allDias: full history (diasFull when loaded, else 400-day dias) */}
-      {(() => {
-        const allDias = Object.keys(diasFull).length > 0 ? diasFull : dias
-        return (
-          <Suspense fallback={<TabLoader />}>
-            {completar !== null || (usaDias && !eagerListo) ? <TabLoader /> : (
-            <div
-              className="vt-content"
-              role="tabpanel"
-              id={PANEL_ID}
-              aria-labelledby={entrada && entrada.vistas.length > 1 ? idVista(tab) : idEntrada(entradaDe(tab).id)}
-            >
-              {tab === 'resumen'     && <VentasResumen metas={metas} estadoMetas={estadoMetas} onReintentarMetas={loadAll} />}
-              {tab === 'tiempos'     && <VentasTiempos hist={hist} />}
-              {tab === 'regalias'    && <VentasRegalias />}
-              {tab === 'internas'    && <VentasMesasInternas />}
-              {tab === 'envivo'      && <VentasEnVivo       metas={metas} localInicial={searchParams.get('local')} />}
-              {tab === 'equipo'      && <VentasEquipo       metas={metas} />}
-              {tab === 'salolineas'  && <VentasSaloneroLineas />}
-              {tab === 'icp'         && <VentasICP          dias={allDias} pm={pm} />}
-              {tab === 'cajeros'     && <VentasCajeros      dias={allDias} />}
-              {tab === 'productos'   && <VentasProductos />}
-              {tab === 'mix'         && <VentasMix          dias={allDias} pm={pm} hist={hist} />}
-              {tab === 'menueng'    && <VentasMenuEng      dias={allDias} pm={pm} />}
-              {tab === 'metas'       && <VentasMetas        dias={allDias} hist={hist} metas={metas} onMetasUpdated={setMetas} />}
-              {tab === 'competencias'&& <VentasCompetencias dias={allDias} pm={pm} comps={comps} onRefresh={loadAll} role={role} />}
-              {tab === 'config'      && <VentasCatalogo />}
-            </div>
+      {completar !== null ? <TabLoader /> : (
+        <div className="vt-content" role="tabpanel" id={PANEL_ID} aria-labelledby={idEntrada(entradaDe(tab).id)}>
+          {!plegable && <div data-pantalla={principal}>{pantalla(principal)}</div>}
+          <SeccionesVentas key={principal} vistas={plegable ? [principal, ...secciones] : secciones} abiertas={abiertas} foco={foco}
+            titular={v => titularDe(v, baseListo && baseLlego ? comps : null, todayCR())} onAlternar={tocarSeccion}>
+            {v => (
+              <>
+                {!VISTAS_SIN_DIAS.has(v) && avisosDias}
+                {!VISTAS_SIN_DIAS.has(v) && v !== principal && avisoError}
+                {pantalla(v)}
+              </>
             )}
-          </Suspense>
-        )
-      })()}
+          </SeccionesVentas>
+        </div>
+      )}
     </div>
   )
 }

@@ -58,12 +58,12 @@ async function quieta() {
   }
   expect(igual, 'la pantalla no terminó de cargar').toBeGreaterThanOrEqual(6)
 }
-/** Abre los desplegables y todo botón «cerrado» del contenido (fichas, filas que se expanden). */
-async function abrirTodo() {
+/** Abre los desplegables y todo botón «cerrado» de lo que se mira (fichas, filas que se expanden). */
+async function abrirTodo(raiz: string) {
   const vistos = new Set<string>()
   for (let vuelta = 0; vuelta < 4; vuelta++) {
-    const cerrados = [...document.querySelectorAll<HTMLDetailsElement>('.vt-content details:not([open])')]
-    const botones = [...document.querySelectorAll<HTMLButtonElement>('.vt-content button[aria-expanded="false"]:not([aria-haspopup])')]
+    const cerrados = [...document.querySelectorAll<HTMLDetailsElement>(`${raiz} details:not([open])`)]
+    const botones = [...document.querySelectorAll<HTMLButtonElement>(`${raiz} button[aria-expanded="false"]:not([aria-haspopup])`)]
       .filter(b => !vistos.has(b.textContent ?? ''))
     if (cerrados.length === 0 && botones.length === 0) return
     for (const d of cerrados) { d.open = true; fireEvent(d, new Event('toggle')) }
@@ -73,13 +73,20 @@ async function abrirTodo() {
 }
 
 const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"]'
+/**
+ * Dónde se lee cada vista. Desde el PR 3 una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya. La foto es
+ * de una vista por vez, así que se lee solo esa; la prueba «con todas sus secciones» mira la pestaña entera.
+ */
+const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content [data-pantalla]')
 /** Lee la pantalla ya montada y abierta. `revisar` mira algo más antes de desmontarla. */
 async function leer(role: string, consulta: string, revisar?: () => void): Promise<Pantalla> {
   st.role = role
   render(<MemoryRouter initialEntries={[`/ventas?${consulta}`]}><VentasModule /></MemoryRouter>)
   await quieta()
-  await abrirTodo()
-  const p = leerPantalla(document.querySelector('.vt-content')!, AFUERA)
+  const lugar = lugarDe(consulta)
+  await abrirTodo(lugar)
+  expect(document.querySelectorAll(lugar), 'una sola vista a la vez').toHaveLength(1)
+  const p = leerPantalla(document.querySelector(lugar)!, AFUERA)
   revisar?.()
   cleanup()
   return p
@@ -169,7 +176,32 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
       cambio: `▲ ${semana.find(v => v.includes('%'))}`,
     })
   }, 60_000)
+
+  // Con TODAS las secciones abiertas a la vez, la pestaña dice exactamente lo de sus vistas de antes, una por una.
+  it.each([
+    ['productos', ['tab=productos', 'tab=productos&v=mix', 'tab=productos&v=menu']],
+    ['equipo', ['tab=equipo', 'tab=equipo&v=lineas', 'tab=equipo&v=icp', 'tab=equipo&v=cajas', 'tab=equipo&v=competencias']],
+    ['ajustes', ['tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas']],
+  ])('owner · «%s» con todas sus secciones abiertas = sus vistas', async (tab, vistas) => {
+    if (ACTUALIZAR) return
+    st.role = 'owner'
+    render(<MemoryRouter initialEntries={[`/ventas?tab=${tab}`]}><VentasModule /></MemoryRouter>)
+    await quieta()
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) { fireEvent.click(b); await quieta() }
+    const pantallas = [...document.querySelectorAll('.vt-content [data-pantalla]')]
+    expect(pantallas).toHaveLength(vistas.length)
+    await abrirTodo('.vt-content')
+    // Lo que hay fuera de las vistas son solo los titulares: sin eso, no queda ninguna cifra suelta.
+    expect(aplanar(leerPantalla(document.querySelector('.vt-content')!, `${AFUERA}, [data-pantalla], .vt-seccion-cab`)).size).toBe(0)
+    for (const consulta of vistas) {
+      const v = consulta.includes('&v=') ? new URLSearchParams(consulta).get('v')! : null
+      const id = v === null ? pantallas.map(e => e.getAttribute('data-pantalla')).find(x => x === (tab === 'ajustes' ? 'metas' : tab))! : VISTA_DE[v]
+      const p = leerPantalla(document.querySelector(`.vt-content [data-pantalla="${id}"]`)!, AFUERA)
+      expect(comparar(aplanar(deLaFoto(`owner · ${consulta}`)!), aplanar(p), EQUIVALENCIAS), consulta).toEqual([])
+    }
+  }, 120_000)
 })
+const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 'salolineas', icp: 'icp', cajas: 'cajeros', competencias: 'competencias', catalogo: 'config', internas: 'internas' }
 
 it('ninguna equivalencia está de más (corre después de todos los casos)', () => {
   if (ACTUALIZAR) return

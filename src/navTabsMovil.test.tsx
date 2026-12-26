@@ -2,7 +2,7 @@
 // Bug del 16-nov (lo vio el dueño en el celular): en `@media (max-width: 760px)` la regla
 // `.vt-nav-tab:nth-child(n+9) { display: none }` escondía toda pestaña después de la 8.ª y no había
 // menú de desborde. En Club el celular no mostraba Embudo, Promociones, Descuentos, Campañas ni Locales.
-// La barra `.vt-nav-tabs` la usan Admin, Club, Clientes, Inventario, Propinas y Ventas.
+// La barra `.vt-nav-tabs` la usan Admin, Club, Clientes, Inventario y Propinas (Ventas, `.vt-pestanas`: unNivel.render.test.tsx).
 //
 // Dos pruebas:
 //  1. Render real de ClubModule (owner, 13 pestañas) a 390 px con el CSS de la app cargado: happy-dom

@@ -186,6 +186,25 @@ describe('con la red mala, un solo pedido a la vez (como «Hoy, en vivo»)', () 
     await pasar(0)
     expect([pildora(), cobrado()]).toEqual(['en servicio · recién', fi(41_000)])
   })
+  it.each<[string, ReactElement]>([
+    ['Hoy, en vivo', <ResumenHoy local="santa-teresa" nombreLocal="Santa Teresa" N="2026-11-10" onVerEnVivo={() => {}} />],
+    ['En vivo', <VentasEnVivo />],
+  ])('«%s»: al salir de la pantalla se cancela el pedido que la conexión dejó programado', async (_, pantalla) => {
+    const una = render(pantalla)
+    await pasar(0)
+    h.contestar = null
+    await pasar(3 * 60_000)
+    const vuelve = () => act(async () => { window.dispatchEvent(new Event('online')) })
+    await vuelve()
+    const van = pedidos.length
+    await pasar(5_000)
+    await vuelve()   // a los 5 s del anterior: queda programado para los 10
+    expect(pedidos).toHaveLength(van)
+    una.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    await pasar(20_000)
+    expect(pedidos).toHaveLength(van)
+  })
   it('lecturas que tardan 35 s: está en rojo lo mismo que «Hoy, en vivo»', async () => {
     const enRojo = async (pantalla: ReactElement) => {
       h.contestar = () => snap()

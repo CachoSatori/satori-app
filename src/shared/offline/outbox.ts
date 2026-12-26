@@ -246,6 +246,7 @@ export function motivoRechazo(code?: string, status?: number): string {
     case '23514': return 'un dato no cumple una regla de la base'
     case '23502': return 'falta un dato obligatorio'
     case 'P0001': return 'una regla del sistema la rechazó'
+    case 'PC010': return 'esa propina ya estaba registrada en Caja, pagada o pendiente'   // 319: no es 23505 a propósito, para que se vea
     case '22P02': case '22003': case '22007': case '22008': return 'un dato tiene formato inválido'
   }
   if (code?.startsWith('PGRST')) return 'el pedido no es válido para el servidor'

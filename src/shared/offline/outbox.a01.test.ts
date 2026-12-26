@@ -118,6 +118,13 @@ describe('A01 — classifyServerError: cada clase de error', () => {
   })
 })
 
+describe('319 — propina ya registrada (PC010)', () => {
+  it('es un rechazo que se ve, con su motivo; nunca «ya aplicada» ni reintento', () => {
+    const r = classifyServerError({ code: 'PC010', status: 400, message: 'Esa propina ya está registrada en Caja' }, false)
+    expect(r).toMatchObject({ result: 'fatal', code: 'PC010', reason: 'esa propina ya estaba registrada en Caja, pagada o pendiente' })
+  })
+})
+
 describe('A01 — executor real: sesión vencida, 5xx y rechazos', () => {
   it('401 → refresca la sesión y reintenta la MISMA op → ok', async () => {
     const calls = wire([err(401, 'PGRST301', 'JWT expired'), { error: null, status: 201 }])

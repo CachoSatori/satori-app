@@ -3,7 +3,9 @@
 // familia), manager edita solo su local (sin nombres de familia), contador / cajero / salonero no editan (y no ven la
 // vista: ventasTabs.test.ts). Estados vacío / carga / error y 390 px. Datos ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
-import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { CatalogoProductosRpc } from '../../shared/api/posNdf'
@@ -72,7 +74,11 @@ afterEach(cleanup)
 const lista = () => screen.getByRole('list', { name: 'Productos del catálogo' })
 const filas = () => within(lista()).getAllByRole('listitem')
 const codigos = () => filas().map(li => li.getAttribute('data-codigo'))
-const abrir = async () => { render(<VentasCatalogo />); await screen.findByRole('list', { name: 'Productos del catálogo' }) }
+const historial = { atras: () => {} }
+const atras = () => historial.atras()
+function Atras() { const n = useNavigate(); useEffect(() => { historial.atras = () => { void n(-1) } }, [n]); return null }
+const montar = () => render(<MemoryRouter initialEntries={['/antes', '/ventas?tab=ajustes']}><VentasCatalogo /><Atras /></MemoryRouter>)
+const abrir = async () => { montar(); await screen.findByRole('list', { name: 'Productos del catálogo' }) }
 
 describe('owner', () => {
   it('lista todo el catálogo del local, ordenado categoría → familia → nombre', async () => {
@@ -221,7 +227,7 @@ describe('manager', () => {
   })
   it('sin locales asignados: lo dice y no pide el catálogo', async () => {
     H.locales = []
-    render(<VentasCatalogo />)
+    montar()
     expect((await screen.findByRole('alert')).textContent).toContain('No tenés ningún local asignado')
     expect(H.getCatalogo).not.toHaveBeenCalled()
   })
@@ -241,18 +247,19 @@ describe.each(['contador', 'cajero', 'salonero'])('%s (no ve la vista; si llegar
 describe('estados', () => {
   it('carga: «Leyendo el catálogo…» mientras llega', async () => {
     H.getCatalogo.mockImplementation(() => new Promise(() => {}))
-    render(<VentasCatalogo />)
+    montar()
     expect((await screen.findByRole('status')).textContent).toContain('Leyendo el catálogo')
   })
   it('vacío: dice que los productos aparecen con la primera factura', async () => {
     catalogo['santa-teresa'] = { ...base(), productos: [] }
-    render(<VentasCatalogo />)
+    montar()
     expect(await screen.findByText(/aparecen solos con la primera factura del PoS/)).toBeTruthy()
   })
   it('error: lo avisa y «Reintentar» vuelve a pedir', async () => {
     H.getCatalogo.mockRejectedValueOnce(new Error('falla ficticia'))
-    render(<VentasCatalogo />)
-    expect((await screen.findByRole('alert')).textContent).toContain('No se pudo leer el catálogo (falla ficticia)')
+    montar()
+    expect((await screen.findByRole('alert')).textContent).toBe('No se pudo leer el catálogo. Tocá «Reintentar». Si sigue, avisá a la gerencia.')
+    expect(document.body.textContent).not.toContain('falla ficticia')
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
     await screen.findByRole('list', { name: 'Productos del catálogo' })
     expect(H.getCatalogo).toHaveBeenCalledTimes(2)
@@ -265,9 +272,71 @@ describe('estados', () => {
   })
 })
 
+const pantalla = (width: number) => (window as unknown as { happyDOM: { setViewport: (v: object) => void } }).happyDOM.setViewport({ width, height: 800 })
+
+describe('en el celular: lista y cajón', () => {
+  beforeEach(() => pantalla(390))
+  afterEach(() => pantalla(1024))
+  const tocar = async (nombre: RegExp) => { fireEvent.click(within(lista()).getByRole('button', { name: nombre })); return screen.findByRole('dialog') }
+  const rinde = (d: HTMLElement) => within(d).getByRole('spinbutton') as HTMLInputElement
+
+  it('un renglón por producto, sin controles a la vista; al tocarlo se abre el cajón con los suyos', async () => {
+    await abrir()
+    expect(filas()).toHaveLength(4)
+    expect(within(lista()).queryAllByRole('combobox')).toEqual([])
+    const d = await tocar(/ROLLO FICTICIO/)
+    expect(d.getAttribute('aria-label')).toBe('ROLLO FICTICIO')
+    expect(within(d).getByLabelText('Categoría · ROLLO FICTICIO')).toBeTruthy()
+    expect(rinde(d).value).toBe('1')
+  })
+
+  it('la categoría se guarda igual que en la compu y el cajón lo dice', async () => {
+    await abrir()
+    const d = await tocar(/CERVEZA FICTICIA/)
+    fireEvent.change(within(d).getByLabelText('Categoría · CERVEZA FICTICIA'), { target: { value: 'extras' } })
+    await waitFor(() => expect(within(d).getByRole('status').textContent).toBe('Guardado: CERVEZA FICTICIA.'))
+    expect(H.guardar.mock.calls).toEqual([['santa-teresa', '20', 4, 'extras']])
+  })
+
+  it.each([
+    ['«Atrás»', () => atras()],
+    ['«Escape»', () => { fireEvent.keyDown(document, { key: 'Escape' }) }],
+    ['salir del cuadro y «Listo»', () => { fireEvent.blur(screen.getByRole('spinbutton')); fireEvent.click(screen.getByRole('button', { name: 'Listo' })) }],
+  ])('el «rinde» escrito se guarda UNA vez al cerrar con %s', async (_n, cerrar) => {
+    await abrir()
+    const d = await tocar(/CERVEZA FICTICIA/)
+    teclearNumero(rinde(d), '6')
+    act(() => { cerrar() })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(H.guardar).toHaveBeenCalled())
+    await act(async () => { await Promise.resolve() })
+    expect(H.guardar.mock.calls).toEqual([['santa-teresa', '20', 6, null]])
+    expect(lista()).toBeTruthy()                                   // «Atrás» cerró el cajón, no salió de la pantalla
+  })
+
+  it('un «rinde» fuera de regla no se manda y el renglón lo dice', async () => {
+    await abrir()
+    const d = await tocar(/CERVEZA FICTICIA/)
+    teclearNumero(rinde(d), '40')
+    act(() => atras())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(H.guardar).not.toHaveBeenCalled()
+    expect(within(lista()).getByRole('alert').textContent).toContain('No se guardó')
+  })
+
+  it('abrir y cerrar sin tocar nada no guarda', async () => {
+    await abrir()
+    await tocar(/ROLLO FICTICIO/)
+    act(() => atras())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(H.guardar).not.toHaveBeenCalled()
+  })
+})
+
 describe('390 px', () => {
+  afterEach(() => pantalla(1024))
   it('cada producto es una tarjeta que se acomoda (flex-wrap) y nada lleva un ancho fijo en línea', async () => {
-    ;(window as unknown as { happyDOM?: { setViewport?: (v: object) => void } }).happyDOM?.setViewport?.({ width: 390, height: 800 })
+    pantalla(390)
     await abrir()
     const conAncho = [...document.querySelectorAll<HTMLElement>('[style]')].filter(e => /width/.test(e.getAttribute('style') ?? ''))
     expect(conAncho).toEqual([])

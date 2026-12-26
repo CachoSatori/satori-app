@@ -19,9 +19,10 @@ import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
 import { baseConFechas, basesDe, escribirBarra, fechasDeBase, leerBarra, nombreBase, periodoDeBarra, rotuloBase } from './barraVentasV2'
 import CifraTocable from './CifraTocable'
+import FalloLectura from './FalloLectura'
 import SeccionVentas from './SeccionVentas'
 import { useBloques } from './useBloques'
-import { Aviso, Boton, ErrorLectura } from '../../shared/ui/estandar'
+import { Aviso, Boton } from '../../shared/ui/estandar'
 import { BASES, fechasCortas, sumarDias, type BaseId } from './periodos'
 import type { DiasMap, HistMap, Meta, ProductMap } from '../../shared/types/ventas'
 import { QueExplicaElCambio } from './VentasPromPaxExplicado'
@@ -88,7 +89,7 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     : (localPorDefecto(locales, estado.local) ?? LOCAL_POR_DEFECTO)
 
   const [lectura, setLectura] = useState<{ clave: string; l: Lectura } | null>(null)
-  const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
+  const [fallo, setFallo] = useState<{ clave: string; error: unknown } | null>(null)
   const [intento, setIntento] = useState(0)
   const clave = `${local}|${periodo.tipo}|${periodo.desde}|${periodo.hasta}`
   // Las secciones que la persona abrió o cerró: se mantienen al cambiar de período. «Detalle por día» abre sola para el contador.
@@ -100,11 +101,11 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     let vivo = true
     cargarLecturaResumen(local, p)
       .then(l => { if (vivo) setLectura({ clave, l }) })
-      .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
+      .catch(e => { if (vivo) setFallo({ clave, error: e }) })
     return () => { vivo = false }
   }, [clave, local, periodo, intento])
 
-  const error = fallo && fallo.clave === clave ? fallo.msg : null
+  const error = fallo && fallo.clave === clave ? fallo : null
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
 
   const datos = useMemo(() => {
@@ -157,7 +158,7 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     <div className="vt-section">
       {entrada}
       {barra}
-      {error && <ErrorLectura titulo="No se pudo leer el PoS." onReintentar={() => { setFallo(null); setIntento(i => i + 1) }}>{error}</ErrorLectura>}
+      {error && <FalloLectura error={error.error} onReintentar={() => { setFallo(null); setIntento(i => i + 1) }} />}
       {!datos && !error && (
         <div className="vt2-cargando" role="status">
           Leyendo las ventas del PoS{periodo.dias > 62 ? ' (período largo: puede tardar unos segundos)' : ''}…
@@ -251,8 +252,9 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
         ))}
       </div>
 
-      {/* Lo que hay que saber de cada base (por qué falta, o que los largos difieren): una vez, con cualquier cifra abierta. */}
-      {CIFRAS.some(c => tocadas.abierta(c.id)) && visibles.map(id => (!periodo.bases[id] || periodo.bases[id]?.notaLargo || periodo.bases[id]?.nota) && (
+      {/* Lo que hay que saber de cada base, una vez: por qué falta o que los largos difieren, con cualquier cifra abierta; que es
+          otra temporada (se mira la dirección, no el nivel), siempre: cambia cómo se lee la flecha. */}
+      {visibles.map(id => (periodo.bases[id]?.nota || (CIFRAS.some(c => tocadas.abierta(c.id)) && (!periodo.bases[id] || periodo.bases[id]?.notaLargo))) && (
         <div key={id} className="vt2-nota" data-nota-base={id}>
           {rotuloBase(periodo, id)}: {periodo.bases[id]
             ? [periodo.bases[id]!.notaLargo, periodo.bases[id]!.nota].filter(Boolean).join(' · ')
@@ -332,13 +334,13 @@ function Contenido({ periodo, datos, bases: visibles, nombres, abiertas, onAlter
 function ReporteDelMes({ local, ym, metas }: { local: string; ym: string; metas?: Meta }) {
   const [abierto, setAbierto] = useState(false)
   const [d, setD] = useState<{ ym: string; dias: DiasMap; hist: HistMap; pm: ProductMap } | null>(null)
-  const [fallo, setFallo] = useState<string | null>(null)
+  const [fallo, setFallo] = useState<{ error: unknown } | null>(null)
   useEffect(() => {
     if (!abierto) return
     let vivo = true
     Promise.all([cargarLineasDeRangos(local, rangosDelReporte(ym)), cargarHistEager()])
       .then(([l, hist]) => { if (vivo) setD({ ym, dias: l.dias, hist, pm: l.pm }) })
-      .catch(e => { if (vivo) { setFallo(e instanceof Error ? e.message : 'No se pudo leer el PoS'); setAbierto(false) } })
+      .catch(e => { if (vivo) { setFallo({ error: e }); setAbierto(false) } })
     return () => { vivo = false }
   }, [abierto, local, ym])
   const listo = abierto && d && d.ym === ym
@@ -347,7 +349,7 @@ function ReporteDelMes({ local, ym, metas }: { local: string; ym: string; metas?
       <button type="button" className="tips-btn-teal" style={{ fontSize: '0.8rem' }} onClick={() => { setFallo(null); setAbierto(true) }} disabled={abierto && !listo}>
         {abierto && !listo ? 'Armando el reporte…' : '🖨 Reporte'}
       </button>
-      {fallo && <span className="vt2-nota" role="alert">No se pudo armar el reporte: {fallo}</span>}
+      {fallo && <FalloLectura titulo="No se pudo armar el reporte." error={fallo.error} onReintentar={() => { setFallo(null); setAbierto(true) }} />}
       {listo && metas && (
         <Suspense fallback={null}>
           <ReporteMensual ym={ym} dias={d.dias} hist={d.hist} pm={d.pm} metas={metas} onClose={() => setAbierto(false)} />

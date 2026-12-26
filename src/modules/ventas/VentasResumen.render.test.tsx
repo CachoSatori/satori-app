@@ -162,6 +162,21 @@ describe('VentasResumen', () => {
     expect(document.querySelector('[data-nota-base]')!.textContent!.length).toBeGreaterThan(20)
   })
 
+  it('«Temporada»: que es otra temporada se lee sin tocar nada, una vez; lo demás de las bases, al tocar', async () => {
+    abrir('/ventas?tab=resumen&p=temporada')
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    const notas = () => [...document.querySelectorAll('[data-nota-base]')].map(e => e.textContent!)
+    expect(document.querySelector('.vt-cifra button[aria-expanded="true"]')).toBeNull()
+    expect(notas()).toHaveLength(1)
+    expect(notas()[0]).toContain('Otra temporada: mirá la dirección, no el nivel')
+    tocarCifra('ventaNeta')
+    expect(notas().filter(n => n.includes('Otra temporada'))).toHaveLength(1)
+    cleanup()
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')      // sin temporada, nada a la vista
+    await screen.findByRole('button', { name: 'Detalle por día' })
+    expect(notas()).toEqual([])
+  })
+
   it('en corto y al tocar dicen el mismo cambio, con el mismo color, para cada base y en el mismo orden', async () => {
     abrir('/ventas?tab=resumen&p=mes&d=2026-10-01')
     await screen.findByRole('button', { name: 'Detalle por día' })
@@ -178,10 +193,11 @@ describe('VentasResumen', () => {
     cargar.mockRejectedValueOnce(new Error('caída de prueba'))
     abrir('/ventas?tab=resumen')
     // La tarjeta «Hoy» tiene su propio aviso: se mira el del período.
-    const aviso = (await screen.findByText('caída de prueba', { exact: false })).closest<HTMLElement>('.est-error-lectura')!
+    const aviso = (await screen.findByText('No se pudo leer el PoS.')).closest<HTMLElement>('.est-error-lectura')!
+    expect(document.body.textContent).not.toContain('caída de prueba')
     fireEvent.click(within(aviso).getByRole('button', { name: 'Reintentar' }))
     await screen.findByRole('button', { name: 'Detalle por día' })
-    expect(document.body.textContent).not.toContain('caída de prueba')
+    expect(screen.queryByText('No se pudo leer el PoS.')).toBeNull()
   })
 
   it('«Hoy» (repuesto) no lee nada y lleva a En vivo; el Período tiene todas las opciones', async () => {

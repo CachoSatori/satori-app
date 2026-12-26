@@ -22,7 +22,7 @@ import { pantallaDe } from '../barraVentas.testutil'
 import { baseFicticia } from './baseFicticia.fixture'
 import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
 import { juntar, leerComoTabla, unirGrupos, type FilaArmada } from './comoTabla.testutil'
-import { comparar, EQUIVALENCIAS, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
+import { comparar, EQUIVALENCIAS, type Codigo, type Equivalencias, type Renombre, type Reparto } from './equivalencias.testutil'
 
 // Jueves 17-dic-2026, 20:40 en Costa Rica: en UTC ya es viernes 18 (reloj de noche, R34).
 const AHORA = new Date('2026-12-18T02:40:00Z')
@@ -77,7 +77,9 @@ async function abrirTodo(raiz: string) {
   }
 }
 
-const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"], [data-bloque="periodo-de-arriba"], [data-comparacion]'
+const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"], [data-bloque="periodo-de-arriba"], [data-comparacion], ' +
+  // PR 9 · lo que «Productos» recibió de «Mix» e «Ing. Menú»: cifras que en main no estaban acá. Se comprueban aparte (abajo).
+  '[data-bloque="ticket-item"], .vt-de-seccion, [data-bloque="popularidad-bebida"]'
 /**
  * Dónde se lee cada vista. Desde el PR 3 una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya. La foto es
  * de una vista por vez, así que se lee solo esa; la prueba «con todas sus secciones» mira la pestaña entera.
@@ -144,7 +146,7 @@ const TABLAS_EN_VIVO = [
  */
 const listasComoTablas = (raiz: Element) => listasDe(raiz, raiz)
 function listasDe(raiz: Element, donde: Element): Pantalla[] {
-  return [...donde.querySelectorAll(LISTA)].filter(l => !l.parentElement!.closest(LISTA)).map(lista => {
+  return [...donde.querySelectorAll(LISTA)].filter(l => !l.parentElement!.closest(`${LISTA}, [data-bloque="popularidad-bebida"]`)).map(lista => {
     const propia = lista.getAttribute('data-columna') ?? ''
     const columnas = [propia]
     const filas: { nombre: Node[]; datos: Map<string, Node[]> }[] = []
@@ -156,6 +158,7 @@ function listasDe(raiz: Element, donde: Element): Pantalla[] {
       if (uno('.n').length > 0) datos.set('#', uno('.n'))
       if (uno('.cambio').length > 0) datos.set(' 3', uno('.cambio'))
       for (const d of li.querySelectorAll(':scope > .vt-lista-mas > dl > div')) {
+        if (d.querySelector('.vt-de-seccion')) continue   // PR 9: el % de su sección, que en main no estaba
         const k = d.querySelector('dt')!.textContent!
         expect(datos.has(k), `«${k}» dos veces en ${cara.textContent}`).toBe(false)
         datos.set(k, [d.querySelector('dd')!])
@@ -314,7 +317,7 @@ const PERIODOS = [
 ]
 const CON_BARRA = ['resumen', 'productos', 'equipo', 'tiempos', 'regalias']
 const SIN_BARRA = [
-  'tab=envivo', 'tab=productos&v=mix', 'tab=productos&v=menu',
+  'tab=envivo',
   'tab=equipo&v=competencias', 'tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas',
 ]
 const CASOS: [string, string][] = [
@@ -342,7 +345,7 @@ afterAll(() => {
   writeFileSync(FOTO, `{\n${filas.join(',\n')}\n}\n`)
 })
 
-const usadas = new Set<Renombre | Reparto>()
+const usadas = new Set<Renombre | Reparto | Codigo>()
 describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () => {
   it.each(CASOS)('%s · %s', async (role, consulta) => {
     const clave = `${role} · ${consulta}`
@@ -378,12 +381,36 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
     if (!ACTUALIZAR) expect(comparar(aplanar(deLaFoto('owner · tab=equipo&p=mesALaFecha')!), aplanar(await leer('owner', 'tab=equipo')), EQUIVALENCIAS)).toEqual([])
   }, 60_000)
 
+  // PR 9 · «Mix» e «Ing. Menú» se retiraron. Lo que «Productos» recibió de ellas, contra lo que decían en main: la foto de «Mix» es
+  // del mes con hoy (1 al 17), así que se lee «Productos» al día siguiente, con esos mismos días.
+  describe('lo que vino de «Mix»', () => {
+    beforeAll(() => { vi.setSystemTime(new Date('2026-12-19T02:40:00Z')) })
+    afterAll(() => { vi.setSystemTime(AHORA) })
+    it('ticket por ítem, unidades y % de su sección', async () => {
+      if (ACTUALIZAR) return
+      const mix = aplanar(deLaFoto('owner · tab=productos&v=mix')!)
+      let visto: Record<string, string> = {}
+      const partes: Record<string, number> = {}
+      await leer('owner', 'tab=productos&p=mesALaFecha', () => {
+        const de = (dt: string) => [...document.querySelectorAll('[data-bloque="ticket-item"] dt')].find(e => e.textContent === dt)!.nextElementSibling!.querySelector('strong')!.textContent!
+        visto = { ticket: de('Ticket por ítem'), unidades: de('Unidades'), neta: document.querySelector('[data-testid="productos-neta"]')!.textContent! }
+        for (const e of document.querySelectorAll('tr[data-producto] td:nth-child(2) .vt-de-seccion')) {
+          const [, n, seccion] = /^([\d,]+) % de (.+)$/.exec(e.textContent!)!
+          partes[seccion] = (partes[seccion] ?? 0) + Number(n.replace(',', '.'))
+        }
+      })
+      expect(visto).toEqual({ ticket: mix.get('Ticket / ítem')![0], unidades: mix.get('Unidades')![0], neta: mix.get('Total Mix')![0] })
+      expect(Object.keys(partes)).toEqual(['Comida', 'Bebida'])
+      for (const x of Object.values(partes)) expect(Math.abs(x - 100)).toBeLessThan(2)     // cada renglón redondea a un decimal
+    }, 60_000)
+  })
+
   // PR 8 · ICP, Cajas y canales y Por línea pasaron al período de arriba, que llega hasta ayer. En la foto miraban «el mes, con hoy»
   // (1 al 17): se leen desde el día siguiente, cuando «Mes» son esos mismos días de la misma base.
   describe('las que ahora usan el período de arriba, con los mismos días que en la foto', () => {
     beforeAll(() => { vi.setSystemTime(new Date('2026-12-19T02:40:00Z')) })
     afterAll(() => { vi.setSystemTime(AHORA) })
-    const contraLaFoto = async (v: string) => comparar(aplanar(deLaFoto(`owner · tab=equipo&v=${v}`)!), aplanar(await leer('owner', `tab=equipo&v=${v}&p=mesALaFecha`)), EQUIVALENCIAS)
+    const contraLaFoto = async (v: string) => comparar(aplanar(deLaFoto(`owner · tab=equipo&v=${v}`)!), aplanar(await leer('owner', `tab=equipo&v=${v}&p=mesALaFecha`)), EQUIVALENCIAS, usadas)
     it('Cajas y canales: igual, salvo los botones «7 días» y «15 días», que eran del filtro propio', async () => {
       if (!ACTUALIZAR) expect(await contraLaFoto('cajas')).toEqual(['«# días» dice 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 y en main era 15 | 17 | 2 | 2 | 2 | 2 | 3 | 3 | 3 | 7'])
     }, 60_000)
@@ -406,7 +433,7 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
 
   // Con TODAS las secciones abiertas a la vez, la pestaña dice exactamente lo de sus vistas de antes, una por una.
   it.each([
-    ['productos', ['tab=productos', 'tab=productos&v=mix', 'tab=productos&v=menu']],
+    ['productos', ['tab=productos']],
     ['equipo', ['tab=equipo', 'tab=equipo&v=lineas', 'tab=equipo&v=icp', 'tab=equipo&v=cajas', 'tab=equipo&v=competencias']],
     ['ajustes', ['tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas']],
   ])('owner · «%s» con todas sus secciones abiertas = sus vistas', async (tab, vistas) => {
@@ -434,11 +461,11 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   }, 120_000)
 })
 const DEL_PR_8 = /v=(lineas|icp|cajas)$/
-const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 'salolineas', icp: 'icp', cajas: 'cajeros', competencias: 'competencias', catalogo: 'config', internas: 'internas' }
+const VISTA_DE: Record<string, string> = { lineas: 'salolineas', icp: 'icp', cajas: 'cajeros', competencias: 'competencias', catalogo: 'config', internas: 'internas' }
 
 it('ninguna equivalencia está de más (corre después de todos los casos)', () => {
   if (ACTUALIZAR) return
-  expect([...EQUIVALENCIAS.renombres, ...EQUIVALENCIAS.repartos].filter(e => !usadas.has(e))).toEqual([])
+  expect([...EQUIVALENCIAS.renombres, ...EQUIVALENCIAS.repartos, ...EQUIVALENCIAS.codigos].filter(e => !usadas.has(e))).toEqual([])
 })
 
 it('«En vivo» abre en el local que trae la dirección', async () => {
@@ -504,14 +531,33 @@ describe('la comparación muerde (puro)', () => {
   })
   it('una cifra repetida puede salir si la que queda es la suya y es igual; si no es igual, no', () => {
     const rep = { main: { r: /^Ritmo$/, x: /^Repite #$/ }, ahora: { r: /^Ritmo$/ }, pares: [[['r', 0], ['r', 0]], [['r', 0], ['x', 0]]] } satisfies Reparto
-    const con2 = (x: string) => comparar(con({ Ritmo: ['50%'], 'Repite #': [x] }), con({ Ritmo: ['50%'] }), { renombres: [], repartos: [rep] })
+    const con2 = (x: string, suya = '50%') => comparar(con({ Ritmo: [suya], 'Repite #': [x] }), con({ Ritmo: [suya] }), { renombres: [], repartos: [rep] })
     expect(con2('50%')).toEqual([])
+    // Dos vacíos son iguales sin ser la misma cifra: así se podía esconder una que se perdió.
+    for (const vacia of ['—', '₡0', '0', '0,0%']) expect(con2(vacia, vacia).join(), vacia).toMatch(/sale por repetida una cifra vacía/)
+    expect(con2('₡10', '₡10')).toEqual([])
     expect(con2('38%').join()).toMatch(/dice 50% y en main «Repite #» era 38%/)
   })
   it('dos cifras cambiadas de lugar en la misma frase tampoco', () => {
     const f = { main: { f: /^# de #$/ }, ahora: { f: /^# de #$/ } }
     expect(comparar(con({ '# de #': ['3 · 5'] }), con({ '# de #': ['5 · 3'] }), { renombres: [], repartos: [{ ...f, pares: [[['f', 0], ['f', 1]], [['f', 1], ['f', 0]]] }] }).join())
       .toMatch(/reparto cruzado/)
+  })
+  describe('un código interno que sale de un texto', () => {
+    const sin = (de: Record<string, string[]>, ahora: Record<string, string[]>, c: Partial<Codigo> = {}) =>
+      comparar(con(de), con(ahora), { renombres: [], repartos: [], codigos: [{ main: /^(Nota) \(D#\)(.*)$/, ahora: '$1$2', lugar: 0, codigo: '4', ...c }] }).join('\n')
+    it('solo pierde ese número; los demás siguen, en su orden', () => {
+      expect(sin({ 'Nota (D#): # de #': ['4 · 20 · 10'] }, { 'Nota: # de #': ['20 · 10'] })).toBe('')
+      expect(sin({ 'Nota (D#)': ['llega con la 4'] }, {}, { lugar: 'todo', codigo: 'llega con la 4' })).toBe('')
+      expect(sin({ 'Nota (D#)': ['4'], a: ['1'] }, { a: ['1'] })).toBe('')
+    })
+    it.each<[string, Record<string, string[]>, Record<string, string[]>, Partial<Codigo>, RegExp]>([
+      ['era una cifra y no el código', { 'Nota (D#): #': ['7 · 20'] }, { 'Nota: #': ['20'] }, {}, /es 7, no 4/],
+      ['cambia otra cifra del texto', { 'Nota (D#): #': ['4 · 20'] }, { 'Nota: #': ['30'] }, {}, /dice 30 y en main era 20/],
+      ['se lleva dos números', { 'Nota (D#): #': ['4 · 20'] }, {}, { main: /^Nota \(D#\): #$/, ahora: 'Nota' }, /perder un solo número/],
+      ['el renglón entero traía otra cosa', { 'Nota (D#)': ['llega con la 4 · 20'] }, {}, { lugar: 'todo', codigo: 'llega con la 4' }, /es llega con la 4 · 20, no/],
+      ['pasa a un rótulo que ya existía', { 'Nota (D#): #': ['4 · 20'], 'Nota: #': ['9'] }, { 'Nota: #': ['20', '9'] }, {}, /ya existía en main/],
+    ])('%s: no pasa', (_, de, ahora, c, motivo) => { expect(sin(de, ahora, c)).toMatch(motivo) })
   })
   it('anota cuáles se usaron, para que no quede ninguna de más', () => {
     const [si, no] = [{ main: /^Ritmo$/, ahora: 'Marcha' }, { main: /^No existe$/, ahora: 'X' }]

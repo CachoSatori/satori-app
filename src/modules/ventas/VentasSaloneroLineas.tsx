@@ -174,8 +174,7 @@ export function BloquesLentes({ lentes, nombres }: Props) {
           Lo que cada uno <strong>comandó</strong>, línea por línea. En una factura partida cada
           quien se lleva lo suyo. <strong>Σ de todas las personas = neta del día</strong>, así que
           esta lente es exactamente aditiva: premia el upsell en mesa ajena y no castiga al dueño
-          de la mesa. El <strong>PAX propio</strong> son las unidades del artículo 677 que esa
-          persona registró.
+          de la mesa. El <strong>PAX propio</strong> son las personas que ese usuario cargó en el PoS.
         </p>
         {turnos.map(t => (
           <div key={t.turno} style={{ marginBottom: '1rem' }}>
@@ -190,7 +189,7 @@ export function BloquesLentes({ lentes, nombres }: Props) {
           <h3>Lente B · Mesa propia <span className="apos-mini">(por factura — contexto)</span></h3>
         </div>
         <p className="apos-nota">
-          Quién <strong>corrió la mesa</strong>: el dueño es quien registró el 677, y se lleva la
+          Quién <strong>corrió la mesa</strong>: el dueño es quien cargó las personas de la mesa, y se lleva la
           factura <strong>entera</strong>, incluidas las líneas que comandó otro. Sirve para el
           ticket promedio, no para el ranking — la plata del ayudante ya está en su venta propia,
           arriba.
@@ -250,7 +249,7 @@ export default function VentasSaloneroLineas() {
             <span className="apos-tag-diag">solo lectura</span>
           </div>
           <p className="apos-nota" style={{ marginBottom: 0 }}>
-            Atribución por <strong>línea</strong> (<code>UsuarioRegistra</code>), no un mesero por
+            Atribución por <strong>línea</strong>, no un mesero por
             factura: con dos meseros en la misma mesa cada uno se lleva lo suyo, en vez de
             acreditarle todo a uno. Una fila por <strong>persona × turno</strong>; el turno lo
             define la caja que cobró (<code>111</code> / <code>222</code>), no el reloj.

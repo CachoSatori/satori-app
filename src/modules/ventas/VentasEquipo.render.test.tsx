@@ -57,7 +57,9 @@ vi.mock('../../shared/api/ventasMix', async orig => ({
   }),
 }))
 
+import { readFileSync } from 'node:fs'
 import VentasEquipo from './VentasEquipo'
+import { umbralMuestraChica } from './equipoV2'
 import { cargarLecturaRango } from './resumenV2Datos'
 import { tocarCifra } from './barraVentas.testutil'
 import { COLUMNAS_EQUIPO, GRUPOS_EQUIPO } from './columnasEquipo'
@@ -174,7 +176,7 @@ describe('«Equipo» · la ficha no deja a la vista un error viejo (menor 2 del 
     const [a, b] = filasEquipo()
     expect(b).toBeDefined()
     abrirFicha(a)
-    await waitFor(() => expect(alerta()?.textContent).toContain('caída de prueba'))
+    await waitFor(() => expect(alerta()?.textContent).toContain('No se pudo leer el PoS. Tocá «Reintentar»'))
     fireEvent.click(screen.getByRole('button', { name: 'Listo' }))
     abrirFicha(b)
     await screen.findByRole('dialog', { name: b.getAttribute('data-salonero')! })
@@ -288,6 +290,20 @@ describe('«Equipo» · en el celular (rediseño, PR 5)', () => {
     const n = renglones().map(li => Number(li.querySelector('.v b')!.textContent))
     expect(n).toEqual([...n].sort((a, b) => b - a))
     expect(renglones()[0].querySelector('.v small')!.textContent).toBe('Personas (PAX)')
+  })
+
+  it('en gris, quien tiene menos personas que la muestra mínima, y nadie más', async () => {
+    await abrirLista('p=rango&desde=2026-11-08&hasta=2026-11-17')
+    fireEvent.change(screen.getByLabelText('Ordenar por'), { target: { value: 'personas' } })
+    const personas = (li: Element) => Number(li.querySelector('.v b')!.textContent)
+    const grises = renglones().filter(li => li.getAttribute('data-muestra-chica') === 'si')
+    expect(grises.map(personas)).toEqual(renglones().map(personas).filter(n => n < umbralMuestraChica(10)))
+    for (const li of renglones()) expect(li.querySelector('.t small')!.textContent!.includes('muestra chica')).toBe(grises.includes(li))
+    expect(grises.length).toBeGreaterThan(0)
+    expect(grises.length).toBeLessThan(renglones().length)
+    expect(document.querySelector('[data-fila="general"]')!.hasAttribute('data-muestra-chica')).toBe(false)
+    // La marca se ve: la regla la pinta de gris.
+    expect(readFileSync('src/modules/ventas/ventasNav.css', 'utf8')).toMatch(/\.vt-lista-equipo \[data-muestra-chica\] b \{ color: var\(--c-gris\)/)
   })
 
   it.each(['owner', 'contador'])('%s: la ficha trae las 20 cifras con el rótulo y el valor de la tabla de la compu', async r => {

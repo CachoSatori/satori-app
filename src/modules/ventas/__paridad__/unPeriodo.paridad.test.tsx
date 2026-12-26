@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useEffect, type ReactElement } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { baseFicticia } from './baseFicticia.fixture'
-import { comparar } from './equivalencias.testutil'
+import { comparar, EQUIVALENCIAS } from './equivalencias.testutil'
 import { aplanar, leerPantalla, partir } from './loQueSeLee.testutil'
 
 const AHORA = new Date('2026-12-18T02:40:00Z')   // jueves 17-dic, 20:40 en Costa Rica (en UTC ya es 18)
@@ -140,9 +140,15 @@ async function icpViejo(desde: string, hasta: string, mes: string) {
 /** «Diciembre 2026» contra «16–22 nov»: el nombre del período va en el rótulo del ICP; la cifra es la misma. */
 const sinNombre = (m: Map<string, string[]>, menos: RegExp = /^$/) =>
   new Map([...m].filter(([k]) => !menos.test(k)).map(([k, v]) => [k.replace(/^ICP Restaurante — [^›]*?(?= ›|$)/, 'ICP Restaurante'), v]))
+// PR 9 · los dos textos de las lentes que nombraban el artículo del PoS por su número (677). La foto no los tiene: recién salen al leer.
+const DE_LAS_LENTES = [
+  { main: /^(Lo que cada uno comandó, línea por línea\. .* El PAX propio son las) unidades del artículo # que esa persona registró\.$/, ahora: '$1 personas que ese usuario cargó en el PoS.', lugar: 0, codigo: '677' },
+  { main: /^(Quién corrió la mesa: el dueño es quien) registró el #(, y se lleva la factura entera, .*)$/, ahora: '$1 cargó las personas de la mesa$2', lugar: 0, codigo: '677' },
+]
+const usadas = new Set<unknown>()
 const iguales = (a: Map<string, string[]>, b: Map<string, string[]>) => {
   expect(a.size).toBeGreaterThan(0)
-  expect(comparar(a, b, { renombres: [], repartos: [] })).toEqual([])
+  expect(comparar(a, b, { ...EQUIVALENCIAS, codigos: DE_LAS_LENTES }, usadas as Parameters<typeof comparar>[3])).toEqual([])
 }
 
 beforeAll(async () => {
@@ -185,16 +191,20 @@ describe('el mismo rango da las mismas cifras que main', () => {
   }, 60_000)
 })
 
+it('los dos textos de las lentes se usaron (corre después de los casos)', () => {
+  expect(DE_LAS_LENTES.filter(c => !usadas.has(c))).toEqual([])
+})
+
 describe('ICP · la tendencia sigue siendo de seis meses', () => {
-  /** Las barras: mes y porcentaje del restaurante, y alto y color de cada salonero. */
+  /** Las barras: mes y porcentaje del restaurante, y alto y mes de cada salonero. */
   const barras = (html: string) => {
     const caja = document.createElement('div')
     caja.innerHTML = html
     const kpi = [...caja.querySelectorAll('.vt-kpi')].find(k => k.textContent!.startsWith('Tendencia mensual'))!
-    const chicas = [...caja.querySelectorAll('div')].filter(d => d.style.height === '32px')
+    const chicas = [...caja.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '32px' || d.dataset.barras === 'salonero')
     return {
-      restaurante: [...kpi.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '60px').flatMap(g => [...g.children].map(c => c.textContent)),
-      saloneros: Object.fromEntries(chicas.map(g => [g.previousElementSibling!.textContent!, [...g.children].map(c => `${(c.firstElementChild as HTMLElement).style.height} ${c.textContent}`)])),
+      restaurante: [...kpi.querySelectorAll<HTMLElement>('div')].filter(d => d.style.height === '60px' || d.dataset.barras === 'restaurante').flatMap(g => [...g.children].map(c => c.textContent)),
+      saloneros: Object.fromEntries(chicas.map(g => [g.previousElementSibling!.textContent!, [...g.children].map(c => `${[...c.querySelectorAll('div')].find(d => d.style.height.endsWith('%'))!.style.height} ${c.textContent}`)])),
     }
   }
   it('dice lo mismo que main, con cualquier período, y lo avisa', async () => {

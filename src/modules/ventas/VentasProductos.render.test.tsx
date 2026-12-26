@@ -51,6 +51,95 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
+describe('buscador (viene del «Mix» viejo)', () => {
+  const buscar = async (texto: string, q = 'p=mes&d=2026-10-01') => {
+    abrir(q)
+    await screen.findByRole('table', { name: 'Mix por categoría' })
+    await abrirSeccion('Los más vendidos')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar un producto' }), { target: { value: texto } })
+  }
+  const nombres = () => within(screen.getByRole('table', { name: 'Productos encontrados' })).getAllByRole('row').slice(1).map(r => r.textContent)
+
+  it('vacío, los más vendidos; escrito, los que coinciden por nombre o código, con su venta', async () => {
+    await buscar('')
+    expect(screen.getByRole('table', { name: 'Los más vendidos' })).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'CERVÉZA' } })
+    expect(screen.queryByRole('table', { name: 'Los más vendidos' })).toBeNull()
+    expect(nombres()).toEqual([`CERVEZABebida${fi(30_000)}30${fi(1_000)}`])
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '31' } })
+    expect(nombres()).toHaveLength(1)
+    expect(nombres()[0]).toContain('SAKE')
+  })
+
+  it('respeta el canal, dice cuáles no vendieron y no mezcla las cortesías', async () => {
+    await buscar('sake', 'p=mes&d=2026-10-01&canal=salon')
+    expect(screen.queryByRole('table', { name: 'Productos encontrados' })).toBeNull()
+    expect(document.body.textContent).toContain('Ningún producto vendido en el período por este canal coincide.')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tempura' } })
+    expect(document.body.textContent).toContain('Sin ventas en el período: TEMPURA.')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'regalo' } })
+    expect(document.body.textContent).toContain('están en «Regalías»')
+    expect(api.getVentasProductos).toHaveBeenCalledTimes(3)          // buscar no lee nada
+  })
+})
+
+describe('lo que vino de «Mix» e «Ing. Menú» (PR 9)', () => {
+  const linea = (rotulo: string) => [...document.querySelectorAll('[data-bloque="ticket-item"] dt')].find(e => e.textContent === rotulo)!.nextElementSibling!
+  const ver = async (q: string) => { abrir(q); await screen.findByRole('table', { name: 'Mix por categoría' }) }
+
+  it('ticket por ítem y unidades: los de la tabla, contra las dos bases, y siguen el canal', async () => {
+    await ver('p=mes&d=2026-10-01')
+    // ₡140.000 ÷ 42 vendidas; la base, ₡90.000 ÷ 42.
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(3_333))
+    expect([...linea('Ticket por ítem').querySelectorAll('[data-base]')].map(b => b.textContent)).toEqual([`▲ +55,6 % anterior (${fi(2_143)})`, `▲ +55,6 % año pasado (${fi(2_143)})`])
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('42')
+    cleanup()
+    await ver('p=mes&d=2026-10-01&canal=delivery')
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(5_000))
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('2')
+  })
+
+  it('el artículo de personas (PAX) sigue en su fila, pero no suma en «Unidades» ni en el ticket, tampoco en las bases', async () => {
+    api.getVentasProductos.mockImplementation(async (_l: string, desde: string) => {
+      const r = delPeriodo(1), n = desde === '2026-10-01' ? 90 : 7
+      return { ...r, productos: [...r.productos, { ...r.productos[0], codigo: '677', nombre: 'PAX', familia: 19, categoria: 'pax', unidades: n, unidadesCero: n, montoCts: 0 }] }
+    })
+    await ver('p=mes&d=2026-10-01')
+    expect(document.querySelector('tr[data-categoria="pax"]')!.textContent).toContain('90')
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('42')
+    expect([...linea('Unidades').querySelectorAll('[data-base]')].map(b => b.textContent!.match(/\((.+)\)/)![1])).toEqual(['42', '42'])
+    expect(linea('Unidades').textContent).not.toContain('en ₡0')
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(2_143))
+    expect(document.body.textContent).toContain('No cuenta el artículo de personas (PAX).')
+  })
+
+  it('en la compu, el producto dice qué parte es de su sección y su cambio', async () => {
+    await ver('p=mes&d=2026-10-01')
+    const tabla = screen.getByRole('table', { name: 'Mix por categoría' })
+    fireEvent.click(within(tabla).getByRole('button', { name: /Bebida/ }))
+    fireEvent.click(within(tabla).getByRole('button', { name: /BEBIDAS/ }))
+    expect([...tabla.querySelectorAll('tr[data-producto] td:nth-child(2) .vt-de-seccion')].map(e => e.textContent)).toEqual(['75,0 % de Bebida', '25,0 % de Bebida'])
+    expect(tabla.querySelector('tr[data-producto] td:nth-child(3)')!.textContent).toBe('0,0 ptsde Bebida')
+  })
+
+  it('popularidad: comida y bebida por separado, cada una con sus productos y su umbral', async () => {
+    await ver('p=mes&d=2026-10-01')
+    await abrirSeccion('Ingeniería de menú')
+    const filas = (n: string) => within(screen.getByRole('table', { name: n })).getAllByRole('row').slice(1).map(r => [...r.children].map(c => c.textContent))
+    expect(filas('Popularidad de comida')).toEqual([['GYOZA', '10', '100,0 %', 'Sí']])
+    expect(filas('Popularidad de bebida')).toEqual([['CERVEZA', '30', '93,8 %', 'Sí'], ['SAKE', '2', '6,3 %', 'No']])
+    expect(document.querySelector('[data-bloque="popularidad-bebida"]')!.textContent).toContain('0,70 ÷ 2 bebidas (35,0 %)')
+  })
+
+  it('sin comida en el canal, queda solo la de bebida; el contador no ve ninguna', async () => {
+    await ver('p=mes&d=2026-10-01&canal=delivery')
+    expect(screen.getByText('Popularidad de bebida · 1 de 1 populares')).toBeTruthy()
+    cleanup(); role = 'contador'
+    await ver('p=mes&d=2026-10-01')
+    expect(screen.queryByText('Ingeniería de menú')).toBeNull()
+  })
+})
+
 describe('VentasProductos', () => {
   it.each(['owner', 'manager', 'contador'])('%s ve el mix por categoría con la neta de «Resumen» y lo que no es venta aparte', async r => {
     role = r
@@ -109,7 +198,8 @@ describe('VentasProductos', () => {
   it('error: lo avisa y no pinta números', async () => {
     api.getVentasProductos.mockRejectedValue(new Error('No autorizado para este local'))
     abrir('p=mes&d=2026-10-01')
-    expect((await screen.findByRole('alert')).textContent).toContain('No autorizado para este local')
+    expect((await screen.findByRole('alert')).textContent).toContain('No se pudo leer el PoS. Tocá «Reintentar»')
+    expect(document.body.textContent).not.toContain('No autorizado')
     expect(screen.queryByRole('table', { name: 'Mix por categoría' })).toBeNull()
   })
 
@@ -187,7 +277,11 @@ describe('VentasProductos', () => {
       const prod = fam.querySelector('li[data-producto="10"]')!
       fireEvent.click(prod.querySelector('button')!)
       expect(prod.querySelector('.t b')!.textContent).toBe('GYOZA')
-      expect(leer(prod)).toEqual({ Venta: fi(100_000), '% de la venta': comida[1], Unidades: '10', 'Precio por ítem': fi(10_000) })
+      expect(leer(prod)).toEqual({
+        Venta: fi(100_000), '% de la venta': comida[1], Unidades: '10', 'Precio por ítem': fi(10_000),
+        // PR 9: su parte de la sección, y contra las mismas bases de arriba.
+        '% de Comida': '100,0 %', ...Object.fromEntries(cab.slice(2, 4).map(c => [`% de Comida ${c}`, '0,0 pts'])),
+      })
       expect(screen.getByTestId('productos-neta').textContent).toBe(fi(140_000))
     })
     it('«Los más vendidos», «Suben y bajan» y «Sin ventas», también en lista', async () => {

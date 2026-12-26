@@ -114,11 +114,3 @@ export function useSnapshotEnVivo(local: string | null, fecha = '', pintar: (f: 
     releyendo, volviendo, leer, reintentar,
   }
 }
-
-/** Por qué no se pudo leer y qué hacer, para la persona. Nunca el texto de la base. */
-export function queHacer(error: unknown): string {
-  const m = error && typeof error === 'object' && 'message' in error ? String(error.message) : ''
-  if (/JWT|token/i.test(m)) return 'Puede que la sesión se haya vencido. Tocá «Reintentar»; si sigue, salí y volvé a entrar.'
-  if (error === null || /fetch|network|load failed|timeout|abort/i.test(m)) return 'La base no contestó. Revisá internet y tocá «Reintentar».'
-  return 'Tocá «Reintentar». Si sigue, avisá a la gerencia.'
-}

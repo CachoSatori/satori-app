@@ -21,3 +21,8 @@
 .vc-estado { font-size: 0.72rem; color: var(--c-gris); min-height: 44px; display: inline-flex; align-items: center; }
 .vc-familias { margin-top: 1.5rem; }
 .vc-familias summary { cursor: pointer; font-size: 0.85rem; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+/* En el celular: un renglón por producto y, al tocarlo, el cajón con los controles a lo ancho. */
+.vc-renglones .vc-marca { font-weight: 400; font-size: 13px; }
+.vc-renglones .vt-seccion-flecha { width: 8px; height: 8px; margin: 0 4px; transform: rotate(-45deg); }
+.vc-ficha .vc-controles { flex-direction: column; align-items: stretch; gap: 12px; margin: 12px 0; }
+.vc-ficha .vc-controles :is(select, input) { width: 100%; box-sizing: border-box; min-height: 48px; font-size: 16px; }

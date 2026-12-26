@@ -322,7 +322,7 @@ export default function VentasModule() {
   const avisosEnSeccion = abiertas.some(v => !VISTAS_SIN_DIAS.has(v))
 
   return (
-    <div className="vt-module">
+    <div className="vt-module est">
 
       {/* Header */}
       <div className="vt-module-header">

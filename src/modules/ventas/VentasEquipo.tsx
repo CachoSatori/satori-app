@@ -276,7 +276,7 @@ function Contenido({ d, periodo, bases, metas, detalle, local, mix }: ContenidoP
           <summary>Cómo se calcula</summary>
           {/* Un solo texto, en tres renglones: el mismo que estaba al pie de la tabla. */}
           <p className="est-nota vt-calc-texto">
-            Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (D4, como «Resumen»).
+            Venta por persona: neta de salón de SUS mesas ÷ sus personas, con las mesas sin pax estimadas (como «Resumen»).
             «Prom/PAX cargado» es la cifra de antes, solo con personas cargadas. «vs equipo de su turno»: contra la venta por
             persona del equipo en los mismos turnos de caja que trabajó. En gris: menos de {umbralMuestraChica(periodo.dias)} personas en el
             período (muestra chica; 10 por día, hasta 30).{' '}

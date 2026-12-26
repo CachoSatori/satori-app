@@ -28,9 +28,10 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { fi } from './ventasUtils'
 import {
   CANALES_PRODUCTOS, ROLES_INGENIERIA, cambioEnPuntos, categoriaQueMasMovio, masVendidos, mesesPorCategoria, mixDelPeriodo, popularidad,
-  rangoDoceMeses, sinVentas, subenYBajan, type CanalProductos, type MixV2,
+  rangoDoceMeses, sinVentas, subenYBajan, type CanalProductos, type MixV2, type ProductoV2,
 } from './productosV2'
 import { rotuloCategoria } from './catalogoAjustes'
+import { buscarProductos, coincide } from './buscarProductos'
 import MixPorPersonaBloque from './MixPorPersonaBloque'
 import { CORTO_BASE } from './cortoBase'
 import { FilaDatos, ListaDatos } from './ListaDatos'
@@ -108,6 +109,8 @@ export default function VentasProductos() {
   }
 
   const bloques = useBloques<BloqueProductos>()
+  // Vive acá para que lo escrito siga al cambiar de período, de canal o de local.
+  const [busca, setBusca] = useState('')
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (
     <>
@@ -142,7 +145,7 @@ export default function VentasProductos() {
         </div>
       )}
       {l && <Contenido l={l} periodo={periodo} bases={basesDe(estado.comparar)} canal={canal} local={local}
-        veIngenieria={ROLES_INGENIERIA.includes(role)} bloques={bloques} />}
+        veIngenieria={ROLES_INGENIERIA.includes(role)} bloques={bloques} busca={busca} onBusca={setBusca} />}
     </div>
   )
 }
@@ -151,9 +154,9 @@ type Periodo = ReturnType<typeof periodoDeBarra>['periodo']
 
 type BloqueProductos = 'mix-persona' | 'popularidad' | 'mas-vendidos' | 'sin-ventas' | 'doce-meses'
 
-function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
+function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, busca, onBusca }: {
   l: Lectura; periodo: Periodo; bases: BaseId[]; canal: CanalProductos; local: string; veIngenieria: boolean
-  bloques: Bloques<BloqueProductos>
+  bloques: Bloques<BloqueProductos>; busca: string; onBusca: (t: string) => void
 }) {
   const mix = useMemo(() => mixDelPeriodo(l.periodo, canal), [l, canal])
   const mixBases = useMemo(() => Object.fromEntries(bases.map(id => {
@@ -175,7 +178,6 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
   const movio = categoriaQueMasMovio(mix, mix0)
   const rpcBase0 = base0 ? l.bases[base0] ?? null : null
   const sube = rpcBase0 ? subenYBajan(l.periodo, rpcBase0, canal) : null
-  const top = masVendidos(l.periodo, canal)
   const sin = sinVentas(l.periodo, periodo.desde)
   const pop = veIngenieria ? popularidad(l.periodo, 'comida', canal) : null
 
@@ -363,32 +365,9 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
           </div>
         </SeccionVentas>
         )}
-        <SeccionVentas id="mas-vendidos" nombre="Los más vendidos" titular="Venta, unidades y precio por ítem"
+        <SeccionVentas id="mas-vendidos" nombre="Los más vendidos" titular="Venta, unidades y precio por ítem · buscá cualquier producto"
           abierta={bloques.abierta('mas-vendidos')} onAlternar={() => bloques.alternar('mas-vendidos')}>
-          {!ancho ? (
-            <ListaDatos etiqueta="Los más vendidos" columna="Producto">
-              {top.map(p => (
-                <FilaDatos key={`${p.clave}|${p.categoria}`} nombre={p.nombre} sub={rotuloCategoria(p.categoria)} valor={colones(p.montoCts)} rotulo="Venta"
-                  datos={[{ rotulo: 'Unidades', valor: num(p.unidades) }, { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) }]} />
-              ))}
-            </ListaDatos>
-          ) : (
-          <div className="vt-tabla-caja">
-        <table className="vt-tbl" aria-label="Los más vendidos">
-          <thead><tr><th>Producto</th><th className="r">Venta</th><th className="r">Unidades</th><th className="r">Precio por ítem</th></tr></thead>
-          <tbody>
-            {top.map(p => (
-              <tr key={`${p.clave}|${p.categoria}`}>
-                <td>{p.nombre}<span className="vt2-sub">{rotuloCategoria(p.categoria)}</span></td>
-                <td className="r">{colones(p.montoCts)}</td>
-                <td className="r">{num(p.unidades)}</td>
-                <td className="r">{p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-          )}
+          <MasVendidos rpc={l.periodo} canal={canal} sin={sin} busca={busca} onBusca={onBusca} />
         </SeccionVentas>
         <SeccionVentas id="sin-ventas" nombre="Sin ventas en el período" titular={`${sin.length} ${sin.length === 1 ? 'producto' : 'productos'}`}
           abierta={bloques.abierta('sin-ventas')} onAlternar={() => bloques.alternar('sin-ventas')}>
@@ -419,10 +398,72 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
       </div>
 
       <p className="vt2-nota" data-bloque="productos-falta">
-        Todavía no se ve acá: el segundo nivel de bebida (cervezas, vinos, cocteles), que llega del PoS con la 3.1c; las
+        Todavía no se ve acá: el segundo nivel de bebida (cervezas, vinos, cocteles), que todavía no llega del PoS; las
         bebidas por persona siguen en «Resumen → Salón en detalle».
       </p>
     </>
+  )
+}
+
+/** Hasta cuántos productos encontrados se dibujan. */
+const MAX_BUSCADOS = 50
+
+/** Los diez más vendidos; con algo escrito en el buscador, cualquier producto de venta del período. */
+function MasVendidos({ rpc, canal, sin, busca, onBusca }: {
+  rpc: VentasProductosRpc; canal: CanalProductos; sin: ReturnType<typeof sinVentas>; busca: string; onBusca: (t: string) => void
+}) {
+  const encontrados = useMemo(() => buscarProductos(rpc, canal, busca), [rpc, canal, busca])
+  const quietos = sin.filter(s => coincide(s, busca))
+  const sobran = encontrados.length > MAX_BUSCADOS
+  return (
+    <>
+      <label className="est vt-buscar"><span>Buscar un producto</span>
+        <input type="search" placeholder="Nombre o código" value={busca} onChange={e => onBusca(e.target.value)} />
+      </label>
+      {!busca.trim() ? <TablaProductos etiqueta="Los más vendidos" productos={masVendidos(rpc, canal)} /> : (
+        <>
+          <p className="vt2-nota" role="status">
+            {encontrados.length === 0
+              ? `Ningún producto vendido en el período${canal !== 'todos' ? ' por este canal' : ''} coincide. Las cortesías y el consumo del personal están en «Regalías».`
+              : `${encontrados.length} ${encontrados.length === 1 ? 'producto' : 'productos'}${sobran ? `: se ven los ${MAX_BUSCADOS} de más venta; escribí más letras` : ''}.`}
+            {quietos.length > 0 && ` Sin ventas en el período: ${quietos.slice(0, 5).map(s => s.nombre).join(' · ')}${quietos.length > 5 ? ` y ${quietos.length - 5} más` : ''}.`}
+          </p>
+          {encontrados.length > 0 && <TablaProductos etiqueta="Productos encontrados" productos={encontrados.slice(0, MAX_BUSCADOS)} />}
+        </>
+      )}
+    </>
+  )
+}
+
+function TablaProductos({ etiqueta, productos }: { etiqueta: string; productos: ProductoV2[] }) {
+  const ancho = useAncho()
+  const precio = (p: ProductoV2) => (p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts))
+  if (!ancho) {
+    return (
+      <ListaDatos etiqueta={etiqueta} columna="Producto">
+        {productos.map(p => (
+          <FilaDatos key={`${p.clave}|${p.categoria}`} nombre={p.nombre} sub={rotuloCategoria(p.categoria)} valor={colones(p.montoCts)} rotulo="Venta"
+            datos={[{ rotulo: 'Unidades', valor: num(p.unidades) }, { rotulo: 'Precio por ítem', valor: precio(p) }]} />
+        ))}
+      </ListaDatos>
+    )
+  }
+  return (
+    <div className="vt-tabla-caja">
+      <table className="vt-tbl" aria-label={etiqueta}>
+        <thead><tr><th>Producto</th><th className="r">Venta</th><th className="r">Unidades</th><th className="r">Precio por ítem</th></tr></thead>
+        <tbody>
+          {productos.map(p => (
+            <tr key={`${p.clave}|${p.categoria}`}>
+              <td>{p.nombre}<span className="vt2-sub">{rotuloCategoria(p.categoria)}</span></td>
+              <td className="r">{colones(p.montoCts)}</td>
+              <td className="r">{num(p.unidades)}</td>
+              <td className="r">{precio(p)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

@@ -51,6 +51,38 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
+describe('buscador (viene del «Mix» viejo)', () => {
+  const buscar = async (texto: string, q = 'p=mes&d=2026-10-01') => {
+    abrir(q)
+    await screen.findByRole('table', { name: 'Mix por categoría' })
+    await abrirSeccion('Los más vendidos')
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar un producto' }), { target: { value: texto } })
+  }
+  const nombres = () => within(screen.getByRole('table', { name: 'Productos encontrados' })).getAllByRole('row').slice(1).map(r => r.textContent)
+
+  it('vacío, los más vendidos; escrito, los que coinciden por nombre o código, con su venta', async () => {
+    await buscar('')
+    expect(screen.getByRole('table', { name: 'Los más vendidos' })).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'CERVÉZA' } })
+    expect(screen.queryByRole('table', { name: 'Los más vendidos' })).toBeNull()
+    expect(nombres()).toEqual([`CERVEZABebidas${fi(30_000)}30${fi(1_000)}`])
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '31' } })
+    expect(nombres()).toHaveLength(1)
+    expect(nombres()[0]).toContain('SAKE')
+  })
+
+  it('respeta el canal, dice cuáles no vendieron y no mezcla las cortesías', async () => {
+    await buscar('sake', 'p=mes&d=2026-10-01&canal=salon')
+    expect(screen.queryByRole('table', { name: 'Productos encontrados' })).toBeNull()
+    expect(document.body.textContent).toContain('Ningún producto vendido en el período por este canal coincide.')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'tempura' } })
+    expect(document.body.textContent).toContain('Sin ventas en el período: TEMPURA.')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'regalo' } })
+    expect(document.body.textContent).toContain('están en «Regalías»')
+    expect(api.getVentasProductos).toHaveBeenCalledTimes(3)          // buscar no lee nada
+  })
+})
+
 describe('VentasProductos', () => {
   it.each(['owner', 'manager', 'contador'])('%s ve el mix por categoría con la neta de «Resumen» y lo que no es venta aparte', async r => {
     role = r

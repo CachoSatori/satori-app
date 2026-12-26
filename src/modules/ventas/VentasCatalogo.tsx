@@ -5,7 +5,10 @@
 //
 // Quién: owner y manager (este, solo de sus locales: lo cuidan `getLocalesVentas` y la base). El contador no ve la vista
 // (D-7). El NOMBRE de una familia lo cambia solo el owner (mig 204).
-import { useCallback, useEffect, useMemo, useState } from 'react'
+//
+// Rediseño de usabilidad (dic-2026, PR 9): en el celular, un renglón por producto; al tocarlo se edita en un cajón, con los
+// mismos controles y el mismo guardado que la lista de la compu.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { todayCR } from '../../shared/utils'
 import { alEscribir, errorDeNumeros, leerCuadro, valorInput } from '../../shared/cuadrosNumericos'
@@ -22,6 +25,9 @@ import {
   type FilaCatalogo, type Ficha, type FiltrosCatalogo,
 } from './catalogoAjustes'
 import { rotuloClase } from './mixPorPersona'
+import HojaVentas from './HojaVentas'
+import { useAncho } from './useAncho'
+import { useFichaEnHistorial } from './useFichaEnHistorial'
 import './ventasCatalogo.css'
 
 /** Lo leído, con el local y la vuelta a la que corresponde: lo de otro local (o de antes de «Reintentar») no se muestra. */
@@ -91,11 +97,24 @@ export default function VentasCatalogo() {
     return [...vistas].sort((a, b) => a - b)
   }, [filas])
 
+  const ancho = useAncho()
+  // En el celular, el producto que se está editando. Va con su local: el mismo código existe en los dos.
+  const ficha = useFichaEnHistorial('productoCatalogo')
+  const enFicha = rpc && ficha.abierta !== null ? filas.find(p => `${local}|${p.codigo}` === ficha.abierta) ?? null : null
+  // Una recarga de la página conserva el paso del historial pero no el local elegido: si no es de este, se cierra.
+  const { cerrar: cerrarFicha } = ficha
+  const perdida = !!rpc && ficha.abierta !== null && (ancho || !enFicha)
+  useEffect(() => { if (perdida) cerrarFicha() })
+  const abrirFicha = (p: FilaCatalogo) => { setHecho(null); setAviso(null); ficha.abrir(`${local}|${p.codigo}`) }
+
   const releer = () => setRecarga(x => x + 1)
   const reintentar = () => setVuelta(x => x + 1)
   const elegirLocal = (l: string) => { setLocal(l); setPagina(1); setPendiente({}); setBorrador({}); setErrorFila({}); setAviso(null); setHecho(null) }
 
+  /** Los que se están guardando: salir del cuadro y cerrar el cajón a la vez no pueden mandarlo dos veces. */
+  const enCurso = useRef(new Set<string>())
   const guardar = useCallback(async (p: FilaCatalogo, ficha: Ficha) => {
+    enCurso.current.add(p.codigo)
     setAviso(null); setHecho(null)
     setErrorFila(prev => { const n = { ...prev }; delete n[p.codigo]; return n })
     setPendiente(prev => ({ ...prev, [p.codigo]: ficha }))
@@ -109,6 +128,7 @@ export default function VentasCatalogo() {
       setErrorFila(prev => ({ ...prev, [p.codigo]: msg }))
       setAviso(`${p.nombre}: ${msg} Quedó como estaba.`)
     } finally {
+      enCurso.current.delete(p.codigo)
       setPendiente(prev => { const n = { ...prev }; delete n[p.codigo]; return n })
       setBorrador(prev => { const n = { ...prev }; delete n[p.codigo]; return n })
     }
@@ -128,7 +148,7 @@ export default function VentasCatalogo() {
     return errorDeNumeros([{ nombre: `Rinde · ${p.nombre}`, valor: borrador[p.codigo], ...REGLA_RINDE }])
   }
   const confirmarRinde = (p: FilaCatalogo) => {
-    if (!(p.codigo in borrador)) return
+    if (!(p.codigo in borrador) || enCurso.current.has(p.codigo)) return
     if (avisoRinde(p)) return            // fuera de 1–20 o ilegible: no se manda
     const ficha = fichaConRinde(p, borrador[p.codigo])
     if (ficha) void guardar(p, ficha)
@@ -136,6 +156,16 @@ export default function VentasCatalogo() {
   }
 
   const filtro = <K extends keyof FiltrosCatalogo>(k: K, v: FiltrosCatalogo[K]) => { setFiltros(f => ({ ...f, [k]: v })); setPagina(1) }
+
+  const controles = (p: FilaCatalogo, r: CatalogoProductosRpc) => (
+    <ControlesProducto p={p} edita={edita} pendiente={pendiente[p.codigo]}
+      borrador={borrador[p.codigo]} tieneBorrador={p.codigo in borrador}
+      avisoRinde={avisoRinde(p)} error={errorFila[p.codigo]}
+      editables={r.categoriasEditables} clases={r.clasesMix}
+      onCategoria={v => elegirCategoria(p, v)} onClase={v => elegirClase(p, v)}
+      onRinde={v => setBorrador(prev => ({ ...prev, [p.codigo]: v }))}
+      onConfirmarRinde={() => confirmarRinde(p)} />
+  )
 
   return (
     <div className="vt-section vc-catalogo">
@@ -148,7 +178,7 @@ export default function VentasCatalogo() {
         Inventario → Recetas.
       </p>
       <p className="vt2-nota">
-        Lo que cambiés acá todavía no se ve en «Mix» ni en «Ing. Menú»: lo va a leer la pantalla nueva de Productos.
+        Lo que cambiés acá se ve en «Productos»; las pantallas de antes («Mix» e «Ing. Menú») no lo usan.
       </p>
 
       {locales && locales.length > 1 && (
@@ -175,7 +205,7 @@ export default function VentasCatalogo() {
           {familiasSinFila.length > 0 && (
             <div className="vt2-aviso" role="note">
               Hay productos de {familiasSinFila.map(f => `la familia ${f}`).join(', ')}, que todavía no tiene fila: salen
-              como «Familia N» en «Otros». Su venta ya cuenta; la familia se carga con una migración.
+              como «Familia N» en «Otros». Su venta ya cuenta; avisá al equipo técnico para que la cargue.
             </div>
           )}
 
@@ -219,16 +249,30 @@ export default function VentasCatalogo() {
 
               {filtradas.length === 0 ? (
                 <p className="vt2-nota" data-estado="sin-resultados">Ningún producto con estos filtros.</p>
+              ) : !ancho ? (
+                <ul className="vt-lista vc-renglones" aria-label="Productos del catálogo">
+                  {visibles.map(p => (
+                    <li key={p.codigo} data-codigo={p.codigo}>
+                      <button type="button" aria-haspopup="dialog" onClick={() => abrirFicha(p)}>
+                        <span className="t"><b>{p.nombre} <Marcas p={p} /></b><small>Código {p.codigo} · {p.familia ?? '—'} {p.familiaNombre}</small></span>
+                        <span className="v"><small>{rotuloCategoria(p.categoria)}</small><small>rinde {p.rinde}</small></span>
+                        <i className="vt-seccion-flecha" aria-hidden="true" />
+                      </button>
+                      {avisoRinde(p) && enFicha !== p && <div className="vt2-aviso" role="alert">{avisoRinde(p)} No se guardó.</div>}
+                    </li>
+                  ))}
+                </ul>
               ) : (
                 <ul className="vc-lista" aria-label="Productos del catálogo">
                   {visibles.map(p => (
-                    <FilaProducto key={p.codigo} p={p} edita={edita} pendiente={pendiente[p.codigo]}
-                      borrador={borrador[p.codigo]} tieneBorrador={p.codigo in borrador}
-                      avisoRinde={avisoRinde(p)} error={errorFila[p.codigo]}
-                      editables={rpc.categoriasEditables} clases={rpc.clasesMix}
-                      onCategoria={v => elegirCategoria(p, v)} onClase={v => elegirClase(p, v)}
-                      onRinde={v => setBorrador(prev => ({ ...prev, [p.codigo]: v }))}
-                      onConfirmarRinde={() => confirmarRinde(p)} />
+                    <li key={p.codigo} className="vc-fila" data-codigo={p.codigo}>
+                      <div className="vc-producto">
+                        <span className="vc-nombre">{p.nombre}</span>
+                        <Marcas p={p} />
+                        <span className="vc-sub">Código {p.codigo} · {p.familia ?? '—'} {p.familiaNombre}</span>
+                      </div>
+                      {controles(p, rpc)}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -241,13 +285,39 @@ export default function VentasCatalogo() {
           )}
 
           <Familias rpc={rpc} local={local} edita={editaFamilias} onGuardado={releer} />
+          {!ancho && enFicha && (
+            <HojaVentas titulo={enFicha.nombre} onCerrar={ficha.cerrar}>
+              <FichaProducto key={enFicha.codigo} alSalir={() => confirmarRinde(enFicha)}>
+                <p className="vt2-nota">Código {enFicha.codigo} · {enFicha.familia ?? '—'} {enFicha.familiaNombre} <Marcas p={enFicha} /></p>
+                {controles(enFicha, rpc)}
+                {hecho && !aviso && <p className="vt2-nota" role="status">{hecho}</p>}
+              </FichaProducto>
+            </HojaVentas>
+          )}
         </>
       )}
     </div>
   )
 }
 
-interface FilaProps {
+function Marcas({ p }: { p: FilaCatalogo }) {
+  return (
+    <>
+      {p.nuevo && <span className="vc-marca">Nuevo</span>}
+      {p.cambiado && <span className="vc-marca vc-marca-cambio">Cambiado</span>}
+    </>
+  )
+}
+
+/** Lo de adentro del cajón. Al cerrarlo de cualquier manera (también con «Atrás») se confirma el «rinde», como al salir del cuadro. */
+function FichaProducto({ alSalir, children }: { alSalir: () => void; children: ReactNode }) {
+  const salir = useRef(alSalir)
+  useEffect(() => { salir.current = alSalir })
+  useEffect(() => () => salir.current(), [])
+  return <div className="vc-ficha">{children}</div>
+}
+
+interface ControlesProps {
   p: FilaCatalogo
   edita: boolean
   pendiente: Ficha | undefined
@@ -264,20 +334,14 @@ interface FilaProps {
   onConfirmarRinde: () => void
 }
 
-function FilaProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde, error, editables, clases, onCategoria, onClase, onRinde, onConfirmarRinde }: FilaProps) {
+function ControlesProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde, error, editables, clases, onCategoria, onClase, onRinde, onConfirmarRinde }: ControlesProps) {
   const guardando = !!pendiente
   const valorCategoria = pendiente ? (pendiente.categoria ?? '') : (p.categoriaPropia ?? '')
   const valorRinde = pendiente ? pendiente.rinde : tieneBorrador ? borrador : p.rinde
   const valorClase = pendiente && pendiente.claseMix !== undefined ? (pendiente.claseMix ?? '') : (p.claseMixPropia ?? '')
   const conClase = clases.length > 0 && p.claseMix !== undefined
   return (
-    <li className="vc-fila" data-codigo={p.codigo}>
-      <div className="vc-producto">
-        <span className="vc-nombre">{p.nombre}</span>
-        {p.nuevo && <span className="vc-marca">Nuevo</span>}
-        {p.cambiado && <span className="vc-marca vc-marca-cambio">Cambiado</span>}
-        <span className="vc-sub">Código {p.codigo} · {p.familia ?? '—'} {p.familiaNombre}</span>
-      </div>
+    <>
       <div className="vc-controles">
         <label className="vt2-campo"><span>Categoría</span>
           {p.bloqueada || !edita ? (
@@ -320,7 +384,7 @@ function FilaProducto({ p, edita, pendiente, borrador, tieneBorrador, avisoRinde
       </div>
       {avisoRinde && <div className="vt2-aviso" role="alert">{avisoRinde}</div>}
       {error && <div className="vt2-aviso" role="alert">{error}</div>}
-    </li>
+    </>
   )
 }
 

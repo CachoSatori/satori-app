@@ -124,7 +124,7 @@ function Contenido({ c, r, fechas }: { c: CifrasRango; r: RegaliasDeLineas; fech
     { id: 'duenos', label: 'Mesas de dueños', detalle: 'cuentas de salón de los dueños', valor: v.netaMesasDuenos, cantidad: `${v.mesasDuenos} ${v.mesasDuenos === 1 ? 'mesa' : 'mesas'}` },
     // La neta de una regalía total es ₡0 por definición: lo que vale es lo servido (lo que se habría cobrado), y ese
     // dato no lo da ninguna función de hoy por cuenta. Va «—» con la cantidad; el valor llega con la 3.4.
-    { id: 'regaliasTotales', label: 'Regalías totales', detalle: 'cuentas de salón cerradas enteras como cortesía o sin cobro · el valor servido llega con la 3.4', valor: null, cantidad: `${v.regaliasTotales} ${v.regaliasTotales === 1 ? 'cuenta' : 'cuentas'}` },
+    { id: 'regaliasTotales', label: 'Regalías totales', detalle: 'cuentas de salón cerradas enteras como cortesía o sin cobro · el valor servido todavía no se ve acá', valor: null, cantidad: `${v.regaliasTotales} ${v.regaliasTotales === 1 ? 'cuenta' : 'cuentas'}` },
     { id: 'desconocidos', grupo: { icono: '❓', titulo: 'Desconocidos', color: 'var(--c-gris)', g: r.desconocidos }, label: 'Desconocidos', detalle: 'productos sin clasificar (los 8 más grandes)', valor: r.desconocidos.total, cantidad: unidades(r.desconocidos) },
   ]
   const hayAlgo = filas.some(f => (f.valor ?? 0) > 0) || v.mesasDuenos > 0 || v.regaliasTotales > 0
@@ -198,8 +198,7 @@ function Tarjeta({ icono, titulo, color, g }: { icono: string; titulo: string; c
 function AvisoFalta() {
   return (
     <div className="vt2-aviso" role="note" data-bloque="regalias-falta" style={{ color: 'var(--c-gris)' }}>
-      <strong>Todavía no se ve acá:</strong> {FALTA_EN_REGALIAS.join(' · ')}. Llegan con la fase 3.4, que necesita una
-      función nueva en la base (con firma del dueño). Las cortesías y el consumo del personal de esta pantalla son los
+      <strong>Todavía no se ve acá:</strong> {FALTA_EN_REGALIAS.join(' · ')}. Llegan más adelante. Las cortesías y el consumo del personal de esta pantalla son los
       productos que «Ajustes → Productos» clasifica así (la misma cuenta que mostraba «Hoy»).
     </div>
   )

@@ -291,8 +291,7 @@ function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
           <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', maxWidth: '48rem' }}>
             Las tarjetas de arriba van por <strong>factura</strong>: la caja timbró, y la factura no
-            dice quién comandó. La lente por <strong>línea</strong> sí lo sabe
-            (<code>UsuarioRegistra</code>): con ella lo que timbró la caja en el salón se lee
+            dice quién comandó. La lente por <strong>línea</strong> sí lo sabe: con ella lo que timbró la caja en el salón se lee
             por persona. Es la misma lente de Saloneros por línea, para el mismo período.{' '}
             <strong>No se suma</strong> con las tarjetas.
           </div>

@@ -434,3 +434,7 @@ button.vt-nav-tab {
 .vt-contra-bases .vt2-delta { font-size: 13px; }
 .vt-contra-bases strong { font-weight: 600; color: var(--c-tinta); white-space: nowrap; }
 .vt-seccion-cuerpo .est-aviso { margin: 0 0 12px; }
+
+/* El buscador de «Los más vendidos» (rediseño de usabilidad, dic-2026, PR 9). */
+.est.vt-buscar { display: block; max-width: 420px; margin: var(--e-2) 0 var(--e-3); background: transparent; font: 400 14px/1.4 var(--font-sans); color: var(--c-gris); }
+.est.vt-buscar input { display: block; width: 100%; min-height: 48px; margin-top: 4px; padding: 0 12px; border: 1px solid var(--c-linea); border-radius: var(--radio); font: 400 16px var(--font-sans); color: var(--c-tinta); }

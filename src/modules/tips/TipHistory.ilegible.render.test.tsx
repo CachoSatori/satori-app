@@ -10,17 +10,12 @@ import type { Employee, RoleTipPoints, TipSession } from '../../shared/types/dat
 import { imitarInputNumeroDeChrome, textoVisible } from './inputNumeroComoChrome.testutil'
 
 const H = vi.hoisted(() => ({
-  savePayouts: vi.fn(async () => {}),
-  upsertTipEntry: vi.fn(async () => {}),
-  updateSessionPools: vi.fn(async () => {}),
+  corregir: vi.fn(async () => ({ caso: 'sin_pago', diferencia: 0, eleccion: null, movimiento_id: null, repetido: false })),
 }))
-vi.mock('../../shared/api/tips', () => ({
-  getTipEntriesBySession: vi.fn(async () => [ent('a'), ent('b')]),
-  upsertTipEntry: H.upsertTipEntry, deleteTipEntry: vi.fn(async () => {}), updateSessionPools: H.updateSessionPools,
-  savePayouts: H.savePayouts,
-  totalElectronicoCrc: vi.fn(() => 0),
-}))
-vi.mock('../../shared/api/cash', () => ({ reconcilePropinaEgreso: vi.fn(async () => {}) }))
+vi.mock('../../shared/api/tips', () => ({ getTipEntriesBySession: vi.fn(async () => [ent('a'), ent('b')]) }))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/api/propinaCorreccion', async orig => ({ ...await orig<object>(), corregirTurno: H.corregir,
+  leerPrevia: vi.fn(async () => (await import('./previaFalsa.testutil')).previaDe(ses, [ent('a'), ent('b')])) }))
 
 import TipHistory from './TipHistory'
 
@@ -88,8 +83,7 @@ describe('Historial → ✏ Editar · lo que se ve es lo que se valida (caso del
     await waitFor(() => expect(aviso()).toMatch(/propina ₡ de Ana Sala/))
     expect(guardar.disabled).toBe(true)
     await u.click(guardar)
-    expect(H.upsertTipEntry).not.toHaveBeenCalled()
-    expect(H.savePayouts).not.toHaveBeenCalled()
+    expect(H.corregir).not.toHaveBeenCalled()
 
     await u.clear(crcAna)
     await u.type(crcAna, '450')

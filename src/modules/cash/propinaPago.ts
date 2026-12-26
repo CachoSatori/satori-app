@@ -3,7 +3,7 @@
  *
  * La vía real de pago de propinas es una sola: un movimiento egreso_personal 'Propinas por
  * turno' desde la Registradora, con description = propKey (la convención que ya usan
- * reconcilePropinaEgreso y el saldado del pendiente). Este módulo extrae esa forma para que
+ * la corrección de un turno cerrado, mig 318, y el saldado del pendiente). Este módulo extrae esa forma para que
  * la usen las DOS puertas sin divergir:
  *   · Caja Diaria (CashTurno.pagarPropina) — movimiento con session_id del turno abierto.
  *   · Cierre del Día (CashCierre)          — movimiento a nivel día (createDayMovement).
@@ -21,7 +21,7 @@ import type { TipPayoutSummary } from '../../shared/api/tips'
 import { shiftLabel, tipShiftToCaja, dateCR } from '../../shared/utils'
 import { PROPINAS_POR_PAGAR_DESDE } from './cashUtils'
 
-// Clave del movimiento de propinas (misma convención que reconcilePropinaEgreso).
+// Clave del movimiento de propinas (la misma arma `_propina_correccion_estado`, mig 318).
 export const propKey = (p: TipPayoutSummary) => `Propinas turno ${p.session_date} ${shiftLabel(p.shift_type)}`
 
 // Forma EXACTA del egreso de propinas (la que CashTurno.pagarPropina creaba inline).

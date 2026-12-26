@@ -25,9 +25,12 @@ const LISTA_BLANCA: Record<string, string> = {
     '(otra empresa, personal, otro local) o Hacienda la rechaza, SOLO antepone «⚠ REVISAR …» a la descripción del pendiente que ' +
     'creó la 272 para ESA factura (grupo fe_servicio_272), una vez y mientras siga pendiente; nunca monto, estado, fecha, cuenta ' +
     'ni otro movimiento. La nota de débito no crea movimiento (solo una fila de aviso en caja_pendiente_fe).',
+  '318_propina_corregir_dia_cerrado.sql':
+    'PENDIENTE de la Firma del dueño (PR #672): corregir un turno de propinas cerrado escribe en dos lugares: (1) amount_crc del pago de ESE turno, solo si está pendiente o su día de caja ' +
+    'no tiene cierre completo; (2) con el día cerrado y solo si la plata se movió, UN movimiento nuevo «Ajuste de propinas». El pago de un día cerrado nunca se toca. No borra nada.',
 }
 /** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
-const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql']
+const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql', '318_propina_corregir_dia_cerrado.sql']
 
 /**
  * Migraciones anteriores a la 225 que ya escriben en cash_movements (inventario al 5-dic-2026).
@@ -72,6 +75,22 @@ export function escrituras289(sql: string): string[] {
     return !(/^m\.id = v_mov and /i.test(w) && /m\.status = 'pendiente'/.test(w) && /position\(p_aviso in coalesce\(m\.description, ''\)\) = 0/.test(w)
              && /g\.cash_movement_id = m\.id and g\.comprobante_id = p_comprobante and /.test(w) && /g\.origen = 'fe_servicio_272'/.test(w))
   })
+}
+
+/**
+ * 318 (excepción acotada): exactamente dos escrituras. El update asigna SOLO amount_crc, a SU pago por id, y vive en la rama
+ * «pendiente o día abierto»; el insert vive en la rama «día cerrado». Devuelve lo que no cumple (vacío = dentro de la excepción).
+ */
+export function escrituras318(sql: string): string[] {
+  const t = sinComentarios(sql).replace(/\s+/g, ' ')
+  const malas = t.split(';').filter(s => escribeCashMovements(s)).map(s => s.slice(s.search(ESCRITURA)).trim())
+    .filter(s => s !== 'update public.cash_movements set amount_crc = v_monto where id = v_pago' && !/^insert into public\.cash_movements \(/.test(s))
+  const cuantas = (re: RegExp) => (t.match(re) ?? []).length
+  if (cuantas(/update public\.cash_movements/gi) !== 1 || cuantas(/insert into public\.cash_movements/gi) !== 1) malas.push('cantidad de escrituras')
+  const abierto = t.indexOf("if v_caso in ('pendiente', 'dia_abierto') then"), cerrado = t.indexOf("elsif v_caso = 'dia_cerrado' then")
+  const upd = t.indexOf('update public.cash_movements'), ins = t.indexOf('insert into public.cash_movements')
+  if (!(abierto > 0 && abierto < upd && upd < cerrado && cerrado < ins)) malas.push('fuera de su rama')
+  return malas
 }
 
 function migraciones(): { version: number; texto: string; archivo: string }[] {
@@ -124,6 +143,20 @@ describe('I5 · el flujo de compras y stock no escribe cash_movements', () => {
       ['inserta un movimiento', base + ' insert into public.cash_movements (id) values (gen_random_uuid());'],
       ['borra un movimiento', base + ' delete from public.cash_movements where id = v_mov;'],
     ] as const) expect(escrituras289(sql).length, que).toBeGreaterThan(0)
+  })
+
+  it('la excepción de la 318 es SOLO el monto de su pago si el día no cerró, y un movimiento nuevo si cerró (muerde)', () => {
+    const real = migs.find(m => m.archivo === '318_propina_corregir_dia_cerrado.sql')!.texto
+    expect(escrituras318(real)).toEqual([])
+    const upd = 'update public.cash_movements set amount_crc = v_monto where id = v_pago;'
+    expect(real).toContain(upd)
+    for (const [que, sql] of [
+      ['cambia también el estado', real.replace(upd, upd.replace('v_monto', "v_monto, status = 'aprobado'"))],
+      ['sin filtrar por su pago', real.replace(upd, 'update public.cash_movements set amount_crc = v_monto;')],
+      ['pisa el pago del día cerrado', real.replace("if v_caso in ('pendiente', 'dia_abierto') then", "if v_caso in ('pendiente', 'dia_abierto', 'dia_cerrado') then")],
+      ['un segundo movimiento', real + ' insert into public.cash_movements (id) values (gen_random_uuid());'],
+      ['borra un movimiento', real + ' delete from public.cash_movements where id = v_pago;'],
+    ] as const) expect(escrituras318(sql).length, que).toBeGreaterThan(0)
   })
 
   it('el inventario de legadas (< 225) es exacto', () => {

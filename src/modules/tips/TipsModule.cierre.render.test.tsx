@@ -20,7 +20,6 @@ vi.mock('../../shared/hooks/useRealtimeRefetch', async () => {
 })
 vi.mock('../../shared/api/supabase', async () => ({ supabase: (await mundo()).supabase, ensureRealtimeHealthy: vi.fn() }))
 vi.mock('../../shared/offline/idb', async () => (await mundo()).idb.modulo)
-vi.mock('../../shared/api/cash', () => ({ reconcilePropinaEgreso: vi.fn(async () => {}) }))
 
 import TipsModule from './TipsModule'
 import { TIEMPOS } from '../../shared/api/tipsTurno'

@@ -20,6 +20,7 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
 })
 // Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
 // E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
+vi.mock('./PropinasCorregidasInicio', async () => ({ PropinasCorregidasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))   // Recetario PR 5: su propia prueba
 vi.mock('../shared/hooks/useAuth', () => ({

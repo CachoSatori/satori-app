@@ -8,16 +8,12 @@ import type { Employee, RoleTipPoints, TipSession } from '../../shared/types/dat
 
 const H = vi.hoisted(() => ({
   entries: [] as Array<Record<string, unknown>>,
-  savePayouts: vi.fn(async () => {}),
-  upsertTipEntry: vi.fn(async () => {}),
+  corregir: vi.fn(async () => ({ caso: 'sin_pago', diferencia: 0, eleccion: null, movimiento_id: null, repetido: false })),
 }))
-vi.mock('../../shared/api/tips', () => ({
-  getTipEntriesBySession: vi.fn(async () => H.entries),
-  upsertTipEntry: H.upsertTipEntry, deleteTipEntry: vi.fn(async () => {}), updateSessionPools: vi.fn(async () => {}),
-  savePayouts: H.savePayouts,
-  totalElectronicoCrc: vi.fn(() => 0),
-}))
-vi.mock('../../shared/api/cash', () => ({ reconcilePropinaEgreso: vi.fn(async () => {}) }))
+vi.mock('../../shared/api/tips', () => ({ getTipEntriesBySession: vi.fn(async () => H.entries) }))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/api/propinaCorreccion', async orig => ({ ...await orig<object>(), corregirTurno: H.corregir,
+  leerPrevia: vi.fn(async () => (await import('./previaFalsa.testutil')).previaDe(ses, H.entries)) }))
 
 import TipHistory from './TipHistory'
 
@@ -128,7 +124,7 @@ describe('Historial · ✏ Editar no acepta negativos', () => {
     expect((await screen.findByTestId('aviso-negativos')).textContent).toMatch(/^⚠ Las horas no pueden ser negativas: revisá a Empleado [ABC]\.$/)
     expect(guardar.disabled).toBe(true)
     fireEvent.click(guardar)
-    expect(H.savePayouts).not.toHaveBeenCalled()
+    expect(H.corregir).not.toHaveBeenCalled()
     fireEvent.change(horas, { target: { value: '4' } })
     await waitFor(() => expect(screen.queryByTestId('aviso-negativos')).toBeNull())
     expect(guardar.disabled).toBe(false)
@@ -139,8 +135,7 @@ describe('Historial · ✏ Editar no acepta negativos', () => {
     fireEvent.change(screen.getAllByDisplayValue('8')[0], { target: { value: '0' } })
     fireEvent.click(guardar)
     expect(await screen.findByText(/^Empleado [ABC] está marcado con 0 horas: cargale las horas que trabajó o desmarcalo\.$/)).toBeTruthy()
-    expect(H.upsertTipEntry).not.toHaveBeenCalled()
-    expect(H.savePayouts).not.toHaveBeenCalled()
+    expect(H.corregir).not.toHaveBeenCalled()
   })
 
   it('efectivo del pozo negativo → aviso y no guarda', async () => {

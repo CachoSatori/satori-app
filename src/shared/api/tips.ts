@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import type { TipSession, TipEntry, Employee, RoleTipPoints } from '../types/database'
 import { cachedFetch } from '../offline/cache'
@@ -125,7 +126,8 @@ export interface TipPayoutSummary {
   session_date:          string
   shift_type:            string   // 'AM' | 'PM'
   total_payout_crc:      number   // reparto COMPLETO (ef + elec) — para display/historial
-  total_electronico_crc: number   // porción ELECTRÓNICA — la cuenta por pagar real de Caja
+  total_electronico_crc: number   // porción ELECTRÓNICA que falta pagar — la cuenta por pagar real de Caja
+  ajustado_crc?:         number   // ya descontado arriba: ajustes de una corrección anterior que siguen en Caja (mig 318)
 }
 
 // ── Payable ELECTRÓNICO (FIRMADO propinas-efectivo-electronico) ──────────────
@@ -150,14 +152,19 @@ export function summarizeTipPayouts(rows: Array<{
   id: string; session_date: string; shift_type: string; exchange_rate: number
   pool_barra_electronico_crc: number
   tip_entries: Array<{ payout_crc: number | null; tip_amount_crc: number | null; tip_amount_usd: number | null }> | null
-}>): TipPayoutSummary[] {
+}>, ajustes: Record<string, number> = {}): TipPayoutSummary[] {
+  // `ajustes` (mig 318): si borraron el pago de un turno que ya tenía ajustes, por pagar queda el electrónico MENOS esos
+  // ajustes. Los turnos ya pagados no llegan a la lista (propinasPorPagarDe), así que ahí no cambia nada.
   return rows
     .map(s => ({
       session_id:            s.id,
       session_date:          s.session_date,
       shift_type:            s.shift_type,
       total_payout_crc:      (s.tip_entries ?? []).reduce((a, e) => a + (e.payout_crc || 0), 0),
-      total_electronico_crc: totalElectronicoCrc(s.tip_entries ?? [], s.exchange_rate, s.pool_barra_electronico_crc),
+      total_electronico_crc: ajustes[s.id]
+        ? Math.round((totalElectronicoCrc(s.tip_entries ?? [], s.exchange_rate, s.pool_barra_electronico_crc) - ajustes[s.id]) * 100) / 100
+        : totalElectronicoCrc(s.tip_entries ?? [], s.exchange_rate, s.pool_barra_electronico_crc),
+      ...(ajustes[s.id] ? { ajustado_crc: ajustes[s.id] } : {}),
     }))
     .filter(s => s.total_electronico_crc > 0)
 }
@@ -166,14 +173,21 @@ export function summarizeTipPayouts(rows: Array<{
 // anterior NO se pierde: sigue apareciendo en el turno del día siguiente hasta que
 // se pague o se deje pendiente. (Caja la filtra contra los movimientos ya registrados.)
 export async function getTipPayoutsSince(sinceDate: string): Promise<TipPayoutSummary[]> {
-  const { data, error } = await supabase
+  const leerAjustes = async (): Promise<Record<string, number>> => {
+    const { data, error } = await (supabase as unknown as SupabaseClient).rpc('propina_ajustes_desde', { p_desde: sinceDate })
+    // Base sin la 318 (la app salió antes, o se volvió atrás): no hay ajustes que descontar. Otro error SÍ corta: sin este
+    // dato se podría pagar dos veces.
+    if (error && error.code !== 'PGRST202' && error.code !== '42883') throw new Error(error.message)
+    return error ? {} : (data as Record<string, number> | null) ?? {}
+  }
+  const [{ data, error }, ajustes] = await Promise.all([supabase
     .from('tip_sessions')
     .select('id, session_date, shift_type, exchange_rate, pool_barra_electronico_crc, tip_entries ( payout_crc, tip_amount_crc, tip_amount_usd )')
     .gte('session_date', sinceDate)
     .eq('status', 'closed')
-    .order('session_date', { ascending: false })
+    .order('session_date', { ascending: false }), leerAjustes()])
   if (error) throw new Error(error.message)
-  return summarizeTipPayouts((data ?? []) as unknown as Parameters<typeof summarizeTipPayouts>[0])
+  return summarizeTipPayouts((data ?? []) as unknown as Parameters<typeof summarizeTipPayouts>[0], ajustes)
 }
 
 // ── Entradas ────────────────────────────────────────────────

@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect } from 'react'
 import type { CashMovement, CashSession, Supplier, SupplierCredit, CreditApplication } from '../../shared/types/database'
 import { updateMovementStatus, updateCashMovement, sendPagoProveedorEmail } from '../../shared/api/cash'
 import { aprobacionPropinaFields } from './propinaPago'
+import { avisoQuitarAjuste } from './ajustePropina'
 import { fi, fd } from './cashUtils'
 import { dateCR, todayCR } from '../../shared/utils'
 import { infoPendienteFe, textoVence, leerFeServicios, diaMes, type FeServicios } from './pendienteFe'
@@ -208,7 +209,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
     const msg = ids.length === 1
       ? '¿Rechazar este pendiente? Queda registrado como rechazado (no se paga, no se borra). Requiere autorización de gerencia.'
       : `¿Rechazar ${ids.length} pendientes? Quedan registrados como rechazados (no se pagan, no se borran). Requiere autorización de gerencia.`
-    if (!window.confirm(msg)) return
+    if (!window.confirm(msg + avisoQuitarAjuste(ids.map(id => movById.get(id))))) return
     if (!(await requireManager()).ok) return
     setSaving(true)
     try {

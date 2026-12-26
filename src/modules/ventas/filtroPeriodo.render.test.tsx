@@ -235,6 +235,13 @@ describe('«Hoy» abre «En vivo»', () => {
     pestana('Resumen')
     await que(`resumen|${SEMANA}|local-b|ambos`)
   })
+  it('aunque el local no esté en la dirección, le dice a «En vivo» cuál se está mirando', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    tocar(/^Más/)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Período' })).getByRole('button', { name: 'Hoy → En vivo' }))
+    await que('envivo|santa-teresa')
+  })
   it('de «Ayer» la flecha › no lleva a hoy: está apagada', async () => {
     abrir('/ventas')
     await que(`resumen|${AYER}|-|ambos`)

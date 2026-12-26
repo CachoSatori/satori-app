@@ -35,10 +35,12 @@ export const EQUIVALENCIAS: Required<Equivalencias> = {
     // PR 6 · tres títulos con un número pasan a ser el encabezado de su sección («nombre» y titular). El número es el mismo.
     // «Quincenas» · «Las últimas 12, cada una contra la suya».
     { main: /^Quincenas \(las últimas #\)$/, ahora: 'Las últimas #, cada una contra la suya' },
-    // «Popularidad de comida · 7 de 13 populares».
-    { main: /^Ingeniería de menú · popularidad de comida \(# de # populares\)$/, ahora: 'Popularidad de comida · # de # populares' },
+    // «Popularidad de comida · 7 de 13 populares · y de bebida» (la bebida, desde el PR 9: su cuenta va adentro).
+    { main: /^Ingeniería de menú · popularidad de comida \(# de # populares\)$/, ahora: 'Popularidad de comida · # de # populares · y de bebida' },
     // «Sin ventas en el período» · «29 productos».
     { main: /^Sin ventas en el período \(#\)$/, ahora: '# productos' },
+    // PR 9 · «Ingeniería de menú»: la nota ya no manda a la pantalla «Ing. Menú», que se retiró.
+    { main: /^(Popular = su parte de las unidades servidas .* costos por código \(Inventario\)); mientras tanto el margen con los costos cargados a mano sigue en «Ing\. Menú»\.$/, ahora: '$1.' },
     // PR 9 · «Por línea»: sale el nombre del campo del PoS.
     { main: /^Atribución por línea \(UsuarioRegistra\), (no un mesero por factura: .*)$/, ahora: 'Atribución por línea, $1' },
   ],

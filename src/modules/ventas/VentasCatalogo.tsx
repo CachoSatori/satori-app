@@ -177,7 +177,7 @@ export default function VentasCatalogo() {
         Inventario → Recetas.
       </p>
       <p className="vt2-nota">
-        Lo que cambiés acá se ve en «Productos»; las pantallas de antes («Mix» e «Ing. Menú») no lo usan.
+        Lo que cambiés acá se ve en «Productos».
       </p>
 
       {locales && locales.length > 1 && (

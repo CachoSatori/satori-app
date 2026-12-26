@@ -30,13 +30,11 @@ vi.mock('./VentasEnVivo',         () => vista('envivo'))
 vi.mock('./VentasEquipo',         () => vista('equipo'))
 vi.mock('./VentasSaloneroLineas', () => vista('salolineas'))
 vi.mock('./VentasProductos',      () => vista('productos'))
-vi.mock('./VentasMix',            () => vista('mix'))
 vi.mock('./VentasMetas',          () => vista('metas'))
 vi.mock('./VentasCompetencias',   () => vista('competencias'))
 vi.mock('./VentasCatalogo',       () => vista('config'))
 vi.mock('./VentasCajeros',        () => vista('cajeros'))
 vi.mock('./VentasICP',            () => vista('icp'))
-vi.mock('./VentasMenuEng',        () => vista('menueng'))
 vi.mock('./VentasResumen',        () => vista('resumen'))
 vi.mock('./VentasTiempos',        () => vista('tiempos'))
 vi.mock('./VentasMesasInternas',  () => vista('internas'))
@@ -87,7 +85,6 @@ const seVe = (vista: string) => vi.waitFor(() => {
 
 /** SPEC §12.2: `?tab=` viejo → dirección nueva (escrita a mano: si cambia el mapa, cae). */
 const REDIRECCION: Record<string, string> = {
-  mix: '/ventas?tab=productos&v=mix', menueng: '/ventas?tab=productos&v=menu',
   salolineas: '/ventas?tab=equipo&v=lineas', icp: '/ventas?tab=equipo&v=icp',
   cajeros: '/ventas?tab=equipo&v=cajas', competencias: '/ventas?tab=equipo&v=competencias',
   metas: '/ventas?tab=ajustes', config: '/ventas?tab=ajustes&v=catalogo', internas: '/ventas?tab=ajustes&v=internas',
@@ -237,9 +234,9 @@ describe('VentasModule · redirecciones (criterio 3)', () => {
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas'))
   })
 
-  it('contador con la dirección nueva de una sub-vista que no ve (Productos → Ing. Menú): abre «Resumen»', async () => {
+  it('contador con la dirección de una sub-vista que no ve (Ajustes → Catálogo): abre «Resumen»', async () => {
     role = 'contador'
-    abrir('/ventas?tab=productos&v=menu')
+    abrir('/ventas?tab=ajustes&v=catalogo')
     await seVe('resumen')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas'))
   })
@@ -258,21 +255,45 @@ describe('VentasModule · navegación', () => {
     abrir('/ventas')
     await screen.findAllByTestId('vista')
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Productos' }))
-    // 3.2: la entrada abre «Productos» definitiva; «Mix» e «Ing. Menú» viejos quedan como sub-vistas hasta la 3.6.
     await seVe('productos')
     await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos'))
-    expect(secciones()).toEqual(['Mix', 'Ing. Menú'])
-    tocar('Ing. Menú')
-    await seVe('menueng')
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=menu'))
-    tocar('Mix')
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=mix'))
-    expect(enTexto('.vt-seccion-cuerpo')).toEqual(['mix', 'menueng'])
-    tocar('Mix')
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos&v=menu'))
-    tocar('Ing. Menú')
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=productos'))
+    expect(secciones()).toEqual([])
+    fireEvent.click(within(menu()).getByRole('tab', { name: 'Equipo' }))
+    await seVe('equipo')
+    tocar('Por línea')
+    await seVe('salolineas')
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&v=lineas'))
+    tocar('ICP')
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&v=icp'))
+    expect(enTexto('.vt-seccion-cuerpo')).toEqual(['icp', 'salolineas'])
+    tocar('ICP')
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo&v=lineas'))
+    tocar('Por línea')
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=equipo'))
+    await seVe('equipo')
+  })
+
+  // PR 9 del rediseño: «Mix» e «Ing. Menú» se retiraron. Sus enlaces abren «Productos», con el aviso y nunca vacía.
+  it.each([
+    ['owner', 'tab=mix', 'tab=productos&p=mesALaFecha', '«Mix»'],
+    ['contador', 'tab=productos&v=mix', 'tab=productos&p=mesALaFecha', '«Mix»'],
+    ['manager', 'tab=menueng', 'tab=productos&p=mesALaFecha', '«Ing. Menú»'],
+    ['contador', 'tab=productos&v=menu', 'tab=productos&p=mesALaFecha', '«Ing. Menú»'],
+    ['owner', 'tab=productos&v=mix&p=semana&d=2026-11-10&local=local-b&canal=salon', 'tab=productos&p=semana&d=2026-11-10&local=local-b&canal=salon', '«Mix»'],
+  ])('%s con ?%s guardado: «Productos» con su período, su local y el aviso; al tocar otra pestaña el aviso se va', async (r, q, destino, nombre) => {
+    role = r
+    abrir(`/ventas?${q}`)
     await seVe('productos')
+    await vi.waitFor(() => expect(ultima.url).toBe(`/ventas?${destino}`))
+    const aviso = () => [...document.querySelectorAll('.vt-retiro')].map(e => e.textContent)
+    await vi.waitFor(() => expect(aviso()).toHaveLength(1))
+    expect(aviso()[0]).toContain(nombre)
+    expect(ultima.tipo).toBe('REPLACE')
+    fireEvent.click(within(menu()).getByRole('tab', { name: 'Equipo' }))
+    await seVe('equipo')
+    fireEvent.click(within(menu()).getByRole('tab', { name: 'Productos' }))
+    await seVe('productos')
+    expect(aviso()).toEqual([])
   })
 
   it('contador: «Equipo» abre «Equipo» (completa; D18, dueño 23-nov 22:35 y ~23:50) y ve sus cuatro secciones, cerradas', async () => {

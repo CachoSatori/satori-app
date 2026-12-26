@@ -27,7 +27,7 @@ const ROLES_DE_SIEMPRE: Record<Tab, string[]> = {
   // el contador ve «Equipo» completo —ranking y detalle (evaluación, ICP por fila y ficha)—, igual que OM: `veDetalleEquipo`.
   equipo: OMC,
   // 3.2: «Productos» definitiva, los tres (SPEC §6: «Productos — mix»: owner, manager y contador).
-  productos: OMC, mix: OMC, menueng: OM, metas: OMC,
+  productos: OMC, metas: OMC,
   competencias: OMC, config: OM, resumen: OMC, tiempos: OMC, internas: OM,
   regalias: OMC,   // 3.5.2: la ven los tres; el contador, completa (D7)
 }
@@ -64,10 +64,7 @@ const RETIRADA_EQUIPO: Record<string, string> = {
 const DIRECCION_NUEVA: Record<Tab, string> = {
   resumen:      'tab=resumen',
   regalias:     'tab=regalias',
-  // 3.2: «Productos» definitiva es la primera sub-vista; «Mix» viejo queda como `v=mix` hasta la 3.6.
   productos:    'tab=productos',
-  mix:          'tab=productos&v=mix',
-  menueng:      'tab=productos&v=menu',
   equipo:       'tab=equipo',
   salolineas:   'tab=equipo&v=lineas',
   icp:          'tab=equipo&v=icp',
@@ -88,18 +85,18 @@ describe('ventasTabs · menú de siete entradas (3.5.2; «Tiempos» sin sub-pest
     expect(entradasVisibles(role).map(e => e.label)).toEqual(['Resumen', 'En vivo', 'Productos', 'Equipo', 'Tiempos', 'Regalías', 'Ajustes'])
   })
 
-  it('15 vistas (19 − «Hoy», «Ventas», «Histórico», «Análisis», «Calendario», «Saloneros», «Evaluación» + «Regalías», «Equipo», «Productos» de la 3.2) y cada una en exactamente una entrada', () => {
-    expect(TABS).toHaveLength(15)
+  it('13 vistas (19 − «Hoy», «Ventas», «Histórico», «Análisis», «Calendario», «Saloneros», «Evaluación» + «Regalías», «Equipo», «Productos» de la 3.2 − «Mix» e «Ing. Menú», PR 9 del rediseño) y cada una en exactamente una entrada', () => {
+    expect(TABS).toHaveLength(13)
     const enEntradas = ENTRADAS.flatMap(e => e.vistas)
-    expect(enEntradas).toHaveLength(15)
+    expect(enEntradas).toHaveLength(13)
     expect(new Set(enEntradas)).toEqual(new Set(TABS.map(t => t.id)))
-    for (const v of ['hoy', 'ventas', 'historico', 'analisis', 'calendario', 'saloneros', 'evaluacion']) expect(TABS.map(t => t.id as string)).not.toContain(v)
+    for (const v of ['hoy', 'ventas', 'historico', 'analisis', 'calendario', 'saloneros', 'evaluacion', 'mix', 'menueng']) expect(TABS.map(t => t.id as string)).not.toContain(v)
   })
 
   it('3.5.5: los componentes de las vistas retiradas ya no están, ni nadie los importa (solo quedan sus redirecciones)', () => {
     // «Ventas» (`VentasContabilidad.tsx`) queda a propósito: la importa la prueba de contrato de la Edge
     // `ventas-dia-contador` (supabase/functions/, fuera de un PR de limpieza; regla 2). Está fuera del menú desde el 3.5.2.
-    const BORRADOS = ['VentasHoy', 'VentasHistorico', 'VentasAnalisis', 'VentasCalendario', 'VentasSaloneros', 'VentasEvaluacion']
+    const BORRADOS = ['VentasHoy', 'VentasHistorico', 'VentasAnalisis', 'VentasCalendario', 'VentasSaloneros', 'VentasEvaluacion', 'VentasMix', 'VentasMenuEng']
     const dir = 'src/modules/ventas'
     for (const b of BORRADOS) expect(existsSync(join(dir, `${b}.tsx`)), b).toBe(false)
     const fuentes = readdirSync(dir).filter(f => /\.tsx?$/.test(f)).map(f => readFileSync(join(dir, f), 'utf8'))
@@ -113,7 +110,7 @@ describe('ventasTabs · menú de siete entradas (3.5.2; «Tiempos» sin sub-pest
     const conNombres = Object.fromEntries(ENTRADAS.map(e => [e.id, e.vistas.map(v => TABS.find(t => t.id === v)!.label)]))
     expect(conNombres).toEqual({
       resumen:   ['Resumen'],
-      productos: ['Productos', 'Mix', 'Ing. Menú'],
+      productos: ['Productos'],
       equipo:    ['Equipo', 'Por línea', 'ICP', 'Cajas y canales', 'Competencias'],
       tiempos:   ['Tiempos'],
       regalias:  ['Regalías'],
@@ -125,14 +122,14 @@ describe('ventasTabs · menú de siete entradas (3.5.2; «Tiempos» sin sub-pest
 
 describe('ventasTabs · secciones (rediseño dic-2026, PR 3)', () => {
   it.each([
-    ['owner', { productos: ['mix', 'menueng'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
-    ['manager', { productos: ['mix', 'menueng'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
-    ['contador', { productos: ['mix'], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: [] }],
+    ['owner', { productos: [], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
+    ['manager', { productos: [], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: ['config', 'internas'] }],
+    ['contador', { productos: [], equipo: ['competencias', 'icp', 'cajeros', 'salolineas'], ajustes: [] }],
   ])('%s: las secciones de cada pestaña, en orden; el resto no lleva', (role, esperado) => {
     const todas = Object.fromEntries(entradasVisibles(role).map(e => [e.id, seccionesDe(e)]))
     expect(todas).toEqual({ resumen: [], envivo: [], tiempos: [], regalias: [], ...esperado })
   })
-  it('no se pierde ninguna vista: la pantalla de cada pestaña + sus secciones = las 15', () => {
+  it('no se pierde ninguna vista: la pantalla de cada pestaña + sus secciones = las 13', () => {
     const antes = JSON.stringify(ENTRADAS)
     expect(ENTRADAS.flatMap(e => [e.vistas[0], ...seccionesDe(e)]).sort()).toEqual(TABS.map(t => t.id).sort())
     expect(JSON.stringify(ENTRADAS)).toBe(antes)
@@ -149,17 +146,17 @@ describe('ventasTabs · permisos iguales que antes (criterio 8)', () => {
   // SPEC §6, rol × sub-vista: lo que se ve en cada entrada.
   it.each([
     ['owner', {
-      resumen: ['resumen'], productos: ['productos', 'mix', 'menueng'],
+      resumen: ['resumen'], productos: ['productos'],
       equipo: ['equipo', 'salolineas', 'icp', 'cajeros', 'competencias'],
       tiempos: ['tiempos'], regalias: ['regalias'], envivo: ['envivo'], ajustes: ['metas', 'config', 'internas'],
     }],
     ['manager', {
-      resumen: ['resumen'], productos: ['productos', 'mix', 'menueng'],
+      resumen: ['resumen'], productos: ['productos'],
       equipo: ['equipo', 'salolineas', 'icp', 'cajeros', 'competencias'],
       tiempos: ['tiempos'], regalias: ['regalias'], envivo: ['envivo'], ajustes: ['metas', 'config', 'internas'],
     }],
     ['contador', {
-      resumen: ['resumen'], productos: ['productos', 'mix'],
+      resumen: ['resumen'], productos: ['productos'],
       equipo: ['equipo', 'salolineas', 'icp', 'cajeros', 'competencias'],
       tiempos: ['tiempos'], regalias: ['regalias'], envivo: ['envivo'], ajustes: ['metas'],
     }],
@@ -167,9 +164,9 @@ describe('ventasTabs · permisos iguales que antes (criterio 8)', () => {
     expect(Object.fromEntries(entradasVisibles(role).map(e => [e.id, e.vistas]))).toEqual(esperado)
   })
 
-  it('el contador no ve «Ing. Menú», «Ajustes → Productos» ni «Mesas internas»', () => {
+  it('el contador no ve «Ajustes → Catálogo» ni «Mesas internas»', () => {
     const ve = entradasVisibles('contador').flatMap(e => e.vistas)
-    for (const v of ['menueng', 'config', 'internas'] as Tab[]) {
+    for (const v of ['config', 'internas'] as Tab[]) {
       expect(ve).not.toContain(v)
       expect(resolverDireccion('contador', direccionDe(v).tab, CLAVE_V[v]).vista).toBe('resumen')
     }
@@ -243,7 +240,17 @@ describe('ventasTabs · redirecciones de los ?tab= viejos (criterio 3)', () => {
       expect(texto(r.corregir!)).toBe(RETIRADA_EQUIPO[viejo])
     })
 
+  // PR 9 del rediseño (dueño, 25-dic). «Ing. Menú» era `?tab=menueng` y `v=menu`; el contador no la veía, pero «Productos» sí.
+  it.each(ROLES.flatMap(r => ([['mix', null, 'mix'], ['productos', 'mix', 'mix'], ['menueng', null, 'menu'], ['productos', 'menu', 'menu']] as const).map(x => [r, ...x] as const)))(
+    '%s con ?tab=%s&v=%s («Mix» o «Ing. Menú», retiradas): abre «Productos» en el mes en curso, con el aviso', (role, tab, v, aviso) => {
+      expect(resolverDireccion(role, tab, v, HOY)).toEqual({ vista: 'productos', corregir: { tab: 'productos', v: null, p: 'mesALaFecha', aviso } })
+    })
+  it.each(['salonero', 'cajero'])('%s: los enlaces de «Mix» no le abren nada nuevo', role => {
+    expect(resolverDireccion(role, 'mix', null)).toEqual({ vista: 'resumen', corregir: { tab: null, v: null } })
+  })
+
   it('una retirada solo se reconoce en la entrada donde vivió', () => {
+    expect(resolverDireccion('owner', 'equipo', 'mix')).toEqual({ vista: 'resumen', corregir: { tab: null, v: null } })
     expect(resolverDireccion('owner', 'resumen', 'saloneros')).toEqual({ vista: 'resumen', corregir: { tab: null, v: null } })
     expect(resolverDireccion('owner', 'tiempos', 'evaluacion')).toEqual({ vista: 'resumen', corregir: { tab: null, v: null } })
     expect(resolverDireccion('owner', 'equipo', 'hoy')).toEqual({ vista: 'resumen', corregir: { tab: null, v: null } })

@@ -83,6 +83,49 @@ describe('buscador (viene del «Mix» viejo)', () => {
   })
 })
 
+describe('lo que vino de «Mix» e «Ing. Menú» (PR 9)', () => {
+  const linea = (rotulo: string) => [...document.querySelectorAll('[data-bloque="ticket-item"] dt')].find(e => e.textContent === rotulo)!.nextElementSibling!
+  const ver = async (q: string) => { abrir(q); await screen.findByRole('table', { name: 'Mix por categoría' }) }
+
+  it('ticket por ítem y unidades: los de la tabla, contra las dos bases, y siguen el canal', async () => {
+    await ver('p=mes&d=2026-10-01')
+    // ₡140.000 ÷ 42 vendidas; la base, ₡90.000 ÷ 42.
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(3_333))
+    expect([...linea('Ticket por ítem').querySelectorAll('[data-base]')].map(b => b.textContent)).toEqual([`▲ +55,6 % anterior (${fi(2_143)})`, `▲ +55,6 % año pasado (${fi(2_143)})`])
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('42')
+    cleanup()
+    await ver('p=mes&d=2026-10-01&canal=delivery')
+    expect(linea('Ticket por ítem').querySelector('strong')!.textContent).toBe(fi(5_000))
+    expect(linea('Unidades').querySelector('strong')!.textContent).toBe('2')
+  })
+
+  it('en la compu, el producto dice qué parte es de su sección y su cambio', async () => {
+    await ver('p=mes&d=2026-10-01')
+    const tabla = screen.getByRole('table', { name: 'Mix por categoría' })
+    fireEvent.click(within(tabla).getByRole('button', { name: /Bebida/ }))
+    fireEvent.click(within(tabla).getByRole('button', { name: /BEBIDAS/ }))
+    expect([...tabla.querySelectorAll('tr[data-producto] td:nth-child(2) .vt-de-seccion')].map(e => e.textContent)).toEqual(['75,0 % de Bebida', '25,0 % de Bebida'])
+    expect(tabla.querySelector('tr[data-producto] td:nth-child(3)')!.textContent).toBe('0,0 ptsde Bebida')
+  })
+
+  it('popularidad: comida y bebida por separado, cada una con sus productos y su umbral', async () => {
+    await ver('p=mes&d=2026-10-01')
+    await abrirSeccion('Ingeniería de menú')
+    const filas = (n: string) => within(screen.getByRole('table', { name: n })).getAllByRole('row').slice(1).map(r => [...r.children].map(c => c.textContent))
+    expect(filas('Popularidad de comida')).toEqual([['GYOZA', '10', '100,0 %', 'Sí']])
+    expect(filas('Popularidad de bebida')).toEqual([['CERVEZA', '30', '93,8 %', 'Sí'], ['SAKE', '2', '6,3 %', 'No']])
+    expect(document.querySelector('[data-bloque="popularidad-bebida"]')!.textContent).toContain('0,70 ÷ 2 bebidas (35,0 %)')
+  })
+
+  it('sin comida en el canal, queda solo la de bebida; el contador no ve ninguna', async () => {
+    await ver('p=mes&d=2026-10-01&canal=delivery')
+    expect(screen.getByText('Popularidad de bebida · 1 de 1 populares')).toBeTruthy()
+    cleanup(); role = 'contador'
+    await ver('p=mes&d=2026-10-01')
+    expect(screen.queryByText('Ingeniería de menú')).toBeNull()
+  })
+})
+
 describe('VentasProductos', () => {
   it.each(['owner', 'manager', 'contador'])('%s ve el mix por categoría con la neta de «Resumen» y lo que no es venta aparte', async r => {
     role = r
@@ -219,7 +262,11 @@ describe('VentasProductos', () => {
       const prod = fam.querySelector('li[data-producto="10"]')!
       fireEvent.click(prod.querySelector('button')!)
       expect(prod.querySelector('.t b')!.textContent).toBe('GYOZA')
-      expect(leer(prod)).toEqual({ Venta: fi(100_000), '% de la venta': comida[1], Unidades: '10', 'Precio por ítem': fi(10_000) })
+      expect(leer(prod)).toEqual({
+        Venta: fi(100_000), '% de la venta': comida[1], Unidades: '10', 'Precio por ítem': fi(10_000),
+        // PR 9: su parte de la sección, y contra las mismas bases de arriba.
+        '% de Comida': '100,0 %', ...Object.fromEntries(cab.slice(2, 4).map(c => [`% de Comida ${c}`, '0,0 pts'])),
+      })
       expect(screen.getByTestId('productos-neta').textContent).toBe(fi(140_000))
     })
     it('«Los más vendidos», «Suben y bajan» y «Sin ventas», también en lista', async () => {

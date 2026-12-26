@@ -454,3 +454,13 @@ button.vt-nav-tab {
 .vt-module .vt-period-btn { padding: 0 14px; font-family: var(--font-sans); }
 .vt-module [data-lista='mesas-internas'] { margin: 8px 0; padding: 0; list-style: none; font-size: 15px; }
 .vt-module [data-lista='mesas-internas'] li { display: flex; align-items: center; justify-content: space-between; max-width: 420px; min-height: 48px; border-bottom: 1px solid var(--c-linea); }
+/* Al pie del mix: ticket por ítem y total de unidades. */
+.vt-items { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 12px 0; font-size: 14px; }
+.vt-items > div { flex: 0 1 auto; min-width: 0; }
+.vt-items dt { font-size: 13px; color: var(--c-gris); }
+.vt-items dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; }
+.vt-items strong { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vt-items small { font-size: 13px; color: var(--c-gris); }
+.vt2-subtitulo { margin: 12px 0 4px; font: 600 15px/1.4 var(--font-sans); color: var(--c-tinta); }
+.vt-retiro { margin: 0; padding: 10px 1.5rem 0; font-size: 14px; color: var(--c-gris); }
+@media (max-width: 760px) { .vt-retiro { padding: 10px 1rem 0; } }

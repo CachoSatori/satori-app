@@ -1,6 +1,6 @@
 // Ventas v2 · 3.2 — PARIDAD de «Productos» definitiva contra el «Mix» viejo (SPEC-3.1-catalogo §7.3 paso 4, §2.5.2;
 // SPEC-ventas-v2 §12.5 criterio 7). Las MISMAS facturas ficticias por los dos caminos:
-//   · el viejo: `armarDiasMap` (los días del PoS) → `buildPMRaw` + `calcTotals` del Mix (`mixViejo.ts`, la cuenta que
+//   · el viejo: `armarDiasMap` (los días del PoS) → `buildPMRaw` + `calcTotals` del Mix (`viejas/mixViejo.testutil.ts`, la cuenta que
 //     pinta «Mix») con el `ProductMap` que arma la familia (sin curado a mano);
 //   · el nuevo: la forma de `pos_ventas_productos` (mig 198) con la categoría efectiva de cada fila → `mixDelPeriodo`.
 // La venta neta del período es la de «Resumen» (`netaDelTicket`, firmada) al céntimo. Las diferencias contra el Mix
@@ -14,8 +14,9 @@ import { describe, it, expect } from 'vitest'
 import { parsearVentasProductos, type LineaNdfRow, type TicketVentaRow } from '../../../shared/api/posNdf'
 import { datos, l, t } from '../resumenV2.fixture'
 import { armarDiasMap } from '../ventasDiasDesdePos'
-import { buildPMRaw, calcTotals } from '../mixViejo'
+import { buildPMRaw, calcTotals } from './viejas/mixViejo.testutil'
 import { mixDelPeriodo, productosDelPeriodo } from '../productosV2'
+import { itemsDelMix } from '../itemsDelMix'
 import { esLineaDeVenta, netaDelTicket } from '../netaVenta'
 import { esTicketOficial } from '../ventasEnVivoDatos'
 
@@ -67,7 +68,8 @@ function simular198(tickets: TicketVentaRow[], lineas: LineaNdfRow[], contarAnul
 const linea = (ticket: string, monto: number, familia: number, codigo: string, cantidad = 1): LineaNdfRow =>
   ({ ...l(ticket, monto, familia), codigo_producto: codigo, nombre: `PRODUCTO ${codigo}`, cantidad })
 
-function caso() {
+/** `conPax`: además, el artículo PAX (familia 19, ₡0) y una comida del personal (familia 6), para el ticket por ítem. */
+function caso(conPax = false) {
   const { tickets, lineas } = datos('2026-10-01', 31, 21)
   // Colones enteros: el Mix viejo redondea al colón por (día, persona, producto) y la 198 suma céntimos; con montos
   // enteros (lo normal en la carta) los dos caminos tienen que dar lo mismo sin tolerancia.
@@ -82,6 +84,10 @@ function caso() {
   extra('E21', '06', 'salon', linea('E21', 15_000, 21, '930'))                                 // merch
   extra('E05', '07', 'salon', linea('E05', 0, 5, '55', 2), linea('E05', 3_000, 5, '56'))        // bebida en ₡0
   extra('EDL', '08', 'delivery', linea('EDL', 4_500, 22, '600'))                                // extras en delivery
+  if (conPax) {
+    extra('EPX', '10', 'salon', linea('EPX', 0, 19, '677', 5), linea('EPX', 12_000, 2, '31', 3))
+    extra('EPE', '11', 'salon', linea('EPE', 2_500, 6, '901', 2))
+  }
   tickets.push(t({ id: 'X1', estado: 'X', fecha_registra: '2026-10-09T20:00:00-06:00' }))       // anulada
   ls.push(linea('X1', 99_999, 2, '1'))
   return { tickets, lineas: ls }
@@ -89,8 +95,8 @@ function caso() {
 
 const RANGO = { desde: '2026-10-01', hasta: '2026-10-31' }
 
-function caminos(contarAnuladas = false) {
-  const { tickets, lineas } = caso()
+function caminos(contarAnuladas = false, conPax = false) {
+  const { tickets, lineas } = caso(conPax)
   const { dias, pm } = armarDiasMap(tickets, lineas, RANGO, { uploadedAt: 'x', avisar: () => {} })
   const fechas = Object.keys(dias).sort()
   const viejo = calcTotals(buildPMRaw(fechas, dias, pm, 'todos'), 'todos')
@@ -100,7 +106,12 @@ function caminos(contarAnuladas = false) {
   const nuevo = mixDelPeriodo(rpc)
   const resumenCts = tickets.filter(esTicketOficial)
     .reduce((s, x) => s + cts(netaDelTicket(x, lineas.filter(y => y.ticket_id === x.id))), 0)
-  return { viejo, viejoUnidadesBebida, rpc, nuevo, resumenCts }
+  const porTipo: Record<string, { monto: number; unidades: number }> = {}
+  for (const p of Object.values(buildPMRaw(fechas, dias, pm, 'todos'))) {
+    const x = porTipo[p.tipo] ??= { monto: 0, unidades: 0 }
+    x.monto += p.monto; x.unidades += p.unidades
+  }
+  return { viejo, viejoUnidadesBebida, porTipo, rpc, nuevo, resumenCts }
 }
 const cat = (m: ReturnType<typeof mixDelPeriodo>, c: string) => m.categorias.find(x => x.categoria === c)
 
@@ -147,5 +158,31 @@ describe('paridad 3.2 — «Productos» contra «Resumen» y contra el «Mix» v
     const d = mixDelPeriodo(rpc, 'delivery')
     expect(d.cierra).toBe(true)
     expect(cat(d, 'extras')!.montoCts).toBe(cts(4_500))
+  })
+
+  // PR 9 del rediseño: el ticket por ítem y las unidades que «Productos» recibió del «Mix» viejo. No se ajustan para que coincidan:
+  // la diferencia es la definición, y está contada acá, producto por producto.
+  it('PR 9 · unidades = las del Mix viejo + solo lo que el Mix viejo no contaba (merch, extras, menú especial, dueños, PAX y D-3)', () => {
+    const { viejo, nuevo } = caminos(false, true)
+    const u = (c: string) => cat(nuevo, c)!.unidades
+    expect(u('pax')).toBe(5)                                      // el artículo PAX cuenta personas, en ₡0
+    const afuera = ['menu_especial', 'extras', 'merch', 'duenos', 'pax'].reduce((n, c) => n + u(c), 0)
+    const deD3 = 2 + 3 + 4                                        // los códigos 304, 519 y 700
+    expect(itemsDelMix(nuevo).unidades).toBe(viejo.totUn + afuera + deD3)
+    // Regalías, personal e ingredientes no entran en ninguno de los dos.
+    expect(nuevo.fueraDeVenta.map(f => f.categoria)).toEqual(['cortesia', 'personal', 'ingredientes'])
+  })
+
+  it('PR 9 · ticket por ítem = (total del Mix viejo + esa venta) ÷ (sus unidades + esas unidades − todas las de ₡0)', () => {
+    const { viejo, nuevo } = caminos(false, true)
+    const x = itemsDelMix(nuevo)
+    expect(x.unidadesCero).toBe(2 + 4 + 5)                        // la bebida invitada, los pasos del menú y el PAX
+    expect(x.ticketCts).toBe(Math.round(nuevo.netaCts / (x.unidades! - x.unidadesCero)))
+    // La misma cuenta, solo con lo que miraba el Mix viejo, da su ticket.
+    const deSiempre = ['comida', 'bebida'].flatMap(c => cat(nuevo, c)!.familias.flatMap(f => f.productos)).filter(p => !['304', '519', '700'].includes(p.codigo!))
+    const monto = deSiempre.reduce((n, p) => n + p.montoCts, 0), unidades = deSiempre.reduce((n, p) => n + p.unidades, 0)
+    expect(monto / unidades / 100).toBeCloseTo(viejo.totG / viejo.totUn, 6)
+    expect(Math.round(viejo.totG / viejo.totUn)).toBe(9_993)
+    expect(x.ticketCts).toBe(cts(10_300.92))
   })
 })

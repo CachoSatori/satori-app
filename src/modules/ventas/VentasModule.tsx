@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Suspense, lazy, type ReactNode } from 'react'
-import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getProductMap, getMetas, getComps } from '../../shared/api/ventas'
 import { fusionarProductMap } from './ventasUtils'
@@ -19,7 +19,7 @@ import { useSecciones } from './useSecciones'
 import { titularDe } from './titularesSecciones'
 import './ventasNav.css'
 import {
-  type Correccion, type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, principalPlegable, seccionesDe, CLAVE_V, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
+  type AvisoRetiro, type Correccion, type Tab, resolverDireccion, direccionDe, entradasVisibles, entradaDe, principalPlegable, seccionesDe, CLAVE_V, VISTAS_SIN_DIAS, VISTAS_CON_FONDO,
 } from './ventasTabs'
 
 // Lazy-load every tab — each becomes its own JS chunk (loaded on first access)
@@ -27,7 +27,6 @@ import {
 // mock y no toca `dias`, `pm` ni ninguna otra pestaña.
 const VentasEnVivo       = lazy(() => import('./VentasEnVivo'))
 const VentasSaloneroLineas = lazy(() => import('./VentasSaloneroLineas'))
-const VentasMix          = lazy(() => import('./VentasMix'))
 // Ventas v2 · 3.2: «Productos» definitiva; lee `pos_ventas_productos` (mig 198) por su cuenta, con la barra global.
 const VentasProductos    = lazy(() => import('./VentasProductos'))
 const VentasMetas        = lazy(() => import('./VentasMetas'))
@@ -36,7 +35,6 @@ const VentasCompetencias = lazy(() => import('./VentasCompetencias'))
 const VentasCatalogo     = lazy(() => import('./VentasCatalogo'))
 const VentasCajeros      = lazy(() => import('./VentasCajeros'))
 const VentasICP          = lazy(() => import('./VentasICP'))
-const VentasMenuEng      = lazy(() => import('./VentasMenuEng'))
 // Ventas v2 · fase 2.1: lee el PoS por su cuenta (no usa `dias`), con la barra global.
 const VentasResumen      = lazy(() => import('./VentasResumen'))
 const VentasTiempos      = lazy(() => import('./VentasTiempos'))
@@ -46,6 +44,11 @@ const VentasRegalias     = lazy(() => import('./VentasRegalias'))
 // Ventas v2 · 3.5.4: junta «Saloneros» y «Evaluación», con la barra global; lee lo suyo para el período.
 const VentasEquipo       = lazy(() => import('./VentasEquipo'))
 
+const AVISO_RETIRO: Record<AvisoRetiro, string> = {
+  mix:  '«Mix» se retiró: el mix, el ticket por ítem y el buscador están acá, en «Productos».',
+  menu: '«Ing. Menú» se retiró: lo que sigue está acá, en «Productos».',
+}
+
 /** La dirección con la corrección aplicada; lo demás (local, comparación) queda como estaba. */
 function corregirDireccion(sp: URLSearchParams, c: Correccion): URLSearchParams {
   const next = new URLSearchParams(sp)
@@ -53,7 +56,7 @@ function corregirDireccion(sp: URLSearchParams, c: Correccion): URLSearchParams 
   else next.delete('tab')
   if (c.v) next.set('v', c.v)
   else next.delete('v')
-  if (c.p) {
+  if (c.p && !(c.aviso && next.has('p'))) {
     next.set('p', c.p)
     next.delete('d'); next.delete('desde'); next.delete('hasta')
     if (c.desde && c.hasta) { next.set('desde', c.desde); next.set('hasta', c.hasta) }
@@ -122,10 +125,15 @@ export default function VentasModule() {
   const completar = (role && navegacion === 'PUSH'
     ? completarBarra(principal, corregida ?? searchParams, quien, todayCR())?.toString() : null) ?? null
   const destino = completar ?? corregida?.toString() ?? null
+  // Quien llega por un enlace viejo de «Mix» o de «Ing. Menú» lo lee arriba de «Productos». Viaja en el paso del historial, no en
+  // la dirección: al cambiar de período o de pestaña ya no está, y un enlace nuevo no lo lleva.
+  const retiro = corregir?.aviso ?? null
+  const { state } = useLocation()
+  const llegoDe = principal === 'productos' ? (state as { retiro?: AvisoRetiro } | null)?.retiro ?? null : null
   useEffect(() => {
-    if (destino !== null) { setSearchParams(new URLSearchParams(destino), { replace: true }); return }
+    if (destino !== null) { setSearchParams(new URLSearchParams(destino), { replace: true, state: retiro ? { retiro } : null }); return }
     if (role) recordarBarra(principal, searchParams, quien, todayCR())
-  }, [destino, role, principal, searchParams, quien, setSearchParams])
+  }, [destino, retiro, role, principal, searchParams, quien, setSearchParams])
   // Al pasar a otra pestaña (o al volver a tocarla en el menú) se empieza de arriba. Con «Atrás» lo acomoda el navegador.
   useEffect(() => {
     if (foco && !foco.vista && navegacion !== 'POP') window.scrollTo(0, 0)
@@ -288,8 +296,6 @@ export default function VentasModule() {
     icp:          () => <VentasICP />,
     cajeros:      () => <VentasCajeros />,
     productos:    () => <VentasProductos />,
-    mix:          () => <VentasMix          dias={allDias} pm={pm} hist={hist} />,
-    menueng:      () => <VentasMenuEng      dias={allDias} pm={pm} />,
     metas:        () => <VentasMetas        dias={allDias} hist={hist} metas={metas} onMetasUpdated={setMetas} />,
     competencias: () => <VentasCompetencias dias={allDias} pm={pm} comps={comps} onRefresh={loadAll} role={role} />,
     config:       () => <VentasCatalogo />,
@@ -306,8 +312,8 @@ export default function VentasModule() {
       <button onClick={() => setError(null)}>✕</button>
     </div>
   )
-  // La historia completa llega en segundo plano (P2-perf). Sin este aviso, las vistas que la usan (Mix → Comparar,
-  // Metas…) parecen "mal" (sin 2024 en adelante) hasta que el PoS entra.
+  // La historia completa llega en segundo plano (P2-perf). Sin este aviso, las vistas que la usan (Metas,
+  // Competencias) parecen "mal" (sin 2024 en adelante) hasta que el PoS entra.
   const avisosDias = (
     <>
       <AvisoFuentePos estado={fuentePos} />
@@ -348,6 +354,7 @@ export default function VentasModule() {
 
       {completar !== null ? <TabLoader /> : (
         <div className="vt-content" role="tabpanel" id={PANEL_ID} aria-labelledby={idEntrada(entradaDe(tab).id)}>
+          {llegoDe && <p className="vt-retiro" role="status">{AVISO_RETIRO[llegoDe]}</p>}
           {!plegable && <div data-pantalla={principal}>{pantalla(principal)}</div>}
           <SeccionesVentas key={principal} vistas={plegable ? [principal, ...secciones] : secciones} abiertas={abiertas} foco={foco}
             titular={v => titularDe(v, baseListo && baseLlego ? comps : null, todayCR())} onAlternar={tocarSeccion}>

@@ -10,8 +10,6 @@ const QUE_HAY: Partial<Record<Tab, string>> = {
   icp:          'Propina electrónica sobre la venta, y su tendencia de seis meses',
   cajeros:      'Venta por caja y turno, delivery y detalle por día',
   salolineas:   'Quién comandó cada producto, no quién cerró la factura',
-  mix:          'La pantalla de antes, con su propio año y mes',
-  menueng:      'La pantalla de antes: margen y popularidad de cada plato',
   config:       'Categoría, clase del mix y rinde de cada producto',
   internas:     'Mesas de dueños, regalías y errores',
 }

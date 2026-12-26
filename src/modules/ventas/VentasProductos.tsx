@@ -12,7 +12,8 @@
 // Rediseño de usabilidad (dic-2026, PR 6): a la vista, el canal, la bajada, el mix por categoría y «Suben y bajan»; lo demás
 // son secciones cerradas. «Mix por persona» y «Últimos 12 meses» leen recién al abrirse. En el celular, listas (`ListaDatos`).
 //
-// Convive con «Mix» e «Ing. Menú» viejos (sub-vistas de «Productos») hasta la 3.6, que los retira (SPEC §9).
+// Reemplaza a «Mix» e «Ing. Menú», retirados en el PR 9 del rediseño (decisión del dueño, 25-dic). De ellos vienen el buscador, el
+// ticket por ítem, el total de unidades, el % de cada producto en su sección (`itemsDelMix.ts`) y la popularidad de bebidas.
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -28,10 +29,13 @@ import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { fi } from './ventasUtils'
 import {
   CANALES_PRODUCTOS, ROLES_INGENIERIA, cambioEnPuntos, categoriaQueMasMovio, masVendidos, mesesPorCategoria, mixDelPeriodo, popularidad,
-  rangoDoceMeses, sinVentas, subenYBajan, type CanalProductos, type MixV2, type ProductoV2,
+  rangoDoceMeses, sinVentas, subenYBajan, type CanalProductos, type CategoriaV2, type MixV2, type Popularidad, type ProductoV2,
 } from './productosV2'
 import { rotuloCategoria } from './catalogoAjustes'
 import { buscarProductos, coincide } from './buscarProductos'
+import { cambioDeSeccion, itemsDelMix, parteDeSeccion } from './itemsDelMix'
+import { cambioPct } from './resumenV2'
+import { claseCambio, fmtCambio } from './columnasEquipo'
 import MixPorPersonaBloque from './MixPorPersonaBloque'
 import { CORTO_BASE } from './cortoBase'
 import { FilaDatos, ListaDatos } from './ListaDatos'
@@ -47,6 +51,8 @@ const puntos = (p: number | null) => {
   if (Math.abs(p) < 0.05) return '0,0 pts'
   return `${p > 0 ? '+' : '−'}${Math.abs(p).toFixed(1).replace('.', ',')} pts`
 }
+/** «45,2 %»: la parte de un producto en la venta de su sección. */
+const deSeccion = (p: ProductoV2, c: CategoriaV2) => { const x = parteDeSeccion(p.montoCts, c.montoCts); return x === null ? '—' : pct(x) }
 const claseDelta = (p: number | null) => (p === null || Math.abs(p) < 0.05 ? 'gris' : p > 0 ? 'sube' : 'baja')
 const esCanal = (s: string | null): s is CanalProductos => !!s && CANALES_PRODUCTOS.some(c => c.id === s)
 
@@ -179,7 +185,8 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
   const rpcBase0 = base0 ? l.bases[base0] ?? null : null
   const sube = rpcBase0 ? subenYBajan(l.periodo, rpcBase0, canal) : null
   const sin = sinVentas(l.periodo, periodo.desde)
-  const pop = veIngenieria ? popularidad(l.periodo, 'comida', canal) : null
+  // Comida y bebida por separado: cada una con su umbral.
+  const pops = veIngenieria ? (['comida', 'bebida'] as const).map(c => popularidad(l.periodo, c, canal)).filter(p => p.productos.length > 0) : []
 
   return (
     <>
@@ -244,8 +251,11 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
                         {af && f.productos.map(p => (
                           <tr key={`${kf}|${p.clave}`} data-producto={p.codigo ?? p.nombre}>
                             <td style={{ paddingLeft: '2.5rem' }}>{p.nombre}{p.rinde > 1 && <span className="vt2-sub">rinde {p.rinde}</span>}</td>
-                            <td className="r">{mix.netaCts ? pct(p.montoCts / mix.netaCts) : '—'}</td>
-                            {bases.map(id => <td key={id} />)}
+                            <td className="r">{mix.netaCts ? pct(p.montoCts / mix.netaCts) : '—'}<span className="vt2-sub vt-de-seccion">{deSeccion(p, c)} de {c.rotulo}</span></td>
+                            {bases.map(id => {
+                              const x = cambioDeSeccion(p, c, mixBases[id])
+                              return <td key={id} className="r"><span className="vt-de-seccion"><span className={`vt2-delta ${claseDelta(x)}`}>{puntos(x)}</span><span className="vt2-sub">de {c.rotulo}</span></span></td>
+                            })}
                             <td className="r">{colones(p.montoCts)}</td>
                             <td className="r">{num(p.unidades)}{p.unidadesCero > 0 && <span className="vt2-sub">{num(p.unidadesCero)} en ₡0</span>}</td>
                             <td className="r">{p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts)}</td>
@@ -276,12 +286,16 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
           </tbody>
         </table>
       </div>}
+      <TicketPorItem mix={mix} mixBases={mixBases} bases={bases} />
       {!mix.cierra && <div className="vt2-aviso" role="alert">Las categorías no cierran contra la venta neta: avisá al equipo técnico.</div>}
       <details className="est vt-calc suelto"><summary>Cómo se calcula</summary><p className="est-nota">
         La venta neta es la misma de «Resumen» ({fechas}{canal !== 'todos' ? `, ${CANALES_PRODUCTOS.find(c => c.id === canal)?.label.toLowerCase()}` : ''}).
         La categoría de cada producto sale de su familia del PoS o de «Ajustes → Catálogo»; nunca cambia la venta.
         Las unidades en ₡0 (pasos de un menú cerrado, invitaciones) se cuentan aparte y no bajan el precio por ítem.
         {canal !== 'todos' && ' Con un canal elegido no entran las facturas sin detalle.'}
+      </p><p className="est-nota">
+        El ticket por ítem es ese precio para todas las categorías juntas, sin las facturas sin detalle. «Unidades» suma su columna:
+        también lo que va incluido sin cobrar y lo que el PoS carga como Pax (personas) y Dueños; no las regalías ni el consumo del personal.
       </p></details>
       {mix.fueraDeVenta.some(f => f.montoCts > 0 || f.unidades > 0) && (
         <p className="vt2-nota" data-bloque="fuera-de-venta">
@@ -329,40 +343,10 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
           abierta={bloques.abierta('mix-persona')} onAlternar={() => bloques.alternar('mix-persona')}>
           <MixPorPersonaBloque local={local} periodo={periodo} bases={bases} />
         </SeccionVentas>
-        {pop && pop.productos.length > 0 && (
-        <SeccionVentas id="popularidad" nombre="Ingeniería de menú" titular={`Popularidad de comida · ${pop.productos.filter(p => p.popular).length} de ${pop.productos.length} populares`}
+        {pops.length > 0 && (
+        <SeccionVentas id="popularidad" nombre="Ingeniería de menú" titular={titularPopularidad(pops)}
           abierta={bloques.abierta('popularidad')} onAlternar={() => bloques.alternar('popularidad')}>
-          <div data-bloque="popularidad">
-          <p className="vt2-nota">
-            Popular = su parte de las unidades servidas pasa de 0,70 ÷ {pop.productos.length} platos ({pct(pop.umbral)}). Cuenta todo lo
-            servido, también lo incluido en ₡0, y el «rinde». El eje de margen llega con los costos por código (Inventario);
-            mientras tanto el margen con los costos cargados a mano sigue en «Ing. Menú».
-          </p>
-          {!ancho ? (
-            <ListaDatos etiqueta="Popularidad de comida" columna="Plato">
-              {pop.productos.map(p => (
-                <FilaDatos key={p.clave} data-popular={p.popular ? 'si' : 'no'} nombre={p.nombre} sub={p.incluido && 'incluido (₡0)'} corto={<>Popular: {p.popular ? 'Sí' : 'No'}</>}
-                  valor={num(p.servidas)} rotulo="Servidas" datos={[{ rotulo: '% de unidades', valor: pct(p.participacionUnidades) }]} />
-              ))}
-            </ListaDatos>
-          ) : (
-          <div className="vt-tabla-caja">
-            <table className="vt-tbl" aria-label="Popularidad de comida">
-              <thead><tr><th>Plato</th><th className="r">Servidas</th><th className="r">% de unidades</th><th>Popular</th></tr></thead>
-              <tbody>
-                {pop.productos.map(p => (
-                  <tr key={p.clave} data-popular={p.popular ? 'si' : 'no'}>
-                    <td>{p.nombre}{p.incluido && <span className="vt2-sub">incluido (₡0)</span>}</td>
-                    <td className="r">{num(p.servidas)}</td>
-                    <td className="r">{pct(p.participacionUnidades)}</td>
-                    <td>{p.popular ? 'Sí' : 'No'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          )}
-          </div>
+          {pops.map(p => <BloquePopularidad key={p.categoria} pop={p} />)}
         </SeccionVentas>
         )}
         <SeccionVentas id="mas-vendidos" nombre="Los más vendidos" titular="Venta, unidades y precio por ítem · buscá cualquier producto"
@@ -402,6 +386,78 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques, bus
         bebidas por persona siguen en «Resumen → Salón en detalle».
       </p>
     </>
+  )
+}
+
+/** Ticket por ítem y total de unidades, contra las mismas bases que el mix. */
+function TicketPorItem({ mix, mixBases, bases }: { mix: MixV2; mixBases: Record<BaseId, MixV2 | null>; bases: BaseId[] }) {
+  const x = itemsDelMix(mix)
+  const cifra = (rotulo: string, actual: number | null, fmt: (n: number) => string, de: (id: BaseId) => number | null, nota?: string) => (
+    <div>
+      <dt>{rotulo}</dt>
+      <dd>
+        <strong>{actual === null ? '—' : fmt(actual)}</strong>{nota && <small>{nota}</small>}
+        {bases.map(id => {
+          const b = de(id), c = cambioPct(actual, b)
+          return (
+            <small key={id} data-base={id}>
+              <span className={`vt2-delta ${claseCambio(c)}`}>{fmtCambio(c)}</span> {CORTO_BASE[id]} ({b === null ? '—' : fmt(b)})
+            </small>
+          )
+        })}
+      </dd>
+    </div>
+  )
+  return (
+    <dl className="vt-items" data-bloque="ticket-item">
+      {cifra('Ticket por ítem', x.ticketCts, colones, id => itemsDelMix(mixBases[id]).ticketCts)}
+      {cifra('Unidades', x.unidades, num, id => itemsDelMix(mixBases[id]).unidades, x.unidadesCero > 0 ? `${num(x.unidadesCero)} en ₡0` : undefined)}
+    </dl>
+  )
+}
+
+const DE_QUE = { comida: ['comida', 'Plato', 'platos'], bebida: ['bebida', 'Bebida', 'bebidas'] } as const
+const deQue = (p: Popularidad) => DE_QUE[p.categoria as keyof typeof DE_QUE]
+const titularPopularidad = ([una, otra]: Popularidad[]) =>
+  `Popularidad de ${deQue(una)[0]} · ${una.productos.filter(p => p.popular).length} de ${una.productos.length} populares${otra ? ` · y de ${deQue(otra)[0]}` : ''}`
+
+/** Popularidad de los productos de una categoría, contra los de esa misma categoría. */
+function BloquePopularidad({ pop }: { pop: Popularidad }) {
+  const ancho = useAncho()
+  const [nombre, columna, varios] = deQue(pop)
+  const titulo = `Popularidad de ${nombre}`
+  return (
+    <div data-bloque={pop.categoria === 'comida' ? 'popularidad' : `popularidad-${pop.categoria}`}>
+      <h3 className="vt2-subtitulo">{titulo}</h3>
+      <p className="vt2-nota">
+        Popular = su parte de las unidades servidas pasa de 0,70 ÷ {pop.productos.length} {varios} ({pct(pop.umbral)}). Cuenta todo lo
+        servido, también lo incluido en ₡0, y el «rinde». El eje de margen llega con los costos por código (Inventario).
+      </p>
+      {!ancho ? (
+        <ListaDatos etiqueta={titulo} columna={columna}>
+          {pop.productos.map(p => (
+            <FilaDatos key={p.clave} data-popular={p.popular ? 'si' : 'no'} nombre={p.nombre} sub={p.incluido && 'incluido (₡0)'} corto={<>Popular: {p.popular ? 'Sí' : 'No'}</>}
+              valor={num(p.servidas)} rotulo="Servidas" datos={[{ rotulo: '% de unidades', valor: pct(p.participacionUnidades) }]} />
+          ))}
+        </ListaDatos>
+      ) : (
+        <div className="vt-tabla-caja">
+          <table className="vt-tbl" aria-label={titulo}>
+            <thead><tr><th>{columna}</th><th className="r">Servidas</th><th className="r">% de unidades</th><th>Popular</th></tr></thead>
+            <tbody>
+              {pop.productos.map(p => (
+                <tr key={p.clave} data-popular={p.popular ? 'si' : 'no'}>
+                  <td>{p.nombre}{p.incluido && <span className="vt2-sub">incluido (₡0)</span>}</td>
+                  <td className="r">{num(p.servidas)}</td>
+                  <td className="r">{pct(p.participacionUnidades)}</td>
+                  <td>{p.popular ? 'Sí' : 'No'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -540,6 +596,11 @@ function MixEnLista({ mix, mixBases, bases, periodo }: {
                         sub={p.rinde > 1 && `rinde ${p.rinde}`} corto={`${parte(p.montoCts)} de la venta`} valor={colones(p.montoCts)} rotulo="Venta"
                         datos={[
                           { rotulo: '% de la venta', valor: parte(p.montoCts) },
+                          { rotulo: `% de ${c.rotulo}`, valor: <span className="vt-de-seccion">{deSeccion(p, c)}</span> },
+                          ...bases.map(id => {
+                            const x = cambioDeSeccion(p, c, mixBases[id])
+                            return { rotulo: `% de ${c.rotulo} vs ${baseConFechas(periodo, id)}`, valor: <span className="vt-de-seccion"><span className={`vt2-delta ${claseDelta(x)}`}>{puntos(x)}</span></span> }
+                          }),
                           { rotulo: 'Unidades', valor: <>{num(p.unidades)}{p.unidadesCero > 0 && <small>{num(p.unidadesCero)} en ₡0</small>}</> },
                           { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) },
                         ]} />

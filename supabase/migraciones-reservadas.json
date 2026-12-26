@@ -1278,7 +1278,7 @@
       "nombre": "propina_un_solo_pago",
       "bloque": "operacion4",
       "rama": "claude/propina-un-solo-pago",
-      "destino": "PLATA (pedido del dueño, 26-dic): la base impide dos pagos vivos (pagado o pendiente) de la misma propina de turno: mismo local y descripción, subcategoría de propinas, sin rechazar. Trigger en cash_movements (código PC009, con candado por propina) e índice único parcial desde el 21-jul-2026 (antes hay 6 repetidos, que se corrigen aparte con firma). No escribe cash_movements (I5), no toca funciones existentes, sagrados, permisos ni datos; sin pg_net. Los números 308 a 318 son de otros PR abiertos; va después de la 318 (#672). PR en borrador con firma."
+      "destino": "PLATA (pedido del dueño, 26-dic): la base impide dos pagos vivos (pagado o pendiente) de la misma propina de turno: mismo local y descripción, subcategoría de propinas, sin rechazar. Trigger en cash_movements (código PC010, con candado por propina) e índice único parcial desde el 21-jul-2026 (antes hay 6 repetidos, que se corrigen aparte con firma). No escribe cash_movements (I5), no toca funciones existentes, sagrados, permisos ni datos; sin pg_net. Los números 308 a 318 son de otros PR abiertos; va después de la 318 (#672). PR en borrador con firma."
     }
   },
   "omitidas": {

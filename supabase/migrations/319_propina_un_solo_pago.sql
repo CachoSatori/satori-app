@@ -4,7 +4,7 @@
 -- registrar dos veces la misma propina (6 casos en julio de 2026). «La misma» = mismo local y misma descripción, con la subcategoría
 -- de propinas y sin rechazar: el criterio de `propinasPorPagarDe` (src/modules/cash/propinaPago.ts).
 --
---   · Trigger: rechaza el segundo con un código propio, PC009. No alcanza con el índice: la cola sin señal toma cualquier 23505 como
+--   · Trigger: rechaza el segundo con un código propio, PC010. No alcanza con el índice: la cola sin señal toma cualquier 23505 como
 --     «ya aplicada» (outbox.ts) y el segundo pago desaparecería sin avisarle a nadie. El candado por propina ordena los simultáneos.
 --   · Índice único: la garantía en la base si algo se salta el trigger. Arranca el 21-jul-2026 porque antes hay 6 repetidos que se
 --     corrigen aparte, con firma. El trigger no mira fechas.
@@ -51,13 +51,13 @@ begin
               where m.subcategory = 'Propinas por turno' and m.status <> 'rechazado'
                 and m.location_id = new.location_id and m.description = new.description and m.id <> new.id) then
     raise exception 'Esa propina ya está registrada en Caja, pagada o pendiente. No se registró otra vez. Si ya entregaste la plata, avisale al encargado.'
-      using errcode = 'PC009';
+      using errcode = 'PC010';
   end if;
   return new;
 end $f$;
 revoke all on function public._cash_movements_propina_unica() from public, anon, authenticated;
 comment on function public._cash_movements_propina_unica() is
-  '319 · Un solo pago vivo por propina de turno (local + descripción). El segundo sale con PC009, no con 23505: la cola toma 23505 como «ya aplicada».';
+  '319 · Un solo pago vivo por propina de turno (local + descripción). El segundo sale con PC010, no con 23505: la cola toma 23505 como «ya aplicada».';
 
 create trigger trg_cash_movements_propina_unica
   before insert or update of subcategory, status, description, location_id on public.cash_movements

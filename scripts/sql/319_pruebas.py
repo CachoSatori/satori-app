@@ -60,35 +60,35 @@ M = "'Propinas turno 2027-01-15 Mediodía'"
 # (caso, sql que devuelve una celda, esperado). Corren en orden, sobre la misma base.
 CASOS = [
     ('primer pago entra', f"select pagar({N}, 'aprobado', '{u(1)}')", 'ok'),
-    ('segundo pagado: PC009', f"select pagar({N})", 'PC009'),
-    ('segundo pendiente: PC009', f"select pagar({N}, 'pendiente')", 'PC009'),
+    ('segundo pagado: PC010', f"select pagar({N})", 'PC010'),
+    ('segundo pendiente: PC010', f"select pagar({N}, 'pendiente')", 'PC010'),
     ('el mismo movimiento otra vez: 23505, como siempre', f"select pagar({N}, 'aprobado', '{u(1)}')", '23505'),
     ('otro turno del mismo día entra', f"select pagar({M}, 'pendiente', '{u(2)}')", 'ok'),
-    ('con uno pendiente, pagar otro: PC009', f"select pagar({M})", 'PC009'),
-    ('con uno pendiente, dejar otro pendiente: PC009', f"select pagar({M}, 'pendiente')", 'PC009'),
+    ('con uno pendiente, pagar otro: PC010', f"select pagar({M})", 'PC010'),
+    ('con uno pendiente, dejar otro pendiente: PC010', f"select pagar({M}, 'pendiente')", 'PC010'),
     ('con uno pendiente, el índice solo también frena', f"begin; alter table cash_movements disable trigger trg_cash_movements_propina_unica; select pagar({M}); rollback", '23505'),
     ('mismo turno en otro local entra', f"select pagar({N}, 'aprobado', '{u(3)}', 'nosara')", 'ok'),
     ('pendiente → pagado (Pendientes)', f"select cambiar('{u(2)}', $$status = 'aprobado', method = 'Transferencia'$$)", 'ok'),
     ('cambiar el monto', f"select cambiar('{u(1)}', 'amount_crc = 2000')", 'ok'),
     ('rechazar el pago', f"select cambiar('{u(1)}', $$status = 'rechazado'$$)", 'ok'),
     ('con el anterior rechazado, entra otro', f"select pagar({N}, 'aprobado', '{u(4)}')", 'ok'),
-    ('revivir el rechazado habiendo otro: PC009', f"select cambiar('{u(1)}', $$status = 'aprobado'$$)", 'PC009'),
-    ('reintento del rechazado: 23505, no PC009', f"select pagar({N}, 'aprobado', '{u(1)}')", '23505'),
+    ('revivir el rechazado habiendo otro: PC010', f"select cambiar('{u(1)}', $$status = 'aprobado'$$)", 'PC010'),
+    ('reintento del rechazado: 23505, no PC010', f"select pagar({N}, 'aprobado', '{u(1)}')", '23505'),
     ('un rechazado nuevo no molesta', f"select pagar({N}, 'rechazado')", 'ok'),
     ('borrar el vivo y revivir el rechazado', f"with b as (delete from cash_movements where id = '{u(4)}' returning 1) select count(*)::text from b", '1'),
     ('… ahora sí revive', f"select cambiar('{u(1)}', $$status = 'aprobado'$$)", 'ok'),
-    ('renombrar otro para que coincida: PC009', f"select cambiar('{u(2)}', $$description = {N}$$)", 'PC009'),
-    ('otra subcategoría que se vuelve propina: PC009', f"select pagar({N}, 'aprobado', '{u(5)}', 'santa-teresa', 'Otros') || cambiar('{u(5)}', $$subcategory = 'Propinas por turno'$$)", 'okPC009'),
-    ('pasar de local a uno que ya la tiene: PC009', f"select cambiar('{u(3)}', $$location_id = 'santa-teresa'$$)", 'PC009'),
+    ('renombrar otro para que coincida: PC010', f"select cambiar('{u(2)}', $$description = {N}$$)", 'PC010'),
+    ('otra subcategoría que se vuelve propina: PC010', f"select pagar({N}, 'aprobado', '{u(5)}', 'santa-teresa', 'Otros') || cambiar('{u(5)}', $$subcategory = 'Propinas por turno'$$)", 'okPC010'),
+    ('pasar de local a uno que ya la tiene: PC010', f"select cambiar('{u(3)}', $$location_id = 'santa-teresa'$$)", 'PC010'),
     ('«Ajuste de propinas» (318) no choca', f"select pagar({N}, 'aprobado', '{u(6)}', 'santa-teresa', 'Ajuste de propinas')", 'ok'),
     ('dos egresos iguales que no son propina entran', "select pagar('Hielo','aprobado',gen_random_uuid(),'santa-teresa','Insumos') || pagar('Hielo','aprobado',gen_random_uuid(),'santa-teresa','Insumos')", 'okok'),
     ('subcategoría vacía (null) no rompe', "select pagar('Algo','aprobado',gen_random_uuid(),'santa-teresa',null)", 'ok'),
-    ('con fecha vieja a mano tampoco pasa', f"select pagar({N}, 'aprobado', gen_random_uuid(), 'santa-teresa', 'Propinas por turno', '2026-07-01')", 'PC009'),
-    ('un pago de antes del corte también cuenta: PC009', "select pagar('Propinas turno 2026-06-19 Mediodía')", 'PC009'),
+    ('con fecha vieja a mano tampoco pasa', f"select pagar({N}, 'aprobado', gen_random_uuid(), 'santa-teresa', 'Propinas por turno', '2026-07-01')", 'PC010'),
+    ('un pago de antes del corte también cuenta: PC010', "select pagar('Propinas turno 2026-06-19 Mediodía')", 'PC010'),
     ('la función fija su search_path', "select (proconfig @> array['search_path=public, pg_temp'])::text from pg_proc where proname = '_cash_movements_propina_unica'", 'true'),
     ('repetido viejo: se puede cambiar el medio', "select cambiar('00000000-0000-4000-8000-0000000000a1', $$method = 'Transferencia', status = 'aprobado'$$)", 'ok'),
     ('repetido viejo: se puede rechazar uno', "select cambiar('00000000-0000-4000-8000-0000000000a2', $$status = 'rechazado'$$)", 'ok'),
-    ('quien no ve el otro pago igual se frena (RLS)', f"set role authenticated; set p.local = 'nada'; select pagar({N})", 'PC009'),
+    ('quien no ve el otro pago igual se frena (RLS)', f"set role authenticated; set p.local = 'nada'; select pagar({N})", 'PC010'),
     ('nadie llama la función del trigger', "select has_function_privilege('authenticated', '_cash_movements_propina_unica()', 'execute')::text", 'false'),
     ('el índice solo también frena (sin trigger)', f"alter table cash_movements disable trigger trg_cash_movements_propina_unica; select pagar({N})", '23505'),
 ]
@@ -101,7 +101,7 @@ MUTACIONES = [
     ('frena los repetidos viejos', lambda s: s.replace("if tg_op = 'UPDATE' and old.subcategory", "if false and old.subcategory")),
     ('no mira cambios', lambda s: s.replace('before insert or update of subcategory, status, description, location_id', 'before insert')),
     ('sin security definer', lambda s: s.replace('language plpgsql security definer set', 'language plpgsql set')),
-    ('sale con 23505', lambda s: s.replace("errcode = 'PC009'", "errcode = '23505'")),
+    ('sale con 23505', lambda s: s.replace("errcode = 'PC010'", "errcode = '23505'")),
     ('no mira los pendientes', lambda s: s.replace("where m.subcategory = 'Propinas por turno' and m.status <> 'rechazado'\n", "where m.subcategory = 'Propinas por turno' and m.status = 'aprobado'\n")),
     ('índice solo con pagados', lambda s: s.replace("  where subcategory = 'Propinas por turno' and status <> 'rechazado' and created_at", "  where subcategory = 'Propinas por turno' and status = 'aprobado' and created_at")),
     ('no mira los de antes del corte', lambda s: s.replace('and m.id <> new.id) then', "and m.id <> new.id and m.created_at >= timestamptz '2026-07-21 06:00:00+00') then")),
@@ -134,8 +134,8 @@ def correr() -> list[str]:
 
 
 def concurrencia() -> str:
-    """Dos conexiones con el mismo pago: la segunda llega con la primera sin confirmar. Una entra; la otra, PC009 (no 23505)."""
-    for cierre, espera in (('commit', 'PC009'), ('rollback', 'ok')):
+    """Dos conexiones con el mismo pago: la segunda llega con la primera sin confirmar. Una entra; la otra, PC010 (no 23505)."""
+    for cierre, espera in (('commit', 'PC010'), ('rollback', 'ok')):
         psql("delete from cash_movements where description like '%2027-02-%'")
         a = subprocess.Popen(['psql', '-XqAt', '-d', BASE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         assert a.stdin
@@ -151,9 +151,9 @@ def concurrencia() -> str:
             raise SystemExit(f'concurrencia ({cierre}): segunda={b}, filas={n}, esperó {esperó:.1f} s')
     ps = [subprocess.Popen(['psql', '-XqAt', '-d', BASE, '-c', f"select pagar('Propinas turno 2027-02-{2 + i % 5:02d} Noche')"], stdout=subprocess.PIPE, text=True) for i in range(40)]
     sale = [p.communicate()[0].strip() for p in ps]
-    if sorted(set(sale)) != ['PC009', 'ok'] or sale.count('ok') != 5:
+    if sorted(set(sale)) != ['PC010', 'ok'] or sale.count('ok') != 5:
         raise SystemExit(f'40 a la vez: {sorted((x, sale.count(x)) for x in set(sale))}')
-    return '2 a la vez con commit y con rollback, y 40 a la vez sobre 5 propinas (5 entran, 35 PC009)'
+    return '2 a la vez con commit y con rollback, y 40 a la vez sobre 5 propinas (5 entran, 35 PC010)'
 
 
 nueva(MIG)

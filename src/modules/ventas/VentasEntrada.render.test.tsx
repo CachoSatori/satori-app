@@ -108,6 +108,23 @@ describe('En servicio', () => {
     expect(tarjetaHoy().textContent).toContain('2 con la caja abierta: alguna puede anularse')
   })
 
+  it('«Ver En vivo» dice siempre qué local se está mirando, aunque no esté en la dirección', async () => {
+    st.role = 'manager'
+    st.locales.mockResolvedValue([{ id: 'nosara', nombre: 'Local B' }])
+    st.hoy.mockImplementation(async () => snapshot({ local: 'nosara' }))
+    abrir()
+    await waitFor(() => expect(tarjetaHoy().textContent).toContain('₡150.000'))
+    fireEvent.click(within(tarjetaHoy()).getByRole('button', { name: 'Ver En vivo' }))
+    await waitFor(() => expect(ultima.url).toBe('/ventas?tab=envivo&local=nosara'))
+  })
+
+  it('una cuenta cerrada en ₡0 (cortesía) no es «no había ventas a esta hora»', async () => {
+    st.hoy.mockImplementation(async () => snapshot({ ventas: [0], mesas: 0 }))
+    abrir()
+    await screen.findByText('Las cuentas cerradas hasta ahora suman ₡0.')
+    expect(tarjetaHoy().textContent).not.toMatch(/no había ventas|Sin ventas/)
+  })
+
   it('no dependen del período de la barra: con otro mes elegido dicen lo mismo', async () => {
     abrir('tab=resumen&p=mes&d=2026-10-05')
     await waitFor(() => expect(tarjetaMeta().textContent).toContain('Vendido del 1 al 16'))
@@ -179,6 +196,12 @@ describe('PoS sin conexión', () => {
     await screen.findByText('PoS sin conexión')
     expect(tarjetaHoy().textContent).toContain('No se sabe si hubo ventas hoy.')
     expect(tarjetaHoy().textContent).not.toContain('₡')
+  })
+  it('sin latido en la lectura no se afirma que el PoS está al día', async () => {
+    st.hoy.mockImplementation(async () => ({ ...snapshot(), frescura: undefined }))
+    abrir()
+    await screen.findByText('PoS sin conexión')
+    expect(tarjetaHoy().textContent).not.toMatch(/en servicio|%/)
   })
   it('un lote que falló también es dato viejo, aunque el reloj sea de recién', async () => {
     st.hoy.mockImplementation(async () => snapshot({ error: 'lote rechazado' }))
@@ -278,8 +301,10 @@ describe('El reloj', () => {
     st.hoy.mockRejectedValue(new Error('sin red'))
     await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
     expect(tarjetaHoy().textContent).toContain('sin actualizar')
-    expect(tarjetaHoy().textContent).toContain('Esto es de las 20:40.')
+    expect(tarjetaHoy().textContent).toContain('No se actualiza desde las 20:40.')
     expect(tarjetaHoy().textContent).toContain('₡150.000')
+    // Lo de las 20:40 no se compara «a esta hora».
+    expect(tarjetaHoy().textContent).not.toMatch(/%|a esta hora/)
   })
   it('de medianoche a las 7:00 la jornada en curso es la de ayer: no dice «hoy» ni «no entra en la meta»', async () => {
     vi.setSystemTime(new Date('2026-11-18T06:30:00Z'))   // 00:30 CR del 18
@@ -298,5 +323,107 @@ describe('El reloj', () => {
     await act(async () => { verPantalla('visible') })
     await waitFor(() => expect(tarjetaMeta().textContent).toContain('Vendido del 1 al 17'))
     await waitFor(() => expect(tarjetaHoy().textContent).toContain('₡12.000'))
+  })
+})
+
+describe('La lectura de hoy, cuando la red se porta mal', () => {
+  const RELOJ = ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] as const
+  const pasar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const dice = () => tarjetaHoy().textContent!
+  beforeEach(() => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: [...RELOJ] })
+    vi.setSystemTime(NOCHE)
+  })
+
+  it('colgada, sin error: a los 2 min del dato ya no dice «en servicio» ni compara, y no se apilan pedidos', async () => {
+    abrir()
+    await pasar(10)
+    expect(dice()).toContain('en servicio')
+    st.hoy.mockReset().mockImplementation(nunca)
+    await pasar(130_000)
+    expect(dice()).toContain('sin actualizar')
+    expect(dice()).toContain('No se actualiza desde las 20:40.')
+    expect(dice()).not.toMatch(/en servicio|a esta hora|%/)
+    expect(st.hoy).toHaveBeenCalledTimes(1)
+    await pasar(38 * 60_000)
+    // Uno solo en vuelo: sale otro recién cuando el anterior se da por perdido (5 min), no uno por minuto.
+    expect(st.hoy.mock.calls.length).toBeLessThanOrEqual(8)
+    expect(dice()).toContain('₡150.000')
+    // Vuelve la red: con el próximo pedido se pone al día sola.
+    st.hoy.mockImplementation(async () => snapshot({ ventas: [175_000] }))
+    await pasar(6 * 60_000)
+    expect(dice()).toContain('₡175.000')
+    expect(dice()).toContain('en servicio')
+  })
+
+  it('la antigüedad sale del reloj: «hace N s» avanza aunque no haya otro pedido', async () => {
+    abrir()
+    await pasar(10)
+    st.hoy.mockImplementation(nunca)
+    await pasar(50_000)
+    expect(dice()).toContain('en servicio · hace 50 s')
+  })
+
+  it('la primera lectura colgada no deja la tarjeta cargando: a los 30 s ofrece «Reintentar», que sí vuelve a pedir', async () => {
+    st.hoy.mockImplementation(nunca)
+    abrir()
+    await pasar(29_000)
+    expect(tarjetaHoy().getAttribute('aria-busy')).toBe('true')
+    await pasar(2_000)
+    expect(dice()).toContain('No se pudo leer lo de hoy.')
+    st.hoy.mockImplementation(async () => snapshot())
+    await act(async () => { fireEvent.click(within(tarjetaHoy()).getByRole('button', { name: 'Reintentar' })) })
+    await pasar(10)
+    expect(st.hoy).toHaveBeenCalledTimes(2)
+    expect(dice()).toContain('₡150.000')
+  })
+
+  it('una respuesta vieja que llega tarde no pisa a la nueva, ni la de otro local', async () => {
+    const pedidos: { local: string; dar: (s: SnapshotEnVivo) => void }[] = []
+    st.hoy.mockImplementation((local: string) => new Promise(dar => { pedidos.push({ local, dar }) }))
+    abrir('tab=resumen&local=santa-teresa')
+    await pasar(31_000)
+    await act(async () => { fireEvent.click(within(tarjetaHoy()).getByRole('button', { name: 'Reintentar' })) })
+    expect(pedidos).toHaveLength(2)
+    await act(async () => { pedidos[1].dar(snapshot({ ventas: [222_000] })) })
+    expect(dice()).toContain('₡222.000')
+    await act(async () => { pedidos[0].dar(snapshot({ ventas: [111_000] })) })
+    expect(dice()).toContain('₡222.000')
+    // De un local a otro: lo que quedó pedido del primero no aparece en el segundo.
+    await pasar(60_000)
+    expect(pedidos).toHaveLength(3)
+    await act(async () => { fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'nosara' } }) })
+    expect(pedidos.at(-1)!.local).toBe('nosara')
+    expect(dice()).not.toContain('₡222.000')
+    await act(async () => { pedidos[2].dar(snapshot({ ventas: [333_000] })) })
+    expect(dice()).not.toContain('₡333.000')
+    await act(async () => { pedidos.at(-1)!.dar(snapshot({ ventas: [44_000], local: 'nosara' })) })
+    expect(dice()).toContain('₡44.000')
+  })
+
+  it('a las 7:00 empieza otra jornada: lo de la anterior no queda como «hoy»', async () => {
+    vi.setSystemTime(new Date('2026-11-18T12:59:30Z'))   // 6:59:30 CR del 18
+    abrir()
+    await pasar(10)
+    expect(dice()).toContain('₡150.000')
+    st.hoy.mockImplementation(nunca)
+    await pasar(40_000)
+    expect(dice()).not.toContain('₡150.000')
+    expect(within(tarjetaHoy()).getByRole('heading').textContent).toBe('Hoy, en vivo')
+  })
+
+  it('al salir de la pantalla no queda ningún reloj ni pedido andando', async () => {
+    const { unmount } = abrir()
+    await pasar(10)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+    st.hoy.mockClear()
+    verPantalla('hidden')
+    await pasar(600_000)
+    verPantalla('visible')
+    expect(st.hoy).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

@@ -3,7 +3,7 @@
 // Rediseño de usabilidad, PR 3: un solo nivel de navegación. Con el módulo y el menú (`AppShell`) reales; las pantallas son
 // marcadores, salvo «Competencias», que va entera para ver qué puede cada rol.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -22,7 +22,8 @@ vi.mock('./ventasFuente', () => ({
 }))
 function marcador(n: string) {
   const Vista = () => {
-    useEffect(() => { st.montadas.push(n) }, [])
+    // Layout y no efecto común: se anota en el mismo paso en que aparece. Con el común, bajo carga, el texto ya se veía sin anotar.
+    useLayoutEffect(() => { st.montadas.push(n) }, [])
     return <div data-testid="vista">{n}</div>
   }
   return { default: Vista }

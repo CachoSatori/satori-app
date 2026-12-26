@@ -1,36 +1,68 @@
+// Ventas · Equipo · «Cajas y canales»: venta por caja y turno. El período, la comparación y el local son los de arriba de la
+// pestaña (rediseño de usabilidad, dic-2026, PR 8); la cuenta es la de siempre (`aggCajero`).
 import { useState, useMemo, useCallback } from 'react'
-import { todayCR } from '../../shared/utils'
-import { diasAtrasCR, inicioDeMesCR } from './rangosPorDefecto'
+import { Aviso } from '../../shared/ui/estandar'
 import type { DiasMap } from '../../shared/types/ventas'
 import {
   aggCajero, diasConCajasDeTurno, esEntradaCajero,
   fi, fmtDate, datesInRange, allDates, dowLabel, dayOfWeek,
 } from './ventasUtils'
 import { CLAVES_CAJERO_TURNO, CLAVE_CAJERO_SALON, CLAVE_SISTEMA_OTROS } from './baldesNoMesero'
+import { claseCambio, fmtCambio } from './columnasEquipo'
+import { cargarLineasPeriodo } from './lineasPeriodo'
+import { AvisoRecortado, Contra, Encabezado, enVezDe } from './PeriodoDeArriba'
+import type { BaseId, PeriodoV2, Rango } from './periodos'
+import { cambioPct } from './resumenV2'
+import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
 import { BloquesLentes } from './VentasSaloneroLineas'
 import { getLentesDesdePos, type LentesConNombres } from './saloneroLentesDatos'
 
-interface Props {
-  dias: DiasMap
+/** Las tres cifras de arriba, de un rango cualquiera: el período y cada base pasan por la misma cuenta. */
+function totalesDe(diasEntrada: DiasMap, r: Rango) {
+  const dias = diasConCajasDeTurno(diasEntrada)
+  const range = datesInRange(allDates(dias), r.desde, r.hasta)
+  const cajas = (CLAVES_CAJERO_TURNO as readonly string[]).map(n => aggCajero(n, range, dias))
+  const total = cajas.reduce((s, c) => s + c.total, 0)
+  const ordenes = cajas.reduce((s, c) => s + c.ordenes, 0)
+  return { total, delivery: cajas.reduce((s, c) => s + c.delivery, 0), ticket: ordenes > 0 ? total / ordenes : 0 }
+}
+type Totales = ReturnType<typeof totalesDe>
+
+export default function VentasCajeros() {
+  const de = usePeriodoDeArriba()
+  const { periodo, local, bases } = de
+  const clave = `${local}|${periodo.desde}|${periodo.hasta}`
+  const leer = useCallback(() => cargarLineasPeriodo(local, periodo), [local, periodo])
+  const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
+  const leerBases = useCallback(async () => {
+    const out: Partial<Record<BaseId, Totales>> = {}
+    await Promise.all(bases.map(async id => {
+      const b = periodo.bases[id]
+      if (b) out[id] = totalesDe((await cargarLineasPeriodo(local, b)).dias, b)
+    }))
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `bases` es una lista nueva en cada pintada: manda su contenido
+  }, [local, periodo, bases.join()])
+  const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
+  const espera = enVezDe(de, leido)
+  return (
+    <div className="vt-section">
+      <Encabezado de={de} />
+      {espera ?? <Contenido key={clave} dias={leido.d!.dias} periodo={periodo} bases={bases} local={local}
+        deBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+    </div>
+  )
 }
 
-// Desde «hoy» de Costa Rica (ver rangosPorDefecto.ts).
-const PRESETS = [
-  { label: '7 días',  from: () => diasAtrasCR(7) },
-  { label: '15 días', from: () => diasAtrasCR(14) },
-  { label: 'Mes',     from: () => inicioDeMesCR() },
-  { label: 'Todo',    from: () => '2020-01-01' },
-]
-
-export default function VentasCajeros({ dias: diasEntrada }: Props) {
-  // Las cajas de turno con su clave canónica: en modo 'xls' el Excel las trae como «Cajero Turno
-  // Mañana» / «cajero turno tarde» y buscarlas por la clave exacta las dejaba en ₡0. Si hay más
-  // de un nombre para el mismo turno en un día, se suman. Ver `diaConCajasDeTurno`.
+function Contenido({ dias: diasEntrada, periodo, bases, local, deBase }: {
+  dias: DiasMap; periodo: PeriodoV2; bases: BaseId[]; local: string
+  /** `null` = todavía se lee. */
+  deBase: Partial<Record<BaseId, Totales>> | null
+}) {
+  const { desde: from, hasta: to } = periodo
+  // Las cajas de turno con su clave canónica: si hay más de un nombre para el mismo turno en un día, se suman.
+  // Ver `diaConCajasDeTurno`.
   const dias = useMemo(() => diasConCajasDeTurno(diasEntrada), [diasEntrada])
-  const [preset, setPreset] = useState(2)
-  const [from, setFrom] = useState(PRESETS[2].from())
-  const [to,   setTo]   = useState(todayCR())
-
   const dates = useMemo(() => allDates(dias), [dias])
   const range = useMemo(() => datesInRange(dates, from, to), [dates, from, to])
 
@@ -63,22 +95,20 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
   // Se lee a pedido, con el mismo rango de arriba, y se pinta con el mismo componente de
   // Saloneros por línea: es la MISMA lente, no otra cuenta. Las lentes no se suman con los
   // baldes de esta pantalla (regla firmada). Solo lectura.
-  const [lente, setLente]               = useState<({ desde: string; hasta: string } & LentesConNombres) | null>(null)
+  const [lente, setLente]               = useState<LentesConNombres | null>(null)
   const [lenteCargando, setLenteCargando] = useState(false)
   const [lenteError, setLenteError]     = useState<string | null>(null)
   const leerLente = useCallback(async () => {
     setLenteCargando(true)
     setLenteError(null)
     try {
-      const datos = await getLentesDesdePos({ desde: from, hasta: to })
-      setLente({ desde: from, hasta: to, ...datos })
+      setLente(await getLentesDesdePos({ desde: from, hasta: to }, local))
     } catch (e) {
       setLenteError(e instanceof Error ? e.message : String(e))
     } finally {
       setLenteCargando(false)
     }
-  }, [from, to])
-  const lenteVigente = lente !== null && lente.desde === from && lente.hasta === to
+  }, [from, to, local])
 
   const totTotal    = cajAggs.reduce((s, c) => s + c.total, 0)
   const totSalon    = cajAggs.reduce((s, c) => s + c.salon, 0)
@@ -89,10 +119,6 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
   const hayDatosEnRango = useMemo(() =>
     range.some(d => Object.values(dias[d]?.saloneros ?? {}).some(esEntradaCajero)),
   [range, dias])
-  const hayDatosCargados = useMemo(() =>
-    Object.values(dias).some(dia => Object.values(dia.saloneros).some(esEntradaCajero)),
-  [dias])
-
   // Day-of-week averages
   const dowData = useMemo(() => {
     const acc: Record<number, { sum: number; cnt: number }> = {}
@@ -110,58 +136,40 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
     return acc
   }, [range, dias, cajeroNames])
 
-  // Vacío de verdad: no hay NINGÚN día cargado con ventas de caja. Solo acá se esconde la
-  // barra de rango — si el período elegido es el que está vacío, la barra tiene que seguir
-  // en pantalla para poder cambiarlo (ver el vacío de período, más abajo).
-  if (!hayDatosCargados) {
+  const contra = (cual: keyof Totales, ahora: number) => (
+    <Contra periodo={periodo} bases={bases} valor={id => {
+      if (deBase === null) return undefined
+      const b = deBase[id]?.[cual]
+      const x = cambioPct(ahora, b)
+      return x === null || b === undefined ? null : { cambio: fmtCambio(x), clase: claseCambio(x), base: fi(b) }
+    }} />
+  )
+
+  if (!hayDatosEnRango) {
     return (
-      <div className="vt-empty">
-        <div className="vt-empty-icon">🏦</div>
-        <div className="vt-empty-title">Sin datos de cajeros</div>
-        <div className="vt-empty-sub">Todavía no hay ventas de caja en los días cargados</div>
-      </div>
+      <Aviso titulo="Sin ventas de caja en el período.">
+        No hay movimiento de caja {from === to ? `el ${fmtDate(from)}` : `entre ${fmtDate(from)} y ${fmtDate(to)}`}. Elegí otro período.
+      </Aviso>
     )
   }
 
   return (
-    <div className="vt-section">
-      {/* Range bar */}
-      <div className="vt-range-bar">
-        {PRESETS.map((p, i) => (
-          <button key={i} className={`vt-range-btn ${preset === i ? 'active' : ''}`}
-            onClick={() => { setFrom(p.from()); setTo(todayCR()); setPreset(i) }}>
-            {p.label}
-          </button>
-        ))}
-        <input className="vt-date-input" type="date" value={from}
-          onChange={e => { setFrom(e.target.value); setPreset(-1) }} />
-        <span>→</span>
-        <input className="vt-date-input" type="date" value={to}
-          onChange={e => { setTo(e.target.value); setPreset(-1) }} />
-        <span className="vt-range-label">{range.length} días</span>
-      </div>
-
-      {!hayDatosEnRango ? (
-        <div className="vt-empty">
-          <div className="vt-empty-icon">🏦</div>
-          <div className="vt-empty-title">Sin ventas de caja en el período</div>
-          <div className="vt-empty-sub">
-            No hay movimiento de caja entre {fmtDate(from)} y {fmtDate(to)}. Elegí otro rango.
-          </div>
-        </div>
-      ) : (
-      <>
+    <>
+      <AvisoRecortado periodo={periodo} />
+      <p className="vt2-nota">{range.length} días</p>
       {/* KPIs — el total son los DOS turnos y nada más */}
       <div className="vt-kpi-grid">
         <div className="vt-kpi red" title="Suma de Cajero turno mañana + Cajero turno tarde. No incluye «Cajero-salón» (venta de salón timbrada por la caja, abajo), «Salón sin mesero» (en la pestaña Saloneros) ni «Sistema y otros».">
           <div className="vt-kpi-label">Total cajeros</div>
           <div className="vt-kpi-val">{fi(totTotal)}</div>
           <div className="vt-kpi-sub">mañana + tarde</div>
+          {contra('total', totTotal)}
         </div>
         <div className="vt-kpi blue">
           <div className="vt-kpi-label">Delivery</div>
           <div className="vt-kpi-val">{fi(totDelivery)}</div>
           <div className="vt-kpi-sub">{totTotal > 0 ? (totDelivery/totTotal*100).toFixed(1) : 0}%</div>
+          {contra('delivery', totDelivery)}
         </div>
         {/* La venta de SALÓN de la caja no vive acá: por definición se fue a «Salón sin mesero».
             Lo que queda es barra / para llevar / otro, que casi nunca hay — se pinta solo
@@ -177,6 +185,7 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
           <div className="vt-kpi-label">Ticket prom.</div>
           <div className="vt-kpi-val">{fi(totOrdenes > 0 ? totTotal / totOrdenes : 0)}</div>
           <div className="vt-kpi-sub">{totOrdenes} órdenes</div>
+          {contra('ticket', totOrdenes > 0 ? totTotal / totOrdenes : 0)}
         </div>
       </div>
 
@@ -286,22 +295,16 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
             Las tarjetas de arriba van por <strong>factura</strong>: la caja timbró, y la factura no
             dice quién comandó. La lente por <strong>línea</strong> sí lo sabe
             (<code>UsuarioRegistra</code>): con ella lo que timbró la caja en el salón se lee
-            por persona. Es la misma lente de Saloneros por línea, para el rango de arriba.{' '}
+            por persona. Es la misma lente de Saloneros por línea, para el mismo período.{' '}
             <strong>No se suma</strong> con las tarjetas.
           </div>
           <button type="button" className="vt-range-btn" disabled={lenteCargando} onClick={leerLente}>
-            {lenteCargando ? 'Leyendo…' : lenteVigente ? 'Volver a leer' : 'Leer lente por línea'}
+            {lenteCargando ? 'Leyendo…' : lente ? 'Volver a leer' : 'Leer lente por línea'}
           </button>
         </div>
         {lenteError && (
           <div style={{ fontSize: '0.72rem', color: 'var(--c-laca)', marginTop: '0.5rem' }}>
             <strong>No se pudo leer:</strong> {lenteError}
-          </div>
-        )}
-        {lente && !lenteVigente && (
-          <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', marginTop: '0.5rem' }}>
-            <strong>Moviste el rango.</strong> Lo de abajo es de {lente.desde} → {lente.hasta}.
-            Tocá <strong>Volver a leer</strong> para el rango nuevo.
           </div>
         )}
         {lente && (
@@ -372,8 +375,6 @@ export default function VentasCajeros({ dias: diasEntrada }: Props) {
           </tbody>
         </table>
       </div>
-      </>
-      )}
-    </div>
+    </>
   )
 }

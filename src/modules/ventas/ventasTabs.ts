@@ -277,7 +277,7 @@ export function labelDe(tab: Tab): string {
  * «Catálogo» (3.1b) lee `pos_catalogo_productos` (mig 198) por su cuenta. «Productos» (3.2) lee `pos_ventas_productos`
  * (mig 198) para el período y sus bases: no baja líneas.
  */
-export const VISTAS_SIN_DIAS: ReadonlySet<Tab> = new Set<Tab>(['envivo', 'salolineas', 'resumen', 'tiempos', 'internas', 'regalias', 'equipo', 'config', 'productos'])
+export const VISTAS_SIN_DIAS: ReadonlySet<Tab> = new Set<Tab>(['envivo', 'salolineas', 'resumen', 'tiempos', 'internas', 'regalias', 'equipo', 'config', 'productos', 'icp', 'cajeros'])
 
 /**
  * Vistas que pueden mirar más atrás de los 90 días (Mix → Comparar, rangos «Todo», competencias
@@ -285,6 +285,5 @@ export const VISTAS_SIN_DIAS: ReadonlySet<Tab> = new Set<Tab>(['envivo', 'saloli
  * Mientras llega, muestran lo mismo que antes: los 90 días + el Excel.
  */
 export const VISTAS_CON_FONDO: ReadonlySet<Tab> = new Set<Tab>([
-  'mix', 'metas', 'menueng', 'icp',
-  'cajeros', 'competencias',
+  'mix', 'metas', 'menueng', 'competencias',
 ])

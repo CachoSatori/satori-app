@@ -10,7 +10,7 @@
  * ni en el denominador. Lo cobrado del reparto del pool (`payout_crc`) se muestra en su propia
  * columna y NO entra al ICP.
  *
- * «ICP restaurante» = Σ propina electrónica del mes / Σ ventas de los saloneros
+ * «ICP restaurante» = Σ propina electrónica del período / Σ ventas de los saloneros
  * (`icpEquipoDelMes`, el mismo benchmark de Mi Rendimiento).
  *
  * Barra (barman/barback): no tiene mesas propias, así que el ICP no aplica.
@@ -20,16 +20,26 @@
  *   10-13% → good (gold)
  *   < 10%  → needs improvement (red)
  *
- * Las ventas salen de `dias` (el PoS, las mismas del módulo); las propinas de
- * `tip_entries` (solo lectura), vinculadas por `clavesPropinaDeEmpleado`.
+ * El período, la comparación y el local son los de arriba de la pestaña (rediseño dic-2026, PR 8). Las ventas salen del lector
+ * de siempre (`cargarLineasPeriodo`: el PoS); las propinas, de `tip_entries` del local (`getPropinasRango`, solo lectura),
+ * vinculadas por `clavesPropinaDeEmpleado`. La tendencia es siempre de los últimos seis meses.
  */
-import { useState, useEffect, useMemo, useCallback } from 'react'
-import type { DiasMap } from '../../shared/types/ventas'
+import { useCallback, useMemo } from 'react'
+import { Aviso } from '../../shared/ui/estandar'
 import type { Employee } from '../../shared/types/database'
-import {
-  aggSalonero, allSaloneros, allDates,
-  fi, availableMonths, fmtMonthLabel,
-} from './ventasUtils'
+import { getAllEmployees } from '../../shared/api/admin'
+import type { AttendanceRow } from '../../shared/api/tips'
+import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
+import { fechasDelPeriodo } from './barraVentasV2'
+import { claseCambio } from './columnasEquipo'
+import { getPropinasRango } from './equipoPropinas'
+import { cargarLineasPeriodo, fechasDe, type LineasPeriodo } from './lineasPeriodo'
+import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
+import { AvisoRecortado, Contra, Encabezado, enVezDe } from './PeriodoDeArriba'
+import type { BaseId, PeriodoV2, Rango } from './periodos'
+import { partirTramo } from './resumenV2Datos'
+import { useLeido, usePeriodoDeArriba } from './usePeriodoDeArriba'
+import { aggSalonero, allDates, allSaloneros, availableMonths, fi, fmtMonthLabel } from './ventasUtils'
 
 // Local normName since ventasUtils doesn't export it — keeps ICP self-contained
 function normName(s: string): string {
@@ -39,20 +49,9 @@ function normName(s: string): string {
     .replace(/[úùûü]/g, 'u').replace(/[ñ]/g, 'n')
     .replace(/[^a-z0-9]/g, '')
 }
-import { getAttendanceHistory } from '../../shared/api/tips'
-import { getAllEmployees } from '../../shared/api/admin'
-import type { AttendanceRow } from '../../shared/api/tips'
-import type { ProductMap } from '../../shared/types/ventas'
-import { clavesPropinaDeEmpleado, nombresDeEmpleados } from '../../shared/ndf/personasNdf'
-import { computeICP, electronicTipCrc, icpEquipoDelMes } from './miRendimientoUtils'
 
 /** Roles de barra: sin mesas propias, el ICP no aplica. */
 const ROLES_BARRA = new Set(['barman', 'barback'])
-
-interface Props {
-  dias: DiasMap
-  pm:   ProductMap
-}
 
 // ── ICP color thresholds ───────────────────────────────────────
 function icpColor(icp: number): string {
@@ -66,22 +65,72 @@ function icpLabel(icp: number): string {
   return 'A mejorar'
 }
 
-export default function VentasICP({ dias, pm }: Props) {
-  const [tipData, setTipData]       = useState<AttendanceRow[]>([])
-  const [employees, setEmployees]   = useState<Employee[]>([])
-  const [loading, setLoading]       = useState(true)
+/** Los turnos de propina cerrados de un rango, del local. Por tramos de un año: la lectura tiene tope de filas. */
+const propinasDe = async (local: string, r: Rango): Promise<AttendanceRow[]> =>
+  (await Promise.all(partirTramo(r).map(t => getPropinasRango(t.desde, t.hasta, local)))).flat()
 
-  const dates   = useMemo(() => allDates(dias), [dias])
-  const months  = useMemo(() => availableMonths(dias, {}), [dias])
-  const [month, setMonth] = useState(months[0] ?? '')
+interface Datos { lineas: LineasPeriodo; propinas: AttendanceRow[] }
+const cargar = async (local: string, r: Rango): Promise<Datos> => {
+  const [lineas, propinas] = await Promise.all([cargarLineasPeriodo(local, r), propinasDe(local, r)])
+  return { lineas, propinas }
+}
 
-  useEffect(() => {
-    Promise.all([getAttendanceHistory(12), getAllEmployees()])
-      .then(([tips, emps]) => { setTipData(tips); setEmployees(emps) })
-      .catch(console.error)
-      .finally(() => setLoading(false))
-  }, [])
+/** Desde el 1.º de hace seis meses: alcanza para los últimos seis con ventas aunque el mes en curso todavía no tenga. */
+function rangoTendencia(hoy: string): Rango {
+  const [a, m] = hoy.split('-').map(Number)
+  return { desde: new Date(Date.UTC(a, m - 7, 1)).toISOString().slice(0, 10), hasta: hoy }
+}
 
+export default function VentasICP() {
+  const de = usePeriodoDeArriba()
+  const { periodo, local, hoy, bases } = de
+  const clave = `${local}|${periodo.desde}|${periodo.hasta}`
+  const leer = useCallback(async () => {
+    const [d, empleados] = await Promise.all([cargar(local, periodo), getAllEmployees()])
+    return { ...d, empleados }
+  }, [local, periodo])
+  const leido = useLeido(clave, periodo.tipo === 'hoy' ? null : leer)
+  // La tendencia no depende del período: son siempre los últimos seis meses.
+  const leerTendencia = useCallback(() => cargar(local, rangoTendencia(hoy)), [local, hoy])
+  const tendencia = useLeido(`${local}|${hoy}`, leido.d ? leerTendencia : null)
+  const leerBases = useCallback(async () => {
+    const out: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> = {}
+    await Promise.all(bases.map(async id => {
+      const b = periodo.bases[id]
+      if (!b) return
+      const { lineas, propinas } = await cargar(local, b)
+      out[id] = propinas.length > 0 ? icpEquipoDelMes(propinas, fechasDe(lineas.dias, b), lineas.dias, lineas.pm) : null
+    }))
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `bases` es una lista nueva en cada pintada: manda su contenido
+  }, [local, periodo, bases.join()])
+  const contra = useLeido(`${clave}|${bases.join()}`, leido.d ? leerBases : null)
+
+  const espera = enVezDe(de, leido)
+  return (
+    <div className="vt-section">
+      <Encabezado de={de} />
+      {espera ?? <Contenido periodo={periodo} bases={bases} {...leido.d!} tendencia={tendencia.d} falloTendencia={tendencia.error !== null}
+        icpBase={contra.d ?? (contra.error !== null ? {} : null)} />}
+    </div>
+  )
+}
+
+/** Un mes se llama por su nombre; el resto, por sus fechas. */
+const nombrePeriodo = (p: PeriodoV2) => (p.tipo === 'mes' || p.tipo === 'mesALaFecha' ? fmtMonthLabel(p.desde.slice(0, 7)) : fechasDelPeriodo(p))
+const puntos = (x: number) => (Math.abs(x) < 0.05 ? '0,0 pts' : `${x > 0 ? '▲ +' : '▼ −'}${Math.abs(x).toFixed(1).replace('.', ',')} pts`)
+
+function Contenido({ periodo, bases, lineas, propinas: tipData, empleados: employees, tendencia, falloTendencia, icpBase }: Datos & {
+  periodo: PeriodoV2
+  bases: BaseId[]
+  empleados: Employee[]
+  tendencia: Datos | null
+  falloTendencia: boolean
+  /** `null` = todavía se lee. */
+  icpBase: Partial<Record<BaseId, ReturnType<typeof icpEquipoDelMes> | null>> | null
+}) {
+  const { dias, pm } = lineas
+  const fechas = useMemo(() => fechasDe(dias, periodo), [dias, periodo])
   const sals = useMemo(() => allSaloneros(dias), [dias])
   // `pos_login → full_name` de los empleados: el mismo mapa que usa el ranking para nombrar.
   const nombres = useMemo(() => nombresDeEmpleados(employees), [employees])
@@ -89,8 +138,8 @@ export default function VentasICP({ dias, pm }: Props) {
   // Bajo qué claves van las propinas de un empleado: `pos_login` si matchea; si no, `pos_name` +
   // `full_name` como siempre. La regla vive en `personasNdf` (`clavesPropinaDeEmpleado`).
   const clavesDeEmpleado = useCallback(
-    (emp: Employee): string[] => clavesPropinaDeEmpleado(emp, nombres, sals, normName),
-    [nombres, sals],
+    (emp: Employee, entre: string[]): string[] => clavesPropinaDeEmpleado(emp, nombres, entre, normName),
+    [nombres],
   )
 
   // Tip data indexed by normalized name — prefers pos_login, then pos_name (exact POS match)
@@ -105,35 +154,27 @@ export default function VentasICP({ dias, pm }: Props) {
       m[key].roles.add(role)
     }
     for (const r of tipData) {
-      if (month && !r.session_date.startsWith(month)) continue
       const emp = employees.find(e => e.id === r.employee_id)
       if (!emp) continue
       const propina = electronicTipCrc(r)
       const payout  = r.payout_crc ?? 0
       const hours   = r.hours_worked ?? 0
-      for (const k of clavesDeEmpleado(emp)) add(k, propina, payout, hours, emp.role)
+      for (const k of clavesDeEmpleado(emp, sals)) add(k, propina, payout, hours, emp.role)
     }
     return m
-  }, [tipData, employees, month, clavesDeEmpleado])
-
-  // Ventas dates for selected month
-  const monthDates = useMemo(() => {
-    const all = allDates(dias)
-    if (!month) return all
-    return all.filter(d => d.startsWith(month))
-  }, [dates, month, dias])
+  }, [tipData, employees, sals, clavesDeEmpleado])
 
   // Build ICP per salonero
   const icpData = useMemo(() => {
     return sals.map(name => {
-      const agg  = aggSalonero(name, monthDates, dias, pm)
+      const agg  = aggSalonero(name, fechas, dias, pm)
       const key  = normName(name)
       const tips = empTipMap[key]
       const propina = tips?.propina ?? 0
       const payout  = tips?.payout ?? 0
       const shifts  = tips?.shifts ?? 0
       const hours   = tips?.hours  ?? 0
-      // Barra: los turnos del mes que matchean esta clave son TODOS de barman/barback.
+      // Barra: los turnos del período que matchean esta clave son TODOS de barman/barback.
       const barra   = !!tips && tips.roles.size > 0 && [...tips.roles].every(r => ROLES_BARRA.has(r))
       const icp     = barra ? 0 : computeICP(propina, agg.total)
       const propTurno = shifts > 0 ? payout / shifts : 0
@@ -158,77 +199,90 @@ export default function VentasICP({ dias, pm }: Props) {
     .filter(d => d.days > 0)
     // Barra al final: no compite en el ranking del ICP.
     .sort((a, b) => Number(a.barra) - Number(b.barra) || b.icp - a.icp)
-  }, [sals, monthDates, dias, pm, empTipMap])
+  }, [sals, fechas, dias, pm, empTipMap])
 
-  // ICP restaurante: el MISMO benchmark de Mi Rendimiento (Σ propina electrónica del mes /
+  // ICP restaurante: el MISMO benchmark de Mi Rendimiento (Σ propina electrónica /
   // Σ ventas de saloneros). Lo cobrado del reparto se muestra aparte.
   const rest = useMemo(
-    () => icpEquipoDelMes(tipData.filter(r => !month || r.session_date.startsWith(month)), monthDates, dias, pm),
-    [tipData, month, monthDates, dias, pm],
+    () => icpEquipoDelMes(tipData, fechas, dias, pm),
+    [tipData, fechas, dias, pm],
   )
   const restVentas  = rest.ventas
   const restPropina = rest.gen
   const restICP     = rest.icp
   const restPayout  = icpData.reduce((s, d) => s + d.payout, 0)
 
-  // Monthly historical ICP — misma fórmula, mes por mes.
+  // La tendencia: misma fórmula, mes por mes, en los últimos seis meses con ventas (el mes en curso, hasta hoy).
+  const meses = useMemo(() => (tendencia ? availableMonths(tendencia.lineas.dias, {}).slice(0, 6) : []), [tendencia])
   const monthlyICP = useMemo(() => {
-    return months.slice(0, 6).map(ym => {
-      const mDates = allDates(dias).filter(d => d.startsWith(ym))
-      const r = icpEquipoDelMes(tipData.filter(t => t.session_date.startsWith(ym)), mDates, dias, pm)
+    if (!tendencia) return []
+    const { lineas: l, propinas: p } = tendencia
+    return meses.map(ym => {
+      const mDates = allDates(l.dias).filter(d => d.startsWith(ym))
+      const r = icpEquipoDelMes(p.filter(t => t.session_date.startsWith(ym)), mDates, l.dias, l.pm)
       return { ym, ventas: r.ventas, propina: r.gen, icp: r.icp }
     }).reverse()
-  }, [months, dias, pm, tipData])
+  }, [meses, tendencia])
+  const salsTendencia = useMemo(() => (tendencia ? allSaloneros(tendencia.lineas.dias) : []), [tendencia])
 
-  if (loading) {
-    return <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--vt-muted)' }}>Cargando datos…</div>
-  }
+  // Sin turnos de propina cerrados no hay ICP: decir 0 % sería falso.
+  const sinPropinas = tipData.length === 0
+  const conTurno = useMemo(() => new Set(tipData.map(t => t.session_date)), [tipData])
+  const diasSinTurno = fechas.filter(f => !conTurno.has(f)).length
 
-  if (!months.length || icpData.length === 0) {
+  if (icpData.length === 0) {
     return (
-      <div className="vt-empty">
-        <div className="vt-empty-icon">心</div>
-        <div className="vt-empty-title">Sin datos para calcular ICP</div>
-        <div className="vt-empty-sub">
-          Necesitás ventas del mes y al menos un turno de propinas cerrado en el mismo mes
-        </div>
-      </div>
+      <Aviso titulo="No hay ventas de saloneros en el período.">Sin ventas no se puede calcular el ICP. Elegí otro período.</Aviso>
     )
   }
 
   return (
-    <div className="vt-section">
+    <>
+      <AvisoRecortado periodo={periodo} />
+      {sinPropinas ? (
+        <Aviso tipo="atencion" titulo="No hay turnos de propina cerrados en el período.">El ICP no se puede calcular; las ventas sí se ven.</Aviso>
+      ) : diasSinTurno > 0 && (
+        <Aviso tipo="atencion" titulo="Faltan propinas.">
+          En {diasSinTurno} de {fechas.length} días con ventas no hay un turno de propinas cerrado: el ICP sale más bajo que el real.
+        </Aviso>
+      )}
       <div className="vt-sl" style={{ marginBottom: '0.4rem' }}>Índice de Conversión de Propina</div>
       <div style={{ fontSize: '0.72rem', color: 'var(--vt-muted)', marginBottom: '1.25rem' }}>
         ICP = propina electrónica declarada (tarjeta/SINPE) / ventas netas × 100 · No incluye el 10 % de servicio ni lo cobrado del reparto · ≥13% excelente · 10-13% bueno · &lt;10% a mejorar · Barra: no aplica
       </div>
 
-      {/* Month picker — desplegable */}
-      <div className="vt-range-bar" style={{ marginBottom: '1.25rem' }}>
-        <select className="date-filter active" value={month} onChange={e => setMonth(e.target.value)}>
-          {months.map(m => <option key={m} value={m}>{fmtMonthLabel(m)}</option>)}
-        </select>
-      </div>
-
       {/* Restaurant ICP + historical trend */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1rem', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         {/* Restaurant-level KPI */}
-        <div className="vt-kpi" style={{ borderLeftColor: icpColor(restICP) }}>
-          <div className="vt-kpi-label">ICP Restaurante — {fmtMonthLabel(month)}</div>
-          <div className="vt-kpi-val" style={{ fontSize: '2rem', color: icpColor(restICP) }}>
-            {restICP.toFixed(1)}%
+        <div className="vt-kpi" style={{ borderLeftColor: sinPropinas ? 'var(--c-linea)' : icpColor(restICP) }}>
+          <div className="vt-kpi-label">ICP Restaurante — {nombrePeriodo(periodo)}</div>
+          <div className="vt-kpi-val" style={{ fontSize: '2rem', color: sinPropinas ? 'var(--c-gris)' : icpColor(restICP) }}>
+            {sinPropinas ? '—' : `${restICP.toFixed(1)}%`}
           </div>
-          <div className="vt-kpi-sub" style={{ color: icpColor(restICP) }}>
+          {!sinPropinas && <div className="vt-kpi-sub" style={{ color: icpColor(restICP) }}>
             {icpLabel(restICP)}
-          </div>
+          </div>}
           <div style={{ marginTop: '0.5rem', fontSize: '0.72rem', color: 'var(--c-tinta)' }}>
-            {fi(restPropina)} propina electrónica / {fi(restVentas)} vendido por saloneros
+            {sinPropinas ? 'sin datos de' : fi(restPropina)} propina electrónica / {fi(restVentas)} vendido por saloneros
           </div>
+          {!sinPropinas && (
+            <Contra periodo={periodo} bases={bases} valor={id => {
+              if (icpBase === null) return undefined
+              const b = icpBase[id]
+              if (!b || b.ventas <= 0) return null
+              const x = restICP - b.icp
+              return { cambio: puntos(x), clase: claseCambio(x), base: `${b.icp.toFixed(1).replace('.', ',')} %` }
+            }} />
+          )}
         </div>
 
         {/* Monthly trend */}
         <div className="vt-kpi">
-          <div className="vt-kpi-label" style={{ marginBottom: '0.75rem' }}>Tendencia mensual</div>
+          <div className="vt-kpi-label" style={{ marginBottom: '0.25rem' }}>Tendencia mensual</div>
+          <div style={{ fontSize: '0.72rem', color: 'var(--c-gris)', marginBottom: '0.75rem' }}>
+            {tendencia ? 'Los últimos seis meses, el actual hasta hoy. No cambia con el período de arriba.'
+              : falloTendencia ? 'No se pudo leer la tendencia.' : 'Leyendo los últimos seis meses…'}
+          </div>
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', height: 60 }}>
             {monthlyICP.map(d => {
               const maxICP = Math.max(...monthlyICP.map(x => x.icp), 1)
@@ -250,7 +304,7 @@ export default function VentasICP({ dias, pm }: Props) {
       </div>
 
       {/* Per-salonero ICP table */}
-      <div className="vt-sl">Por salonero — {fmtMonthLabel(month)}</div>
+      <div className="vt-sl">Por salonero — {nombrePeriodo(periodo)}</div>
       <div className="vt-tbl-wrap">
         <table className="vt-tbl">
           <thead>
@@ -331,12 +385,12 @@ export default function VentasICP({ dias, pm }: Props) {
               <tr className="vt-tbl-footer">
                 <td colSpan={2}>RESTAURANTE</td>
                 <td className="r">{fi(restVentas)}</td>
-                <td className="r">{fi(restPropina)}</td>
-                <td className="r" style={{ color: icpColor(restICP), fontWeight: 800 }}>
-                  {restICP.toFixed(1)}%
+                <td className="r">{sinPropinas ? '—' : fi(restPropina)}</td>
+                <td className="r" style={{ color: sinPropinas ? 'var(--c-gris)' : icpColor(restICP), fontWeight: 800 }}>
+                  {sinPropinas ? '—' : `${restICP.toFixed(1)}%`}
                 </td>
                 <td colSpan={3}></td>
-                <td className="r">{fi(restPayout)}</td>
+                <td className="r">{sinPropinas ? '—' : fi(restPayout)}</td>
                 <td colSpan={3}></td>
               </tr>
             </tfoot>
@@ -345,20 +399,22 @@ export default function VentasICP({ dias, pm }: Props) {
       </div>
 
       {/* Per-salonero monthly ICP sparklines */}
-      {icpData.filter(d => d.days > 0 && d.icp > 0 && !d.barra).length > 0 && months.length > 1 && (
+      {icpData.filter(d => d.days > 0 && d.icp > 0 && !d.barra).length > 0 && tendencia && meses.length > 1 && (
         <>
           <div className="vt-sl" style={{ marginTop: '1.5rem' }}>Tendencia ICP por salonero</div>
+          <p className="vt2-nota">Las barras son los últimos seis meses; el porcentaje de abajo es el del período de arriba.</p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '0.75rem', marginBottom: '1rem' }}>
             {icpData.filter(d => d.icp > 0 && !d.barra).map(d => {
-              const sparkData = months.slice(0, 6).map(ym => {
-                const mDates = allDates(dias).filter(date => date.startsWith(ym))
-                const mAgg   = aggSalonero(d.name, mDates, dias, pm)
+              const { dias: dMes, pm: pmMes } = tendencia.lineas
+              const sparkData = meses.map(ym => {
+                const mDates = allDates(dMes).filter(date => date.startsWith(ym))
+                const mAgg   = aggSalonero(d.name, mDates, dMes, pmMes)
                 const mPay   = (() => {
                   const m: Record<string, number> = {}
-                  tipData.filter(r => r.session_date.startsWith(ym)).forEach(r => {
+                  tendencia.propinas.filter(r => r.session_date.startsWith(ym)).forEach(r => {
                     const emp = employees.find(e => e.id === r.employee_id)
                     if (!emp) return
-                    clavesDeEmpleado(emp).forEach(k => { m[k] = (m[k] ?? 0) + electronicTipCrc(r) })
+                    clavesDeEmpleado(emp, salsTendencia).forEach(k => { m[k] = (m[k] ?? 0) + electronicTipCrc(r) })
                   })
                   return m[normName(d.name)] ?? 0
                 })()
@@ -401,10 +457,10 @@ export default function VentasICP({ dias, pm }: Props) {
           <span>
             Algunos saloneros no matchearon con el sistema de propinas.
             Configurá el campo <strong>Nombre en POS</strong> en Admin → Empleados
-            con el nombre exacto del archivo XLS (ej: "JOTA" si en el POS aparece así).
+            con el nombre exacto que tiene en el PoS (ej: "JOTA" si ahí aparece así).
           </span>
         </div>
       )}
-    </div>
+    </>
   )
 }

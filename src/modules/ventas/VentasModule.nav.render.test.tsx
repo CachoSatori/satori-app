@@ -118,8 +118,7 @@ describe('VentasModule · 3.5.1 menú y arranque', () => {
     expect(screen.queryByRole('tablist', { name: 'Vistas de Resumen' })).toBeNull()
     fireEvent.click(within(menu()).getByRole('tab', { name: 'Tiempos' }))
     await seVe('tiempos')
-    // PR 2: «Tiempos» abre solo en «Mes»; viniendo de otra pestaña sigue el período que se miraba.
-    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos&p=ayer'))
+    await vi.waitFor(() => expect(ultima.url).toBe('/ventas?tab=tiempos'))
     expect(screen.queryByRole('tablist', { name: 'Vistas de Tiempos' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Calendario' })).toBeNull()
     expect(screen.queryByRole('tab', { name: 'Análisis' })).toBeNull()

@@ -7,20 +7,20 @@ const aLaVista = () => document.visibilityState !== 'hidden'
 
 /**
  * Llama a `fn` cada `ms` mientras la pantalla está a la vista. Escondida no llama nunca; al volver, si ya pasaron `ms`
- * desde la última vez, llama enseguida (con `alVolver` en `true`). La primera llamada la hace quien lo usa (al montar).
+ * desde la última vez, llama enseguida. La primera llamada la hace quien lo usa (al montar).
  */
-export function useCadaVisible(fn: (alVolver: boolean) => void, ms: number): void {
+export function useCadaVisible(fn: () => void, ms: number): void {
   const ultima = useRef(fn)
   useEffect(() => { ultima.current = fn }, [fn])
   useEffect(() => {
     let desde = Date.now()
-    const correr = (alVolver: boolean) => { desde = Date.now(); ultima.current(alVolver) }
+    const correr = () => { desde = Date.now(); ultima.current() }
     let id: ReturnType<typeof setInterval> | null = null
     const parar = () => { if (id !== null) clearInterval(id); id = null }
-    const arrancar = () => { parar(); id = setInterval(() => correr(false), ms) }
+    const arrancar = () => { parar(); id = setInterval(correr, ms) }
     const alCambiar = () => {
       if (!aLaVista()) { parar(); return }
-      if (Date.now() - desde >= ms) correr(true)
+      if (Date.now() - desde >= ms) correr()
       arrancar()
     }
     if (aLaVista()) arrancar()

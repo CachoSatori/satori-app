@@ -10,7 +10,7 @@ export default function PildoraLocal({ estado, locales, onCambio }: {
   if (locales.length <= 1) return null
   return (
     <div className="est vt-local">
-      <select aria-label="Local" value={localPorDefecto(locales, estado.local) ?? ''} onChange={e => onCambio({ ...estado, local: e.target.value })}>
+      <select aria-label="Local" value={localPorDefecto(locales, estado.local) ?? ''} onChange={e => onCambio({ ...estado, local: e.target.value, mismoPeriodo: true })}>
         {locales.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}
       </select>
     </div>

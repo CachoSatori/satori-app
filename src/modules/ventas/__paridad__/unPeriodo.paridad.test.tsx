@@ -4,7 +4,7 @@
 // cuenta: acá la pantalla de ANTES (congelada en `viejas/`, copia de main) y la de ahora leen la misma base ficticia con el mismo
 // rango, y tienen que decir lo mismo, cada cifra con su rótulo. Sin equivalencias.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { baseFicticia } from './baseFicticia.fixture'
@@ -33,6 +33,7 @@ import { rangoPos } from '../ventasFuente'
 import { fusionarProductMap } from '../ventasUtils'
 import VentasCajeros from '../VentasCajeros'
 import VentasICP from '../VentasICP'
+import VentasModule from '../VentasModule'
 import VentasSaloneroLineas from '../VentasSaloneroLineas'
 import CajerosVieja from './viejas/VentasCajeros.vieja.testutil'
 import ICPVieja from './viejas/VentasICP.vieja.testutil'
@@ -289,4 +290,29 @@ it('el local es el de arriba: ventas, propinas y lentes se piden de ese local', 
   const deLocal = urls.filter(u => /pos_ndf_tickets|tip_sessions/.test(u))
   expect(deLocal.length).toBeGreaterThan(2)
   expect(deLocal.filter(u => !u.includes('nosara'))).toEqual([])
+}, 60_000)
+
+it('«Cambiar período» abre el cajón de arriba, y las tres cambian juntas; ninguna tiene filtro propio', async () => {
+  render(<MemoryRouter initialEntries={['/ventas?tab=equipo&v=icp&p=mes&d=2026-11-10']}><VentasModule /></MemoryRouter>)
+  await quieta()
+  for (const n of ['Cajas y canales', 'Por línea']) { tocar(n); await quieta() }
+  const dicen = () => [...document.querySelectorAll('[data-bloque="periodo-de-arriba"] strong')].map(e => e.textContent)
+  expect(dicen()).toEqual(['1–30 nov', '1–30 nov', '1–30 nov'])
+  expect(document.querySelectorAll('.vt-seccion-cuerpo input[type="date"], .vt-seccion-cuerpo select')).toHaveLength(0)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Cambiar período' })[1])
+  const cajon = screen.getByRole('dialog', { name: 'Período' })
+  fireEvent.click(within(cajon).getByRole('button', { name: 'Quincena' }))
+  fireEvent.click(within(cajon).getByRole('button', { name: 'Listo' }))
+  await quieta()
+  expect(dicen()).toEqual(['16–30 nov', '16–30 nov', '16–30 nov'])
+  cleanup()
+}, 60_000)
+
+it.each(['owner', 'manager', 'contador'])('%s ve las tres, como en main', async role => {
+  st.role = role
+  render(<MemoryRouter initialEntries={['/ventas?tab=equipo']}><VentasModule /></MemoryRouter>)
+  try {
+    await quieta()
+    for (const n of ['ICP', 'Cajas y canales', 'Por línea']) expect(screen.getByRole('button', { name: n })).toBeTruthy()
+  } finally { cleanup(); st.role = 'owner' }
 }, 60_000)

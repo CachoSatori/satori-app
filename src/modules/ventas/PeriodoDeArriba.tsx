@@ -4,11 +4,15 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Aviso, ErrorLectura } from '../../shared/ui/estandar'
 import { baseConFechas, fechasDelPeriodo } from './barraVentasV2'
 import type { BaseId, PeriodoV2 } from './periodos'
+import { quedarseEn } from './quedarse'
 import type { Leido, PeriodoDeArriba } from './usePeriodoDeArriba'
 import { CORTE_POS } from './ventasFuente'
 
 /** El filtro está arriba de la pestaña, fuera de la vista: se abre su mismo cajón desde acá. */
-const abrirCajon = () => document.querySelector<HTMLElement>('.vt-periodo .vt-rango-txt')?.click()
+function abrirCajon(desde: Element) {
+  quedarseEn(desde)
+  document.querySelector<HTMLElement>('.vt-periodo .vt-rango-txt')?.click()
+}
 
 /** Un aviso del estándar, en una pantalla que todavía no lo usa. */
 export function AvisoSuelto(p: ComponentProps<typeof Aviso>) {
@@ -20,7 +24,7 @@ export function Encabezado({ de, children }: { de: PeriodoDeArriba; children?: R
     <div className="est vt-de-arriba" data-bloque="periodo-de-arriba">
       <span><strong>{fechasDelPeriodo(de.periodo)}</strong>{de.nombreLocal && ` · ${de.nombreLocal}`}</span>
       {children}
-      <button type="button" className="vt-abrir-texto" aria-haspopup="dialog" onClick={abrirCajon}>Cambiar período</button>
+      <button type="button" className="vt-abrir-texto" aria-haspopup="dialog" onClick={e => abrirCajon(e.currentTarget)}>Cambiar período</button>
     </div>
   )
 }

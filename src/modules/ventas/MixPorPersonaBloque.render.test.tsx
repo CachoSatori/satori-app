@@ -12,6 +12,7 @@ vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 const H = vi.hoisted(() => ({ mix: vi.fn() }))
 vi.mock('../../shared/api/ventasMix', async orig => ({ ...(await orig<typeof import('../../shared/api/ventasMix')>()), getVentasMix: (...a: unknown[]) => H.mix(...a) }))
 
+import { pantallaDe } from './barraVentas.testutil'
 import MixPorPersonaBloque from './MixPorPersonaBloque'
 import { calcularPeriodo } from './periodos'
 import { parsearVentasMix } from '../../shared/api/ventasMix'
@@ -55,6 +56,20 @@ describe('«Mix por persona»', () => {
     expect(tapa.textContent).toContain('▲ +60,0 %')            // base: 40 ÷ 160 = 0,25
     expect(document.body.textContent).toContain('Sobre el 92,5 % de las mesas de salón')
     expect(H.mix).toHaveBeenCalledTimes(2)
+  })
+  it('en el celular, una lista: por persona a la vista; contra cada base y unidades, al tocar', async () => {
+    pantallaDe(390)
+    try {
+      H.mix.mockImplementation(async (_l: string, d: string) => (d === periodo.desde ? RPC : BASE))
+      render(<MixPorPersonaBloque local="santa-teresa" periodo={periodo} bases={['anteriorEquivalente']} />)
+      const li = (await screen.findByRole('list', { name: 'Mix por persona' })).querySelector('li[data-clase="tapa"]')!
+      expect(li.querySelector('.v')!.textContent).toBe('0,40Por persona')
+      expect(li.querySelector('.t .corto')!.textContent).toBe('▲ +60,0 % anterior')
+      fireEvent.click(li.querySelector('button')!)
+      const datos = [...li.querySelectorAll('dl > div')].map(d => d.textContent)
+      expect(datos[0]).toMatch(/^vs .+\(.+\)▲ \+60,0 %antes 0,25$/)
+      expect(datos[1]).toBe('Unidades64+ 3 incluidas')
+    } finally { cleanup(); pantallaDe(1024) }
   })
   it('mig 263: fila «Postres» con por persona, comparación y unidades', async () => {
     const conPostre = parsearVentasMix({ ...RPC_CRUDO, grupos: [grupo('noche', '3-4', true, 56, 120, { tapa: 60, postre: 12 }, { i_postre: 2 })] })

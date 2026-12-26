@@ -60,16 +60,18 @@ async function quieta() {
   }
   expect(igual, 'la pantalla no terminó de cargar').toBeGreaterThanOrEqual(6)
 }
+/** Un botón, por su texto y la lista donde está: el mismo producto puede estar en dos listas. */
+const nombreDe = (b: Element) => `${b.closest('[aria-label]:not(button)')?.getAttribute('aria-label') ?? ''}|${b.textContent ?? ''}`
 /** Abre los desplegables y todo botón «cerrado» de lo que se mira (fichas, filas que se expanden). */
 async function abrirTodo(raiz: string) {
   const vistos = new Set<string>()
-  for (let vuelta = 0; vuelta < 4; vuelta++) {
+  for (let vuelta = 0; vuelta < 6; vuelta++) {
     const cerrados = [...document.querySelectorAll<HTMLDetailsElement>(`${raiz} details:not([open])`)]
     const botones = [...document.querySelectorAll<HTMLButtonElement>(`${raiz} button[aria-expanded="false"]:not([aria-haspopup])`)]
-      .filter(b => !vistos.has(b.textContent ?? ''))
+      .filter(b => !vistos.has(nombreDe(b)))
     if (cerrados.length === 0 && botones.length === 0) return
     for (const d of cerrados) { d.open = true; fireEvent(d, new Event('toggle')) }
-    for (const b of botones) { vistos.add(b.textContent ?? ''); fireEvent.click(b) }
+    for (const b of botones) { vistos.add(nombreDe(b)); fireEvent.click(b) }
     await quieta()
   }
 }
@@ -126,8 +128,80 @@ async function fichasDeEquipo(raiz: Element): Promise<Pantalla> {
   }
   return leerComoTabla('Equipo', ['#', 'Salonero', ...columnas], filas)
 }
+const LISTA = 'ul.vt-lista'
+/**
+ * Las listas del celular (`ListaDatos`), cada una como la tabla de antes: la fila es el nombre del renglón y cada valor lleva el
+ * rótulo que tiene al lado. Los renglones de adentro (familias, productos) son filas de la misma tabla. Lo que se adelanta en
+ * corto tiene que estar adentro, igual, y no se cuenta dos veces.
+ */
+function listasComoTablas(raiz: Element): Pantalla[] {
+  return [...raiz.querySelectorAll(LISTA)].filter(l => !l.parentElement!.closest(LISTA)).map(lista => {
+    const columnas = [lista.getAttribute('data-columna') ?? '']
+    const filas: { nombre: Node[]; datos: Map<string, Node[]> }[] = []
+    for (const li of lista.querySelectorAll('li')) {
+      const cara = li.firstElementChild!
+      expect(cara.matches('div, [aria-expanded="true"]'), `renglón sin abrir: ${cara.textContent}`).toBe(true)
+      const uno = (sel: string) => [...cara.querySelectorAll(sel)]
+      const datos = new Map<string, Node[]>([[uno('.rotulo')[0]?.textContent ?? ' 2', [...uno('.v > b'), ...uno('.pie')]]])
+      if (uno('.cambio').length > 0) datos.set(' 3', uno('.cambio'))
+      for (const d of li.querySelectorAll(':scope > .vt-lista-mas > dl > div')) {
+        const k = d.querySelector('dt')!.textContent!
+        expect(datos.has(k), `«${k}» dos veces en ${cara.textContent}`).toBe(false)
+        datos.set(k, [d.querySelector('dd')!])
+      }
+      const adentro = [...datos.values()].flat().flatMap(n => partir(n.textContent!).cifras)
+      for (const c of uno('.corto').flatMap(e => partir(e.textContent!).cifras)) expect(adentro, `en corto: ${cara.textContent}`).toContain(c)
+      for (const k of datos.keys()) if (!columnas.includes(k)) columnas.push(k)
+      filas.push({ nombre: [...uno('.t > b'), ...uno('.sub')], datos })
+    }
+    const p = leerComoTabla(lista.getAttribute('aria-label')!, columnas.map(c => (/^ \d$/.test(c) ? '' : c)),
+      filas.map(f => ({ celdas: [f.nombre, ...columnas.slice(1).map(c => f.datos.get(c) ?? null)] })))
+    // Sin encabezado, la tabla de antes no tenía columnas: «columna 2», «columna 3».
+    if (columnas.slice(1).every(c => /^ \d$/.test(c)) && !columnas[0]) p.tablas[0].columnas = []
+    return p
+  })
+}
+/** Las tarjetas con productos de «Regalías», que en el celular van adentro de su renglón: se leen sueltas, como antes. */
+function tarjetasDeRenglon(raiz: Element): Pantalla[] {
+  const caja = document.createElement('div')
+  for (const t of raiz.querySelectorAll(`${LISTA} [data-tarjeta]`)) caja.append(t.cloneNode(true))
+  return caja.childElementCount > 0 ? [leerPantalla(caja, AFUERA)] : []
+}
+/** «Por turno» de «Tiempos»: dos tarjetas y el total, como la tabla «Turno» de antes. */
+function turnosComoTabla(raiz: Element): Pantalla[] {
+  const tarjetas = [...raiz.querySelectorAll('.vt-turno')]
+  if (tarjetas.length === 0) return []
+  const rotulo = (t: Element, d: string, ...sin: string[]) => {
+    const c = t.querySelector(`[data-dato="${d}"]`)!.parentElement!.cloneNode(true) as Element
+    c.querySelectorAll(['[data-dato]', ...sin].join(', ')).forEach(e => e.remove())
+    return c.textContent!.replace(/\s+/g, ' ').trim()
+  }
+  const columnas = ['Turno', rotulo(tarjetas[0], 'neta'), `% ${rotulo(tarjetas[0], 'pct')}`, rotulo(tarjetas[0], 'vpp')]
+  const total = raiz.querySelector('[data-fila="total-turno"]')!
+  return [leerComoTabla('Turno', columnas, [
+    ...tarjetas.map(t => ({ celdas: [[document.createTextNode(t.querySelector('[data-dato="turno"]')!.textContent!)], ...['neta', 'pct', 'vpp'].map(d => [t.querySelector(`[data-dato="${d}"]`)!])] })),
+    { celdas: [[total.firstChild!], [total.querySelector('b')!], [total.querySelector('[data-dato="pct"]')!], null] },
+  ])]
+}
+/** El titular de «Día de semana» repite el promedio más alto de su tabla: se comprueba y no se cuenta de nuevo. */
+const TITULAR_DIA = '[data-seccion="dia-semana"] .vt-seccion-cab small'
+function revisarTitularDia(raiz: Element) {
+  const t = raiz.querySelector(TITULAR_DIA)
+  const dicho = t?.textContent!.match(/^El mejor: (\S+) · (.+) por día$/)
+  if (!dicho) { if (t) expect(partir(t.textContent!).cifras).toEqual([]); return }
+  const fila = [...raiz.querySelectorAll('table[aria-label="Día de semana"] [data-dow]')].find(f => f.querySelector('td')!.firstChild!.textContent!.toLowerCase() === dicho[1])!
+  expect(fila.querySelectorAll('td')[1].textContent).toBe(dicho[2])
+  const promedios = [...raiz.querySelectorAll('table[aria-label="Día de semana"] [data-dow]')].map(f => Number(f.querySelectorAll('td')[1].textContent!.replace(/\D/g, '')))
+  expect(Number(dicho[2].replace(/\D/g, '')), 'el titular es el promedio más alto').toBe(Math.max(...promedios))
+}
+
 /** Una vista ya abierta, con lo que se ve al tocar puesto en su lugar. */
 async function leerVista(raiz: Element): Promise<Pantalla> {
+  revisarTitularDia(raiz)
+  const sueltos = [...listasComoTablas(raiz), ...tarjetasDeRenglon(raiz), ...turnosComoTabla(raiz)]
+  if (sueltos.length > 0 || raiz.querySelector(TITULAR_DIA)) {
+    return juntar(leerPantalla(raiz, `${AFUERA}, ${LISTA}, .vt-turno, [data-fila="total-turno"], ${TITULAR_DIA}`), ...sueltos)
+  }
   if (raiz.querySelector(GRUPOS)) {
     const equipo = await gruposDeEquipo(raiz)
     return juntar(leerPantalla(raiz, `${AFUERA}, table[aria-label="Equipo"]`), equipo)
@@ -243,9 +317,9 @@ describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () =>
   describe('a 390 px', () => {
     beforeAll(() => pantallaDe(390))
     afterAll(() => pantallaDe(1280))
-    it.each(CASOS.filter(([, q]) => /^tab=equipo(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
+    it.each(CASOS.filter(([, q]) => /^tab=(equipo|productos|tiempos|regalias)(?!.*&v=)/.test(q)))('%s · %s', async (role, consulta) => {
       if (ACTUALIZAR) return
-      const p = await leer(role, consulta, () => expect(document.querySelector('.vt-content table')).toBeNull())
+      const p = await leer(role, consulta)
       expect(comparar(aplanar(deLaFoto(`${role} · ${consulta}`)!), aplanar(p), EQUIVALENCIAS)).toEqual([])
     }, 60_000)
   })

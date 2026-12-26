@@ -33,6 +33,7 @@ vi.mock('./tiemposV2Datos', () => ({
   getLocalesVentas: vi.fn(async () => locales),
 }))
 
+import { verTiempos } from './barraVentas.testutil'
 import VentasTiempos from './VentasTiempos'
 
 const HIST: HistMap = {
@@ -41,7 +42,7 @@ const HIST: HistMap = {
 
 const abrir = async (q = 'p=anioALaFecha') => {
   render(<MemoryRouter initialEntries={[`/ventas?tab=tiempos&${q}`]}><VentasTiempos hist={HIST} /></MemoryRouter>)
-  await screen.findByRole('table', { name: 'Día de semana' })
+  await verTiempos()
 }
 const seccion = () => document.querySelector('[data-bloque="meses"]')!
 
@@ -109,11 +110,11 @@ describe('«Tiempos» → «Meses y temporadas»', () => {
     expect(document.querySelector('[data-bloque="calendario"]')).toBeTruthy()
   })
 
-  it('va entre «Quincenas» y «Calendario», y apunta a «Temporada» de la barra para ver por temporada', async () => {
+  it('va entre «Calendario» y «Tiempo sentado», y apunta a «Temporada» de la barra para ver por temporada', async () => {
     await abrir()
     await screen.findByRole('table', { name: 'Mes por mes' })
     const orden = [...document.querySelectorAll('[data-bloque]')].map(e => e.getAttribute('data-bloque'))
-    expect(orden).toEqual(['dia-semana', 'hora-turno', 'sentados', 'quincenas', 'meses', 'calendario'])
+    expect(orden).toEqual(['hora-turno', 'mapa', 'dia-semana', 'quincenas', 'calendario', 'meses', 'sentados'])
     expect(seccion().querySelector('[data-nota="temporadas"]')!.textContent).toContain('elegí «Temporada» en «Más», arriba')
   })
   it('«Por trimestre»: un año sin días en ese trimestre dice «—», nunca «₡0» (como «Mes por mes»)', async () => {

@@ -96,6 +96,51 @@ button.vt-nav-tab {
   .est.vt-cifras .vt-cifra:first-child { padding-left: 0; border-left: 0; }
 }
 
+/* Bloques a la vista (PR 6). */
+.vt-titulo-bloque { margin: 24px 0 8px; font: 600 21px/1.2 var(--font-serif); color: var(--c-tinta); }
+.est.vt-dos-col { display: grid; gap: var(--e-5); background: transparent; }
+.vt-dos-col > section { min-width: 0; }
+.vt-dos-col .est-titulo-bloque { margin-bottom: var(--e-2); }
+.vt-turno { margin-bottom: var(--e-3); padding: var(--e-3) var(--e-4); border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); }
+.vt-turno-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--e-3); }
+.vt-turno-cab b { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.vt-turno-cab .v { text-align: right; }
+.vt-turno-cab .v b { font-size: 21px; font-variant-numeric: tabular-nums; }
+.vt-turno-pie { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--e-3); margin-top: 6px; font-size: 14px; color: var(--c-gris); }
+.vt-turno-pie b { font-weight: 600; color: var(--c-tinta); }
+.vt-turno-total { margin: 0 0 var(--e-2); font-size: 14px; color: var(--c-gris); }
+.vt-turno-total b { font-weight: 600; color: var(--c-tinta); }
+.vt-barrita { display: block; height: 6px; margin-top: 8px; border-radius: 3px; background: #f3efe7; overflow: hidden; }
+.vt-barrita i { display: block; height: 100%; background: var(--c-oro); }
+.vt-tabla-caja.mapa { margin-top: var(--e-2); }
+.vt-tabla-caja.mapa .vt2t-mapa { width: 100%; font-size: 12px; }
+.vt-tabla-caja.mapa :is(th, td) { min-width: 26px; padding: 7px 1px; }
+.vt-tabla-caja.mapa tr > th:first-child { padding-right: 6px; text-align: left; font-weight: 500; }
+.est.vt-calc.suelto { background: transparent; }
+@media (min-width: 900px) { .est.vt-dos-col { grid-template-columns: 1fr 1.15fr; gap: var(--e-6); } }
+
+/* Lista en vez de tabla, en el celular: nombre y cifra; al tocar, el resto con su rótulo. */
+.vt-lista { margin: 0 0 8px; padding: 0; list-style: none; border-top: 1px solid var(--c-linea); }
+.vt-lista li { border-bottom: 1px solid var(--c-linea); }
+.vt-lista li > button, .vt-lista li > .quieto { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; }
+.vt-lista li > button { border: 0; background: none; font-family: var(--font-sans); color: var(--c-tinta); text-align: left; cursor: pointer; }
+.vt-lista li > button:focus-visible { outline: 2px solid var(--c-tinta); outline-offset: -2px; }
+.vt-lista .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vt-lista .v { flex: none; max-width: 48%; text-align: right; }
+.vt-lista b { display: block; font-size: 15px; font-weight: 600; line-height: 1.35; }
+.vt-lista .v b { font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vt-lista small { display: block; font-size: 13px; line-height: 1.4; color: var(--c-gris); }
+.vt-lista small .vt2-delta { font-size: 13px; }
+.vt-lista .total b { font-weight: 700; }
+.vt-lista-mas { padding: 0 0 10px 12px; border-left: 2px solid var(--c-oro); margin-bottom: 8px; }
+.vt-lista-mas dl { margin: 0; }
+.vt-lista-mas dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 14px; }
+.vt-lista-mas dt { color: var(--c-gris); }
+.vt-lista-mas dd { flex: none; margin: 0; font-weight: 600; text-align: right; }
+.vt-lista-mas dd small { font-weight: 400; }
+.vt-lista-mas dd .vt2-delta { font-size: 14px; }
+.vt-lista-mas .vt-lista { margin-top: 6px; }
+
 .vt-cifras.tres .vt-cifra.principal { grid-column: 1 / -1; padding: var(--e-1) 0; border-left: 0; border-bottom: 1px solid var(--c-linea); }
 .vt-cifras.tres .vt-cifra:nth-child(2) { padding: var(--e-1) var(--e-3) var(--e-1) 0; border-left: 0; }
 .vt-cifras.tres .vt-cifra:nth-child(3) { padding: var(--e-1) 0 var(--e-1) var(--e-3); border-top: 0; border-left: 1px solid var(--c-linea); }
@@ -126,6 +171,7 @@ button.vt-nav-tab {
 .vt-lista-equipo .vt-seccion-flecha { width: 8px; height: 8px; margin: 0 4px; transform: rotate(-45deg); }
 .vt-lista-equipo [data-muestra-chica] b { color: var(--c-gris); font-weight: 500; }
 .vt-lista-equipo [data-fila='general'] { border-bottom: 0; }
+.est.vt-chips { background: transparent; }
 .vt-calc-texto span { display: block; margin-top: 8px; }
 .vt-chips { display: flex; flex-wrap: wrap; gap: var(--e-2); margin-bottom: var(--e-3); }
 .vt-chips button { min-height: 44px; padding: 0 16px; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-papel); font: 500 14px var(--font-sans); color: var(--c-gris); cursor: pointer; }
@@ -167,8 +213,16 @@ button.vt-nav-tab {
 
 /* Tabla ancha: se desliza dentro de su caja con la primera columna fija. */
 .vt-tabla-caja { overflow-x: auto; }
-.vt-tabla-caja :is(th, td):first-child { white-space: nowrap; position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
+.vt-tabla-caja :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
 .vt-tabla-caja tr { background: var(--c-papel); }
+.vt-tabla-caja.corrida :is(th, td):first-child { white-space: nowrap; }
+@media (max-width: 899px) {
+  .vt-tabla-caja .vt-tbl :is(th, td):first-child { min-width: 132px; max-width: 46vw; }
+  .vt-tabla-caja.corrida .vt-tbl :is(th, td):first-child { min-width: 0; }
+  /* El calendario: que el monto entre en su día; si no alcanza el ancho, se desliza en su caja. */
+  .vt2t-meses > div { max-width: 100%; overflow-x: auto; }
+  .vt2t-meses .vt2t-cal { grid-template-columns: repeat(7, minmax(62px, 1fr)); }
+}
 
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */
 .vt2-barra-fila { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }

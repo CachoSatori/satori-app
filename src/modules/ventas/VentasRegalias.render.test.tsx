@@ -3,7 +3,7 @@
 // 3.5.2 · «Regalías» (D11 = A) en el DOM: los tres roles la ven completa (D7), con la barra; cada % nombra su base
 // y sus fechas; el aviso dice lo que falta (3.4); «Hoy» no se mira acá. Datos ficticios; reloj de noche en CR.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 let role = 'owner'
@@ -28,7 +28,7 @@ vi.mock('./lineasPeriodo', async orig => ({
   cargarLineasPeriodo: (l: string, r: { desde: string; hasta: string }) => cargarLineas(l, r),
 }))
 
-import { abrirCajon } from './barraVentas.testutil'
+import { abrirCajon, abrirSeccion, pantallaDe } from './barraVentas.testutil'
 import VentasRegalias from './VentasRegalias'
 import { cifrasDelRango } from './resumenV2'
 import { calcularPeriodo } from './periodos'
@@ -66,6 +66,8 @@ describe('VentasRegalias', () => {
     expect(rt.querySelector('td:nth-child(4)')!.textContent).toBe(`${oct.vpp.regaliasTotales} cuentas`)
     expect(rt.textContent).toContain('el valor servido llega con la 3.4')
     expect(rt.textContent).not.toMatch(/₡0|0,0 %/)
+    expect(document.querySelector('[data-bloque="regalias-falta"]')).toBeNull()
+    await abrirSeccion('Qué todavía no se ve acá')
     const aviso = document.querySelector('[data-bloque="regalias-falta"]')!.textContent!
     for (const falta of FALTA_EN_REGALIAS) expect(aviso).toContain(falta)
     expect(cargarLineas).toHaveBeenCalledWith('santa-teresa', expect.objectContaining({ desde: '2026-10-01', hasta: '2026-10-31' }))
@@ -112,5 +114,30 @@ describe('VentasRegalias', () => {
     abrir('p=ayer&local=local-b')
     await screen.findByRole('table', { name: 'Regalías por tipo' })
     expect(cargarLineas.mock.calls.at(-1)![0]).toBe('local-b')
+  })
+
+  it('en el celular: una lista con los cinco tipos; al tocar, cada cifra con el rótulo de la tabla', async () => {
+    const leerTabla = async () => {
+      abrir('p=mes&d=2026-10-01')
+      const tabla = await screen.findByRole('table', { name: 'Regalías por tipo' })
+      const cab = [...tabla.querySelectorAll('th')].map(t => t.textContent!)
+      return new Map([...tabla.querySelectorAll('tbody tr')].map(tr => [tr.getAttribute('data-regalia')!,
+        Object.fromEntries([...tr.querySelectorAll('td')].slice(1).map((td, i) => [cab[i + 1], td.textContent!]))]))
+    }
+    const tabla = await leerTabla()
+    cleanup(); pantallaDe(390)
+    try {
+      abrir('p=mes&d=2026-10-01')
+      const lista = await screen.findByRole('list', { name: 'Regalías por tipo' })
+      expect(screen.queryByRole('table', { name: 'Regalías por tipo' })).toBeNull()
+      const filas = [...lista.querySelectorAll('li[data-regalia]')]
+      expect(filas.map(f => f.getAttribute('data-regalia'))).toEqual([...tabla.keys()])
+      for (const f of filas) {
+        fireEvent.click(f.querySelector('button')!)
+        const suya = { [f.querySelector('.v .rotulo')!.textContent!]: f.querySelector('.v b')!.textContent!,
+          ...Object.fromEntries([...f.querySelectorAll('dl > div')].map(d => [d.querySelector('dt')!.textContent!, d.querySelector('dd')!.textContent!])) }
+        expect(suya).toEqual(tabla.get(f.getAttribute('data-regalia')!))
+      }
+    } finally { cleanup(); pantallaDe(1024) }
   })
 })

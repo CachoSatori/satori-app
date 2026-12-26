@@ -9,6 +9,9 @@
 // comida (ingeniería de menú, eje de popularidad; owner y manager, §6) · últimos 12 meses (a pedido) · lo que no es
 // venta, aparte. Canal: todos, salón, delivery o para llevar. «Mix por persona» (A-001, mig 255): N1–N4 de salón.
 //
+// Rediseño de usabilidad (dic-2026, PR 6): a la vista, el canal, la bajada, el mix por categoría y «Suben y bajan»; lo demás
+// son secciones cerradas. «Mix por persona» y «Últimos 12 meses» leen recién al abrirse. En el celular, listas (`ListaDatos`).
+//
 // Convive con «Mix» e «Ing. Menú» viejos (sub-vistas de «Productos») hasta la 3.6, que los retira (SPEC §9).
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -29,6 +32,11 @@ import {
 } from './productosV2'
 import { rotuloCategoria } from './catalogoAjustes'
 import MixPorPersonaBloque from './MixPorPersonaBloque'
+import { CORTO_BASE } from './cortoBase'
+import { FilaDatos, ListaDatos } from './ListaDatos'
+import SeccionVentas from './SeccionVentas'
+import { useAncho } from './useAncho'
+import { useBloques, type Bloques } from './useBloques'
 
 const colones = (cts: number) => fi(Math.round(cts / 100))
 const pct = (x: number) => `${(x * 100).toFixed(1).replace('.', ',')} %`
@@ -99,6 +107,7 @@ export default function VentasProductos() {
     setSp(n)
   }
 
+  const bloques = useBloques<BloqueProductos>()
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (
     <>
@@ -121,10 +130,9 @@ export default function VentasProductos() {
   return (
     <div className="vt-section" data-vista="productos-v2">
       {barra}
-      <div className="vt2-barra-fila" role="group" aria-label="Canal" style={{ marginBottom: '0.75rem' }}>
+      <div className="est vt-chips canal" role="group" aria-label="Canal">
         {CANALES_PRODUCTOS.map(c => (
-          <button key={c.id} type="button" className={`vt-tab-btn ${canal === c.id ? 'active' : ''}`}
-            aria-pressed={canal === c.id} style={{ minHeight: 44 }} onClick={() => cambiarCanal(c.id)}>{c.label}</button>
+          <button key={c.id} type="button" aria-pressed={canal === c.id} onClick={() => cambiarCanal(c.id)}>{c.label}</button>
         ))}
       </div>
       {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
@@ -134,15 +142,18 @@ export default function VentasProductos() {
         </div>
       )}
       {l && <Contenido l={l} periodo={periodo} bases={basesDe(estado.comparar)} canal={canal} local={local}
-        veIngenieria={ROLES_INGENIERIA.includes(role)} />}
+        veIngenieria={ROLES_INGENIERIA.includes(role)} bloques={bloques} />}
     </div>
   )
 }
 
 type Periodo = ReturnType<typeof periodoDeBarra>['periodo']
 
-function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
+type BloqueProductos = 'mix-persona' | 'popularidad' | 'mas-vendidos' | 'sin-ventas' | 'doce-meses'
+
+function Contenido({ l, periodo, bases, canal, local, veIngenieria, bloques }: {
   l: Lectura; periodo: Periodo; bases: BaseId[]; canal: CanalProductos; local: string; veIngenieria: boolean
+  bloques: Bloques<BloqueProductos>
 }) {
   const mix = useMemo(() => mixDelPeriodo(l.periodo, canal), [l, canal])
   const mixBases = useMemo(() => Object.fromEntries(bases.map(id => {
@@ -150,6 +161,7 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
     return [id, r ? mixDelPeriodo(r, canal) : null]
   })) as Record<BaseId, MixV2 | null>, [l, bases, canal])
   const fechas = fechasCortas(periodo, Number(periodo.ancla.slice(0, 4)))
+  const ancho = useAncho()
   const [abiertas, setAbiertas] = useState<Set<string>>(new Set())
   const alternar = (k: string) => setAbiertas(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })
 
@@ -177,8 +189,9 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
           : `En ${fechas} no hay venta de carta.`}
       </p>
 
-      <div className="vt-sl" role="heading" aria-level={3}>Mix por categoría</div>
-      <div style={{ overflowX: 'auto' }}>
+      <h2 className="vt-titulo-bloque">Mix por categoría</h2>
+      {!ancho && <MixEnLista mix={mix} mixBases={mixBases} bases={bases} periodo={periodo} />}
+      {ancho && <div className="vt-tabla-caja">
         <table className="vt-tbl" aria-label="Mix por categoría">
           <thead>
             <tr>
@@ -260,24 +273,21 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
             </tr>
           </tbody>
         </table>
-      </div>
+      </div>}
       {!mix.cierra && <div className="vt2-aviso" role="alert">Las categorías no cierran contra la venta neta: avisá al equipo técnico.</div>}
-      <p className="vt2-nota">
+      <details className="est vt-calc suelto"><summary>Cómo se calcula</summary><p className="est-nota">
         La venta neta es la misma de «Resumen» ({fechas}{canal !== 'todos' ? `, ${CANALES_PRODUCTOS.find(c => c.id === canal)?.label.toLowerCase()}` : ''}).
         La categoría de cada producto sale de su familia del PoS o de «Ajustes → Catálogo»; nunca cambia la venta.
         Las unidades en ₡0 (pasos de un menú cerrado, invitaciones) se cuentan aparte y no bajan el precio por ítem.
         {canal !== 'todos' && ' Con un canal elegido no entran las facturas sin detalle.'}
-      </p>
+      </p></details>
       {mix.fueraDeVenta.some(f => f.montoCts > 0 || f.unidades > 0) && (
         <p className="vt2-nota" data-bloque="fuera-de-venta">
           Fuera de la venta (no suma): {mix.fueraDeVenta.map(f => `${f.rotulo} ${colones(f.montoCts)} (${num(f.unidades)} uds)`).join(' · ')}. El detalle está en «Regalías».
         </p>
       )}
 
-      {/* A-001: cuánto pide cada mesa (solo salón, cualquiera sea el canal elegido arriba). */}
-      <MixPorPersonaBloque local={local} periodo={periodo} bases={bases} />
-
-      <div className="vt-sl" role="heading" aria-level={3}>Suben y bajan</div>
+      <h2 className="vt-titulo-bloque">Suben y bajan</h2>
       {!sube || !base0 ? (
         <p className="vt2-nota" data-bloque="suben-sin-base">Sin comparación para este período: elegí otra base en «Comparar con».</p>
       ) : (
@@ -285,7 +295,15 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
           {([['suben', 'Los que más ganaron', sube.suben], ['bajan', 'Los que más perdieron', sube.bajan]] as const).map(([id, titulo, lista]) => (
             <div key={id} data-lista={id}>
               <div className="vt2-nota"><strong>{titulo}</strong> · vs {baseConFechas(periodo, base0)}</div>
-              {lista.length === 0 ? <div className="vt2-nota">Ninguno.</div> : (
+              {lista.length === 0 ? <div className="vt2-nota">Ninguno.</div> : !ancho ? (
+                <ListaDatos etiqueta={titulo}>
+                  {lista.map(m => (
+                    <FilaDatos key={m.clave} nombre={m.nombre} sub={rotuloCategoria(m.categoria)}
+                      valor={colones(m.actualCts)} pie={<>antes {colones(m.baseCts)}</>}
+                      cambio={<span className={`vt2-delta ${m.deltaCts > 0 ? 'sube' : 'baja'}`}>{m.deltaCts > 0 ? '+' : '−'}{colones(Math.abs(m.deltaCts))}</span>} />
+                  ))}
+                </ListaDatos>
+              ) : (
                 <table className="vt-tbl" aria-label={titulo}>
                   <tbody>
                     {lista.map(m => (
@@ -303,32 +321,30 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
         </div>
       )}
 
-      <div className="vt-sl" role="heading" aria-level={3}>Los más vendidos</div>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="vt-tbl" aria-label="Los más vendidos">
-          <thead><tr><th>Producto</th><th className="r">Venta</th><th className="r">Unidades</th><th className="r">Precio por ítem</th></tr></thead>
-          <tbody>
-            {top.map(p => (
-              <tr key={`${p.clave}|${p.categoria}`}>
-                <td>{p.nombre}<span className="vt2-sub">{rotuloCategoria(p.categoria)}</span></td>
-                <td className="r">{colones(p.montoCts)}</td>
-                <td className="r">{num(p.unidades)}</td>
-                <td className="r">{p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {pop && pop.productos.length > 0 && (
-        <details className="vt2-detalle" data-bloque="popularidad">
-          <summary>Ingeniería de menú · popularidad de comida ({pop.productos.filter(p => p.popular).length} de {pop.productos.length} populares)</summary>
+      <div className="vt-secciones adentro">
+        {/* A-001: cuánto pide cada mesa (solo salón, cualquiera sea el canal elegido arriba). */}
+        <SeccionVentas id="mix-persona" nombre="Mix por persona" titular="Cuánto pide cada mesa: tapas, rolls, platos y postres"
+          abierta={bloques.abierta('mix-persona')} onAlternar={() => bloques.alternar('mix-persona')}>
+          <MixPorPersonaBloque local={local} periodo={periodo} bases={bases} />
+        </SeccionVentas>
+        {pop && pop.productos.length > 0 && (
+        <SeccionVentas id="popularidad" nombre="Ingeniería de menú" titular={`Popularidad de comida · ${pop.productos.filter(p => p.popular).length} de ${pop.productos.length} populares`}
+          abierta={bloques.abierta('popularidad')} onAlternar={() => bloques.alternar('popularidad')}>
+          <div data-bloque="popularidad">
           <p className="vt2-nota">
             Popular = su parte de las unidades servidas pasa de 0,70 ÷ {pop.productos.length} platos ({pct(pop.umbral)}). Cuenta todo lo
             servido, también lo incluido en ₡0, y el «rinde». El eje de margen llega con los costos por código (Inventario);
             mientras tanto el margen con los costos cargados a mano sigue en «Ing. Menú».
           </p>
-          <div style={{ overflowX: 'auto' }}>
+          {!ancho ? (
+            <ListaDatos etiqueta="Popularidad de comida" columna="Plato">
+              {pop.productos.map(p => (
+                <FilaDatos key={p.clave} data-popular={p.popular ? 'si' : 'no'} nombre={p.nombre} sub={p.incluido && 'incluido (₡0)'} corto={<>Popular: {p.popular ? 'Sí' : 'No'}</>}
+                  valor={num(p.servidas)} rotulo="Servidas" datos={[{ rotulo: '% de unidades', valor: pct(p.participacionUnidades) }]} />
+              ))}
+            </ListaDatos>
+          ) : (
+          <div className="vt-tabla-caja">
             <table className="vt-tbl" aria-label="Popularidad de comida">
               <thead><tr><th>Plato</th><th className="r">Servidas</th><th className="r">% de unidades</th><th>Popular</th></tr></thead>
               <tbody>
@@ -343,14 +359,47 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
               </tbody>
             </table>
           </div>
-        </details>
-      )}
-
-      <details className="vt2-detalle" data-bloque="sin-ventas">
-        <summary>Sin ventas en el período ({sin.length})</summary>
-        <p className="vt2-nota">Productos de la carta vistos en el PoS desde 90 días antes de {fechas} que no vendieron nada en el período.</p>
-        {sin.length === 0 ? <div className="vt2-nota">Todos los productos activos vendieron.</div> : (
-          <div style={{ overflowX: 'auto' }}>
+          )}
+          </div>
+        </SeccionVentas>
+        )}
+        <SeccionVentas id="mas-vendidos" nombre="Los más vendidos" titular="Venta, unidades y precio por ítem"
+          abierta={bloques.abierta('mas-vendidos')} onAlternar={() => bloques.alternar('mas-vendidos')}>
+          {!ancho ? (
+            <ListaDatos etiqueta="Los más vendidos" columna="Producto">
+              {top.map(p => (
+                <FilaDatos key={`${p.clave}|${p.categoria}`} nombre={p.nombre} sub={rotuloCategoria(p.categoria)} valor={colones(p.montoCts)} rotulo="Venta"
+                  datos={[{ rotulo: 'Unidades', valor: num(p.unidades) }, { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) }]} />
+              ))}
+            </ListaDatos>
+          ) : (
+          <div className="vt-tabla-caja">
+        <table className="vt-tbl" aria-label="Los más vendidos">
+          <thead><tr><th>Producto</th><th className="r">Venta</th><th className="r">Unidades</th><th className="r">Precio por ítem</th></tr></thead>
+          <tbody>
+            {top.map(p => (
+              <tr key={`${p.clave}|${p.categoria}`}>
+                <td>{p.nombre}<span className="vt2-sub">{rotuloCategoria(p.categoria)}</span></td>
+                <td className="r">{colones(p.montoCts)}</td>
+                <td className="r">{num(p.unidades)}</td>
+                <td className="r">{p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+          )}
+        </SeccionVentas>
+        <SeccionVentas id="sin-ventas" nombre="Sin ventas en el período" titular={`${sin.length} ${sin.length === 1 ? 'producto' : 'productos'}`}
+          abierta={bloques.abierta('sin-ventas')} onAlternar={() => bloques.alternar('sin-ventas')}>
+          <div data-bloque="sin-ventas">
+          <p className="vt2-nota">Productos de la carta vistos en el PoS desde 90 días antes de {fechas} que no vendieron nada en el período.</p>
+          {sin.length === 0 ? <div className="vt2-nota">Todos los productos activos vendieron.</div> : !ancho ? (
+            <ListaDatos etiqueta="Sin ventas en el período" columna="Producto">
+              {sin.map(s => <FilaDatos key={s.codigo} nombre={s.nombre} sub={<>{rotuloCategoria(s.categoria)} · {s.familiaNombre}</>} valor={s.vistoHasta} rotulo="Última vez" />)}
+            </ListaDatos>
+          ) : (
+          <div className="vt-tabla-caja">
             <table className="vt-tbl" aria-label="Sin ventas en el período">
               <thead><tr><th>Producto</th><th>Familia</th><th className="r">Última vez</th></tr></thead>
               <tbody>
@@ -360,10 +409,14 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
               </tbody>
             </table>
           </div>
-        )}
-      </details>
-
-      <DoceMeses local={local} hasta={periodo.hasta} canal={canal} />
+          )}
+          </div>
+        </SeccionVentas>
+        <SeccionVentas id="doce-meses" nombre="Últimos 12 meses por categoría" titular="% de la venta de cada mes"
+          abierta={bloques.abierta('doce-meses')} onAlternar={() => bloques.alternar('doce-meses')}>
+          <DoceMeses local={local} hasta={periodo.hasta} canal={canal} />
+        </SeccionVentas>
+      </div>
 
       <p className="vt2-nota" data-bloque="productos-falta">
         Todavía no se ve acá: el segundo nivel de bebida (cervezas, vinos, cocteles), que llega del PoS con la 3.1c; las
@@ -373,21 +426,19 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
   )
 }
 
-/** Los últimos 12 meses por categoría (D5): un pedido más, solo al abrirlo. */
+/** Los últimos 12 meses por categoría (D5): un pedido más, solo al abrir la sección. */
 function DoceMeses({ local, hasta, canal }: { local: string; hasta: string; canal: CanalProductos }) {
   const rango = useMemo(() => rangoDoceMeses(hasta), [hasta])
   const clave = `${local}|${rango.desde}|${rango.hasta}`
-  const [abierto, setAbierto] = useState(false)
   const [datos, setDatos] = useState<{ clave: string; rpc: VentasProductosRpc } | null>(null)
   const [fallo, setFallo] = useState<{ clave: string; msg: string } | null>(null)
   useEffect(() => {
-    if (!abierto) return
     let vivo = true
     getVentasProductos(local, rango.desde, rango.hasta)
       .then(rpc => { if (vivo) setDatos({ clave, rpc }) })
       .catch(e => { if (vivo) setFallo({ clave, msg: e instanceof Error ? e.message : 'No se pudo leer el PoS' }) })
     return () => { vivo = false }
-  }, [abierto, clave, local, rango])
+  }, [clave, local, rango])
   const d = datos && datos.clave === clave ? datos.rpc : null
   const error = fallo && fallo.clave === clave ? fallo.msg : null
   const meses = d ? mesesPorCategoria(d, canal) : []
@@ -395,13 +446,12 @@ function DoceMeses({ local, hasta, canal }: { local: string; hasta: string; cana
   const orden = ['comida', 'bebida', 'menu_especial', 'extras', 'otros', 'merch', 'giftcard', 'pax', 'duenos']
   cats.sort((a, b) => orden.indexOf(a) - orden.indexOf(b))
   return (
-    <details className="vt2-detalle" data-bloque="doce-meses" onToggle={e => setAbierto((e.target as HTMLDetailsElement).open)}>
-      <summary>Últimos 12 meses por categoría</summary>
+    <div data-bloque="doce-meses">
       {error && <div className="tips-error" role="alert"><span>No se pudo leer el PoS: {error}</span></div>}
-      {abierto && !d && !error && <div className="vt2-cargando" role="status">Leyendo 12 meses del PoS…</div>}
+      {!d && !error && <div className="vt2-cargando" role="status">Leyendo 12 meses del PoS…</div>}
       {d && (
-        <div style={{ overflowX: 'auto' }}>
-          <table className="vt-tbl" aria-label="Últimos 12 meses por categoría">
+        <>
+          <div className="vt-tabla-caja"><table className="vt-tbl" aria-label="Últimos 12 meses por categoría">
             <thead><tr><th>Mes</th>{cats.map(c => <th key={c} className="r">{rotuloCategoria(c)}</th>)}<th className="r">Venta del mes</th></tr></thead>
             <tbody>
               {meses.map(m => (
@@ -412,10 +462,61 @@ function DoceMeses({ local, hasta, canal }: { local: string; hasta: string; cana
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <p className="vt2-nota">Del {rango.desde} al {rango.hasta}. % de la venta de cada mes, sin las facturas sin detalle.</p>
-        </div>
+        </>
       )}
-    </details>
+    </div>
+  )
+}
+
+/** El mix por categoría en el celular: categoría → familias → productos, cada nivel al tocar. Los mismos datos de la tabla. */
+function MixEnLista({ mix, mixBases, bases, periodo }: {
+  mix: MixV2; mixBases: Record<BaseId, MixV2 | null>; bases: BaseId[]; periodo: Periodo
+}) {
+  const parte = (cts: number) => (mix.netaCts ? pct(cts / mix.netaCts) : '—')
+  return (
+    <ListaDatos etiqueta="Mix por categoría" columna="Categoría">
+      {mix.categorias.map(c => {
+        const cambios = bases.map(id => ({ id, p: cambioEnPuntos(mix, mixBases[id], c.categoria) }))
+        return (
+          <FilaDatos key={c.categoria} data-categoria={c.categoria} nombre={c.rotulo} barra={c.participacion}
+            corto={<>{pct(c.participacion)} de la venta{cambios[0] && <> · <span className={`vt2-delta ${claseDelta(cambios[0].p)}`}>{puntos(cambios[0].p)}</span> {CORTO_BASE[cambios[0].id]}</>}</>}
+            valor={colones(c.montoCts)} rotulo="Venta"
+            datos={[
+              { rotulo: '% de la venta', valor: pct(c.participacion) },
+              ...cambios.map(({ id, p }) => ({ rotulo: `vs ${baseConFechas(periodo, id)}`, valor: <span className={`vt2-delta ${claseDelta(p)}`}>{puntos(p)}</span> })),
+              { rotulo: 'Unidades', valor: <>{num(c.unidades)}{c.unidadesCero > 0 && <small>{num(c.unidadesCero)} incluidas en ₡0</small>}</> },
+              { rotulo: 'Precio por ítem', valor: c.precioItemCts === null ? 'incluido' : colones(c.precioItemCts) },
+            ]}>
+            <ListaDatos etiqueta={`Familias de ${c.rotulo}`}>
+              {c.familias.map(f => (
+                <FilaDatos key={f.familia ?? 'sin'} data-familia={String(f.familia ?? 'sin')} nombre={f.nombre} corto={`${parte(f.montoCts)} de la venta`}
+                  valor={colones(f.montoCts)} rotulo="Venta" datos={[{ rotulo: '% de la venta', valor: parte(f.montoCts) }, { rotulo: 'Unidades', valor: num(f.unidades) }]}>
+                  <ListaDatos etiqueta={`Productos de ${f.nombre}`}>
+                    {f.productos.map(p => (
+                      <FilaDatos key={p.clave} data-producto={p.codigo ?? p.nombre} nombre={p.nombre}
+                        sub={p.rinde > 1 && `rinde ${p.rinde}`} corto={`${parte(p.montoCts)} de la venta`} valor={colones(p.montoCts)} rotulo="Venta"
+                        datos={[
+                          { rotulo: '% de la venta', valor: parte(p.montoCts) },
+                          { rotulo: 'Unidades', valor: <>{num(p.unidades)}{p.unidadesCero > 0 && <small>{num(p.unidadesCero)} en ₡0</small>}</> },
+                          { rotulo: 'Precio por ítem', valor: p.precioItemCts === null ? 'incluido' : colones(p.precioItemCts) },
+                        ]} />
+                    ))}
+                  </ListaDatos>
+                </FilaDatos>
+              ))}
+            </ListaDatos>
+          </FilaDatos>
+        )
+      })}
+      {mix.sinDetalleCts !== 0 && (
+        <FilaDatos data-categoria="sin-detalle" nombre="Facturas sin detalle" sub="facturas que llegaron sin líneas: su valor servido"
+          corto={`${parte(mix.sinDetalleCts)} de la venta`} datos={[{ rotulo: '% de la venta', valor: parte(mix.sinDetalleCts) }]}
+          valor={colones(mix.sinDetalleCts)} rotulo="Venta" />
+      )}
+      <FilaDatos total data-categoria="total" nombre="Venta neta" datos={[{ rotulo: '% de la venta', valor: mix.netaCts ? '100,0 %' : '—' }]}
+        valor={<span data-testid="productos-neta">{colones(mix.netaCts)}</span>} rotulo="Venta" />
+    </ListaDatos>
   )
 }

@@ -9,6 +9,7 @@
 //   · Un aviso de lo que falta y llega con la 3.4 (firma): descuentos por programa, anulaciones y
 //     refacturas, por salonero y por día, el cambio contra las bases y el control de la quincena.
 // El contador la ve completa (D7). Solo lectura.
+// Rediseño de usabilidad (dic-2026, PR 6): en el celular, una lista por tipo; al tocarla, sus cifras y sus productos.
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
@@ -24,6 +25,10 @@ import { FALTA_EN_REGALIAS, regaliasDeLineas, type GrupoRegalia, type RegaliasDe
 import { LOCAL_POR_DEFECTO } from './ventasDiasDesdePos'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { fi } from './ventasUtils'
+import { FilaDatos, ListaDatos } from './ListaDatos'
+import SeccionVentas from './SeccionVentas'
+import { useAncho } from './useAncho'
+import { useBloques } from './useBloques'
 
 const pct1 = (x: number) => `${x.toFixed(1).replace('.', ',')} %`
 
@@ -65,6 +70,7 @@ export default function VentasRegalias() {
   }, [clave, local, periodo])
 
   // Sin «Comparar con»: «Regalías» todavía no compara (llega con la 3.4).
+  const bloques = useBloques<'falta'>()
   const cambiar = (e: typeof estado) => setSp(escribirBarra(sp, e))
   const barra = (
     <>
@@ -95,27 +101,35 @@ export default function VentasRegalias() {
         </div>
       )}
       {d && <Contenido c={d.cifras} r={d.lineas} fechas={fechas} />}
-      <AvisoFalta />
+      <div className="vt-secciones adentro">
+        <SeccionVentas id="regalias-falta" nombre="Qué todavía no se ve acá" titular="Descuentos por programa, anulaciones y más"
+          abierta={bloques.abierta('falta')} onAlternar={() => bloques.alternar('falta')}>
+          <AvisoFalta />
+        </SeccionVentas>
+      </div>
     </div>
   )
 }
 
 /** `valor: null` = el dato no está en las funciones de hoy: se muestra «—» (nunca ₡0). */
-interface Fila { id: string; label: string; detalle: string; valor: number | null; cantidad: string }
+interface Fila { grupo?: { icono: string; titulo: string; color: string; g: GrupoRegalia }; id: string; label: string; detalle: string; valor: number | null; cantidad: string }
 
 function Contenido({ c, r, fechas }: { c: CifrasRango; r: RegaliasDeLineas; fechas: string }) {
+  const ancho = useAncho()
   const neta = c.totales.ventaNeta
   const v = c.vpp
   const filas: Fila[] = [
-    { id: 'cortesias', label: 'Cortesías', detalle: 'productos clasificados como cortesía', valor: r.cortesias.total, cantidad: unidades(r.cortesias) },
-    { id: 'personal', label: 'Consumo del personal', detalle: 'productos clasificados como comida del personal', valor: r.personal.total, cantidad: unidades(r.personal) },
+    { id: 'cortesias', grupo: { icono: '🎁', titulo: 'Regalías / Cortesías', color: 'var(--c-oro-texto)', g: r.cortesias }, label: 'Cortesías', detalle: 'productos clasificados como cortesía', valor: r.cortesias.total, cantidad: unidades(r.cortesias) },
+    { id: 'personal', grupo: { icono: '👨‍🍳', titulo: 'Comida Personal', color: 'var(--c-azul)', g: r.personal }, label: 'Consumo del personal', detalle: 'productos clasificados como comida del personal', valor: r.personal.total, cantidad: unidades(r.personal) },
     { id: 'duenos', label: 'Mesas de dueños', detalle: 'cuentas de salón de los dueños', valor: v.netaMesasDuenos, cantidad: `${v.mesasDuenos} ${v.mesasDuenos === 1 ? 'mesa' : 'mesas'}` },
     // La neta de una regalía total es ₡0 por definición: lo que vale es lo servido (lo que se habría cobrado), y ese
     // dato no lo da ninguna función de hoy por cuenta. Va «—» con la cantidad; el valor llega con la 3.4.
     { id: 'regaliasTotales', label: 'Regalías totales', detalle: 'cuentas de salón cerradas enteras como cortesía o sin cobro · el valor servido llega con la 3.4', valor: null, cantidad: `${v.regaliasTotales} ${v.regaliasTotales === 1 ? 'cuenta' : 'cuentas'}` },
-    { id: 'desconocidos', label: 'Desconocidos', detalle: 'productos sin clasificar (los 8 más grandes)', valor: r.desconocidos.total, cantidad: unidades(r.desconocidos) },
+    { id: 'desconocidos', grupo: { icono: '❓', titulo: 'Desconocidos', color: 'var(--c-gris)', g: r.desconocidos }, label: 'Desconocidos', detalle: 'productos sin clasificar (los 8 más grandes)', valor: r.desconocidos.total, cantidad: unidades(r.desconocidos) },
   ]
   const hayAlgo = filas.some(f => (f.valor ?? 0) > 0) || v.mesasDuenos > 0 || v.regaliasTotales > 0
+  const conProductos = filas.filter(f => f.grupo && (f.id === 'desconocidos' ? f.grupo.g.prods.length > 0 : f.grupo.g.total > 0))
+  const parte = (f: Fila) => (f.valor !== null && neta > 0 ? pct1(f.valor / neta * 100) : '—')
   const baseTxt = `% de la venta neta del período (${fechas}: ${fi(neta)})`
   return (
     <>
@@ -124,7 +138,17 @@ function Contenido({ c, r, fechas }: { c: CifrasRango; r: RegaliasDeLineas; fech
           ? `En ${fechas}: ${fi(r.cortesias.total)} en cortesías, ${fi(r.personal.total)} en consumo del personal y ${v.mesasDuenos} ${v.mesasDuenos === 1 ? 'mesa' : 'mesas'} de dueños (${fi(v.netaMesasDuenos)}).`
           : `En ${fechas} no hay cortesías, consumo del personal ni mesas de dueños registradas.`}
       </p>
-      <div style={{ overflowX: 'auto' }}>
+      {!ancho ? (
+        <ListaDatos etiqueta="Regalías por tipo" columna="Tipo">
+          {filas.map(f => (
+            <FilaDatos key={f.id} data-regalia={f.id} nombre={f.label} sub={f.detalle} valor={f.valor === null ? '—' : fi(f.valor)} rotulo="Valor"
+              corto={`${parte(f)} de la venta · ${f.cantidad}`} datos={[{ rotulo: baseTxt, valor: parte(f) }, { rotulo: 'Cantidad', valor: f.cantidad }]}>
+              {conProductos.includes(f) && <Tarjeta {...f.grupo!} />}
+            </FilaDatos>
+          ))}
+        </ListaDatos>
+      ) : <>
+      <div className="vt-tabla-caja">
         <table className="vt-tbl" aria-label="Regalías por tipo">
           <thead><tr><th>Tipo</th><th className="r">Valor</th><th className="r">{baseTxt}</th><th className="r">Cantidad</th></tr></thead>
           <tbody>
@@ -132,7 +156,7 @@ function Contenido({ c, r, fechas }: { c: CifrasRango; r: RegaliasDeLineas; fech
               <tr key={f.id} data-regalia={f.id}>
                 <td><strong>{f.label}</strong><span className="vt2-sub">{f.detalle}</span></td>
                 <td className="r">{f.valor === null ? '—' : fi(f.valor)}</td>
-                <td className="r">{f.valor !== null && neta > 0 ? pct1(f.valor / neta * 100) : '—'}</td>
+                <td className="r">{parte(f)}</td>
                 <td className="r">{f.cantidad}</td>
               </tr>
             ))}
@@ -140,10 +164,9 @@ function Contenido({ c, r, fechas }: { c: CifrasRango; r: RegaliasDeLineas; fech
         </table>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(260px,1fr))', gap: '0.75rem', marginTop: '1rem' }}>
-        {r.cortesias.total > 0 && <Tarjeta icono="🎁" titulo="Regalías / Cortesías" color="var(--c-oro-texto)" g={r.cortesias} />}
-        {r.personal.total > 0 && <Tarjeta icono="👨‍🍳" titulo="Comida Personal" color="var(--c-azul)" g={r.personal} />}
-        {r.desconocidos.prods.length > 0 && <Tarjeta icono="❓" titulo="Desconocidos" color="var(--c-gris)" g={r.desconocidos} />}
+        {conProductos.map(f => <Tarjeta key={f.id} {...f.grupo!} />)}
       </div>
+      </>}
     </>
   )
 }

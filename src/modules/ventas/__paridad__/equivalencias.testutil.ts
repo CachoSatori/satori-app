@@ -25,7 +25,15 @@ export interface Reparto {
 export interface Equivalencias { renombres: Renombre[]; repartos: Reparto[] }
 
 export const EQUIVALENCIAS: Equivalencias = {
-  renombres: [],
+  renombres: [
+    // PR 6 · tres títulos con un número pasan a ser el encabezado de su sección («nombre» y titular). El número es el mismo.
+    // «Quincenas» · «Las últimas 12, cada una contra la suya».
+    { main: /^Quincenas \(las últimas #\)$/, ahora: 'Las últimas #, cada una contra la suya' },
+    // «Popularidad de comida · 7 de 13 populares».
+    { main: /^Ingeniería de menú · popularidad de comida \(# de # populares\)$/, ahora: 'Popularidad de comida · # de # populares' },
+    // «Sin ventas en el período» · «29 productos».
+    { main: /^Sin ventas en el período \(#\)$/, ahora: '# productos' },
+  ],
   repartos: [
     // PR 1 · «Meta del mes»: cinco tarjetas y un párrafo pasan a una tarjeta y «Cómo se calcula».
     {

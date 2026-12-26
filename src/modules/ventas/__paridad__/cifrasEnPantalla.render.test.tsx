@@ -207,6 +207,8 @@ describe('la comparación muerde (puro)', () => {
   it.each<[string, Map<string, string[]>, Equivalencias, RegExp]>([
     ['dos renombres cruzados', trocadas, { renombres: [{ main: /^Ritmo$/, ahora: 'Avance' }, { main: /^Avance$/, ahora: 'Ritmo' }], repartos: [] }, /ya existía en main/],
     ['un renombre que junta dos rótulos', con({ Cifra: ['38%', '50%'] }), { renombres: [{ main: /.*/, ahora: 'Cifra' }], repartos: [] }, /quedan juntos/],
+    ['un trueque con rótulos nuevos que nombran al otro', con({ 'Avance de hoy': ['50%'], 'El ritmo': ['38%'] }), { renombres: [{ main: /^Ritmo$/, ahora: 'Avance de hoy' }, { main: /^Avance$/, ahora: 'El ritmo' }], repartos: [] }, /trae el nombre de «Avance»[^]*trae el nombre de «Ritmo»/],
+    ['lo mismo en un reparto', con({ 'Avance de hoy': ['50%'], Avance: ['38%'] }), { renombres: [], repartos: [{ main: { r: /^Ritmo$/ }, ahora: { r: /^Avance de hoy$/ }, pares: [[['r', 0], ['r', 0]]] }] }, /trae el nombre de «Avance»/],
     ['un reparto cruzado', trocadas, { renombres: [], repartos: [{ ...lugares, pares: [[['r', 0], ['a', 0]], [['a', 0], ['r', 0]]] }] }, /reparto cruzado/],
   ])('%s no pasa', (_, ahora, e, motivo) => {
     expect(comparar(dos, ahora, e).join('\n')).toMatch(motivo)

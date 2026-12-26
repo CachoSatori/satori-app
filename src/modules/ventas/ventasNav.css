@@ -214,7 +214,13 @@ button.vt-nav-tab {
 .vt-tabla-caja :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: inherit; box-shadow: 1px 0 0 var(--c-linea); }
 .vt-tabla-caja tr { background: var(--c-papel); }
 .vt-tabla-caja.corrida :is(th, td):first-child { white-space: nowrap; }
-@media (max-width: 899px) { .vt-tabla-caja :is(th, td):first-child { max-width: 46vw; } }
+@media (max-width: 899px) {
+  .vt-tabla-caja .vt-tbl :is(th, td):first-child { min-width: 132px; max-width: 46vw; }
+  .vt-tabla-caja.corrida .vt-tbl :is(th, td):first-child { min-width: 0; }
+  /* El calendario: que el monto entre en su día; si no alcanza el ancho, se desliza en su caja. */
+  .vt2t-meses > div { max-width: 100%; overflow-x: auto; }
+  .vt2t-meses .vt2t-cal { grid-template-columns: repeat(7, minmax(62px, 1fr)); }
+}
 
 /* Ventas v2 · fase 2.1: barra global y «Resumen». Solo clases vt2-* nuevas. */
 .vt2-barra-fila { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }

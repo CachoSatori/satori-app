@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import BarraVentasV2 from './BarraVentasV2'
 import PildoraLocal from './PildoraLocal'
+import { useHoyCR } from './useRelojVisible'
 import { escribirBarra, leerBarra, periodoDeBarra } from './barraVentasV2'
 import { fechasCortas } from './periodos'
 import { cifrasDelRango, type CifrasRango } from './resumenV2'
@@ -32,7 +33,8 @@ export default function VentasRegalias() {
   const [sp, setSp] = useSearchParams()
   const estado = useMemo(() => leerBarra(sp), [sp])
   const { tipo, dia, desde, hasta } = estado
-  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }), [tipo, dia, desde, hasta])
+  const hoyCR = useHoyCR()
+  const { periodo, aviso } = useMemo(() => periodoDeBarra({ tipo, dia, desde, hasta }, hoyCR), [tipo, dia, desde, hasta, hoyCR])
 
   const [locales, setLocales] = useState<LocalVentas[]>([])
   useEffect(() => {
@@ -67,7 +69,7 @@ export default function VentasRegalias() {
   const barra = (
     <>
       <PildoraLocal estado={estado} locales={locales} onCambio={cambiar} />
-      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} sinComparar onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} sinComparar onCambio={cambiar} />
     </>
   )
 

@@ -116,7 +116,13 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     return { p, bases, alerta: alertaDeAyer(lectura.l, periodo) }
   }, [lectura, clave, periodo])
 
-  const irA = (tab: string) => { const n = new URLSearchParams(sp); n.set('tab', tab); n.delete('v'); setSp(n) }
+  const irA = (tab: string) => {
+    const n = new URLSearchParams(sp)
+    n.set('tab', tab); n.delete('v')
+    // «En vivo» tiene su propio local por defecto: se le dice siempre cuál se está mirando.
+    if (tab === 'envivo') n.set('local', local)
+    setSp(n)
+  }
   const nombreLocal = locales.find(l => l.id === local)?.nombre ?? local
   // El manager puede ser de otro local: hasta saber cuál es el suyo, la entrada no lee nada.
   const esperando = role === 'manager' && !localesListos
@@ -130,7 +136,7 @@ export default function VentasResumen({ metas, estadoMetas, onReintentarMetas }:
     </div>
     </>
   )
-  const barra = <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+  const barra = <BarraVentasV2 estado={estado} periodo={periodo} local={local} aviso={aviso} onCambio={cambiar} />
 
   if (periodo.tipo === 'hoy') {
     return (

@@ -39,7 +39,7 @@ function ConBarra({ n, porDefecto }: { n: string; porDefecto?: TipoPeriodoV2 }) 
   return (
     <div data-testid="vista" data-que={que}>
       <PildoraLocal estado={estado} locales={LOCALES} onCambio={cambiar} />
-      <BarraVentasV2 estado={estado} periodo={periodo} aviso={aviso} onCambio={cambiar} />
+      <BarraVentasV2 estado={estado} periodo={periodo} local={estado.local ?? 'santa-teresa'} aviso={aviso} onCambio={cambiar} />
     </div>
   )
 }
@@ -92,11 +92,39 @@ describe('el período se conserva', () => {
     }
   })
 
-  it('sin haber elegido nada: de «Resumen» (Ayer) a «Tiempos» sigue «Ayer»', async () => {
+  it('sin haber elegido nada, cada pestaña abre en lo suyo, como siempre: «Tiempos» en «Mes», el resto en «Ayer»', async () => {
     abrir('/ventas')
     await que(`resumen|${AYER}|-|ambos`)
     pestana('Tiempos')
+    await que(`tiempos|${MES}|-|ambos`)
+    porMenu('Equipo de Ventas')
+    await que(`equipo|${AYER}|-|ambos`)
+    porMenu('Tiempos')
+    await que(`tiempos|${MES}|-|ambos`)
+  })
+
+  it('«Ayer» elegido a propósito sí se hereda, también en «Tiempos»', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    tocar('Ayer')
+    await waitFor(() => expect(nav.url).toContain('p=ayer'))
+    porMenu('Tiempos')
     await que(`tiempos|${AYER}|-|ambos`)
+  })
+
+  it('elegir solo el local o la comparación los hereda sin inventar un período', async () => {
+    abrir('/ventas?tab=resumen&local=local-b&c=anterior')
+    await que(`resumen|${AYER}|local-b|anterior`)
+    porMenu('Tiempos')
+    await que(`tiempos|${MES}|local-b|anterior`)
+    expect(nav.url).not.toContain('p=')
+  })
+
+  it('cambiar de local no cambia el período ni la comparación', async () => {
+    abrir('/ventas?tab=equipo&p=rango&desde=2026-10-05&hasta=2026-10-20&c=anio')
+    await que('equipo|2026-10-05|2026-10-20|-|anio')
+    fireEvent.change(screen.getByLabelText('Local'), { target: { value: 'local-b' } })
+    await que('equipo|2026-10-05|2026-10-20|local-b|anio')
   })
 
   it('al entrar por el menú lateral, con el local y la comparación, y sin abrir nunca con otro período', async () => {
@@ -151,6 +179,22 @@ describe('la memoria no pisa a la dirección', () => {
     await que('tiempos|2026-10-05|2026-10-11|-|ambos')
   })
 
+  it('lo que trae el enlace gana a lo recordado: la comparación y el local', async () => {
+    abrir('/ventas?tab=resumen&p=semana&c=anterior&local=local-b')
+    await que(`resumen|${SEMANA}|local-b|anterior`)
+    act(() => nav.ir('/ventas?tab=equipo&c=anioFechas&local=santa-teresa'))
+    await que(`equipo|${SEMANA}|santa-teresa|anioFechas`)
+  })
+
+  it('un enlace viejo con «Hoy» no pisa el período elegido', async () => {
+    abrir('/ventas?tab=resumen&p=semana')
+    await que(`resumen|${SEMANA}|-|ambos`)
+    act(() => nav.ir('/ventas?tab=resumen&p=hoy'))
+    await que('resumen|2026-11-18|2026-11-18|-|ambos')
+    porMenu('Equipo de Ventas')
+    await que(`equipo|${SEMANA}|-|ambos`)
+  })
+
   it.each([
     ['tab=resumen', `resumen|${AYER}|-|ambos`], ['tab=tiempos', `tiempos|${MES}|-|ambos`], ['tab=equipo', `equipo|${AYER}|-|ambos`],
     ['tab=hoy', `resumen|${AYER}|-|ambos`], ['tab=ventas', `resumen|${MES}|-|ambos`], ['tab=calendario', `tiempos|${MES}|-|ambos`],
@@ -190,6 +234,13 @@ describe('«Hoy» abre «En vivo»', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     pestana('Resumen')
     await que(`resumen|${SEMANA}|local-b|ambos`)
+  })
+  it('aunque el local no esté en la dirección, le dice a «En vivo» cuál se está mirando', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    tocar(/^Más/)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Período' })).getByRole('button', { name: 'Hoy → En vivo' }))
+    await que('envivo|santa-teresa')
   })
   it('de «Ayer» la flecha › no lleva a hoy: está apagada', async () => {
     abrir('/ventas')
@@ -239,6 +290,25 @@ describe('los botones y las fechas', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     expect((document.activeElement as HTMLElement).className).toBe('vt-preset')
+  })
+  it('el cajón no deja salir el foco: Tab en el último va al primero, y Shift+Tab al revés', async () => {
+    abrir('/ventas')
+    await que(`resumen|${AYER}|-|ambos`)
+    tocar(/^Más/)
+    const botones = within(screen.getByRole('dialog', { name: 'Período' })).getAllByRole('button')
+    const [primero, ultimo] = [botones[0], botones.at(-1)!]
+    expect(ultimo.textContent).toBe('Listo')
+    // Recién abierto, el foco está en el cajón: Shift+Tab no se escapa a la página de atrás.
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(ultimo)
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(primero)
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(ultimo)
+    // En el medio, el Tab es el del navegador.
+    botones[2].focus()
+    expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(true)
+    expect(document.activeElement).toBe(botones[2])
   })
   it('un rango mal puesto avisa y muestra «Ayer»', async () => {
     abrir('/ventas?tab=resumen&p=rango&desde=2026-11-10')

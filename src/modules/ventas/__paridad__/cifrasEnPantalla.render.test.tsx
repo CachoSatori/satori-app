@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 //
-// CIFRAS EN PANTALLA (rediseño de usabilidad de Ventas, dic-2026). Para cada vista y período de una base ficticia junta
-// TODOS los montos, porcentajes y cantidades que se pintan con las secciones abiertas, y los compara con la foto tomada
-// en `main` ANTES del rediseño (`cifras-main.json`, sobre 2596eb41). Tiene que dar el mismo conjunto:
-//   · lo que un PR mueva de lugar no la rompe;
-//   · una cifra que cambie o que falte, sí;
-//   · una cifra nueva también, salvo la tarjeta «Hoy, en vivo», que se mira aparte: sus cifras tienen que estar, iguales,
-//     en la pestaña «En vivo».
-// Afuera de la comparación: la barra de período (solo fechas) y las fechas y horas en general (no son cifras del negocio).
+// CIFRAS EN PANTALLA (rediseño de usabilidad de Ventas, dic-2026). Para cada vista y período de una base ficticia lee TODA la
+// pantalla con las secciones abiertas y compara cada cifra CON SU RÓTULO contra la foto de `main` de antes del rediseño
+// (`cifras-main.json`, sobre 2596eb41): cuántas veces está, con qué signo, flecha y color, y al lado de qué texto.
+//   · Lo que un PR mueva de lugar no la rompe.
+//   · Una cifra que cambie, falte, sobre, se repita o quede con el rótulo de otra, sí. «debajo» por «arriba», también.
+//   · Un rótulo que cambia de palabras se declara en `equivalencias.testutil.ts`, a la vista de quien revisa.
+// Aparte: la raya «tocaba» y los colores de la meta, y la tarjeta «Hoy, en vivo», que tiene que decir lo de «En vivo».
+// Afuera: la barra de período (solo fechas).
 //
-// La foto NO se rehace para que un cambio pase. Solo si el dueño aprueba que una cifra cambie:
+// La foto NO se rehace para que un cambio pase. Se tomó corriendo ESTOS archivos sobre `main`; solo si el dueño aprueba que una
+// cifra cambie, y sobre el `main` que la traiga:
 //   ACTUALIZAR_CIFRAS=1 npx vitest run src/modules/ventas/__paridad__/cifrasEnPantalla.render.test.tsx
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -17,6 +18,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { baseFicticia } from './baseFicticia.fixture'
+import { aplanar, leerPantalla, partir, type Pantalla } from './loQueSeLee.testutil'
+import { comparar, EQUIVALENCIAS } from './equivalencias.testutil'
 
 // Jueves 17-dic-2026, 20:40 en Costa Rica: en UTC ya es viernes 18 (reloj de noche, R34).
 const AHORA = new Date('2026-12-18T02:40:00Z')
@@ -38,50 +41,9 @@ import VentasModule from '../VentasModule'
 
 const FOTO = resolve(process.cwd(), 'src/modules/ventas/__paridad__/cifras-main.json')
 const ACTUALIZAR = process.env.ACTUALIZAR_CIFRAS === '1'
-const foto: Record<string, string[]> = existsSync(FOTO) ? JSON.parse(readFileSync(FOTO, 'utf8')) as Record<string, string[]> : {}
-
-/** Lo que no son cifras del negocio: fechas, horas y años sueltos. Se saca antes de buscar números. */
-const MES = '(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*'
-const FECHAS = [
-  /\d{4}-\d{2}(?:-\d{2})?/g,
-  new RegExp(`\\d{1,2}(?: ?[–-] ?\\d{1,2}| al \\d{1,2})?(?: de)? ${MES}\\b(?:(?: de)? 20\\d\\d)?`, 'gi'),
-  new RegExp(`${MES} 20\\d\\d`, 'gi'),
-  /\d{1,2}:\d{2}/g,
-  /\b20\d\d\b/g,
-]
-
-/** Montos, porcentajes y cantidades de un texto, con una sola forma de escribirlos. */
-export function cifrasDe(texto: string): string[] {
-  let t = texto.replace(/[\u00a0\u202f]/g, ' ')
-  for (const f of FECHAS) t = t.replace(f, ' · ')
-  const out = new Set<string>()
-  const sacar = (re: RegExp, forma: (m: RegExpMatchArray) => string) => {
-    for (const m of t.matchAll(re)) out.add(forma(m))
-    t = t.replace(re, ' · ')
-  }
-  const signo = (s: string | undefined) => (s === '−' || s === '-' ? '−' : '')
-  sacar(/([−-])?₡ ?([−-])?(\d{1,3}(?:[. ]\d{3})+|\d+)(?:,(\d+))?/g, m => `${signo(m[1] ?? m[2])}₡${m[3].replace(/\D/g, '').replace(/\B(?=(\d{3})+$)/g, '.')}${m[4] ? `,${m[4]}` : ''}`)
-  sacar(/([−-])?(\d+(?:[.,]\d+)?) ?%/g, m => `${signo(m[1])}${m[2].replace('.', ',')}%`)
-  sacar(/([−-])?(\d+(?:[.,]\d+)*)/g, m => `${signo(m[1])}${m[2]}`)
-  return [...out].sort()
-}
-
-/** El texto de un pedazo de pantalla: los nodos de texto de un mismo elemento, pegados; entre elementos, un corte. */
-function textoDe(raiz: Element, afuera = ''): string {
-  const partes: string[] = []
-  const andar = (e: Element) => {
-    if (e.matches(`style, script, select, [aria-label="Período y comparación"]${afuera}`)) return
-    let corrido = ''
-    for (const n of e.childNodes) {
-      if (n.nodeType === 3) corrido += n.textContent ?? ''
-      else if (n.nodeType === 1) { partes.push(corrido); corrido = ''; andar(n as Element) }
-    }
-    partes.push(corrido)
-    if (e instanceof HTMLInputElement && e.type === 'text') partes.push(e.value)
-  }
-  andar(raiz)
-  return partes.filter(p => p.trim()).join(' | ')
-}
+/** Cada caso: lo que se leyó, o el nombre del caso que dio exactamente lo mismo. */
+const foto: Record<string, Pantalla | string> = existsSync(FOTO) ? JSON.parse(readFileSync(FOTO, 'utf8')) as Record<string, Pantalla | string> : {}
+const deLaFoto = (clave: string): Pantalla | undefined => { const f = foto[clave]; return typeof f === 'string' ? foto[f] as Pantalla : f }
 
 const respirar = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 /** Espera a que no quede ninguna lectura en curso ni nada por pintar (tope explícito: 4000 vueltas). */
@@ -110,25 +72,55 @@ async function abrirTodo(raiz: string) {
   }
 }
 
-interface Leido { cifras: string[]; hoy: string[] | null }
+const AFUERA = 'style, script, select, [aria-label="Período y comparación"], [data-bloque="hoy"]'
 /**
- * Dónde se lee cada vista. Desde el PR 3 del rediseño una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya.
- * La foto es de una vista por vez, así que se lee solo esa; la última prueba mira la pestaña entera.
+ * Dónde se lee cada vista. Desde el PR 3 una pestaña tiene su pantalla y, debajo, secciones: `v=…` abre la suya. La foto es
+ * de una vista por vez, así que se lee solo esa; la prueba «con todas sus secciones» mira la pestaña entera.
  */
 const lugarDe = (consulta: string) => (consulta.includes('&v=') ? '.vt-seccion-cuerpo' : '.vt-content [data-pantalla]')
-async function leer(role: string, consulta: string): Promise<Leido> {
+/** Lee la pantalla ya montada y abierta. `revisar` mira algo más antes de desmontarla. */
+async function leer(role: string, consulta: string, revisar?: () => void): Promise<Pantalla> {
   st.role = role
   render(<MemoryRouter initialEntries={[`/ventas?${consulta}`]}><VentasModule /></MemoryRouter>)
   await quieta()
   const lugar = lugarDe(consulta)
   await abrirTodo(lugar)
   expect(document.querySelectorAll(lugar), 'una sola vista a la vez').toHaveLength(1)
-  const contenido = document.querySelector(lugar)!
-  const tarjetaHoy = contenido.querySelector('[data-bloque="hoy"]')
-  const hoy = tarjetaHoy ? cifrasDe(textoDe(tarjetaHoy)) : null
-  const cifras = cifrasDe(textoDe(contenido, ', [data-bloque="hoy"]'))
+  const p = leerPantalla(document.querySelector(lugar)!, AFUERA)
+  revisar?.()
   cleanup()
-  return { cifras, hoy }
+  return p
+}
+
+/** «Tocaba»: la raya va donde cae la meta a la fecha dentro de la meta del mes, y cada color dice lo que dice el texto. */
+function revisarMeta() {
+  const m = document.querySelector('[data-bloque="meta-mes"]')
+  if (!m?.querySelector('[data-meta="ritmo"]')) return
+  const plata = (t: string) => Number(partir(t).cifras[0].replace(/\D/g, ''))
+  const el = (sel: string) => m.querySelector<HTMLElement>(sel)!
+  const metaMes = plata(el('[data-meta="vendido"] .est-cifra-nota').textContent!)
+  const tocaba = plata(el('[data-meta="falta"]').textContent!)
+  expect(parseFloat(el('.vt-barra-meta em').style.left)).toBeCloseTo((tocaba / metaMes) * 100, 2)
+  expect(parseFloat(el('.vt-barra-meta span').style.width)).toBeCloseTo(Math.min(100, (plata(el('[data-meta="vendido"] .est-cifra-val').textContent!) / metaMes) * 100), 2)
+  const proyeccion = plata(el('[data-meta="proyeccion"] .est-cifra-val').textContent!)
+  const nota = el('[data-meta="proyeccion"] .est-cifra-nota')
+  const llega = proyeccion >= metaMes
+  expect(nota.textContent).toMatch(llega ? /arriba$/ : /debajo$/)
+  expect(nota.querySelector('[data-tono]')!.getAttribute('data-tono')).toBe(llega ? 'musgo' : 'laca')
+  const ritmo = Number(partir(el('[data-meta="ritmo"] .est-cifra-val').textContent!).cifras[0].replace('%', ''))
+  if (ritmo !== 100) expect(el('[data-meta="ritmo"] .est-cifra-val [data-tono]').getAttribute('data-tono')).toBe(ritmo > 100 ? 'musgo' : 'laca')
+}
+function leerHoy(): Record<string, string> {
+  const h = document.querySelector('[data-bloque="hoy"]')
+  if (!h) return {}
+  const de = (sel: string) => partir(h.querySelector(sel)!.textContent!)
+  const cmp = h.querySelector('[data-hoy="comparacion"] strong')!
+  const c = partir(cmp.textContent!)
+  return {
+    cobrado: de('[data-hoy="cobrado"] .est-cifra-val').cifras[0], abierto: de('[data-hoy="abierto"] .est-cifra-val').cifras[0],
+    mesas: de('[data-hoy="abierto"] .est-cifra-nota').cifras.join(' · '),
+    cambio: `${c.plantilla.replace('#', '')}${c.cifras[0]} ${cmp.getAttribute('data-tono') === 'musgo' ? '(bien)' : '(mal)'}`,
+  }
 }
 
 const PERIODOS = [
@@ -155,39 +147,101 @@ beforeAll(() => {
 afterAll(() => {
   vi.useRealTimers()
   if (!ACTUALIZAR) return
-  const filas = Object.keys(foto).sort().map(k => `${JSON.stringify(k)}: ${JSON.stringify(foto[k])}`)
+  const vistos = new Map<string, string>()
+  const filas = Object.keys(foto).sort().map(k => {
+    const x = JSON.stringify(foto[k]), igual = vistos.get(x)
+    if (!igual) vistos.set(x, k)
+    return `${JSON.stringify(k)}: ${igual ? JSON.stringify(igual) : x.replace(/\],\[/g, '],\n[').replace(/,"tablas":/, ',\n"tablas":')}`
+  })
   writeFileSync(FOTO, `{\n${filas.join(',\n')}\n}\n`)
 })
 
-describe('Ventas · cifras en pantalla = las de main antes del rediseño', () => {
+describe('Ventas · cada cifra con su rótulo = main antes del rediseño', () => {
   it.each(CASOS)('%s · %s', async (role, consulta) => {
     const clave = `${role} · ${consulta}`
-    const { cifras, hoy } = await leer(role, consulta)
-    if (ACTUALIZAR) { foto[clave] = cifras; return }
-    expect(foto[clave], 'esta vista no está en la foto').toBeDefined()
-    expect({ faltan: foto[clave].filter(c => !cifras.includes(c)), sobran: cifras.filter(c => !foto[clave].includes(c)) })
-      .toEqual({ faltan: [], sobran: [] })
-    if (hoy) {
-      const sinSigno = (c: string) => c.replace('−', '')
-      const enVivo = foto[`${role} · tab=envivo`].map(sinSigno)
-      expect(hoy.map(sinSigno).filter(c => !enVivo.includes(c)), 'cifras de «Hoy» que no están en «En vivo»').toEqual([])
-    }
+    const hoy: Record<string, string> = {}
+    const p = await leer(role, consulta, () => { if (!ACTUALIZAR) { revisarMeta(); Object.assign(hoy, leerHoy()) } })
+    if (ACTUALIZAR) { foto[clave] = p; return }
+    const antes = deLaFoto(clave)
+    expect(antes, 'esta vista no está en la foto').toBeDefined()
+    expect(comparar(aplanar(antes!), aplanar(p), EQUIVALENCIAS)).toEqual([])
+    if (!consulta.startsWith('tab=resumen')) return
+    // «Hoy, en vivo» dice, rótulo por rótulo, lo que la pestaña «En vivo» decía en main.
+    const vivo = aplanar(deLaFoto(`${role} · tab=envivo`)!)
+    const [semana, abierto] = [vivo.get('Mismo día, semana pasada · hasta las 20:40')!, vivo.get('Abierto ≈')!]
+    expect(hoy).toEqual({
+      cobrado: vivo.get('Cobrado')![0], abierto: abierto[0],
+      mesas: `${vivo.get('# mesas abiertas')![0]} · ${vivo.get('# pax sentados · todavía sin cobrar: entran solo en «Abierto ≈»')![0]}`,
+      cambio: `▲ ${semana.find(v => v.includes('%'))}`,
+    })
   }, 60_000)
 
-  // Con TODAS las secciones abiertas a la vez, la pestaña pinta exactamente la suma de sus vistas de antes.
+  // Con TODAS las secciones abiertas a la vez, la pestaña dice exactamente lo de sus vistas de antes, una por una.
   it.each([
     ['productos', ['tab=productos', 'tab=productos&v=mix', 'tab=productos&v=menu']],
     ['equipo', ['tab=equipo', 'tab=equipo&v=lineas', 'tab=equipo&v=icp', 'tab=equipo&v=cajas', 'tab=equipo&v=competencias']],
     ['ajustes', ['tab=ajustes', 'tab=ajustes&v=catalogo', 'tab=ajustes&v=internas']],
-  ])('owner · «%s» con todas sus secciones abiertas = la suma de sus vistas', async (tab, vistas) => {
+  ])('owner · «%s» con todas sus secciones abiertas = sus vistas', async (tab, vistas) => {
+    if (ACTUALIZAR) return
     st.role = 'owner'
     render(<MemoryRouter initialEntries={[`/ventas?tab=${tab}`]}><VentasModule /></MemoryRouter>)
     await quieta()
     for (const b of document.querySelectorAll<HTMLButtonElement>('.vt-seccion-cab button[aria-expanded="false"]')) { fireEvent.click(b); await quieta() }
-    expect(document.querySelectorAll('.vt-content [data-pantalla]')).toHaveLength(vistas.length)
+    const pantallas = [...document.querySelectorAll('.vt-content [data-pantalla]')]
+    expect(pantallas).toHaveLength(vistas.length)
     await abrirTodo('.vt-content')
-    const cifras = cifrasDe(textoDe(document.querySelector('.vt-content')!, ', .vt-seccion-cab'))
-    const suma = [...new Set(vistas.flatMap(v => foto[`owner · ${v}`]))].sort()
-    expect(cifras).toEqual(suma)
+    // Lo que hay fuera de las vistas son solo los titulares: sin eso, no queda ninguna cifra suelta.
+    expect(aplanar(leerPantalla(document.querySelector('.vt-content')!, `${AFUERA}, [data-pantalla], .vt-seccion-cab`)).size).toBe(0)
+    for (const consulta of vistas) {
+      const v = consulta.includes('&v=') ? new URLSearchParams(consulta).get('v')! : null
+      const id = v === null ? pantallas.map(e => e.getAttribute('data-pantalla')).find(x => x === (tab === 'ajustes' ? 'metas' : tab))! : VISTA_DE[v]
+      const p = leerPantalla(document.querySelector(`.vt-content [data-pantalla="${id}"]`)!, AFUERA)
+      expect(comparar(aplanar(deLaFoto(`owner · ${consulta}`)!), aplanar(p), EQUIVALENCIAS), consulta).toEqual([])
+    }
   }, 120_000)
 })
+const VISTA_DE: Record<string, string> = { mix: 'mix', menu: 'menueng', lineas: 'salolineas', icp: 'icp', cajas: 'cajeros', competencias: 'competencias', catalogo: 'config', internas: 'internas' }
+
+it('«En vivo» abre en el local que trae la dirección', async () => {
+  if (ACTUALIZAR) return
+  st.role = 'owner'
+  render(<MemoryRouter initialEntries={['/ventas?tab=envivo&local=nosara']}><VentasModule /></MemoryRouter>)
+  await quieta()
+  expect([...document.querySelectorAll('[role="group"][aria-label="Local"] [aria-pressed="true"]')].map(b => b.textContent)).toEqual(['Nosara'])
+})
+
+it.each(CON_BARRA)('%s abierta de un día para el otro: al volver a la pantalla, el período es el del día nuevo', async v => {
+  if (ACTUALIZAR) return
+  st.role = 'owner'
+  const fechas = () => document.querySelector('.vt-rango-txt strong')!.textContent
+  const ver = (estado: string) => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: estado }); document.dispatchEvent(new Event('visibilitychange')) }
+  render(<MemoryRouter initialEntries={[`/ventas?tab=${v}&p=ayer`]}><VentasModule /></MemoryRouter>)
+  await quieta()
+  expect(fechas()).toBe('Mié 16 dic')
+  try {
+    act(() => ver('hidden'))
+    vi.setSystemTime(new Date('2026-12-18T18:00:00Z'))   // mediodía del 18
+    act(() => ver('visible'))
+    await quieta()
+    expect(fechas()).toBe('Jue 17 dic')
+  } finally { vi.setSystemTime(AHORA) }
+}, 60_000)
+
+describe('la comparación muerde (puro)', () => {
+  const main = { a: ['5', '₡10'], b: ['₡20'], 'Proyección › # debajo': ['₡3'] }
+  const con = (o: Record<string, string[]>) => new Map(Object.entries(o))
+  const eq = { renombres: [{ main: /^b$/, ahora: 'B nueva' }], repartos: [] }
+  it('igual, o con un rótulo declarado: nada que decir', () => {
+    expect(comparar(con(main), con({ a: ['5', '₡10'], 'B nueva': ['₡20'], 'Proyección › # debajo': ['₡3'] }), eq)).toEqual([])
+  })
+  it.each([
+    ['trueque de rótulos', { a: ['5', '₡20'], 'B nueva': ['₡10'], 'Proyección › # debajo': ['₡3'] }],
+    ['una repetida', { a: ['5', '₡10', '₡10'], 'B nueva': ['₡20'], 'Proyección › # debajo': ['₡3'] }],
+    ['una que falta', { a: ['5'], 'B nueva': ['₡20'], 'Proyección › # debajo': ['₡3'] }],
+    ['la dirección', { a: ['5', '₡10'], 'B nueva': ['₡20'], 'Proyección › # arriba': ['₡3'] }],
+    ['un rótulo sin declarar', { a: ['5', '₡10'], c: ['₡20'], 'Proyección › # debajo': ['₡3'] }],
+  ])('%s', (_, ahora) => {
+    expect(comparar(con(main), con(ahora), eq)).not.toEqual([])
+  })
+})
+

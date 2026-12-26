@@ -92,6 +92,23 @@ describe('VentasResumen', () => {
     expect(document.querySelector('[data-cifra="ventaPorPersona"]')!.textContent).toMatch(/incluye \d+,\d % estimado/)
   })
 
+  it('la flecha, el signo y el color dicen lo mismo que el valor contra su base', async () => {
+    abrir('/ventas?tab=resumen&p=mes&d=2026-10-01&c=anterior')
+    await verDetallePorDia()
+    const num = (t: string) => Number(t.replace(/\D/g, ''))
+    let conCambio = 0
+    for (const id of ['ventaNeta', 'personas', 'ventaPorPersona', 'cuentaPromedio']) {
+      const c = tocarCifra(id)
+      const d = c.querySelector('.vt2-delta')!
+      if (d.classList.contains('gris')) continue
+      conCambio++
+      const sube = num(c.querySelector('.vt-cifra-val')!.textContent!) > num(c.querySelector('[data-base] strong')!.textContent!)
+      expect(d.textContent, id).toMatch(sube ? /^▲ \+/ : /^▼ −/)
+      expect(d.classList.contains(sube ? 'sube' : 'baja'), id).toBe(true)
+    }
+    expect(conCambio).toBeGreaterThan(1)
+  })
+
   it('por defecto «Ayer» (17-nov, el último día cerrado) y un solo aviso de mesas sin personas; con «Ver cuáles», por salonero', async () => {
     abrir('/ventas?tab=resumen')
     const ver = await screen.findByRole('button', { name: 'Ver cuáles' })

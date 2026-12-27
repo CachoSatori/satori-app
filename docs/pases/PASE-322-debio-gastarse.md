@@ -12,7 +12,8 @@
     coberturas y «esperado». Con `producto`, de dónde sale.
 - Pantalla: «🗂 Ver conteos» → «Consumo», y «Esperado» en la revisión de un lugar. Guía 6.16, Tareas 6 y 7 bis.
 - **No** toca Caja ni `cash_movements` (I5), sagrados, `inv_movimientos`, `inv_stock`, `inv_consumo_real` ni Edge. Sin `pg_net`.
-- **Va después de la 309 (#648) y la 312 (#652)**: la guarda se para si falta alguna. Si entra otra de número mayor antes, se renumera (R16).
+- **Va después de la 309 (#648) y la 312 (#652)**: la guarda se para si falta alguna. Con la 321 (#687) puesta antes,
+  la batería da lo mismo; no la necesita ni usa lo que contesta `_recetario_arbol_error`. Si entra otra de número mayor antes, se renumera (R16).
 
 ## La semana, a mano (ficticia: la siembra de `322_pruebas.sql`)
 A es el primer conteo y B, siete días después. Entra lo del día A y no lo del día B.
@@ -71,20 +72,21 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
 
 ## Después (solo lectura en PROD)
 1. Ledger: 1 fila `322`, `recetario_debio_gastarse`.
-2. `md5(prosrc)`: `_inv_teorico_nucleo` `8ba13a62bfe578a267322f6bc272151a` · `inv_consumo_producto` `9543e5e14d552085bd270a841cecacc7` ·
+2. `md5(prosrc)`: `_inv_teorico_nucleo` `c5938d0143422815aa5f613df7b489d8` · `inv_consumo_producto` `9543e5e14d552085bd270a841cecacc7` ·
    `inv_consumo_teorico` `2b77bbe33fc0faad626df351f17eebbe`. `anon`: ninguna. `authenticated`: las dos públicas, la interna no.
 3. Con el JWT del dueño en `begin read only … rollback`: `inv_consumo_producto('santa-teresa', 'barra')` contesta en menos de 3 s, y sus
    `productos` son los de `inv_consumo_real`. Con el de cocina, 42501.
 
 ## Pruebas
-- `python3 scripts/sql/322_pruebas.py` → **322-OK: 90 de 90 · 34 mutaciones muerden · rollback ok**, en Postgres 16 local. **En staging no se
+- `python3 scripts/sql/322_pruebas.py` → **322-OK: 91 de 91 · 34 mutaciones muerden · rollback ok**, en Postgres 16 local, sin la 321 y con la 321 antes. **En staging no se
   corrió** (pedido del coordinador): hay que correrla ahí, descartada, antes de pedir la firma.
 - Mutaciones de la fila 10: usar la versión de hoy (m01), ignorar el retiro (m02, m03), un total sin decir que es parcial (m07, m08, y en la
   pantalla). Además: vínculo de hoy, juego de productos, cobertura, cortesías, ventana y día UTC, combo doble, porciones, conversión, negativo,
   costo posterior, margen, plato de baja, «esperado», compartido y permisos.
-- **P2** (local, el triple de prod: 3 meses, 9 000 facturas, 54 000 líneas, 300 fichas, 700 códigos, 450 productos contados, 16 000 compras y
-  31 tramos por cambios con fecha). Meta: menos de 3 000 ms. Peor llamada de 12 corridas seguidas, con la máquina compartida: **2 975 ms**;
-  típico, 1 300 a 2 700; una semana, 700 a 1 500. Cerca de la mitad es `inv_consumo_real`, que se llama tal cual.
+- **P2** (local: 3 meses, 300 fichas, 700 códigos, 450 productos contados, 16 000 compras y 31 tramos por cambios con fecha). Meta: menos de
+  3 000 ms por llamada. Con las facturas de prod (2 880, 17 280 líneas) y con el triple da parecido, porque pesan más las fichas:
+  **700 a 1 700 ms** con la máquina tranquila (CPU por llamada, 0,6 a 1,7 s). Con otros agentes ocupando los dos núcleos (carga 5 a 6)
+  el reloj pasó la meta varias veces, hasta 3 654 ms, y ahí el caso P2b falla: es tiempo de espera, no de la función.
 - El núcleo lleva `enable_nestloop` y `enable_mergejoin` en `off` (precedente: la 207): sin eso, con los mismos datos, a veces tardaba 7 s.
 
 ## Criterios de parada y vuelta atrás

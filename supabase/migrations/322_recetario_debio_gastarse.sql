@@ -104,17 +104,16 @@ returns jsonb language sql stable security definer set search_path = public, pg_
      where tk.local = p_local and tk.estado = 'C'
        and tk.fecha_registra >= (p_desde::timestamp at time zone 'America/Costa_Rica')
        and tk.fecha_registra <  (p_hasta::timestamp at time zone 'America/Costa_Rica')),
+  dx as materialized (       -- a qué tramo va cada día
+    select d.dia, max(sg.ini) as ini from (select distinct t.dia from t) d join sg on sg.ini <= d.dia group by d.dia),
   vl as materialized (
-    select t.dia, btrim(ln.codigo_producto) as codigo, ln.familia, floor(coalesce(ln.monto, 0) * 100 + 0.5) as cts, floor(coalesce(ln.cantidad, 0) + 0.5) as uds
-      from t join public.pos_ndf_ticket_lines ln on ln.ticket_id = t.id
+    select dx.ini, btrim(ln.codigo_producto) as codigo, ln.familia, floor(coalesce(ln.monto, 0) * 100 + 0.5) as cts, floor(coalesce(ln.cantidad, 0) + 0.5) as uds
+      from t join dx on dx.dia = t.dia join public.pos_ndf_ticket_lines ln on ln.ticket_id = t.id
      where nullif(btrim(ln.codigo_producto), '') is not null),
-  vd as materialized (
-    select vl.codigo, vl.dia, sum(vl.cts) as cts, coalesce(sum(vl.uds) filter (where vl.cts <> 0), 0) as uds,
-           coalesce(sum(vl.uds) filter (where vl.cts = 0), 0) as uds_cero, max(vl.familia) as familia
-      from vl where vl.familia is null or vl.familia not in (6, 17, 20) group by vl.codigo, vl.dia),
   v as materialized (
-    select vd.codigo, sg.ini, sum(vd.cts) as cts, sum(vd.uds) as uds, sum(vd.uds_cero) as uds_cero, max(vd.familia) as familia
-      from vd join sg on vd.dia >= sg.ini and vd.dia < sg.fin group by vd.codigo, sg.ini),
+    select vl.codigo, vl.ini, sum(vl.cts) as cts, coalesce(sum(vl.uds) filter (where vl.cts <> 0), 0) as uds,
+           coalesce(sum(vl.uds) filter (where vl.cts = 0), 0) as uds_cero, max(vl.familia) as familia
+      from vl where vl.familia is null or vl.familia not in (6, 17, 20) group by vl.codigo, vl.ini),
   lk as materialized (       -- el vínculo de cada código que vale en cada tramo (la regla de _inv_receta_pos_vigente)
     select distinct on (sg.ini, p.pos_codigo) sg.ini, p.pos_codigo, p.destino, p.receta_id, p.porciones, p.nombre_pos
       from sg cross join public.inv_receta_pos p

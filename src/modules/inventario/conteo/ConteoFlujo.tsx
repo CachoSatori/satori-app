@@ -1074,7 +1074,7 @@ function PantallaLugar({ fuente, catalogo, lugar, recontar, motivo, empleado, nu
       </header>
       {sinGuardar && <Aviso tipo="atencion" titulo="Este navegador no guarda lo tecleado.">Si se cierra, se pierde: enviá apenas termines.</Aviso>}
       {recontar && (
-        <div data-testid="reconteo-a-ciegas"><Aviso tipo="info" titulo={`Reconteo${recontar.pedido && motivo ? `: ${motivo}` : ''}`}>
+        <div data-testid="reconteo-a-ciegas"><Aviso tipo="info" titulo={`Reconteo${recontar.pedido && motivo ? `: ${motivo}` : ''}.`}>
           {lugar.productos.length === 1 ? 'Contá de nuevo solo este producto' : `Contá de nuevo solo estos ${lugar.productos.length} productos`}, como si fuera la primera vez. El número anterior no se muestra; lo demás del lugar queda como está.
         </Aviso></div>
       )}

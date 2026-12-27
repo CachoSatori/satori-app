@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **Reconteo a ciegas** (mig 323; PR en borrador con firma): «↺ Volver a contar» en Satori Conteo abre solo lo pedido, sin el número anterior (6.16, Tareas 4 y 5 bis); «Pedir reconteo» elige productos y «Reconteos» muestra antes → después (6.16, Tarea 6). Verificada contra la rama `claude/reconteo-a-ciegas` (27/12/2026); `verificado_en_commit` = `6622b684`.
 > **Anotar merma, PR 1** (mig 316; PR en borrador con firma): «Anotar merma» en el inicio de Satori Conteo (6.16, Tarea 4 bis) y la pestaña «Merma» en «🗂 Ver conteos», solo lectura (6.16, Tarea 7 quater). Verificada contra la rama `claude/merma-pr1` (24/12/2026); `verificado_en_commit` = `2596eb41`.
 > **Dudas del conteo, PR 1** (mig 314; PR en borrador con firma): «Para mirar antes de cerrar» en «Cerrar conteo» de Satori Conteo (6.16, Tarea 5 bis) y «Dudas del conteo» en «🗂 Ver conteos», solo lectura (6.16, Tarea 6). Verificada contra la rama `claude/dudas-del-conteo` (24/12/2026); `verificado_en_commit` = `2596eb41`.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.

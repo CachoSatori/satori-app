@@ -65,7 +65,7 @@ function Tarjeta({ d, ver, hoy, dada, acciones, ocupado }: { d: Duda; ver: VerDu
       <p>{textoDuda(d, ver, hoy)}</p>
       {textoSerie(d, ver.fecha, hoy) && <p className="dud-serie">{textoSerie(d, ver.fecha, hoy)}</p>}
       {textoReparto(d) && <p className="dud-serie">{textoReparto(d)}</p>}
-      {paso === 'ver' && pedidos.length > 0 && <p className="cnt-nota">Pidieron contar de nuevo {pedidos.map(l => l.nombre).join(' y ')}: contalo entero.</p>}
+      {paso === 'ver' && pedidos.length > 0 && <p className="cnt-nota">Pidieron contar de nuevo {pedidos.map(l => l.nombre).join(' y ')}{pedidos.some(l => l.conPedido) ? '' : ': contalo entero'}.</p>}
       {paso === 'ver' && (d.clase === 'lugar_sin_numero' && lugar ? (
         <div className="dud-botones">
           <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar.id, d.productoId, false)}>Contarlo</button>

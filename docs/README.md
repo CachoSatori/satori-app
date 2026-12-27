@@ -143,6 +143,8 @@ El rediseño de cajas (2026-07-22) tiene su documentación junto al código y al
   conteo ni «se gastó». Cuatro PR; el 1 es la mig 316 ([PASE-316](./pases/PASE-316-merma-anotar.md)).
 - **[specs/SPEC-dudas-del-conteo.md](./specs/SPEC-dudas-del-conteo.md)** — ✅ **24-dic-2026, decidida.** Lo raro de un conteo se le pregunta al jefe
   del área antes de cerrar, con el producto enfrente. Tres PR; el 1 es la mig 314 ([PASE-314](./pases/PASE-314-dudas-del-conteo.md)).
+- **[pases/PASE-323-reconteo-a-ciegas.md](./pases/PASE-323-reconteo-a-ciegas.md)** — ⏳ **27-dic-2026, decidido por el dueño, espera firma.** El reconteo se pide
+  por producto y se cuenta sin ver el número anterior (mig 323).
 - **[specs/SPEC-recetario-consumo-por-producto.md](./specs/SPEC-recetario-consumo-por-producto.md)** — ⏳ **19-dic-2026, espera
   decisiones del dueño (D-RC-1 a D-RC-8).** El camino de la ficha importada al consumo por producto: el jefe revisa la ficha
   en la tablet y la propone, gerencia publica en lote, los dos vínculos (lo que se vende → ficha; ingrediente → producto)

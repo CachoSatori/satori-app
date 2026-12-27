@@ -3,21 +3,20 @@
 // Antes «✏ Editar» volvía a repartir a TODOS con el puesto de la persona y los puntos del puesto DE HOY: si a alguien le
 // cambiaron el puesto, corregir las horas de otra persona le cambiaba su propina.
 //
-// Desde la mig 325 la base guarda, al cerrar, el puesto y los puntos por hora de cada persona (`rol_cierre`, `pts_rol_cierre`):
-// con eso alcanza. Donde el puesto no consta (turnos viejos), se deduce de lo guardado:
+// Desde la mig 325 la base guarda, al cerrar, el puesto y los puntos por hora de cada persona (`rol_cierre`, `pts_rol_cierre`).
+// Donde el puesto no consta (turnos viejos) se deduce de lo guardado:
 //   · puntos por hora = `points / hours_worked` de cada fila;
 //   · cobró pozo de barra quien recibió más que sus puntos × la tasa (tasa = (pozo guardado − barra) / Σ puntos);
-//   · el puesto = el que cubrió; si no, el que tiene esos puntos por hora y ese lado (barra o sala).
+//   · el puesto lo decide puestoDelTurno.ts, el único lugar que lo hace.
 // Antes de dejar editar se reparte con eso (`calcTurno`, el sagrado) y se compara con lo pagado: si no da igual al
 // colón, el turno no se edita. No se inventa nada.
 //
-// Límite de lo deducido: si dos puestos valen lo mismo no se sabe cuál fue, aunque uno sea
-// el de hoy. Con lo guardado el reparto da igual, pero una corrección puede hacer que importe: cargar barra en un turno que
-// no tenía le paga solo a quien estaba en barra. Por eso cada corrección se prueba con los otros puestos posibles, y si a
-// alguien le cambia la plata se pide confirmar el puesto antes de guardar.
+// Si no se sabe el puesto de alguien y la corrección hace que importe, se pide confirmarlo antes de guardar.
 
-import { BAR_ROLES, calcTurno, ROL_LABELS, ROL_ORDER, type DraftLine, type PoolTotals } from '../../shared/utils/tipCalculations'
+import { BAR_ROLES, calcTurno, ROL_LABELS, type DraftLine, type PoolTotals } from '../../shared/utils/tipCalculations'
 import type { UserRole } from '../../shared/types/database'
+import { decidirPuestos, nombrarPuestos, puestosPosibles, type DatoPuesto, type PersonaEnTurno, type PuestoDecidido, type PuestoPorConfirmar, type PuntosRol } from './puestoDelTurno'
+export type { PuestoPorConfirmar } from './puestoDelTurno'
 
 /** Primer turno cargado con la app. Los anteriores son la carga inicial: ahí `points` no son puntos. */
 export const PRIMER_TURNO_APP = '2026-05-19'
@@ -30,7 +29,7 @@ export interface EntradaCerrada {
   points:         number | null
   payout_crc:     number | null
   covered_role?:  string | null
-  /** Con qué entró al reparto, guardado por la base al cerrar (mig 325). Vacío = no consta. */
+  /** Con qué entró al reparto, guardado por la base (mig 325). Vacío = no consta. */
   rol_cierre?:     string | null
   pts_rol_cierre?: number | null
 }
@@ -44,9 +43,8 @@ export interface TurnoCerrado {
   exchange_rate:               number
   pool_total_crc?:             number | null
 }
-export type PuntosRol = ReadonlyArray<{ role: UserRole; points: number }>
 
-/** De dónde sale el puesto. `guardado`: lo escribió la base (mig 325). `varios`: hay más de uno posible. `hoy`: no se puede deducir y no hay nada que contradiga el de hoy. */
+/** De dónde sale el puesto. `guardado`: lo guardó la base. `varios`: hay más de uno posible. `hoy`: no se puede deducir y no hay nada que contradiga el de hoy. */
 export type OrigenPuesto = 'cubrio' | 'guardado' | 'puntos' | 'varios' | 'hoy' | 'ninguno'
 
 export interface LineaCongelada {
@@ -56,9 +54,9 @@ export interface LineaCongelada {
   /** Puesto con que entra al reparto. Si hay más de uno posible es una sugerencia, no un dato: el de hoy si vale esos puntos; si no, uno que sí los vale. */
   rol:        UserRole
   origen:     OrigenPuesto
-  /** Los posibles, si no se sabe cuál fue. */
+  /** Los más probables, para la etiqueta: el de hoy y los que hoy valen esos puntos. */
   posibles:   UserRole[]
-  /** Todos los puestos que calzan con lo guardado, el de hoy incluido. Más de uno = no se sabe cuál fue. */
+  /** Todos los que pudo tener según ese turno (puestoDelTurno.ts). Más de uno = no se sabe cuál fue. */
   alternativas: UserRole[]
 }
 export type Bloqueo = 'anterior' | 'sin_dato' | 'sin_puntos' | 'no_reproduce' | 'pozo'
@@ -81,25 +79,24 @@ export const TEXTO_BLOQUEO: Record<Bloqueo, string> = {
 
 const num = (v: unknown) => Number(v) || 0
 const hay = (v: unknown) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))
-const esBarra = (r: string | null | undefined) => BAR_ROLES.includes(r as UserRole)
 const barraDe = (t: Pick<TurnoCerrado, 'pool_barra_crc' | 'pool_barra_electronico_crc'>) => num(t.pool_barra_crc) + num(t.pool_barra_electronico_crc)
 /** `points` se guarda con 4 decimales: más allá es ruido de la división. */
 const redondeo4 = (n: number) => Math.round(n * 10000) / 10000
 
-/** `mismoValor`: en ese turno otra persona con el puesto que esta tiene hoy entró con los puntos de hoy: ese puesto no cambió de valor. */
-function deducirPuesto(e: EntradaCerrada, pts: number, enBarra: boolean | null, hoy: UserRole | undefined, mismoValor: boolean, puntosHoy: PuntosRol): Omit<LineaCongelada, 'entrada' | 'pts_rol'> {
-  if (e.covered_role) return { rol: e.covered_role as UserRole, origen: 'cubrio', posibles: [], alternativas: [e.covered_role as UserRole] }
-  if (e.rol_cierre) return { rol: e.rol_cierre as UserRole, origen: 'guardado', posibles: [], alternativas: [e.rol_cierre as UserRole] }
-  const cabe = (r: UserRole) => enBarra === null || esBarra(r) === enBarra
-  const valen = (r: UserRole) => puntosHoy.some(p => p.role === r && Number(p.points) === pts)
-  // Los puntos no son los de su puesto de hoy: o le cambiaron el puesto a la persona, o los puntos al puesto. Lo segundo se
-  // descarta solo si ese turno lo desmiente; si no, el de hoy sigue siendo uno de los posibles.
-  const posibles = ROL_ORDER.filter(r => cabe(r) && (valen(r) || (r === hoy && !mismoValor)))
-  if (hoy && valen(hoy) && cabe(hoy)) return { rol: hoy, origen: 'puntos', posibles: [], alternativas: posibles }
-  if (posibles.length === 1) return { rol: posibles[0], origen: valen(posibles[0]) ? 'puntos' : 'hoy', posibles: [], alternativas: posibles }
-  if (posibles.length > 1) return { rol: posibles.find(valen) ?? posibles[0], origen: 'varios', posibles, alternativas: posibles }
-  if (enBarra) return { rol: 'barman', origen: 'varios', posibles: [...BAR_ROLES], alternativas: [...BAR_ROLES] }
-  return { rol: 'salonero', origen: 'ninguno', posibles: [], alternativas: ROL_ORDER.filter(cabe) }
+/**
+ * Con qué puesto se muestra y se comprueba el turno, de los posibles: el de hoy si vale esos puntos; si no, uno que los valga.
+ * Es para leer: si decide plata, manda puestoDelTurno.ts. `mismoValor`: puestos que otra persona tuvo con el valor de hoy.
+ */
+function sugerirPuesto(d: DatoPuesto, alternativas: UserRole[], puntosHoy: PuntosRol, mismoValor: ReadonlySet<UserRole>): Omit<LineaCongelada, 'entrada' | 'pts_rol'> {
+  if (d.cubrio) return { rol: d.cubrio, origen: 'cubrio', posibles: [], alternativas }
+  if (d.guardado) return { rol: d.guardado, origen: 'guardado', posibles: [], alternativas }
+  const valen = (r: UserRole) => puntosHoy.some(p => p.role === r && Number(p.points) === d.pts)
+  const posibles = alternativas.filter(r => valen(r) || (r === d.hoy && !mismoValor.has(r)))
+  if (d.hoy && posibles.includes(d.hoy) && valen(d.hoy)) return { rol: d.hoy, origen: 'puntos', posibles: [], alternativas }
+  if (posibles.length === 1) return { rol: posibles[0], origen: valen(posibles[0]) ? 'puntos' : 'hoy', posibles: [], alternativas }
+  if (posibles.length > 1) return { rol: posibles.find(valen) ?? posibles[0], origen: 'varios', posibles, alternativas }
+  if (d.enBarra) return { rol: 'barman', origen: 'varios', posibles: [...BAR_ROLES], alternativas }
+  return { rol: alternativas[0], origen: 'ninguno', posibles: [], alternativas }
 }
 
 /**
@@ -117,17 +114,18 @@ export function congelar(turno: TurnoCerrado, entradas: readonly EntradaCerrada[
   if (pozo - barra > 0 && !(totalPuntos > 0)) return nada('sin_puntos')
   const tasa = totalPuntos > 0 ? (pozo - barra) / totalPuntos : 0
   const porHora = entradas.map(e => (hay(e.pts_rol_cierre) ? Number(e.pts_rol_cierre) : redondeo4(Number(e.points) / Number(e.hours_worked))))
-  const mismoValor = new Set(entradas.flatMap((e, i) => {
-    const r = (e.covered_role || e.rol_cierre || rolHoy.get(e.employee_id)) as UserRole | undefined
-    return r && puntosHoy.some(p => p.role === r && Number(p.points) === porHora[i]) ? [r] : []
-  }))
-  const lineas = entradas.map((entrada, i): LineaCongelada => {
-    const pts_rol = porHora[i], hoy = rolHoy.get(entrada.employee_id)
+  const datos = entradas.map((e, i): DatoPuesto => ({
+    pts: porHora[i], cubrio: (e.covered_role || null) as UserRole | null, guardado: (e.rol_cierre || null) as UserRole | null, hoy: rolHoy.get(e.employee_id),
     // Con pozo de barra, lo dice lo pagado. Sin él, solo se sabe que quien tenía propina propia no estaba en barra.
-    const enBarra = barra > 0 ? Number(entrada.payout_crc) - Number(entrada.points) * tasa > 0.5 + 1e-6
-      : num(entrada.tip_amount_crc) > 0 || num(entrada.tip_amount_usd) > 0 ? false : null
-    return { entrada, pts_rol, ...deducirPuesto(entrada, pts_rol, enBarra, hoy, !!hoy && mismoValor.has(hoy), puntosHoy) }
-  })
+    enBarra: barra > 0 ? Number(e.payout_crc) - Number(e.points) * tasa > 0.5 + 1e-6
+      : num(e.tip_amount_crc) > 0 || num(e.tip_amount_usd) > 0 ? false : null,
+  }))
+  const posibles = puestosPosibles(datos, puntosHoy)
+  const mismoValor = new Set(datos.flatMap(d => {
+    const r = d.cubrio ?? d.guardado ?? d.hoy
+    return r && puntosHoy.some(p => p.role === r && Number(p.points) === d.pts) ? [r] : []
+  }))
+  const lineas = entradas.map((entrada, i): LineaCongelada => ({ entrada, pts_rol: porHora[i], ...sugerirPuesto(datos[i], posibles[i], puntosHoy, mismoValor) }))
 
   // La prueba: el reparto de siempre, con lo deducido, tiene que dar lo pagado. El pozo es el guardado: si sus partes no
   // lo suman, la diferencia entra como efectivo solo para esta cuenta.
@@ -147,17 +145,8 @@ const lineaDraft = (l: LineaCongelada, nombre: string): DraftLine => ({
 
 /** Etiqueta del puesto de ese turno. */
 export function textoPuesto(l: Pick<LineaCongelada, 'rol' | 'origen' | 'posibles'>): string {
-  if (l.origen === 'varios') return l.posibles.map(r => ROL_LABELS[r]).join(', ').replace(/, ([^,]*)$/, ' o $1')
+  if (l.origen === 'varios') return nombrarPuestos(l.posibles)
   return l.origen === 'ninguno' ? 'Puesto sin guardar' : ROL_LABELS[l.rol]
-}
-
-/** Puntos por hora de un puesto en ese turno; primero, de quien se sabe que lo tuvo. Si nadie lo tenía, los de hoy. */
-export function puntosDelPuesto(c: RepartoCongelado, rol: UserRole, roles?: ReadonlyMap<string, UserRole>): { pts: number; deHoy: boolean } {
-  const con = c.lineas.filter(l => (roles?.get(l.entrada.employee_id) ?? l.rol) === rol)
-  const l = con.find(x => x.origen === 'cubrio') ?? con.find(x => x.alternativas.length === 1) ?? con[0]
-  const deHoy = Number(c.puntosHoy.find(p => p.role === rol)?.points ?? 0)
-  // De una persona en duda sale el mismo número que hoy: se avisa igual, porque no consta que alguien tuviera ese puesto.
-  return l ? { pts: l.pts_rol, deHoy: l.origen === 'varios' && l.pts_rol === deHoy } : { pts: deHoy, deHoy: true }
 }
 
 // ── Edición ──
@@ -165,8 +154,6 @@ export function puntosDelPuesto(c: RepartoCongelado, rol: UserRole, roles?: Read
 export interface FilaEdicion {
   employeeId:   string
   employeeName: string
-  /** Puesto propio: el de ese turno si trabajó en él; si no, el de hoy. */
-  role:         UserRole
   coveredRole:  UserRole | ''
   active:       boolean
   hours:        number | ''
@@ -178,8 +165,6 @@ export interface FilaEdicion {
 export interface PozosEdicion { efectivoCRC: number | ''; efectivoUSD: number | ''; barraCRC: number | ''; barraElecCRC: number | '' }
 /** Lo pagado antes y después. `null` = no estaba, o ya no está. */
 export interface CambioPersona { employeeId: string; nombre: string; antes: number | null; despues: number | null; tocada: boolean }
-/** Alguien cuyo puesto de ese turno no se sabe y, con esta corrección, cambia la plata. */
-export interface PuestoPorConfirmar { employeeId: string; nombre: string; /** Primero, el sugerido. */ opciones: UserRole[]; hoy: UserRole | null; elegido: UserRole | null }
 export interface RepartoEdicion {
   draft:        DraftLine[]
   totals:       PoolTotals
@@ -188,8 +173,8 @@ export interface RepartoEdicion {
   /** Con qué puntos entró quien no los tenía en ese turno. */
   avisos:       string[]
   porConfirmar: PuestoPorConfirmar[]
-  /** De quiénes dijo el puesto quien corrige. */
-  confirmados:  ReadonlySet<string>
+  /** Con qué puesto entró cada fila. */
+  puestos:      ReadonlyMap<string, PuestoDecidido>
   /** Qué hay que resolver antes de guardar. */
   falta:        string | null
 }
@@ -198,6 +183,14 @@ const mismaFila = (f: FilaEdicion, e: EntradaCerrada) => f.active && Number(f.ho
   && (f.coveredRole || null) === (e.covered_role || null)
   && num(f.propina_crc) === num(e.tip_amount_crc) && num(f.propina_usd) === num(e.tip_amount_usd)
 
+/** Una fila del formulario, como la mira puestoDelTurno.ts. */
+export function personaDe(c: RepartoCongelado, f: FilaEdicion, tc: number, rolHoy: ReadonlyMap<string, UserRole>): PersonaEnTurno {
+  const l = c.lineas.find(x => x.entrada.employee_id === f.employeeId)
+  return { id: f.employeeId, nombre: f.employeeName, activa: f.active, horas: num(f.hours), propina: num(f.propina_crc) + num(f.propina_usd) * tc,
+    cubre: f.coveredRole || null, dicho: f.confirmado ?? null, hoy: rolHoy.get(f.employeeId) ?? null,
+    linea: l ? { pts: l.pts_rol, cubrio: (l.entrada.covered_role || null) as UserRole | null, rol: l.rol, alternativas: l.alternativas } : null }
+}
+
 /** El reparto de lo que hay en el formulario, con los puntos y puestos del turno. */
 export function repartirEdicion(c: RepartoCongelado, filas: readonly FilaEdicion[], pozos: PozosEdicion, tc: number, rolHoy: ReadonlyMap<string, UserRole>): RepartoEdicion {
   const deTurno = new Map(c.lineas.map(l => [l.entrada.employee_id, l]))
@@ -205,40 +198,15 @@ export function repartirEdicion(c: RepartoCongelado, filas: readonly FilaEdicion
   // Mismo orden que la comprobación: la misma cuenta, con los mismos decimales.
   const ordenadas = [...filas].sort((a, b) => (orden.get(a.employeeId) ?? Infinity) - (orden.get(b.employeeId) ?? Infinity) || 0)
   const barra = num(pozos.barraCRC) + num(pozos.barraElecCRC)
-  const filaDe = new Map(filas.map(f => [f.employeeId, f]))
-  const nombre = (id: string) => filaDe.get(id)?.employeeName ?? '—'
-
-  const calcular = (roles: ReadonlyMap<string, UserRole>) => {
-    const avisos: string[] = []
-    const draft = ordenadas.map((f): DraftLine => {
-      const l = deTurno.get(f.employeeId)
-      const sigue = !!l && (l.entrada.covered_role || '') === f.coveredRole
-      const rol = sigue ? roles.get(f.employeeId)! : (f.coveredRole || f.role)
-      let pts_rol = l?.pts_rol ?? 0
-      if (!sigue) {
-        const p = puntosDelPuesto(c, rol, roles)
-        pts_rol = p.pts
-        if (f.active && p.deHoy) avisos.push(`${f.employeeName}: no quedó guardado que alguien estuviera como ${ROL_LABELS[rol]} en ese turno: entra con los puntos de hoy (${p.pts} por hora).`)
-      }
-      return { employeeId: f.employeeId, employeeName: f.employeeName, role: rol, active: f.active, hours: f.hours,
-        propina_crc: f.propina_crc, propina_usd: f.propina_usd, pts_rol, pts_val: 0, take_home: 0 }
-    })
-    return { avisos, draft, ...calcTurno(draft, num(pozos.efectivoCRC), num(pozos.efectivoUSD), barra, tc) }
-  }
-  const plata = (r: ReturnType<typeof calcular>) => JSON.stringify([Math.round(r.totals.totalPool), r.updatedLines.map(l => l.active ? Math.round(l.take_home) : null)])
-
-  // Con el puesto confirmado o, si falta, el sugerido.
-  const roles = new Map(c.lineas.map(l => {
-    const dicho = filaDe.get(l.entrada.employee_id)?.confirmado
-    return [l.entrada.employee_id, dicho && l.alternativas.includes(dicho) ? dicho : l.rol] as const
-  }))
-  const base = calcular(roles)
-  const { draft, totals, updatedLines, avisos } = base
-  const porConfirmar = importaElPuesto(c, roles, r => plata(calcular(r)) !== plata(base)).map((l): PuestoPorConfirmar => {
-    const id = l.entrada.employee_id, hoy = rolHoy.get(id) ?? null, dicho = filaDe.get(id)?.confirmado
-    return { employeeId: id, nombre: nombre(id), opciones: [...l.alternativas].sort((a, b) => Number(b === l.rol) - Number(a === l.rol)),
-      hoy, elegido: dicho && l.alternativas.includes(dicho) ? dicho : null }
+  const { de: puestos, porConfirmar, falta: faltaPuesto } = decidirPuestos(ordenadas.map(f => personaDe(c, f, tc, rolHoy)), barra, c.puntosHoy)
+  const avisos: string[] = []
+  const draft = ordenadas.map((f): DraftLine => {
+    const { rol, pts, puntosDeHoy, pendiente } = puestos.get(f.employeeId)!
+    if (f.active && puntosDeHoy && !pendiente) avisos.push(`${f.employeeName}: no quedó guardado que alguien estuviera como ${ROL_LABELS[rol]} en ese turno: entra con los puntos de hoy (${pts} por hora).`)
+    return { employeeId: f.employeeId, employeeName: f.employeeName, role: rol, active: f.active, hours: f.hours,
+      propina_crc: f.propina_crc, propina_usd: f.propina_usd, pts_rol: pts, pts_val: 0, take_home: 0 }
   })
+  const { totals, updatedLines } = calcTurno(draft, num(pozos.efectivoCRC), num(pozos.efectivoUSD), barra, tc)
 
   const despues = new Map(updatedLines.filter(l => l.active).map(l => [l.employeeId, Math.round(l.take_home)]))
   const cambios = ordenadas.filter(f => f.active || deTurno.has(f.employeeId)).map((f): CambioPersona => {
@@ -246,35 +214,5 @@ export function repartirEdicion(c: RepartoCongelado, filas: readonly FilaEdicion
     return { employeeId: f.employeeId, nombre: f.employeeName, antes: e ? Number(e.payout_crc) : null, despues: despues.get(f.employeeId) ?? null,
       tocada: !e || !mismaFila(f, e) }
   })
-  const sinConfirmar = porConfirmar.filter(p => !p.elegido).map(p => p.nombre)
-  const falta = sinConfirmar.length
-    ? `Falta confirmar el puesto de ${sinConfirmar.join(', ').replace(/, ([^,]*)$/, ' y $1')}: no quedó guardado, y con este cambio decide cuánto le toca a cada persona.`
-    : null
-  // Lo que dijo quien corrige sobre un puesto que no constaba: la base lo guarda (mig 325). Lo sugerido y no confirmado, no.
-  const confirmados = new Set(ordenadas.filter(f => {
-    const l = deTurno.get(f.employeeId)
-    return !!f.confirmado && !!l && l.alternativas.length > 1 && l.alternativas.includes(f.confirmado) && (l.entrada.covered_role || '') === f.coveredRole
-  }).map(f => f.employeeId))
-  return { draft, totals, updatedLines, cambios, avisos, porConfirmar, confirmados, falta }
-}
-
-/**
- * De quiénes importa el puesto que no se sabe: se prueba cada uno con sus otros puestos posibles y se mira si a alguien le
- * cambia la plata. Después, los que quedan, en grupo: si dos personas pueden haber dado los puntos de un puesto, mover a una sola no lo muestra.
- */
-function importaElPuesto(c: RepartoCongelado, roles: ReadonlyMap<string, UserRole>, cambia: (r: ReadonlyMap<string, UserRole>) => boolean): LineaCongelada[] {
-  const dudosas = c.lineas.filter(l => l.alternativas.length > 1)
-  const id = (l: LineaCongelada) => l.entrada.employee_id
-  const importan = new Set(dudosas.filter(l => l.alternativas.some(r => r !== roles.get(id(l)) && cambia(new Map(roles).set(id(l), r)))))
-  const resto = dudosas.filter(l => !importan.has(l))
-  for (const rol of new Set(resto.flatMap(l => l.alternativas))) {
-    const pueden = resto.filter(l => l.alternativas.includes(rol))
-    const con = new Map(roles), sin = new Map(roles)
-    for (const l of pueden) {
-      con.set(id(l), rol)
-      if (roles.get(id(l)) === rol) sin.set(id(l), l.alternativas.find(r => r !== rol)!)
-    }
-    if (cambia(con) || cambia(sin)) pueden.forEach(l => importan.add(l))
-  }
-  return dudosas.filter(l => importan.has(l))
+  return { draft, totals, updatedLines, cambios, avisos, porConfirmar, puestos, falta: faltaPuesto }
 }

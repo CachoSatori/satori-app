@@ -13,7 +13,8 @@ import { avisosCierrePropinas } from './guardasCierre'
 import { sinRepartirTurno } from './sinRepartir'
 import CambiosPorPersona, { ResumenCambios } from './CambiosPorPersona'
 import PuestosPorConfirmar from './PuestosPorConfirmar'
-import { repartirEdicion, textoPuesto, TEXTO_BLOQUEO, type FilaEdicion, type RepartoCongelado } from './repartoCongelado'
+import { personaDe, repartirEdicion, textoPuesto, TEXTO_BLOQUEO, type FilaEdicion, type RepartoCongelado } from './repartoCongelado'
+import { opcionesDe, type PuestoDecidido } from './puestoDelTurno'
 import { avisosPagado, esRepartoPagado, personasDelTurno, puestoDe, repartoPagado, sumarFaltantes, TEXTO_SIN_DATO, type RepartoPagado } from './repartoPagado'
 import { alEscribir, esIlegible, sinIlegibles, validarHorasEdicion, validarTurno, valorInput } from './validarTurno'
 import { shiftLabel } from '../../shared/utils'
@@ -28,9 +29,21 @@ interface Props {
 }
 
 interface EditRow extends FilaEdicion {
-  puesto:  string            // etiqueta de `role`: el puesto de ese turno; si no trabajó, el de hoy
-  hoy:     UserRole | null   // el puesto de hoy, si es otro
-  dudoso:  boolean           // dos puestos valían lo mismo: se ofrecen todos en «Cubrió como»
+  deEseDia: string | null    // etiqueta del puesto propio de ese turno; null = el turno no lo dice (cubrió otro, o no estaba)
+  seguro:   UserRole | null  // el mismo, si el turno deja uno solo
+  estaba:   boolean
+  hoy:      UserRole | null
+}
+
+/** Qué se lee del puesto propio de una fila en edición. Lo decide puestoDelTurno.ts; acá solo se nombra. */
+function puestoEnFila(r: EditRow, d: PuestoDecidido | undefined): { texto: string; hoy: string | null; opcion: string; propio: UserRole | null } {
+  const hoy = r.hoy ? ROL_LABELS[r.hoy] : null
+  if (d?.pendiente) return { texto: 'Puesto por confirmar', hoy, opcion: 'Su puesto (por confirmar)', propio: null }
+  const propio = d?.elegido ?? r.seguro
+  const dia = d?.elegido ? ROL_LABELS[d.elegido] : r.deEseDia
+  if (dia) return { texto: dia, hoy: hoy && !dia.includes(hoy) ? hoy : null, opcion: `${hoy && hoy !== dia ? 'Ese día' : 'Su rol'} (${dia})`, propio }
+  // El turno no dice su puesto propio: el de hoy se nombra como de hoy, nunca como el de ese día.
+  return r.estaba ? { texto: 'Cubrió otro puesto', hoy, opcion: 'Su puesto de ese día', propio } : { texto: hoy ?? '—', hoy: null, opcion: `Su rol (${hoy ?? '—'})`, propio: r.hoy }
 }
 
 const MSHORT = ['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
@@ -206,26 +219,23 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     const rows: EditRow[] = [...ids].map((id): EditRow => {
       const emp = empById.get(id)
       const r   = existing.get(id)
-      // Puesto propio: el de ese turno si trabajó en él. Si cubrió otro, o no estaba, el de hoy (el propio de ese día no quedó guardado).
       const l = r?.coveredRole ? undefined : deTurno.get(id)
-      const naturalRole = (l?.rol ?? emp?.role ?? r?.coveredRole ?? r?.role) as UserRole
       return {
         employeeId:   id,
         employeeName: emp?.full_name ?? r?.employeeName ?? '—',
-        role:         naturalRole,
-        puesto:       l ? textoPuesto(l) : ROL_LABELS[naturalRole],
-        hoy:          l && emp && emp.role !== l.rol ? emp.role : null,
-        dudoso:       l?.origen === 'varios',
+        deEseDia:     l ? textoPuesto(l) : null,
+        seguro:       l?.alternativas.length === 1 ? l.alternativas[0] : null,
+        estaba:       !!r,
+        hoy:          emp?.role ?? null,
         coveredRole:  (r?.coveredRole ?? '') as UserRole | '',
         active:       !!r,
         hours:        r ? r.hours : '',
         propina_crc:  r ? r.propina_crc : '',
         propina_usd:  r ? r.propina_usd : '',
       }
-    }).sort((a, b) => {
-      const ra = ROL_ORDER.indexOf(a.coveredRole || a.role), rb = ROL_ORDER.indexOf(b.coveredRole || b.role)
-      return ra !== rb ? ra - rb : a.employeeName.localeCompare(b.employeeName)
     })
+    const orden = (r: EditRow) => ROL_ORDER.indexOf((r.coveredRole || deTurno.get(r.employeeId)?.rol || r.hoy) as UserRole)
+    rows.sort((a, b) => orden(a) - orden(b) || a.employeeName.localeCompare(b.employeeName))
     setERows(rows)
     setEPoolCRC(session.pool_efectivo_crc || '')
     setEPoolUSD(session.pool_efectivo_usd || '')
@@ -286,8 +296,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
           covered_role: r.coveredRole || null,
           points: trabajo.get(r.employeeId)?.pts_val ?? 0,
           payout_crc: Math.round(trabajo.get(r.employeeId)?.take_home ?? 0),
-          rol: trabajo.get(r.employeeId)?.role ?? r.role,
-          rol_confirmado: reparto.confirmados.has(r.employeeId),
+          rol: reparto.puestos.get(r.employeeId)!.rol,
+          rol_confirmado: !r.coveredRole && !!reparto.puestos.get(r.employeeId)!.elegido,
         })),
         quitar: previa.entradas.map(e => e.employee_id).filter(id => !trabajo.has(id)),
         pozos: {
@@ -573,8 +583,10 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                   {/* Empleados */}
                   <div style={{ background: 'var(--c-fondo)', border: `1px solid ${BORDER}`, borderRadius: 2 }}>
                     {eRows.map(r => {
-                      const eff = (r.coveredRole || r.confirmado || r.role) as UserRole
-                      const hasPropina = !NO_PROPINA_ROLES.includes(eff)
+                      const d = reparto?.puestos.get(r.employeeId)
+                      const puesto = puestoEnFila(r, d)
+                      // Sin confirmar el puesto no se esconde lo cargado: lo decide la respuesta.
+                      const hasPropina = r.propina_crc !== '' || r.propina_usd !== '' || (d ? (d.pendiente ? d.opciones : [d.rol]) : []).some(x => !NO_PROPINA_ROLES.includes(x))
                       const pay = payoutMap.get(r.employeeId) ?? 0
                       return (
                         <div key={r.employeeId} style={{ borderBottom: `1px solid ${BORDER}`, padding: '0.5rem 0.7rem', background: r.active ? 'var(--c-teal-fondo)' : undefined }}>
@@ -584,7 +596,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontSize: '0.82rem', fontWeight: 700, letterSpacing: '0.02em' }}>{r.employeeName}</div>
                               <div style={{ fontSize: '0.62rem', color: MUTED }}>
-                                {r.puesto}{r.hoy && !r.dudoso && <> · hoy {ROL_LABELS[r.hoy]}</>}
+                                {puesto.texto}{puesto.hoy && <> · hoy {puesto.hoy}</>}
                                 {r.coveredRole && <span style={{ color: TEAL, fontWeight: 700 }}> → 👥 {ROL_LABELS[r.coveredRole]}</span>}
                               </div>
                             </div>
@@ -604,14 +616,14 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                                 <select className="tips-input-dark" value={r.coveredRole} style={{ minWidth: 110 }}
                                   onChange={e => {
                                     const nv = (e.target.value || '') as UserRole | ''
-                                    const newEff = (nv || r.role) as UserRole
+                                    const puede = nv || !congelado ? [nv] : opcionesDe(personaDe(congelado, { ...r, coveredRole: '' }, rateEdit, rolHoy))
                                     // Al ocultarse los cuadros de propina se limpian (también lo ilegible).
-                                    setRow(r.employeeId, NO_PROPINA_ROLES.includes(newEff)
-                                      ? { coveredRole: nv, propina_crc: '', propina_usd: '' }
-                                      : { coveredRole: nv })
+                                    setRow(r.employeeId, puede.every(x => NO_PROPINA_ROLES.includes(x as UserRole))
+                                      ? { coveredRole: nv, confirmado: null, propina_crc: '', propina_usd: '' }
+                                      : { coveredRole: nv, confirmado: null })
                                   }}>
-                                  <option value="">{r.hoy ? 'Ese día' : 'Su rol'} ({r.puesto})</option>
-                                  {ROL_ORDER.filter(role => r.dudoso || role !== r.role).map(role => (
+                                  <option value="">{puesto.opcion}</option>
+                                  {ROL_ORDER.filter(role => role !== puesto.propio || role === r.coveredRole).map(role => (
                                     <option key={role} value={role}>{ROL_LABELS[role]}</option>
                                   ))}
                                 </select>
@@ -638,7 +650,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                   </div>
                   {reparto && !problemaEdit && (
                     <PuestosPorConfirmar personas={reparto.porConfirmar} deshabilitado={saving}
-                      onElegir={(id, rol) => setRow(id, NO_PROPINA_ROLES.includes(rol) ? { confirmado: rol, propina_crc: '', propina_usd: '' } : { confirmado: rol })} />
+                      onElegir={(id, rol) => setRow(id, NO_PROPINA_ROLES.includes(rol) && !eRows.some(r => r.employeeId === id && r.coveredRole) ? { confirmado: rol, propina_crc: '', propina_usd: '' } : { confirmado: rol })} />
                   )}
                   {reparto && !problemaEdit && <CambiosPorPersona cambios={reparto.cambios} avisos={reparto.avisos} />}
                   {rev && (

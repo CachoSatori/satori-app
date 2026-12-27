@@ -37,7 +37,8 @@ columna «Guarda» la nombra. Una fila no se borra: si ya no aplica, se tacha y 
 | R55 | Callback de `onAuthStateChange` (o cualquier código que auth-js espera con su candado tomado) | Síncrono: nunca `async` ni devolver una promesa; la consulta sale con `void` y `loading` baja cuando el perfil llegó | `src/shared/hooks/useAuth.candado.test.tsx` (cliente real, candado exclusivo, y guarda de todos los callbacks) |
 | R56 | Dos aparatos editan la misma fila, o un choque manda algo a «rechazadas» | Se compara y se pregunta por CUADRO; el campo que da sentido a los otros (rol cubierto) va siempre en el filtro; lo resuelve quien carga; elegir uno no toca los demás | `TipsModule.choques.render.test.tsx`, `tipsTurno.test.ts` |
 | R62 | Corregir algo que ya tiene un pago hecho en Caja | Un pago de un día con cierre completo no se pisa: la diferencia va en un movimiento aparte con la fecha en que se movió la plata, con motivo y rastro; todo en una transacción de la base (318), sin tragar errores |
-| R63 | Borrar o cambiar por la API algo que la pantalla ya no ofrece (turno cerrado, pagado) | El freno vive en la base (disparador o función), no solo en el botón; contesta con error y no en silencio; lo que se borra deja registro de quién, cuándo y qué | `scripts/sql/325_pruebas.sql` (en local) y `TipHistory.eliminar.render.test.tsx` |
+| R69 | Un dato que no quedó guardado y se completa con el valor de hoy (puesto, precio, punto) | Un solo lugar decide; si no se deduce y cambia plata, se pregunta. Prueba al azar que compara todas las elecciones |
+| R70 | Borrar o cambiar por la API algo que la pantalla ya no ofrece (turno cerrado, pagado) | El freno vive en la base (disparador o función), no solo en el botón; contesta con error y no en silencio; lo que se borra deja registro de quién, cuándo y qué | `scripts/sql/325_pruebas.sql` (en local) y `TipHistory.eliminar.render.test.tsx` |
 
 ## A criterio (sin guarda automática)
 

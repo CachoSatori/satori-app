@@ -13,7 +13,7 @@ La guarda exige las dos funciones de la 318 tal cual; la 319 no la exige, pero e
 
 ## Qué pasa
 - **Al cerrar un turno**, la base guarda por persona el puesto y los puntos por hora con que se repartió. El cierre de la app no cambia.
-- **Turnos viejos:** se cargan los que se reproducen al colón. Si dos puestos valían lo mismo, quedan los puntos y el puesto vacío. No cambia puntos, pagos, pozos ni `updated_at`.
+- **Turnos viejos:** se cargan los que se reproducen al colón. Si el turno deja más de un puesto posible, quedan los puntos y el puesto vacío. No cambia puntos, pagos, pozos ni `updated_at`.
 - **Corregir** revisa el puesto y los puntos de ESE turno. Quien pasó de salón a barra con propina propia ya se puede corregir.
 - **Un turno cerrado no se escribe por la API**, con ningún rol: se corrige con la 318 y se elimina con `propina_turno_eliminar`.
 - **Eliminar:** nunca pagado (o con el pago pendiente), con ajustes, o de un día con cierre completo. Los demás, con motivo; queda el turno entero en `propina_turnos_eliminados`.
@@ -31,7 +31,7 @@ Lo demás queda en «rechazadas» con su motivo.
 ## Guardas
 Se para sin tocar nada si ya está aplicada (entera o a medias), si `_propina_correccion_estado` o `propina_turno_corregir` no son las de la 318, o si las
 políticas de `tip_entries` no son las tres de la 192. Espera candados 5 s como máximo.
-sha256 del `.sql`: `b7aa27273f44df2612fbc1f04d635b1d1c2a2a323661298db479c05f8cc01e80`
+sha256 del `.sql`: `d2a7815c039d750051e16dcfcb8cb17e5bb4ecfff4a308677caaad28a0128e2f`
 
 | Función | `md5(prosrc)` después (el guion no es parte de la huella) |
 |---|---|
@@ -42,7 +42,7 @@ sha256 del `.sql`: `b7aa27273f44df2612fbc1f04d635b1d1c2a2a323661298db479c05f8cc0
 | `_propina_foto_cierre` | `3b64-cf8ecfef58226184dbdfda131d5d` |
 | `_propina_turno_cerrado_guarda` | `ff45-510c1d4b39d2699cbed2195da298` |
 | `propina_eliminar_previa` | `d128-94e91bdff968f0caa2f56bf1eae1` |
-| `propina_turno_corregir` | `9e39-a30a3dce1f01b06e8b458bb29f16` |
+| `propina_turno_corregir` | `afdf-1a603121af5538ae2c675104e16a` |
 | `propina_turno_eliminar` | `0a95-50ad7bbbf1e698063c7069eb477b` |
 
 ## Antes y después en prod (solo lectura)
@@ -70,13 +70,16 @@ select count(distinct session_id) filter (where pts_rol_cierre is not null) as t
   from public.tip_entries;
 rollback;
 ```
-Medido el 27-dic en prod con la misma consulta, sin escribir: **409 turnos, 1.673 filas, 882 con puesto** (247 porque cubrieron), **791 con puntos y sin
-puesto** (561 de Cocina o Barman, 225 de los de 3 puntos, 5 de 10). En 8 filas el puesto es otro que el de hoy. Los turnos nuevos y los cambios de puesto mueven estos números.
+Medido el 27-dic en prod con la misma consulta, sin escribir: **409 turnos, 1.673 filas, 860 con puesto** (247 porque cubrieron), **813 con puntos y sin
+puesto** (563 de 5 puntos, casi todas Cocina o Barman; 225 de 3; 2 de 4; 23 de 10, donde el turno deja una duda). En 3 filas el puesto es otro que el de hoy. Tarda 0,06 s. Los turnos nuevos y los cambios de puesto mueven estos números.
 
 ## Pruebas
-- `325_pruebas.py` en Postgres 16 local, con las migraciones 308 a 324 puestas: 114 casos, de ellos 36 mutaciones que caen. `325_concurrencia.sh`: 6 cruces de dos conexiones.
+- `325_pruebas.py` en Postgres 16 local, con las migraciones 308 a 324 puestas: 115 casos, de ellos 36 mutaciones que caen. `325_concurrencia.sh`: 6 cruces de dos conexiones.
 - La batería de la 318 entera (165 casos, 55 mutaciones) con la 325 encima, corrigiendo los puntos inventados de sus datos.
-- La carga contra `congelar()` de la app: 4.000 turnos al azar, 19.681 filas, 0 diferencias.
+- La carga contra la regla de la app (`puestoDelTurno.ts`): 4.000 turnos al azar, 19.681 filas, 0 diferencias; con los puntos cambiados después, guarda 141
+  puestos menos que los que la app deduce y ninguno de más. En ningún caso guardó un puesto que no fuera el verdadero.
+- La app contra la base: 3.963 correcciones al azar (horas, propinas, coberturas, barra, gente que entra y sale, puestos y puntos cambiados después): la
+  base aceptó todas y guardó lo mismo, al colón.
 - **Volumen (P2):** con ocho veces las filas de prod, leer todas las propinas como cajero pasa de 165 a 200 ms; un turno, 39 ms.
 
 ## Qué valida el dueño (en prod, con la app actualizada)

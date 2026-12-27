@@ -50,6 +50,8 @@ select pg_temp.viejo('v5', '2026-03-04', 60000, 0, 60000, 'A:8:80:40000:0: K:8:4
 select pg_temp.viejo('v6', '2026-06-06', 60000, 0, 60000, 'A:8:0:0:0:');                                                                    -- pozo y cero puntos
 select pg_temp.viejo('v7', '2026-06-07', 50000, 0, 90000, 'I:8:80:60000:40000: K:8:40:30000:0:');                                           -- I era salonero con propina propia: hoy está en barra
 select pg_temp.viejo('v8', '2026-06-08', 40000, 0, 60000, 'A:8:80:40000:20000: K:8:40:20000:0:');
+select pg_temp.viejo('v9', '2026-06-09', 68000, 0, 68000, 'A:8:56:28000:0: C:8:80:40000:0:');                                             -- 7 puntos: hoy no los vale ningún puesto
+select pg_temp.viejo('v10', '2026-06-10', 36000, 0, 36000, 'E:8:32:16000:0: K:8:40:20000:0:');                                            -- E: ¿barback, o el salonero valía 4?
 create temp table _huella325 on commit drop as select 'e' as t, e.id, to_jsonb(e) as j from public.tip_entries e union all select 's', s.id, to_jsonb(s) from public.tip_sessions s;
 -- @@325@@
 create function pg_temp.foto(p text) returns text language sql set work_mem = '4MB' as $f$
@@ -59,6 +61,7 @@ select pg_temp.r('V01 con barra: cada uno en el puesto de ese día (E barback, a
 select pg_temp.r('V02 sin barra: Cocina, Barman y los de 3 puntos quedan SIN puesto, con sus puntos', x = 'A:salonero:10:deducido B:?:5:? K:?:5:? R:?:3:?', x) from pg_temp.foto('v2') x;
 select pg_temp.r('V03 quien cubrió: el puesto cubierto', x = 'A:salonero:10:deducido R:barman:5:deducido', x) from pg_temp.foto('v3') x;
 select pg_temp.r('V04 el que no da lo pagado, el de la carga inicial y el de cero puntos: nada', pg_temp.foto('v4') = 'A:?:?:? K:?:?:?' and pg_temp.foto('v5') = 'A:?:?:? K:?:?:?' and pg_temp.foto('v6') = 'A:?:?:?', pg_temp.foto('v4') || pg_temp.foto('v5') || pg_temp.foto('v6'));
+select pg_temp.r('V04b los puntos de algún puesto cambiaron: ningún puesto deducido en ese turno; E, en duda si era barback o el salonero valía otra cosa: tampoco', pg_temp.foto('v9') = 'A:?:7:? C:?:10:?' and pg_temp.foto('v10') = 'E:?:4:? K:?:5:?', pg_temp.foto('v9') || pg_temp.foto('v10'));
 select pg_temp.r('V05 pasó de salón a barra: ese día, salón', x like 'I:salonero:10:deducido%', x) from pg_temp.foto('v7') x;
 select pg_temp.r('V06 ninguna fila vieja cambió nada más (ni updated_at)', not exists (
   select 1 from _huella325 h left join (select 'e' t, e.id, to_jsonb(e) - array['rol_cierre', 'rol_cierre_origen', 'pts_rol_cierre'] j from public.tip_entries e union all select 's', s.id, to_jsonb(s) from public.tip_sessions s) n using (t, id) where n.j is distinct from h.j));
@@ -330,7 +333,7 @@ select pg_temp.mutar('X26 no guarda lo confirmado', pg_temp.f('propina_turno_cor
   $$pg_temp.corr('v7', 'x26', jsonb_build_array(pg_temp.pj('I', 8, 40000, 80, 45000), pg_temp.pj('K', 16, 0, 80, 45000, '{"rol": "barman", "rol_confirmado": true}')), 50000, 0, 90000) @> '{"estado": "listo"}' and (pg_temp.fila('v7', 'K')).rol_cierre = 'barman'$$);
 create function pg_temp.barback6(p text) returns text language plpgsql as $f$ begin update public.role_tip_points set points = 6 where role = 'barback';
   return pg_temp.err(pg_temp.corr('v1', p, jsonb_build_array(pg_temp.pj('A', 8, 20000, 80, 40000), pg_temp.pj('E', 8, 0, 32, 20000), pg_temp.pj('B', 8, 0, 48, 24000, '{"covered_role": "barback"}'), pg_temp.pj('C', 8, 0, 32, 40000, '{"covered_role": "barback"}')), 96000, 8000, 124000)); end $f$;
-select pg_temp.mutar('X27 quien se suma a un puesto entra con los puntos de hoy', pg_temp.f('propina_turno_corregir'), 'when exists (select 1 from q o where o.sigue and o.era = q.puesto) then', 'when false then', $$pg_temp.barback6('x27') = 'PC012'$$);
+select pg_temp.mutar('X27 quien se suma a un puesto entra con los puntos de hoy', pg_temp.f('propina_turno_corregir'), 'when exists (select 1 from de_ese d where d.rol = q.puesto) then', 'when false then', $$pg_temp.barback6('x27') = 'PC012'$$);
 select pg_temp.mutar('X28 elimina lo pagado', pg_temp.f('_propina_eliminar_freno'), $$elsif v->>'caso' <> 'sin_pago' then$$, 'elsif false then', $$pg_temp.err(pg_temp.elim('e2')) = 'PC013'$$);
 select pg_temp.mutar('X29 elimina con el pago pendiente', pg_temp.f('_propina_eliminar_freno'), $$if v->>'caso' = 'pendiente' then$$, 'if false then', $$pg_temp.freno('e3') like '%pendiente en Caja%'$$);
 select pg_temp.mutar('X30 elimina con la caja cerrada', pg_temp.f('_propina_eliminar_freno'), $$c.tipo = 'completo'$$, 'false', $$pg_temp.err(pg_temp.elim('e5')) = 'PC013'$$);

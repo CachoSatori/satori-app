@@ -54,7 +54,7 @@ comment on column public.tip_entries.rol_cierre_origen is 'Mig 325. cierre = lo 
 comment on column public.tip_entries.pts_rol_cierre is 'Mig 325. Puntos por hora con que entró al reparto (points / hours_worked).';
 
 -- ── 2. Los turnos ya cerrados ───────────────────────────────────────────────────────────────
--- La misma deducción que repartoCongelado.ts (#691), que se corrió sobre los turnos de prod. Los anteriores al 19-may son la carga
+-- La misma regla que puestoDelTurno.ts (#691), en su parte más estricta: ante la duda, sin puesto. Los anteriores al 19-may son la carga
 -- inicial: ahí `points` no son puntos. updated_at queda como estaba: es lo único que dice cuándo se regrabó un turno.
 alter table public.tip_entries disable trigger user;
 with t as (
@@ -73,20 +73,29 @@ g as (
 c as (
   select g.*, coalesce(sum(g.h) filter (where g.en_barra) over (partition by g.turno), 0) as h_barra from g),
 bien as (   -- con esto se reparte exactamente lo pagado, persona por persona
-  select turno from c group by turno
-  having bool_and(abs(pt * tasa + case when en_barra then h * barra / nullif(h_barra, 0) else 0 end - pago) <= 0.500001)),   -- lo pagado es entero: es su redondeo
+  select c.*, bool_and(abs(pt * tasa + case when en_barra then h * barra / nullif(h_barra, 0) else 0 end - pago) <= 0.500001) over (partition by turno) as reproduce   -- lo pagado es entero: es su redondeo
+    from c),
+vale as (select r.role::text as rol, r.points as pts from public.role_tip_points r),
+-- `en_duda`: puestos de hoy de quienes no entraron con lo que hoy valen. A la persona le cambiaron el puesto, o al puesto los puntos: no se sabe.
 p as (
-  select c.*, exists (select 1 from c o join public.role_tip_points r on r.role::text = coalesce(o.cubre, o.hoy) and r.points = o.pts
-                       where o.turno = c.turno and coalesce(o.cubre, o.hoy) = c.hoy) as hoy_vale_igual
-    from c join bien using (turno)),
-posible as (   -- los puestos que calzan con lo guardado; el de hoy también, si ese turno no lo desmiente
-  select p.id, count(*) as cuantos, min(r.rol) as rol, bool_and(v.vale) as vale
-    from p cross join unnest(array['salonero', 'barman', 'barback', 'runner', 'cocina', 'cajero', 'manager']) as r(rol)
-    cross join lateral (select exists (select 1 from public.role_tip_points x where x.role::text = r.rol and x.points = p.pts) as vale) v
-   where (p.en_barra is null or p.en_barra = (r.rol in ('barman', 'barback'))) and (v.vale or (r.rol = p.hoy and not p.hoy_vale_igual))
-   group by p.id),
+  select c.*, array_agg(c.hoy) filter (where c.cubre is null and v.pts is distinct from c.pts) over (partition by c.turno) as en_duda
+    from bien c left join vale v on v.rol = c.hoy where c.reproduce),
+-- Los puestos que calzan con lo guardado: los que hoy valen esos puntos, y los que están en duda en ese turno.
+posible as (
+  select p.turno, p.id, p.pts, r.rol, v.pts is not distinct from p.pts as vale, count(*) over (partition by p.id) as cuantos, bool_or(v.pts = p.pts) over (partition by p.id) as alguno_vale
+    from p cross join unnest(array['salonero', 'barman', 'barback', 'runner', 'cocina', 'cajero', 'manager']) as r(rol) left join vale v on v.rol = r.rol
+   where case when p.cubre is not null then r.rol = p.cubre
+              else (p.en_barra is null or p.en_barra = (r.rol in ('barman', 'barback'))) and (v.pts is not distinct from p.pts or r.rol = any (coalesce(p.en_duda, '{}'))) end),
+-- Quien solo pudo tener uno fija lo que valía ese puesto ese turno. Si alguien entró con puntos que hoy no vale ninguno de los suyos,
+-- cambiaron los puntos de algún puesto y pudo ser cualquiera: de ese turno no se guarda ningún puesto deducido.
+queda as (
+  select x.id, count(*) filter (where x.cabe) as cuantos, min(x.rol) filter (where x.cabe) as rol, bool_and(x.vale) filter (where x.cabe) as vale, bool_or(x.cambio) as cambio
+    from (select q.*, coalesce(min(q.pts) filter (where q.cuantos = 1) over w = q.pts and max(q.pts) filter (where q.cuantos = 1) over w = q.pts, true) as cabe,
+                 bool_or(q.alguno_vale is not true) over (partition by q.turno) as cambio
+            from posible q window w as (partition by q.turno, q.rol)) x group by x.id),
 puesto as (
-  select p.id, p.pts, coalesce(p.cubre, case when o.cuantos = 1 and o.vale then o.rol end)::public.user_role as rol from p left join posible o using (id))
+  select p.id, p.pts, coalesce(p.cubre, case when q.cuantos = 1 and q.vale and not q.cambio and not bool_or(q.id is null) over (partition by p.turno) then q.rol end)::public.user_role as rol
+    from p left join queda q using (id))
 update public.tip_entries e set pts_rol_cierre = puesto.pts, rol_cierre = puesto.rol, rol_cierre_origen = case when puesto.rol is not null then 'deducido' end
   from puesto where puesto.id = e.id;
 alter table public.tip_entries enable trigger user;
@@ -285,10 +294,14 @@ begin
     raise exception 'Revisá los pozos: hay alguno vacío o negativo.' using errcode = '22023';
   end if;
   -- El puesto y los puntos son los de ESE turno, no los de hoy (325). Quien sigue como estaba: su puesto guardado y sus puntos de
-  -- entonces. Quien se agregó o cambió de cobertura: los puntos que tuvo ese puesto ese turno; si no consta que alguien lo tuviera, valen los de hoy.
+  -- entonces. Quien se agregó o cambió de cobertura: los puntos que tuvo ese puesto ese turno; si no consta que alguien lo tuviera, valen los de hoy o los de
+  -- alguien de ese turno cuyo puesto no consta.
   -- Un puesto que no consta (sin guardar, el propio de quien había cubierto otro, o el de alguien que se agrega) se usa para esta
   -- cuenta y queda sin guardar, salvo que quien corrige lo haya confirmado.
-  with p as (
+  with de_ese as (   -- lo que valía cada puesto ese turno, según todos los que estaban (también quien ahora se saca o cambia); rol vacío = no consta
+    select distinct coalesce(nullif(a.covered_role, ''), a.rol_cierre) as rol, coalesce(a.pts_rol_cierre, round(a.points / nullif(a.hours_worked, 0), 4)) as pts
+      from jsonb_to_recordset(v_antes->'entradas') as a(hours_worked numeric, covered_role text, points numeric, rol_cierre text, pts_rol_cierre numeric)),
+  p as (
     select x.*, e.full_name, e.role::text as hoy, a.employee_id is not null and x.cubre is not distinct from nullif(a.covered_role, '') as sigue,
            a.rol_cierre as era, a.rol_cierre_origen as era_origen, coalesce(a.pts_rol_cierre, round(a.points / nullif(a.hours_worked, 0), 4)) as era_pts
       from jsonb_to_recordset(v_p) as x(employee_id uuid, horas numeric, crc numeric, usd numeric, cubre text, puntos numeric, pago numeric, rol text, dicho boolean)
@@ -305,9 +318,9 @@ begin
          string_agg(q.full_name, ', ' order by q.full_name) filter (where (
            (q.rol is null or q.rol = q.puesto)
            and case when q.sigue and q.era_pts is not null then q.puntos = round(q.horas * q.era_pts, 4)
-                    when exists (select 1 from q o where o.sigue and o.era = q.puesto) then exists (select 1 from q o where o.sigue and o.era = q.puesto and q.puntos = round(q.horas * o.era_pts, 4))
+                    when exists (select 1 from de_ese d where d.rol = q.puesto) then exists (select 1 from de_ese d where d.rol = q.puesto and q.puntos = round(q.horas * d.pts, 4))
                     else q.puntos = round(q.horas * coalesce((select r.points from public.role_tip_points r where r.role::text = q.puesto), 0), 4)
-                      or exists (select 1 from q o where o.sigue and o.era is null and o.puesto = q.puesto and q.puntos = round(q.horas * o.era_pts, 4)) end) is not true)
+                      or exists (select 1 from de_ese d where d.rol is null and q.puntos = round(q.horas * d.pts, 4)) end) is not true)
     into v_q, v_quien from q;
   if v_quien is not null then
     raise exception 'El puesto o los puntos de % no son los de ese turno. No se guardó nada: actualizá la app y volvé a abrirlo.', v_quien using errcode = 'PC012';

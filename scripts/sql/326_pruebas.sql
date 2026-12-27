@@ -92,7 +92,7 @@ create function pg_temp.p04() returns boolean language plpgsql as $f$
 declare v text[]; begin
   perform pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 14)), pg_temp.an('cocina', pg_temp.fi('cortesia', 'T3', 1, 'invitacion')), pg_temp.an('cocina', pg_temp.fi('personal', 'T3', 1), now() - interval '1 day'), pg_temp.vender(pg_temp.h(), 'T3', 1, 0, '20:00');
   v := pg_temp.claves(pg_temp.je());
-  return v <@ array['ahora', 'antes', 'anotado', 'anulada', 'area', 'cantidad', 'codigo', 'comidas', 'del_pos', 'dia', 'factura', 'hoy', 'id', 'jefe', 'jefes', 'momento', 'motivo', 'nombre', 'nota', 'platos', 'por_que', 'pos', 'producto_id', 'productos', 'receta_id', 'repetida', 'sin_detalle', 'turno', 'ultima', 'unidad']
+  return v <@ array['ahora', 'antes', 'anotado', 'anulada', 'area', 'cantidad', 'codigo', 'comidas', 'del_pos', 'dia', 'factura', 'hoy', 'id', 'jefe', 'jefes', 'momento', 'motivo', 'nombre', 'nota', 'platos', 'por_que', 'pos', 'producto_id', 'productos', 'receta_id', 'repetida', 'sin_comida', 'sin_detalle', 'turno', 'ultima', 'unidad']
      and cardinality(v) >= 28 and pg_temp.claves(pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 1))) = array['id', 'ok', 'repetida'];
 end $f$;
 select pg_temp.r('P14 RC-7: la respuesta del aparato, campo por campo: ni un colón, ni proveedor, ni stock, ni salonero, ni quién anotó', pg_temp.sin_rastro('pg_temp.p04()'), pg_temp.claves(pg_temp.je())::text);
@@ -298,12 +298,25 @@ declare z jsonb := pg_temp.co(); t jsonb; ar text; v_mal text := ''; begin
     v_mal := v_mal || coalesce((select string_agg(ar || ' ' || c.camino || ': ' || c.mal, ' · ') from pg_temp.cifras(jsonb_build_object('g', t->'costo_area'->'gasto', 'a', t->'costo_area'->'aparte', 'p', t->'comparados'->'personal', 'k', t->'comparados'->'cortesia')) c where c.mal is not null), '');
     if (t->'comparados'->'personal'->>'al_menos')::boolean <> p_fp or (t->'comparados'->'cortesia'->>'al_menos')::boolean <> p_fc then v_mal := v_mal || ' ' || ar || ' comparados'; end if;
     if (t->'costo_area'->>'techo')::boolean <> (p_fp or p_fc) or (t->'costo_area'->>'piso')::boolean <> (ar = 'barra') or (t->'costo_area'->>'firme')::boolean <> (ar = 'cocina' and not p_fp and not p_fc) then v_mal := v_mal || ' ' || ar || ' costo del área'; end if;
+    if ar = 'cocina' and exists (select 1 from jsonb_array_elements(pg_temp.cp(ar)->'grupos') x where (x->>'parcial')::boolean <> (p_fp or p_fc)) then v_mal := v_mal || ' de más'; end if;
     if p_fc and ((t->'cortesias'->'comida'->>'incompleto')::boolean and (t->'cortesias'->'bebida'->>'incompleto')::boolean) is not true then v_mal := v_mal || ' ' || ar || ' cortesías de la 322'; end if;
   end loop;
   return nullif(v_mal, ''); end $f$;
 create function pg_temp.cort_f() returns text language sql as $f$ select t.numero_factura from public.pos_ndf_tickets t join public.pos_ndf_ticket_lines l on l.ticket_id = t.id where l.codigo_producto = 'CORT' and t.local = 'p322a' $f$;
 create function pg_temp.todos() returns void language plpgsql as $f$ begin      -- la comida de los 7 días, completa
-  perform pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 14), pg_temp.ts(pg_temp.a() + d, '13:00')) from generate_series(0, 6) d; end $f$;
+  perform pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 2), pg_temp.ts(pg_temp.a() + d, '13:00')) from generate_series(0, 6) d; end $f$;
+-- una factura con su total y sus medios de pago; la línea lleva su precio
+create function pg_temp.fact(p_dia date, p_cod text, p_uds numeric, p_monto numeric, p_total numeric default 0, p_pagos jsonb default '{}', p_estado text default 'C') returns text language plpgsql as $f$
+declare v text; begin
+  perform pg_temp.vender(p_dia, p_cod, p_uds, p_monto, '20:00', p_estado);
+  v := 'F322-' || currval('pg_temp.fac');
+  update public.pos_ndf_tickets set total_crc = p_total, efectivo_crc = (p_pagos->>'efectivo_crc')::numeric, tarjeta_crc = (p_pagos->>'tarjeta_crc')::numeric, electronico_crc = (p_pagos->>'electronico_crc')::numeric, deposito_crc = (p_pagos->>'deposito_crc')::numeric,
+    cheque_crc = (p_pagos->>'cheque_crc')::numeric, cxc_crc = (p_pagos->>'cxc_crc')::numeric, dolares_efectivo = (p_pagos->>'dolares_efectivo')::numeric, dolares_tarjeta = (p_pagos->>'dolares_tarjeta')::numeric where numero_factura = v and local = 'p322a';
+  return v; end $f$;
+-- ligar el código genérico, por la función de siempre
+create function pg_temp.liga(p_ficha text, p_desde date default pg_temp.a(), p_porc numeric default 1) returns boolean language plpgsql as $f$ begin
+  insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) values ('p322a', 'CORT', 'CORTESIA FICTICIA', 17, pg_temp.h() - 60, pg_temp.h()) on conflict do nothing;
+  return (pg_temp.pos('CORT', p_ficha, p_porc, p_desde)->>'ligados')::int = 1; end $f$;
 create function pg_temp.escena(p text) returns void language plpgsql as $f$ begin
   if p like 'todo%' then perform pg_temp.todos(), pg_temp.fue(pg_temp.cort_f(), 'T3'); end if;
   if p = 'agua' then perform pg_temp.pub('AG', 'IAG 1000 ml, ISP 500 g', 14); perform pg_temp.an('cocina', pg_temp.fi('personal', 'AG', 14), pg_temp.dd());
@@ -314,6 +327,10 @@ create function pg_temp.escena(p text) returns void language plpgsql as $f$ begi
   elsif p = 'todo + genérica' then perform pg_temp.cort(1, pg_temp.a() + 3, 'CORT2');
   elsif p = 'todo + PoS incompleto' then perform pg_temp.vender(pg_temp.a() + 3, 'INC', 1, 0);
   elsif p = 'todo + PoS sin ligar' then perform pg_temp.vender(pg_temp.a() + 3, 'SD', 1, 0);
+  elsif p = 'todo + sin cobrar' then perform pg_temp.fact(pg_temp.a() + 3, 'T3', 3, 300);
+  elsif p = 'todo + sin cobrar incompleta' then perform pg_temp.fact(pg_temp.a() + 3, 'INC', 1, 100);
+  elsif p = 'todo + ligada' then perform pg_temp.liga('T3'); perform pg_temp.cort(1, pg_temp.a() + 3);
+  elsif p = 'todo + ligada sin publicar' then perform pg_temp.liga('AG'); perform pg_temp.cort(1, pg_temp.a() + 3);
   elsif p = 'todo + diez' then perform pg_temp.diez(false); end if; end $f$;
 -- 1: el producto que cambió de unidad, anotado el mismo día en la vieja y en la nueva
 create function pg_temp.cambia_unidad() returns void language plpgsql as $f$ begin
@@ -328,7 +345,8 @@ declare z jsonb; begin perform pg_temp.escena('agua'); z := pg_temp.co();
 select pg_temp.r('F02 una ficha que solo sabe el costo del agua: sin costo, nunca ₡ 0', pg_temp.sin_rastro('pg_temp.f02()'));
 create temp table _esc (e text, fp boolean, fc boolean) on commit drop;
 insert into _esc values ('nada', true, true), ('agua', true, true), ('todo', false, false), ('todo + agua', false, true), ('todo + unidad', true, false), ('todo + sin publicar', false, true), ('todo + incompleta', true, false), ('todo + genérica', false, true),
-  ('todo + PoS incompleto', false, true), ('todo + PoS sin ligar', false, true), ('todo + diez', true, true);
+  ('todo + PoS incompleto', false, true), ('todo + PoS sin ligar', false, true), ('todo + diez', true, true),
+  ('todo + sin cobrar', false, false), ('todo + sin cobrar incompleta', false, true), ('todo + ligada', false, false), ('todo + ligada sin publicar', false, true);
 create function pg_temp.f03(p text) returns boolean language plpgsql as $f$
 declare v text; q record; begin select * into q from _esc where e = p; perform pg_temp.escena(p); v := pg_temp.regla(q.fp, q.fc); if v is not null then raise notice 'F03 %: %', p, v; end if; return v is null; end $f$;
 create function pg_temp.f03t() returns boolean language sql as $f$ select bool_and(pg_temp.sin_rastro(format('pg_temp.f03(%L)', e))) from _esc $f$;
@@ -369,6 +387,94 @@ declare v uuid := gen_random_uuid(); x jsonb; begin
   return (select count(*) = 1 from public.inv_consumo_fuera_venta); end $f$;
 select pg_temp.r('G05 corregir fuera de plazo, de la otra área o algo ya anulado: no entra ninguna', pg_temp.sin_rastro('pg_temp.g05()'));
 
+-- ── H. Ronda 3: facturas sin cobrar, códigos ligados, «no hubo comida» y lo que no se sabe ──
+create function pg_temp.v3() returns text language sql as $f$      -- de I3: vendido · cortesía; y el renglón de comida con sus facturas sin cobrar
+  select trim_scale(pg_temp.n(pg_temp.i(t, 'I3'), 'vendido')) || '·' || trim_scale(pg_temp.n(pg_temp.i(t, 'I3'), 'cortesia')) || '·' || (z->>'facturas_sin_cobrar') || '·' || trim_scale(pg_temp.n(pg_temp.re(z, 'cortesia_comida'), 'cantidad')) from (select pg_temp.ct() as t, pg_temp.co() as z) q $f$;
+create function pg_temp.h01() returns boolean language plpgsql as $f$
+declare d date := pg_temp.a() + 3; f text; v text[] := '{}'; p text; begin
+  v := v || pg_temp.v3();                                                                              -- 8 400 vendidos, 200 de cortesía
+  f := pg_temp.fact(d, 'T3', 3, 300); v := v || pg_temp.v3();                                          -- sin cobrar: 600 g de cortesía
+  update public.pos_ndf_tickets set total_crc = 300, tarjeta_crc = 300 where numero_factura = f; v := v || pg_temp.v3();      -- se cobró después: es venta
+  update public.pos_ndf_tickets set total_crc = 0, tarjeta_crc = 0, estado = 'X' where numero_factura = f; v := v || pg_temp.v3();      -- anulada: ni venta ni cortesía
+  if v <> array['8400·200·0·1', '8400·800·1·4', '9000·200·0·1', '8400·200·0·1'] then raise notice 'H01 %', v; return false; end if;
+  foreach p in array array['efectivo_crc', 'tarjeta_crc', 'electronico_crc', 'deposito_crc', 'cheque_crc', 'cxc_crc', 'dolares_efectivo', 'dolares_tarjeta'] loop      -- con cualquier medio de pago, o a cuenta: venta
+    f := pg_temp.fact(d, 'T3', 1, 100, 0, jsonb_build_object(p, 50)); end loop;
+  if pg_temp.v3() <> '10000·200·0·1' then raise notice 'H01b %', pg_temp.v3(); return false; end if;
+  perform pg_temp.fact(d, 'T3', 1, 100, 50, '{"efectivo_crc": 50}'), pg_temp.fact(d, 'T3', 1, 100, 50), pg_temp.fact(d, 'T3', 1, 100, null);      -- pagada a medias (también si no vino el medio de pago); sin total
+  return pg_temp.v3() = '10600·200·0·1'; end $f$;
+select pg_temp.r('H01 una factura sin cobrar es cortesía; a medias, a cuenta, con cualquier medio de pago o sin total, venta; anulada, nada; cobrada después, vuelve a venta', pg_temp.sin_rastro('pg_temp.h01()'));
+create function pg_temp.h02() returns boolean language plpgsql as $f$
+declare f text := pg_temp.fact(pg_temp.a() + 3, 'T3', 3, 300, 300); a jsonb := pg_temp.cp('cocina'); b jsonb; ca jsonb := pg_temp.ct()->'coberturas'; begin
+  update public.pos_ndf_tickets set total_crc = 0 where numero_factura = f; b := pg_temp.cp('cocina');
+  return pg_temp.ct()->'coberturas' = ca and pg_temp.n(pg_temp.g(a, 'P3'), 'diferencia') = pg_temp.n(pg_temp.g(b, 'P3'), 'diferencia') and pg_temp.n(pg_temp.g(b, 'P3'), 'cortesia') - pg_temp.n(pg_temp.g(a, 'P3'), 'cortesia') = 600
+     and pg_temp.cerca(pg_temp.n(a->'teorico'->'costo_area', 'crc') - pg_temp.n(b->'teorico'->'costo_area', 'crc'), 600 * pg_temp.i3())
+     and (select x->>'factura' = f and x->>'sin_cobro' = 'true' and pg_temp.cerca(pg_temp.n(x, 'crc'), 600 * pg_temp.i3()) from jsonb_array_elements(pg_temp.co()->'filas') x where x->>'dia' = (pg_temp.a() + 3)::text)
+     and (select count(*) = 0 from jsonb_array_elements(pg_temp.co()->'filas') x where x->>'fuente' = 'pos' and x->>'sin_cobro' = 'false' and x->>'factura' is not null); end $f$;
+select pg_temp.r('H02 su costo sale del área y va a cortesías, por lo que cuesta; la diferencia y la cobertura no cambian; gerencia la ve marcada, con su número', pg_temp.sin_rastro('pg_temp.h02()'));
+create function pg_temp.h03() returns boolean language plpgsql as $f$      -- en la misma factura: personas, lo que no gasta, la familia del personal, y un genérico
+declare f text := pg_temp.fact(pg_temp.a() + 3, 'T3', 1, 100); t uuid; z jsonb; begin
+  select id into t from public.pos_ndf_tickets where numero_factura = f;
+  insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, monto, familia, es_pax) values (t, 'PAX', 'PERSONAS', 4, 0, 19, true), (t, 'PER', 'VENTA', 1, 100, 5, false), (t, 'PERS', 'VENTA', 1, 100, 6, false), (t, 'CORT', 'VENTA', 1, 0, 17, false), (t, 'GOR', 'VENTA', 1, 900, 30, false);
+  z := pg_temp.co(); return (select string_agg((x->>'fuente') || ':' || (x->>'cantidad'), ' ' order by x->>'fuente') from jsonb_array_elements(z->'filas') x where x->>'dia' = (pg_temp.a() + 3)::text) = 'generica:1 pos:1 pos_sin_ficha:1' and z->>'facturas_sin_cobrar' = '1'; end $f$;
+select pg_temp.r('H03 de una factura sin cobrar no entran las personas, lo que no gasta producto ni la familia del personal; el genérico, una sola vez', pg_temp.sin_rastro('pg_temp.h03()'));
+create function pg_temp.h04() returns boolean language plpgsql as $f$      -- 4 «CORT» el día A+2
+declare a jsonb := pg_temp.ct(); b jsonb; z jsonb; begin
+  if not pg_temp.liga('T3', pg_temp.a() + 3) then return false; end if;
+  if pg_temp.co()->>'sin_detalle' <> '4' or pg_temp.v3() <> '8400·200·0·1' or pg_temp.ct() - 'tramos' <> a - 'tramos' then return false; end if;      -- desde el día siguiente: lo de antes no toma costo, y nada más cambia
+  perform pg_temp.cort(1, pg_temp.a() + 3); perform pg_temp.liga('T3', pg_temp.a() + 2, 2); b := pg_temp.ct(); z := pg_temp.co();
+  return z->>'sin_detalle' = '0' and pg_temp.n(pg_temp.i(b, 'I3'), 'cortesia') = 200 + 4 * 2 * 200 + 2 * 200 and pg_temp.n(pg_temp.i(b, 'I3'), 'vendido') = 8400 and b->'coberturas' = a->'coberturas'
+     and pg_temp.cerca(pg_temp.n(pg_temp.re(z, 'cortesia_comida'), 'crc'), 2200 * pg_temp.i3()) and pg_temp.n(pg_temp.g(pg_temp.cp('cocina'), 'P3'), 'cortesia') = 2200 and pg_temp.cp('cocina')->'teorico'->>'cortesias_sin_detalle' = '0'
+     and (select x->>'desde' = (pg_temp.a() + 2)::text and x->>'ficha' = 'Ficha Ficticia T3 322' and x->>'publicada' = 'true' and x->>'cantidad' = '0' from jsonb_array_elements(z->'codigos') x where x->>'codigo' = 'CORT'); end $f$;
+select pg_temp.r('H04 un código ligado se suma solo a cortesías desde su fecha, con sus porciones; antes no toma costo; ventas y cobertura no cambian', pg_temp.sin_rastro('pg_temp.h04()'));
+create function pg_temp.h05() returns boolean language plpgsql as $f$      -- ligado sin fecha: desde hoy
+declare f text; begin if not pg_temp.liga('T3', null) or pg_temp.co()->>'sin_detalle' <> '4' then return false; end if;
+  f := pg_temp.cort(1); return pg_temp.co('CO', pg_temp.h(), pg_temp.h() + 1)->>'sin_detalle' = '0' and (select x->>'desde' = pg_temp.h()::text from jsonb_array_elements(pg_temp.co()->'codigos') x where x->>'codigo' = 'CORT'); end $f$;
+select pg_temp.r('H05 ligado sin poner fecha: desde el día en que se ligó, nunca para atrás', pg_temp.sin_rastro('pg_temp.h05()'));
+create function pg_temp.h06() returns boolean language plpgsql as $f$      -- primero lo dijo alguien (TB, de Barra); después se ligó a T3
+declare f text := pg_temp.cort(2, pg_temp.a() + 4); g text; z jsonb; begin
+  if not pg_temp.ok(pg_temp.fue(f, 'TB', 'barra')) then return false; end if; perform pg_temp.liga('T3', pg_temp.a() + 3); z := pg_temp.co();
+  if (select string_agg((x->>'fuente') || (x->>'cantidad') || right(x->>'nombre', 6), ' ') from jsonb_array_elements(z->'filas') x where x->>'dia' = (pg_temp.a() + 4)::text) <> 'detalle2TB 322' then return false; end if;
+  g := pg_temp.cort(1); if not pg_temp.er(pg_temp.fue(g, 'T3'), 'P0001', 'ya cuenta sola') or exists (select 1 from jsonb_array_elements(pg_temp.je()->'sin_detalle') x where x->>'factura' = g) then return false; end if;
+  return (select count(*) = 1 from public.inv_consumo_fuera_venta) and (select x->>'cantidad' = '1' from jsonb_array_elements(pg_temp.je()->'pos') x); end $f$;
+select pg_temp.r('H06 lo que alguien ya dijo vale y no se cuenta dos veces; una línea ligada no se detalla a mano, y la tablet la muestra como contada', pg_temp.sin_rastro('pg_temp.h06()'));
+create function pg_temp.h07() returns boolean language plpgsql as $f$      -- sin ninguna cortesía en el período, ligar no mueve NADA de lo vendido, ni de Costos
+declare a jsonb := pg_temp.ct('CO', pg_temp.a() + 4, pg_temp.b()); c jsonb := pg_temp.cp('cocina', 'CO', null, pg_temp.a() + 4, pg_temp.b()); k jsonb := pg_temp.c('OW', format('public.inv_receta_costos(%L, %L::date)', 'p322a', pg_temp.h())); x text; begin
+  foreach x in array array['BOR', 'INC', 'SINP', 'T3'] loop perform pg_temp.liga(x, pg_temp.a() - 20);
+  if (a = pg_temp.ct('CO', pg_temp.a() + 4, pg_temp.b()) and c = pg_temp.cp('cocina', 'CO', null, pg_temp.a() + 4, pg_temp.b()) and pg_temp.igual('p322a', pg_temp.h()) like '% fichas, 0 distintas'
+     and (select sum(coalesce((x->>'vendidos')::numeric, 0)) from jsonb_array_elements(k->'filas') x) is not distinct from (select sum(coalesce((x->>'vendidos')::numeric, 0)) from jsonb_array_elements(pg_temp.c('OW', format('public.inv_receta_costos(%L, %L::date)', 'p322a', pg_temp.h()))->'filas') x)) is not true then return false; end if; end loop; return true; end $f$;
+select pg_temp.r('H07 ligar un código de cortesía no cambia el consumo, la venta, la cobertura ni Costos', pg_temp.sin_rastro('pg_temp.h07()'));
+create function pg_temp.h08() returns boolean language plpgsql as $f$
+declare z jsonb; begin perform pg_temp.liga('AG'); z := pg_temp.co();
+  return z->>'sin_detalle' = '0' and z->>'sin_costo' = '1' and pg_temp.re(z, 'cortesia_comida')->>'al_menos' = 'true' and (select x->>'fuente' = 'ligada' and x->>'estado' = 'sin_costo' and x->'crc' = 'null'::jsonb from jsonb_array_elements(z->'filas') x where x->>'dia' = (pg_temp.a() + 2)::text)
+     and (select x->>'publicada' = 'false' from jsonb_array_elements(z->'codigos') x where x->>'codigo' = 'CORT'); end $f$;
+select pg_temp.r('H08 ligada a una ficha que Cocina todavía no dio: «sin costo todavía», nunca ₡ 0', pg_temp.sin_rastro('pg_temp.h08()'));
+create function pg_temp.sc(p_id uuid default gen_random_uuid(), p_ts timestamptz default now(), p_area text default 'cocina') returns jsonb language sql as $f$ select pg_temp.an(p_area, '{"motivo": "sin_comida"}', p_ts, 'TAB', null, p_id) $f$;
+create function pg_temp.h09() returns boolean language plpgsql as $f$
+declare a uuid := gen_random_uuid(); b jsonb; m uuid := gen_random_uuid(); begin
+  if not pg_temp.er(pg_temp.sc(gen_random_uuid(), now(), 'barra'), '22023', 'lo dice Cocina') or not pg_temp.ok(pg_temp.sc(a)) then return false; end if;
+  b := pg_temp.sc(a); if b->>'repetida' <> 'true' then return false; end if;
+  b := pg_temp.sc(); if b->>'id' <> a::text or b->>'repetida' <> 'true' or pg_temp.je()->>'sin_comida' <> a::text or pg_temp.je()->'anotado' <> '[]'::jsonb or pg_temp.je()->'ultima' <> 'null'::jsonb then return false; end if;      -- desde otra tablet: la misma
+  if not pg_temp.ok(pg_temp.anular('cocina', a)) or pg_temp.je()->'sin_comida' <> 'null'::jsonb or not pg_temp.ok(pg_temp.sc()) then return false; end if;
+  perform pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 14), now(), 'TAB', null, m);      -- al final sí hubo: la marca se anula sola
+  return pg_temp.je()->'sin_comida' = 'null'::jsonb and pg_temp.er(pg_temp.sc(), 'P0001', 'ya hay comida') and (select count(*) = 1 and max(motivo) = 'personal' from public.inv_consumo_fuera_venta where anulada_en is null); end $f$;
+select pg_temp.r('H09 «Hoy no hubo comida»: un toque de Cocina, una sola marca por día aunque la manden dos tablets, se anula, y anotar una comida la reemplaza', pg_temp.sin_rastro('pg_temp.h09()'));
+create function pg_temp.h10() returns boolean language plpgsql as $f$      -- A+2 comida · A+3 no hubo · A+4 solo un trago de Barra · A+5, por gerencia · A+6 nada
+declare z jsonb; p jsonb; begin
+  perform pg_temp.an('cocina', pg_temp.fi('personal', 'CD', 5), pg_temp.dd()); perform pg_temp.sc(gen_random_uuid(), pg_temp.ts(pg_temp.a() + 3, '13:00')); perform pg_temp.an('barra', pg_temp.fi('personal', 'TA', 1), pg_temp.ts(pg_temp.a() + 4, '13:00'));
+  if not pg_temp.ok(pg_temp.ge('MA', 'cocina', jsonb_build_object('motivo', 'sin_comida', 'dia', pg_temp.a() + 5))) then return false; end if;
+  z := pg_temp.co(); p := pg_temp.cp('cocina')->'teorico'->'anotado'->'por_saber';
+  return z->>'dias_con_venta' = '7' and z->>'dias_anotados' = '3' and z->>'dias_antes' = '2' and z->'dias_sin_personal' = jsonb_build_array(pg_temp.a() + 4, pg_temp.a() + 6) and jsonb_array_length(z->'dias_sin_comida') = 2 and p->>'dias' = '4' and p->>'personal' = '0'
+     and pg_temp.re(z, 'personal')->>'anotaciones' = '2' and not exists (select 1 from jsonb_array_elements(z->'filas') x where x->>'fuente' = 'sin_comida') and z->'anuladas' = '[]'::jsonb; end $f$;
+select pg_temp.r('H10 «3 de 7 días»: vale la comida de Cocina o su «no hubo»; un trago de Barra no; y cuántos días son de antes de empezar', pg_temp.sin_rastro('pg_temp.h10()'));
+create function pg_temp.h11() returns boolean language plpgsql as $f$      -- se anotó más de lo que se gastó
+declare c jsonb; begin perform pg_temp.todos(); perform pg_temp.fue(pg_temp.cort_f(), 'T3'); perform pg_temp.an('cocina', pg_temp.fi('personal', 'T3', 400), pg_temp.dd()); c := pg_temp.cp('cocina')->'teorico'->'costo_area';
+  return pg_temp.n(c->'aparte', 'crc') > pg_temp.n(c->'gasto', 'crc') and c->'crc' = 'null'::jsonb and c->>'firme' = 'false' and c->>'pasado' = 'true'; end $f$;
+select pg_temp.r('H11 si lo anotado pasa lo gastado, el costo del área no sale negativo ni firme: dice por qué', pg_temp.sin_rastro('pg_temp.h11()'));
+create function pg_temp.h12() returns boolean language plpgsql as $f$      -- «de más» con un día sin decir
+declare a text; b text; begin perform pg_temp.todos(); perform pg_temp.fue(pg_temp.cort_f(), 'T3'); a := pg_temp.g(pg_temp.cp('cocina'), 'P3')->>'parcial';
+  perform pg_temp.anular('cocina', (select id from public.inv_consumo_fuera_venta where dia = pg_temp.a() + 4 and motivo = 'personal'), 'MA'); b := pg_temp.g(pg_temp.cp('cocina'), 'P3')->>'parcial'; return a = 'false' and b = 'true'; end $f$;
+select pg_temp.r('H12 con un solo día sin decir, ningún producto sale con «de más» firme; con todo dicho, sí', pg_temp.sin_rastro('pg_temp.h12()'));
+
 -- ── M. Mutaciones ──
 create temp table _x326 (mut text, fn text, de text, a text, chequeo text) on commit drop;
 insert into _x326 values
@@ -379,8 +485,8 @@ insert into _x326 values
  ('n05 cuenta una anulada', 'F', 'f.anulada_en is null and f.pos_factura is null', 'f.pos_factura is null', 'pg_temp.c01()'),
  ('n06 un detalle anulado sigue contando', 'F', 'and d.anulada_en is null', '', 'pg_temp.d05()'),
  ('n07 se detalla dos veces la misma línea', 'A', 'if v_linea.fuente = ''detalle'' then', 'if false then', 'pg_temp.sin_indice(''pg_temp.d02()'')'),
- ('n08 una «sin detalle» entra a un renglón', 'F', 'case when d.id is not null then case when r.area', 'case when true then case when r.area', 'pg_temp.d01()'),
- ('n09 un trago del personal va a cortesías', 'F', 'when f.motivo = ''personal'' then ''personal''', 'when false then ''personal''', 'pg_temp.d08()'),
+ ('n08 una «sin detalle» entra a un renglón', 'F', 'case when r.id is not null then case when r.area', 'case when true then case when r.area', 'pg_temp.d01()'),
+ ('n09 un trago del personal va a cortesías', 'F', 'when f.motivo in (''personal'', ''sin_comida'') then ''personal''', 'when false then ''personal''', 'pg_temp.d08()'),
  ('n10 un colón al aparato', 'J', '''unidad'', x.unidad) order by lower(x.nombre)', '''unidad'', x.unidad, ''costo'', 1) order by lower(x.nombre)', 'pg_temp.p04()'),
  ('n11 quién anotó, al aparato', 'J', '''del_pos'', an.pos_factura is not null', '''quien'', an.empleado_id, ''del_pos'', an.pos_factura is not null', 'pg_temp.p04()'),
  ('n12 anota cualquiera desde la tablet', 'Q', 'where j.id = p_empleado) then', 'where true) then', 'pg_temp.p01()'),
@@ -388,7 +494,7 @@ insert into _x326 values
  ('n14 el costo lo ve cualquiera', 'K', '#candados', '', 'pg_temp.p02()'),
  ('n15 el jefe anula sin plazo', 'U', '> 1 then', '> 1000 then', 'pg_temp.p09()'),
  ('n16 la medianoche corta el día', 'public._inv_fuera_venta_dia(timestamptz)', 'interval ''5 hours''', 'interval ''0''', 'pg_temp.t06()'),
- ('n17 se queda con las unidades de cuando se detalló', 'F', 'd.receta_id, null, l.uds,', 'd.receta_id, null, coalesce(d.cantidad, l.uds),', 'pg_temp.d04()'),
+ ('n17 se queda con las unidades de cuando se detalló', 'F', 'r.id, null, l.uds * case', 'r.id, null, coalesce(d.cantidad, l.uds) * case', 'pg_temp.d04()'),
  ('n18 convierte sola una unidad que cambió', 'F', 'p.id is null or p.unidad = f.unidad', 'true', 'pg_temp.d12()'),
  ('n19 el costo de hoy, no el de ese día', 'H', 'public._inv_costos_a_fecha(p_local, d.dia, d.ps)', 'public._inv_costos_a_fecha(p_local, current_date, d.ps)', 'pg_temp.d13()'),
  ('n20 el de un producto suelto, también', 'K', 'public._inv_costos_a_fecha(p_local, d.dia, d.ps)', 'public._inv_costos_a_fecha(p_local, current_date, d.ps)', 'pg_temp.d13()'),
@@ -397,9 +503,9 @@ insert into _x326 values
  ('n23 no avisa el repetido', 'K', 'and (g.fuente = ''app'') <> (f.fuente = ''app'')', 'and false', 'pg_temp.d07()'),
  ('n24 una cortesía tapa un día sin comida', 'K', 'and f.renglon = ''personal''', '', 'pg_temp.d11()'),
  ('n25 las porciones como tandas', 'N', 'coalesce(sum(fv.cantidad / f.porciones) filter (where fv.personal), 0)', 'coalesce(sum(fv.cantidad) filter (where fv.personal), 0)', 'pg_temp.c02()'),
- ('n26 lo que el PoS ya cuenta entra otra vez', 'N', 'f.fuente in (''app'', ''detalle'')', 'f.fuente in (''app'', ''detalle'', ''pos'')', 'pg_temp.c02()'),
+ ('n26 lo que el PoS ya cuenta entra otra vez', 'N', 'f.fuente in (''app'', ''detalle'', ''ligada'')', 'f.fuente in (''app'', ''detalle'', ''ligada'', ''pos'')', 'pg_temp.c02()'),
  ('n27 un producto anotado no llega a su grupo', 'N', 'from fvp z group by', 'from fvp z where false group by', 'pg_temp.c02()'),
- ('n28 el día de la tablet lo elige quien manda', 'A', 'if j.perfil_id is null or n.dia is null then', 'if n.dia is null then', 'pg_temp.p21()'),
+ ('n28 el día de la tablet lo elige quien manda', 'A', 'if j.perfil_id is null or n.dia is null then n.dia := public._inv_fuera_venta_dia(n.momento); end if;      -- la', 'if n.dia is null then n.dia := public._inv_fuera_venta_dia(n.momento); end if;      -- la', 'pg_temp.p21()'),
  ('n29 vale la hora en que llegó', 'A', 'else now() - greatest(v_reloj - n.anotada_en, interval ''0'') end', 'else now() end', 'pg_temp.t05()'),
  ('n30 se ofrece decir qué fue sin límite', 'A', 'public._inv_fuera_venta_dia(n.momento) - 14', 'public._inv_fuera_venta_dia(n.momento) - 60', 'pg_temp.d06()'),
  ('n31 lo que no gasta producto sale como cortesía', 'F', 'and k.destino is distinct from ''no_gasta''', '', 'pg_temp.d15b()'),
@@ -421,7 +527,25 @@ insert into _x326 values
  ('n47 dos tablets, sin aviso', 'public._inv_fuera_venta_repetida(public.inv_consumo_fuera_venta,public.inv_consumo_fuera_venta)', 'a.id <> b.id', 'false', 'pg_temp.g01()'),
  ('n48 avisa también con otro turno', 'public._inv_fuera_venta_repetida(public.inv_consumo_fuera_venta,public.inv_consumo_fuera_venta)', 'coalesce(a.turno = b.turno, true)', 'true', 'pg_temp.g01()'),
  ('n49 «anoche» no corre el día', 'A', 'n.dia := public._inv_fuera_venta_dia(n.momento) - 1; n.turno', 'n.turno', 'pg_temp.g03()'),
- ('n50 corregir deja las dos', 'A', 'if v_corrige is not null then', 'if false then', 'pg_temp.g04()');
+ ('n50 corregir deja las dos', 'A', 'if v_corrige is not null then', 'if false then', 'pg_temp.g04()'),
+ ('n51 una factura sin cobrar sigue como venta', 'N', 't.sin_cobro or floor', 'floor', 'pg_temp.h01()'),
+ ('n52 … y no llega a cortesías', 'F', ' or public._pos_sin_cobrar(tk))', ')', 'pg_temp.h01()'),
+ ('n53 a cuenta pasa por cortesía', 'public._pos_sin_cobrar(public.pos_ndf_tickets)', 'and coalesce(t.cxc_crc, 0) = 0', '', 'pg_temp.h01()'),
+ ('n54 sin total pasa por cortesía', 'public._pos_sin_cobrar(public.pos_ndf_tickets)', 't.total_crc = 0', 'coalesce(t.total_crc, 0) = 0', 'pg_temp.h01()'),
+ ('n55 pagada a medias pasa por cortesía', 'public._pos_sin_cobrar(public.pos_ndf_tickets)', 't.total_crc = 0', 't.total_crc < 100', 'pg_temp.h01()'),
+ ('n56 entran las personas', 'F', 'and not coalesce(ln.es_pax, false)', '', 'pg_temp.h03()'),
+ ('n57 el código ligado toma costo para atrás', 'F', '<= q.dia as desde_ya', 'is not null as desde_ya', 'pg_temp.h04()'),
+ ('n58 el código ligado no llega al consumo', 'N', 'f.fuente in (''app'', ''detalle'', ''ligada'')', 'f.fuente in (''app'', ''detalle'')', 'pg_temp.h04()'),
+ ('n60 una línea ligada se detalla a mano', 'A', 'if v_linea.fuente = ''ligada'' then', 'if false then', 'pg_temp.h06()'),
+ ('n61 el vínculo le gana a lo que alguien dijo', 'F', 'when d.id is not null then ''detalle'' when k.desde_ya and k.destino = ''receta'' then ''ligada''', 'when k.desde_ya and k.destino = ''receta'' then ''ligada'' when d.id is not null then ''detalle''', 'pg_temp.h06()'),
+ ('n62 un trago de Barra tapa el día', 'K', 'and f.renglon = ''personal'' and f.area = ''cocina''', 'and f.renglon = ''personal''', 'pg_temp.h10()'),
+ ('n63 … también en el consumo', 'N', 'and fv0.area = ''cocina''', '', 'pg_temp.h10()'),
+ ('n64 «no hubo» lo dice Barra', 'A', 'if p_area <> ''cocina'' then', 'if false then', 'pg_temp.h09()'),
+ ('n65 «no hubo» y comida a la vez', 'A', 'if n.motivo = ''personal'' and p_area = ''cocina'' then', 'if false then', 'pg_temp.h09()'),
+ ('n66 el costo del área, negativo', 'C', 'round(w.g - w.a, 2) < 0 or (', 'false or (', 'pg_temp.h11()'),
+ ('n67 … y firme', 'C', 'and round(w.g - w.a, 2) >= 0', '', 'pg_temp.h11()'),
+ ('n68 «de más» firme con días sin decir', 'C', 'v_fp or v_fc or v_sin_dias > 0', 'v_sin_dias > 0', 'pg_temp.h12()'),
+ ('n69 la marca cuenta como algo sin costo', 'N', 'f.fuente <> ''sin_comida'' and not f.vale', 'not f.vale', 'pg_temp.h10()');
 create function pg_temp.p02a() returns boolean language sql as $f$ select pg_temp.er(pg_temp.ge('CK', 'cocina', pg_temp.fi('personal', 'CD', 1)), '42501', 'Solo el jefe') $f$;
 create function pg_temp.d15b() returns boolean language plpgsql as $f$ begin perform pg_temp.vender(pg_temp.dd()::date, 'PER', 9, 0); return pg_temp.re(pg_temp.co(), 'cortesia_bebida')->>'anotaciones' = '1'; end $f$;
 create function pg_temp.m33() returns boolean language plpgsql as $f$ begin perform pg_temp.an('barra', pg_temp.pr('personal', 'V', 20, 'ud'), pg_temp.dd()); return pg_temp.n(pg_temp.g(pg_temp.cp(), 'V'), 'margen') = 0.03 * 65; end $f$;
@@ -460,14 +584,14 @@ select pg_temp.r('P2b también con volumen, el costo por ficha es el de la 309',
 -- ── vuelta atrás ──
 -- @@326R@@
 select pg_temp.r('R1 vuelta atrás con anotaciones: las tres de la 322 vuelven a su cuerpo (md5); la tabla, con su candado y sin acceso, se queda', to_regclass('public.inv_consumo_fuera_venta') is not null and to_regprocedure('public.inv_fuera_venta_costo(text,date,date)') is null
-  and not exists (select 1 from pg_proc where proname like '%fuera_venta%' and proname <> '_inv_fuera_venta_candado') and pg_temp.cp('barra')->'teorico' ? 'personal_anotado' and pg_temp.g(pg_temp.cp('cocina'), 'P3') - 'personal' = pg_temp.g((select co from _antes), 'P3') - 'personal');
+  and not exists (select 1 from pg_proc where proname like '%fuera_venta%' and proname <> '_inv_fuera_venta_candado') and pg_temp.cp('barra')->'teorico' ? 'personal_anotado' and pg_temp.g(pg_temp.cp('cocina'), 'P3') - 'personal' - 'parcial' = pg_temp.g((select co from _antes), 'P3') - 'personal' - 'parcial');
 
 do $fin$
 declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_n int;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 700) || ']', ''), ' | ') filter (where not ok) into v_ok, v_esp, v_mal from _r322;
   select string_agg(mut || case when cae is null then ' ERROR' else ' NO muerde' end, ', ') filter (where cae is not true), count(*) filter (where cae is not true), count(*) into v_mut, v_mut_mal, v_n from _m322;
-  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 50 or v_esp < 160 then
+  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 68 or v_esp < 180 then
     raise exception '326-FALLAN: pasaron % de % · fallan: % · mutaciones (%): % · P2: %', v_ok, v_esp, v_mal, v_n, v_mut, current_setting('t322.p2', true);
   end if;
   raise exception '326-OK: pasaron % de % (con los de la 322) · % mutaciones, todas muerden · P2: % · rollback ok', v_ok, v_esp, v_n, current_setting('t322.p2', true);

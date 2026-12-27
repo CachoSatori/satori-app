@@ -146,8 +146,11 @@ describe('el puesto no se sabe y la corrección hace que importe', () => {
     const f = [...abrir(c), nueva('ivo', 'runner', 8)]
     const r = repartirEdicion(c, f, pozos(u.turno), 500, u.rolHoy)
     expect(r.porConfirmar.map(p => p.employeeId)).toEqual(['e', 'f'])
-    const pts = (rol: UserRole) => repartirEdicion(c, cambiar(cambiar(f, 'e', { confirmado: rol }), 'f', { confirmado: rol }), pozos(u.turno), 500, u.rolHoy).draft.find(d => d.employeeId === 'ivo')!.pts_rol
+    const dichos = (rol: UserRole) => repartirEdicion(c, cambiar(cambiar(f, 'e', { confirmado: rol }), 'f', { confirmado: rol }), pozos(u.turno), 500, u.rolHoy)
+    const pts = (rol: UserRole) => dichos(rol).draft.find(d => d.employeeId === 'ivo')!.pts_rol
     expect([pts('runner'), pts('cocina')]).toEqual([5, 9])
+    // Con los dos dichos runner, mover a uno solo no cambia nada: igual siguen a la vista, para poder corregirlos.
+    expect(dichos('runner').porConfirmar.map(p => p.elegido)).toEqual(['runner', 'runner'])
   })
 })
 

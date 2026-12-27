@@ -154,7 +154,6 @@ export function puntosDelPuesto(c: RepartoCongelado, rol: UserRole, roles?: Read
   // De una persona en duda sale el mismo número que hoy: se avisa igual, porque no consta que alguien tuviera ese puesto.
   return l ? { pts: l.pts_rol, deHoy: l.origen === 'varios' && l.pts_rol === deHoy } : { pts: deHoy, deHoy: true }
 }
-}
 
 // ── Edición ──
 

@@ -11,7 +11,7 @@ import { horaCR, dateCR } from '../../shared/utils'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import { useAngosto } from '../inventario/useAngosto'
-import GrillaSemana, { type Arrastre } from './GrillaSemana'
+import GrillaSemana from './GrillaSemana'
 import Hoja from './Hoja'
 import HojaElegir from './HojaElegir'
 import HojaMotivo from './HojaMotivo'
@@ -22,7 +22,7 @@ import ListaDias from './ListaDias'
 import PanelPersonas from './PanelPersonas'
 import Plantillas from './Plantillas'
 import {
-  avisosDe, cambioEnPalabras, diaCorto, filasDe, FRENO, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Fila,
+  avisosDe, cambioEnPalabras, diaCorto, filasDe, FRENO, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Arrastre, type Fila,
 } from './logica'
 import type { Area, Curva, Temporada, Turno, Vaciado, Vista } from './tipos'
 import { useSemana, type Edicion } from './useSemana'
@@ -166,10 +166,9 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
     <>
       <div className="hor-sem">
         <button type="button" className="hor-x" aria-label="Semana anterior" onClick={() => onSemana(sumarDias(v.lunes, -7))}>‹</button>
-        <div><strong>{rotuloSemana(v.lunes)}</strong><span className="est-nota">{v.lunes === lunesDe(v.hoy) ? 'Esta semana' : v.lunes === sumarDias(lunesDe(v.hoy), 7) ? 'La semana que viene' : ''}{gerencia && ` · ${NOMBRE_TEMPORADA[v.semana?.temporada ?? temporadaDe(v.lunes)]}`}</span></div>
+        <div><strong>{rotuloSemana(v.lunes)}</strong><span className="est-nota">{[v.lunes === lunesDe(v.hoy) ? 'Esta semana' : v.lunes === sumarDias(lunesDe(v.hoy), 7) ? 'La semana que viene' : '', gerencia ? NOMBRE_TEMPORADA[v.semana?.temporada ?? temporadaDe(v.lunes)] : ''].filter(Boolean).join(' · ')}</span></div>
         <button type="button" className="hor-x" aria-label="Semana siguiente" onClick={() => onSemana(sumarDias(v.lunes, 7))}>›</button>
         {v.semana && <Pildora estado={publicada ? 'pagado' : 'pendiente'}>{publicada ? 'Publicada' : 'Borrador'}</Pildora>}
-        {gerencia && <span className="hor-guardado" role="status">{s.pendientes > 0 ? (s.sinRed ? `${s.pendientes} sin mandar` : 'Guardando…') : v.semana && edita && !publicada ? 'Guardado' : ''}</span>}
       </div>
 
       {s.sinRed && <Aviso tipo="atencion" titulo="Sin señal.">{edita && v.semana && !publicada ? 'Podés seguir armando: queda en este aparato y se manda solo cuando vuelva.' : 'Se ve lo último que se leyó.'}{s.viejaDe && ` Leído el ${diaCorto(dateCR(s.viejaDe))} a las ${horaCR(s.viejaDe)}.`}</Aviso>}
@@ -224,7 +223,8 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
           )}
           {gerencia && (
             <div className="hor-barra">
-              <span className="hor-barra-txt">{faltan > 0 ? <><strong>{faltan}</strong> sin cubrir</> : 'Todo cubierto'}</span>
+              <span className="hor-barra-txt">{faltan > 0 ? <><strong>{faltan}</strong> sin cubrir</> : 'Todo cubierto'}
+                {edita && <small role="status">{s.pendientes > 0 ? (s.sinRed ? `${s.pendientes} sin mandar` : 'Guardando…') : 'Guardado'}</small>}</span>
               {angosto && <Boton onClick={() => setAbierta({ que: 'personas' })}>Personas{conAviso.size > 0 && ' ⚠'}</Boton>}
               {publicada ? <Boton variante="primario" onClick={() => void compartir()}>Compartir imagen</Boton>
                 : edita && <Boton variante="primario" onClick={() => { setError(null); setAbierta({ que: 'publicar' }) }}>Publicar</Boton>}

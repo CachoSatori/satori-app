@@ -1,6 +1,5 @@
 // El contador por persona (solo gerencia): turnos, dobles, días seguidos y horas planificadas. El personal nunca lo recibe.
-import { MIME, type Arrastre } from './GrillaSemana'
-import { avisosDe, cuentas, LIMITES_BASE, nombresCortos } from './logica'
+import { avisosDe, cuentas, LIMITES_BASE, MIME, nombresCortos, type Arrastre } from './logica'
 import type { Vista } from './tipos'
 
 export default function PanelPersonas({ v, arrastrar }: { v: Vista; arrastrar?: boolean }) {

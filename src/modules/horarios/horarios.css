@@ -19,7 +19,6 @@
 .hor-sem > div { min-width: 118px; }
 .hor-sem strong { font-size: 17px; }
 .hor-sem .est-pildora { margin-left: auto; }
-.hor-guardado { font-size: 13px; color: var(--c-gris); min-width: 66px; text-align: right; }
 .hor-vacia { padding: var(--e-5) 0; max-width: 460px; }
 .hor-armar { display: grid; gap: var(--e-3); }
 .hor-armar .est-btn { white-space: normal; }
@@ -58,18 +57,21 @@
 .hor-curva-txt { font-size: 12px; white-space: nowrap; }
 
 /* Compu */
-.hor-compu { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: var(--e-5); align-items: start; }
+.hor-compu { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: var(--e-4); align-items: start; }
 .hor-tabla-caja { overflow-x: auto; }
-.hor-tabla { width: 100%; border-collapse: collapse; font-size: 14px; }
+.hor-tabla { width: 100%; min-width: 700px; table-layout: fixed; border-collapse: collapse; font-size: 14px; }
 .hor-tabla th, .hor-tabla td { border: 1px solid var(--c-linea); padding: 0; }
-.hor-tabla th { font-weight: 500; text-align: left; padding: 6px var(--e-2); white-space: nowrap; }
+.hor-tabla th { font-weight: 500; text-align: left; padding: 6px var(--e-2); }
+.hor-tabla th b { white-space: nowrap; }
+.hor-tabla thead th:first-child { width: 142px; }
+.hor-tabla thead svg { max-width: 100%; }
 .hor-tabla thead th { text-align: center; font-weight: 600; vertical-align: top; }
 .hor-tabla thead th[data-hoy] { color: var(--c-oro-texto); }
 .hor-tabla thead .hor-curva { display: flex; flex-direction: column; align-items: center; gap: 2px; font-weight: 400; margin-top: 4px; }
 .hor-tabla tbody th { color: var(--c-gris); }
 .hor-tabla tbody th b { color: var(--c-tinta); font-weight: 500; font-variant-numeric: tabular-nums; }
 .hor-tabla-franja th { background: var(--c-panel); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
-.hor-celda { display: block; width: 100%; min-height: 36px; border: 0; background: none; color: var(--c-tinta); font: 600 14px/36px var(--font-sans) !important; text-align: center; min-width: 74px; }
+.hor-celda { display: block; width: 100%; min-height: 36px; border: 0; background: none; color: var(--c-tinta); font: 600 14px/36px var(--font-sans) !important; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hor-celda[data-vacia] { color: var(--c-oro-texto); background: var(--c-oro-fondo-texto); }
 .hor button.hor-celda:hover { background: var(--c-panel); }
 .hor-tabla td[data-sobre] { outline: 2px solid var(--c-oro); outline-offset: -2px; }
@@ -92,6 +94,7 @@
 .hor-barra { position: sticky; bottom: calc(var(--shell-barra-alto, 0px) + env(safe-area-inset-bottom, 0px)); z-index: 6; display: flex; align-items: center; gap: var(--e-2); background: var(--c-fondo); border-top: 1px solid var(--c-oro); margin: 0 calc(-1 * var(--e-4)); padding: var(--e-2) var(--e-4); }
 .hor-barra-txt { flex: 1; font-size: 14px; color: var(--c-gris); }
 .hor-barra-txt strong { color: var(--c-oro-texto); }
+.hor-barra-txt small { display: block; font-size: 12px; }
 .hor-barra .est-btn { padding: 0 14px; }
 @media (min-width: 1024px) { .hor-barra { bottom: 0; } }
 
@@ -103,6 +106,7 @@
 .hor-hoja-cuerpo { overflow-y: auto; padding: 0 var(--e-4) var(--e-3); overscroll-behavior: contain; }
 .hor-hoja-pie { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2); padding: var(--e-2) var(--e-4) calc(var(--e-3) + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--c-linea); }
 .hor-hoja-pie .est-btn { padding: 0 12px; font-size: 14px; }
+.hor-hoja-pie .est-btn.peligro { margin-left: auto; }
 @media (min-width: 761px) { .hor-fondo { align-items: stretch; justify-content: flex-end; } .hor-hoja { max-width: 420px; max-height: none; border-top: 0; border-left: 1px solid var(--c-oro); } .hor-hoja-cuerpo { flex: 1; } }
 .hor-tambien { display: flex; align-items: center; gap: 4px; padding: var(--e-1) 0 var(--e-2); }
 .hor-tambien .est-etq { margin-right: var(--e-1); }
@@ -140,8 +144,9 @@
 .hor-topes .hor-mas-menos { flex-direction: row-reverse; }
 .hor-topes .hor-mas-menos button { width: 44px; }
 .hor-pt { border: 0; border-bottom: 1px solid var(--c-linea); padding: var(--e-3) 0; margin: 0; min-width: 0; }
-.hor-pt-cab { display: grid; grid-template-columns: 1.2fr 1fr 1fr 1.1fr; gap: 6px; }
-.hor-pt-cab > * { min-width: 0; width: 100%; padding: 0 4px !important; font-size: 14px !important; }
+.hor-pt-cab { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hor-pt-cab > * { min-width: 0; width: 100%; padding: 0 var(--e-2); }
+@media (min-width: 600px) { .hor-pt-cab { grid-template-columns: 1.2fr 1fr 1fr 1.1fr; } }
 .hor-pt-dias { display: flex; align-items: center; gap: 2px; margin-top: var(--e-2); }
 .hor-pt-dias > span { flex: 1; text-align: center; }
 .hor-pt-dias em { display: block; font: 500 12px var(--font-sans); color: var(--c-gris); }
@@ -155,3 +160,4 @@
 .hor-puestos input { flex: 1; min-width: 0; }
 .hor-puestos small { color: var(--c-gris); font-size: 13px; }
 .hor-puestos li[data-baja] input { text-decoration: line-through; }
+.hor-junto { white-space: nowrap; }

@@ -129,6 +129,13 @@ export function avisosDe(v: Vista): AvisoRegla[] {
   return out
 }
 
+/** «Runner 18–23 ×2», en el orden de la grilla: para la lista de lo que falta. */
+export function agrupados(turnos: readonly Turno[], puestos: readonly Puesto[], lunes: string): string[] {
+  const n = new Map<string, number>()
+  for (const f of filasDe(turnos, puestos, lunes)) { const k = `${f.puesto.nombre} ${horario(f)}`; n.set(k, (n.get(k) ?? 0) + f.celdas.filter(Boolean).length) }
+  return [...n].map(([k, c]) => (c > 1 ? `${k} ×${c}` : k))
+}
+
 export const sinCubrir = (turnos: readonly Turno[]) => turnos.filter(t => !t.empleado_id && cuenta(t))
 
 // ── A quién poner ──
@@ -198,6 +205,10 @@ export function filasDe(turnos: readonly Turno[], puestos: readonly Puesto[], lu
 }
 
 export const rotuloFila = (f: { puesto: Puesto; tipo: TipoTurno }) => (f.tipo === 'normal' ? f.puesto.nombre : `${f.puesto.nombre} · ${NOMBRE_TIPO[f.tipo].toLowerCase()}`)
+
+/** Lo que se arrastra en la compu: la persona y, si salió de una celda, ese turno. */
+export const MIME = 'application/x-satori-horario'
+export interface Arrastre { persona: string; desde: string | null }
 
 // ── La cola de cambios del borrador (sirve sin señal) ──
 export const aplicarOps = (turnos: readonly Turno[], ops: readonly Op[]): Turno[] => {

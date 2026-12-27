@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Boton } from '../../shared/ui/estandar'
 import Hoja from './Hoja'
 
-export const MOTIVOS = ['No puede venir', 'Cambio entre compañeros', 'Pidió el día', 'Hace falta más gente', 'Me equivoqué al armar']
+const MOTIVOS = ['No puede venir', 'Cambio entre compañeros', 'Pidió el día', 'Hace falta más gente', 'Me equivoqué al armar']
 
 export default function HojaMotivo({ titulo, nota, ocupado, error, onListo, onCerrar }: { titulo: string; nota: string; ocupado: boolean; error: string | null; onListo: (motivo: string) => void; onCerrar: () => void }) {
   const [texto, setTexto] = useState('')

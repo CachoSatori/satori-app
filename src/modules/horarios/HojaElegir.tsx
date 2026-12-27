@@ -27,9 +27,9 @@ export default function HojaElegir({ v, fila, turno, onCambiar, onCerrar }: { v:
   return (
     <Hoja titulo={`${rotuloFila(fila)} ${horario(fila)} · ${varios ? `${celdas.length} días` : diaCorto(celdas[0]?.dia ?? turno.dia)}`} onCerrar={onCerrar}
       pie={<>
-        <Boton onClick={() => poner(null)} disabled={celdas.every(c => !c.empleado_id && !c.era)}>Dejar sin cubrir</Boton>
-        <Boton onClick={() => setEditando(true)}>Horario o puesto</Boton>
-        <Boton variante="peligro" onClick={() => onCambiar(celdas.map(t => ({ turno: t, accion: 'quitar' })))}>{varios ? 'Quitar los turnos' : 'Quitar el turno'}</Boton>
+        <Boton onClick={() => poner(null)} disabled={celdas.every(c => !c.empleado_id && !c.era)}>Dejar vacío</Boton>
+        <Boton onClick={() => setEditando(true)}>Cambiar horario</Boton>
+        <Boton variante="peligro" onClick={() => onCambiar(celdas.map(t => ({ turno: t, accion: 'quitar' })))}>Quitar</Boton>
       </>}>
       {fila.celdas.filter(Boolean).length > 1 && (
         <div className="hor-tambien" role="group" aria-label="Días">

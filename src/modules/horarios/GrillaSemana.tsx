@@ -2,12 +2,8 @@
 import { useState } from 'react'
 import CurvaDia from './CurvaDia'
 import type { PropsGrilla } from './ListaDias'
-import { diaCorto, diasDe, esManana, horario, letraDia, rotuloFila, sinCubrir } from './logica'
+import { diaCorto, diasDe, esManana, horario, letraDia, MIME, rotuloFila, sinCubrir, type Arrastre } from './logica'
 import type { Turno } from './tipos'
-
-/** Lo que se arrastra: la persona y, si salió de una celda, ese turno. */
-export const MIME = 'application/x-satori-horario'
-export interface Arrastre { persona: string; desde: string | null }
 
 export default function GrillaSemana({ v, filas, nombres, curva, conAviso, onCelda, onAgregar, onSoltar }: PropsGrilla & { onSoltar?: (a: Arrastre, t: Turno) => void }) {
   const dias = diasDe(v.lunes), gerencia = v.acceso !== 'personal'
@@ -37,7 +33,7 @@ export default function GrillaSemana({ v, filas, nombres, curva, conAviso, onCel
                       <td key={dias[i]} data-sobre={sobre === t.id || undefined} {...soltar(t)}>
                         {onCelda
                           ? <button type="button" className="hor-celda" data-vacia={!n || undefined} aria-label={`${rotuloFila(f)} ${horario(f)}, ${diaCorto(t.dia)}: ${n ?? 'sin cubrir'}`} title={t.era ? `Era ${t.era}, que ya no está activa` : undefined}
-                              draggable={!!t.empleado_id && !!onSoltar} onDragStart={e => { e.dataTransfer.setData(MIME, JSON.stringify({ persona: t.empleado_id, desde: t.id } satisfies Arrastre)) }} onClick={() => onCelda(f, t)}>{dentro}</button>
+                              draggable={!!t.empleado_id && !!onSoltar} onDragStart={e => { if (t.empleado_id) e.dataTransfer.setData(MIME, JSON.stringify({ persona: t.empleado_id, desde: t.id } satisfies Arrastre)) }} onClick={() => onCelda(f, t)}>{dentro}</button>
                           : <span className="hor-celda">{dentro}</span>}
                       </td>
                     )

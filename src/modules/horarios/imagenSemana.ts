@@ -27,11 +27,11 @@ export function datosImagen(v: { lunes: string; turnos: readonly Turno[]; puesto
 }
 
 export const ANCHO = 1080
-const COL0 = 142, COL = (ANCHO - COL0) / 7, RENGLON = 42, NOMBRE_PX = 31, NOMBRE_MIN = 20
+const COL0 = 142, COL = (ANCHO - COL0) / 7, RENGLON = 45, NOMBRE_PX = 36, NOMBRE_MIN = 20
 const C = { crema: '#faf8f4', papel: '#ffffff', tinta: '#1f2120', gris: '#6e706c', oro: '#b48e50', oroTexto: '#8a6a33', linea: '#e6e1d6', panel: '#f3efe7' }
 const SANS = "'DM Sans', system-ui, sans-serif", SERIF = "'Cormorant Garamond', Georgia, serif"
 const altoFila = (f: FilaImagen) => Math.max(2, ...f.celdas.map(c => c.length)) * RENGLON + 18
-export const altoImagen = (d: DatosImagen) => 150 + 74 + d.bloques.reduce((a, b) => a + 48 + b.filas.reduce((x, f) => x + altoFila(f), 0), 0) + 30
+export const altoImagen = (d: DatosImagen) => 150 + 74 + d.bloques.reduce((a, b) => a + 48 + b.filas.reduce((x, f) => x + altoFila(f), 0), 0) + 4
 
 export async function semanaPNG(d: DatosImagen): Promise<Blob | null> {
   try { await (document as Document & { fonts?: { ready: Promise<unknown> } }).fonts?.ready } catch { /* con lo que haya */ }
@@ -68,12 +68,12 @@ export async function semanaPNG(d: DatosImagen): Promise<Blob | null> {
         const [nn, fn] = entra(n, COL - 8, 600, NOMBRE_PX)
         texto(nn, COL0 + COL * (i + 0.5), y + 40 + j * RENGLON, fn, C.tinta, true)
       }))
+      x.fillStyle = C.linea
+      for (let i = 0; i < 7; i++) x.fillRect(COL0 + COL * i, y, 1, alto)
       y += alto
-      x.fillStyle = C.linea; x.fillRect(0, y - 1, ANCHO, 1)
+      x.fillRect(0, y - 1, ANCHO, 1)
     }
   }
-  x.fillStyle = C.linea
-  for (let i = 0; i < 7; i++) x.fillRect(COL0 + COL * i, 224, 1, y - 224)
   x.fillStyle = C.oro; x.fillRect(0, y, ANCHO, 4)
   return new Promise(r => c.toBlob(r, 'image/png'))
 }

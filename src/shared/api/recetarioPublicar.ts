@@ -24,13 +24,13 @@ export type Res<T> = { ok: true; dato: T } | { ok: false; error: string; red?: b
 const SIN_SENAL = 'Sin señal: probá de nuevo cuando vuelva.'
 
 /** Sin código no contestó la base: corte de red, o un 502/504 del camino. Ahí no se sabe si la acción entró (`red`).
- *  Error de la base → palabras. 42501 y 22023 traen un texto pensado para leer; lo demás, el texto por defecto. */
+ *  Error de la base → palabras. 42501, 22023 y 55P03 («otra persona está publicando», 312) traen un texto pensado para leer; lo demás, el texto por defecto. */
 export function errorEnPalabras(e: { code?: string; message?: string } | null | undefined, porDefecto: string): { error: string; red: boolean } {
   const m = e?.message ?? ''
   if (!e?.code || /^(08|57|53|PGRST0)/.test(e.code ?? '')) {
     return { error: SIN_SENAL, red: true }
   }
-  if ((e.code === '42501' || e.code === '22023') && m) {
+  if ((e.code === '42501' || e.code === '22023' || e.code === '55P03') && m) {
     return { error: m.charAt(0).toUpperCase() + m.slice(1) + (/[.:!?]$/.test(m) ? '' : '.'), red: false }
   }
   return { error: porDefecto, red: false }

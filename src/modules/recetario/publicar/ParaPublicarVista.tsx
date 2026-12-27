@@ -300,7 +300,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
       {filasLote && (
         <ul data-testid="filas-lote" style={{ listStyle: 'none', padding: 0, margin: '0 0 0.75rem', fontSize: '0.8rem' }}>
           {filasLote.filter(f => !resultadoTexto(f.resultado).ok).map(f => (
-            <li key={f.propuesta} style={{ padding: '0.25rem 0' }}><b>{nombreDe(f.propuesta)}</b>: {resultadoTexto(f.resultado).texto}</li>
+            <li key={f.propuesta} style={{ padding: '0.25rem 0' }}><b>{nombreDe(f.propuesta)}</b>: {resultadoTexto(f.resultado, f.detalle).texto}</li>
           ))}
         </ul>
       )}

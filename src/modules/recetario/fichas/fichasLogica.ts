@@ -296,7 +296,7 @@ export function cantidadTexto(cantidad: number | null, unidad: string | null): s
   if (unidad === 'a_gusto') return 'a gusto'
   if (cantidad === null) return unidad ? unidadTexto(unidad) : '—'
   const n = new Intl.NumberFormat('es-CR', { maximumFractionDigits: 3 }).format(cantidad)
-  return unidad ? `${n} ${unidadTexto(unidad)}` : n
+  return unidad ? `${n} ${unidad === 'porcion' && cantidad > 1 ? 'porciones' : unidadTexto(unidad)}` : n
 }
 
 /**

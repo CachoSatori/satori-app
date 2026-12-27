@@ -37,6 +37,8 @@ export interface LineaReceta {
 
 export interface RecetaLogica {
   id: string
+  /** `plato` como sub-receta (combo, mig 312): la línea y el rinde van en «porcion»; 8 «ud» no son 8 porciones. */
+  tipo?: 'plato' | 'preparacion' | 'reventa'
   rinde_cantidad: number
   rinde_unidad: string
   /** Para pedir la preparación en otra base que la del rinde (p. ej. rinde en ml, línea en g). */
@@ -193,7 +195,7 @@ function terminarSubrecetas(
     if (!hijo.ok) return hijo
 
     const rinde = rindeEnBase(sub)
-    if (!rinde) { faltante('rinde_invalido'); continue }
+    if (!rinde || (sub.tipo === 'plato' && (sub.rinde_unidad !== 'porcion' || l.unidad !== 'porcion'))) { faltante('rinde_invalido'); continue }
     const b = aBase(l.cantidad, l.unidad, rinde.base, sub.conversion)
     if (!b.ok) {
       if (b.motivo === 'no_costea') {

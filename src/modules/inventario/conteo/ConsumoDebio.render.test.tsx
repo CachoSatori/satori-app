@@ -17,45 +17,71 @@ beforeEach(() => { A.angosto = false; H.consumoProductoLeer.mockResolvedValue({ 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('Consumo · debió gastarse', () => {
-  it('parcial arriba, el total con «al menos» y «hasta», y las columnas con asterisco', async () => {
+  it('arriba: una sola franja, de más y de menos por separado, qué parte se compara y cuánta plata queda afuera', async () => {
     render(<ConsumoArea local="l" area="barra" />)
-    const c = await screen.findByTestId('consumo-comparacion')
-    expect(plano(c)).toMatch(/En los 3 productos que se pueden comparar: se gastó ₡ 196 100 · debió gastarse al menos ₡ 169 920 · diferencia hasta \+₡ 26 180 · 2 para mirar · 4 con ficha y sin poder comparar/)
-    expect(screen.getByText('PARCIAL: las fichas cubren el 91 % de la bebida vendida.')).toBeTruthy()
-    expect(screen.getByTestId('consumo-cobertura').textContent).toMatch(/fichas de bebida: 91 % de la venta.*hay ventas cargadas en 3 de los 7 días/)
-    expect(screen.getByRole('columnheader', { name: 'Diferencia*' })).toBeTruthy()
-    expect(screen.getByTestId('consumo-asterisco')).toBeTruthy()
-    expect(plano(screen.getByTestId('consumo-al-pie'))).toMatch(/ninguna ficha dice cuánto lleva: 1 producto · ₡ 3 000.*No es una diferencia/)
+    const c = plano(await screen.findByTestId('consumo-comparacion'))
+    expect(c).toMatch(/De más sin confirmar, hasta\+₡ 28 580De menos, al menos−₡ 2 400/)
+    expect(c).toMatch(/Se compara el 91 % de lo gastado: ₡ 196 100 de ₡ 215 500\. Queda afuera: sin ficha ₡ 3 000 · con ficha y sin poder comparar ₡ 15 000/)
+    expect(screen.getAllByText(/^Parcial/i, { selector: '.cons-franja strong, .est-aviso strong' }).map(x => x.textContent)).toEqual(['Parcial: las fichas cubren el 91 % de la bebida vendida.'])
+    expect(screen.getByTestId('consumo-totales').textContent).toMatch(/1 de 9 productos sin los dos conteos/)
+    expect((screen.getByTestId('consumo-como') as HTMLDetailsElement).open).toBe(false)
   })
-  it('la fila: debió, diferencia y colones; la más grande primero; sin ficha, «—»', async () => {
+  it('abierto solo lo seguro; a lo que le faltan fichas no se le dice «para mirar»; lo demás, plegado con su plata', async () => {
     render(<ConsumoArea local="l" area="barra" />)
-    const x = within(await screen.findByTestId('consumo-id14'))
-    expect([x.getByTestId('consumo-se-gasto').textContent, x.getByTestId('consumo-debio').textContent, x.getByTestId('consumo-diferencia').textContent, plano(x.getByTestId('consumo-diferencia-crc'))]).toEqual(['7,5', '5,973', '+1,53', '+₡ 27 480'])
-    expect(screen.getAllByTestId(/^consumo-id\d+$/)[0].dataset.testid).toBe('consumo-id14')
-    const w = within(screen.getByTestId('consumo-id20'))
-    expect([w.getByTestId('consumo-debio').textContent, w.getByTestId('consumo-diferencia').textContent, w.getByTestId('consumo-marca').textContent]).toEqual(['—', '—', 'ninguna ficha dice cuánto lleva'])
+    const m = within(await screen.findByTestId('seccion-mirar'))
+    expect(m.getAllByTestId(/^consumo-id\d+$/).map(x => x.dataset.testid)).toEqual(['consumo-id15'])
+    const f = screen.getByTestId('seccion-faltan') as HTMLDetailsElement
+    expect(f.open).toBe(false)
+    expect(plano(f)).toMatch(/^Todavía no se sabe: faltan fichas \(1\)hasta \+₡ 27 480.*No es un faltante/)
+    const x = within(within(f).getByTestId('consumo-id14'))
+    expect([x.getByTestId('consumo-se-gasto').textContent, x.getByTestId('consumo-debio').textContent, plano(x.getByTestId('consumo-diferencia')), plano(x.getByTestId('consumo-diferencia-crc'))]).toEqual(['7,5', '5,973', '+1,53 botella', '+₡ 27 480'])
+    const s = screen.getByTestId('seccion-sin_ficha') as HTMLDetailsElement
+    expect(s.open).toBe(false)
+    expect(plano(s)).toMatch(/^Sin ficha \(1\)₡ 3 000/)
+    expect(within(s).queryByTestId('consumo-diferencia')).toBeNull()
   })
-  it('con todo ligado no dice parcial ni pone asteriscos; los que salen de varios productos, en su renglón', async () => {
+  it('con todo ligado no hay franja ni «hasta»; los que salen de varios productos, en un renglón', async () => {
     H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo(COCINA_322) })
     render(<ConsumoArea local="l" area="cocina" />)
-    const c = await screen.findByTestId('consumo-comparacion')
-    expect(plano(c)).not.toMatch(/al menos|hasta/)
-    expect(plano(c)).toMatch(/«Ingrediente Ficticio I3 322» sale de 2 productos: se gastó 8 940 g · debió gastarse 8 600 g · diferencia \+340 \(\+₡ 2 624\) · ○ dentro de lo medible/)
-    expect(screen.queryByText(/las fichas cubren/)).toBeNull()
-    expect(screen.getByRole('columnheader', { name: 'Diferencia' })).toBeTruthy()
+    expect(plano(await screen.findByTestId('consumo-comparacion'))).not.toMatch(/al menos|hasta|Queda afuera/)
+    expect(screen.queryByTestId('consumo-franja')).toBeNull()
+    expect(within(screen.getByTestId('seccion-mirar')).getAllByTestId(/^consumo-id\d+$/).map(x => x.dataset.testid)).toEqual(['consumo-id19', 'consumo-id25'])
+    expect(plano(within(screen.getByTestId('seccion-bien')).getByTestId('consumo-id17'))).toMatch(/«Ingrediente Ficticio I3 322» sale de Producto Ficticio P3 y Producto Ficticio P3B.*\+₡ 2 624\+340 g8 940 g₡ 69 0008 6002 productos/)
+  })
+  it('con días sin ventas cargadas, todo ligado: parcial arriba, en el total y en cada fila, y dice cuántos faltan', async () => {
+    const r = { ...COCINA_322, grupos: COCINA_322.grupos.map(g => ({ ...g, parcial: true })), teorico: { ...COCINA_322.teorico, parcial: true, dias_con_venta: 4, dias_sin_venta: 3, comparados: { ...COCINA_322.teorico.comparados, parcial: true } } }
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo(r) })
+    render(<ConsumoArea local="l" area="cocina" />)
+    expect((await screen.findByTestId('consumo-franja')).textContent).toMatch(/^Parcial: faltan las ventas de 3 de los 7 días\./)
+    expect(plano(screen.getByTestId('consumo-comparacion'))).toMatch(/De más sin confirmar, hasta/)
+    expect(screen.getByTestId('seccion-mirar').textContent).toMatch(/Para mirar \(0\)Nada seguro para mirar: faltan ventas de 3 días/)
+    expect(within(screen.getByTestId('seccion-faltan')).getByTestId('consumo-id19').textContent).toMatch(/Se gastó de más, hasta/)
   })
   it('un toque en el producto abre los cuatro bloques', async () => {
     render(<ConsumoArea local="l" area="barra" />)
-    await userEvent.click(within(await screen.findByTestId('consumo-id14')).getByRole('button', { name: /Producto Ficticio X/ }))
+    await userEvent.click(within(await screen.findByTestId('consumo-id14')).getByRole('button', { name: /Producto Ficticio X/, hidden: true }))
     const d = plano(await screen.findByTestId('detalle-id14'))
     expect(H.consumoProductoLeer).toHaveBeenLastCalledWith('l', 'barra', '2026-11-02', '2026-11-09', 'id14')
     expect(d).toMatch(/debió gastarse al menos 5,973 · diferencia hasta \+1,53.*puede errar hasta 0,5 botella/)
     expect(d).toMatch(/1 · Conteos.*Había.*Depósito 322 8 · Frente 322 4,5.*Quedó.*2 · Compras.*a confirmar: no está sumada.*3 · Lo vendido.*VENTA FICTICIA TB × 30 \+ 2 de cortesía = 1,92.*4 · Sin ligar1 código vendido sin ficha podría llevarlo \(3 vendidos\)/)
   })
-  it('en el celular, tarjetas con «al menos» y «hasta»', async () => {
+  it('un código que cambió de ficha sale una vez por ficha, con las unidades de cada una y sin repetir la clave', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const v = { codigo: 'TB', nombre: 'VENTA FICTICIA TB', cortesia: 0, uds_cero: 0, publicada: null, incompleta: false }
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_322, detalle: { ...BARRA_322.detalle, vendido: [{ ...v, ficha_id: 'f1', ficha: 'Vieja', uds: 10, vendido: 0.6 }, { ...v, ficha_id: 'f2', ficha: 'Nueva', uds: 20, vendido: 2.4 }] } }) })
+    render(<ConsumoArea local="l" area="barra" />)
+    await userEvent.click(within(await screen.findByTestId('consumo-id14')).getByRole('button', { name: /Producto Ficticio X/, hidden: true }))
+    expect(plano(await screen.findByTestId('detalle-id14'))).toMatch(/TB \(ficha «Vieja»\) × 10 = 0,6 botella.*TB \(ficha «Nueva»\) × 20 = 2,4 botella/)
+    expect(error.mock.calls.filter(x => String(x[0]).includes('same key'))).toEqual([])
+    error.mockRestore()
+  })
+  it('en el celular, el número grande es la diferencia, con su rótulo; lo gastado va abajo, con el suyo', async () => {
     A.angosto = true
     render(<ConsumoArea local="l" area="barra" />)
-    expect(plano(await screen.findByTestId('consumo-id14'))).toMatch(/Debió gastarse, al menos5,973Diferencia, hasta\+1,53 \+₡ 27 480/)
+    const t = await screen.findByTestId('consumo-id15')
+    expect(plano(t.querySelector('.cons-tarjeta-cab strong') as HTMLElement)).toBe('−₡ 2 400')
+    expect(plano(t)).toMatch(/Se gastó de menos, al menos−₡ 2 400−3 udSe gastó42 ₡ 33 600Debió gastarse, al menos45Había \+ entró − quedó48 \+ 24 − 30/)
+    expect(plano(screen.getByTestId('consumo-id20'))).toMatch(/Se gastó₡ 3 000/)
   })
   it('sin la 322 en la base se ve como antes, y lo dice', async () => {
     H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_322, teorico: undefined }) })

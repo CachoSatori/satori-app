@@ -63,8 +63,8 @@ export function InvRevisionConteos({ local, rol, usuario, irALugares, irACostos 
       </div>
       {vista === 'conteos' && <ConteosArea key={`${local}:${area}`} local={local} area={area} rol={rol} usuario={usuario} mios={mios} />}
       {vista === 'stock' && <StockArea key={`${local}:${area}`} local={local} area={area} />}
-      {vista === 'consumo' && <SinContar key={local} local={local} irALugares={irALugares} irACostos={irACostos} />}
       {vista === 'consumo' && <ConsumoArea key={`${local}:${area}`} local={local} area={area} />}
+      {vista === 'consumo' && <SinContar key={local} local={local} irALugares={irALugares} irACostos={irACostos} />}
     </div>
   )
 }
@@ -339,7 +339,7 @@ function DetalleLugar(p: {
       {e && <PedirReconteo rol={p.rol} envio={e} onPedir={p.onPedirReconteo} />}
       {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (
         <div style={{ overflowX: 'auto' }}>
-          <table className="rev-tabla">
+          <table className="rev-tabla rev-lugar">
             <thead><tr>
               <th>Producto</th><th>Contado</th><th>Vez pasada</th><th>Compras</th><th>Consumo</th><th>Esperado</th><th>Marcas</th>
             </tr></thead>
@@ -347,16 +347,16 @@ function DetalleLugar(p: {
               {filas.map(f => { const x = esp?.porProducto.get(f.producto_id); const alerta = marcaEsperado(f, x); return (
                 <tr key={f.producto_id} data-testid={`fila-${f.producto_id}`}>
                   <td>{f.nombre} <small>{f.unidad}</small></td>
-                  <td>{f.contado === null && e?.no_esta?.some(n => n.producto_id === f.producto_id && n.estado !== 'se_queda') ? 'no está acá' : celda(f.contado)}</td>
-                  <td>{celda(f.vezPasada)}</td>
-                  <td>{celda(f.compras)}{f.aConfirmar > 0 && <small> · {f.aConfirmar} a confirmar</small>}{f.compartido && f.compras !== null && <small> · de las dos áreas</small>}</td>
-                  <td data-testid="consumo">{celda(f.consumo)}
+                  <td data-etq="Contado">{f.contado === null && e?.no_esta?.some(n => n.producto_id === f.producto_id && n.estado !== 'se_queda') ? 'no está acá' : celda(f.contado)}</td>
+                  <td data-etq="Vez pasada">{celda(f.vezPasada)}</td>
+                  <td data-etq="Compras">{celda(f.compras)}{f.aConfirmar > 0 && <small> · {f.aConfirmar} a confirmar</small>}{f.compartido && f.compras !== null && <small> · de las dos áreas</small>}</td>
+                  <td data-etq="Consumo" data-testid="consumo">{celda(f.consumo)}
                     {f.compartido && <small> · compartido con {NOMBRE_AREA[otraArea(area)]}: se ve en «Consumo»</small>}
                     {f.consumo === null && !f.compartido && f.lugares > 1 && <small> · en {f.lugares} lugares</small>}
                     {f.consumo === null && f.sinRegla > 0 && <small> · movimiento sin regla</small>}</td>
-                  <td data-testid="esperado">{x?.parcial && 'hasta '}{celda(x?.cantidad)}
-                    {x && (f.lugares > 1 || f.compartido) && <small> · {f.compartido ? 'total de las dos áreas' : `total de sus ${f.lugares} lugares`}</small>}</td>
-                  <td>
+                  <td data-etq="Esperado" data-testid="esperado">{x?.faltaCompra ? 'falta una compra' : <>{x?.parcial && 'hasta '}{celda(x?.cantidad)}</>}
+                    {x && !x.faltaCompra && (f.lugares > 1 || f.compartido) && <small> · {f.compartido ? 'total de las dos áreas' : `total de sus ${f.lugares} lugares`}</small>}</td>
+                  <td className="rev-marcas">
                     {alerta && <span className="rev-marca" data-testid="marca-esperado">{alerta}</span>}
                     {f.fueraBanda && <span className="rev-marca">{f.fueraConfirmado ? '⚑ confirmó un valor fuera de banda' : '⚑ a confirmar: muy distinto a la vez pasada'}</span>}
                     {f.fueraBanda && !f.fueraConfirmado && e && !lector && (

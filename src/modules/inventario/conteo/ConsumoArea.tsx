@@ -17,8 +17,8 @@ import {
 import { otraArea } from './compartidosLogica'
 import { DetalleConsumo, LIGAR } from './DetalleConsumo'
 import {
-  avisoParcial, colonesConSigno, conSigno, filaDebio, gruposJuntos, marcaGrupo, ordenar, textoCoberturaFichas, textoComparados, textoCortesias, textoDebio,
-  type Debio, type FilaDebio, type Grupo,
+  SIN_COMPARADOS, colonesConSigno, conSigno, franja, marcaGrupo, montoSeccion, queFalta, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoReparto,
+  type Debio, type Renglon, type Seccion,
 } from './debioLogica'
 
 export function ConsumoArea({ local, area }: { local: string; area: Area }) {
@@ -70,21 +70,17 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const k = consumo.compartidos
   const [negativos, sinCosto] = [c.negativos - k.negativos, c.sinCosto - k.sinCosto]
   const d = consumo.debio
-  const filas = d ? ordenar(consumo.productos, d) : consumo.productos
-  const aviso = d ? avisoParcial(d.teorico) : null
-  const detalle = (f: FilaConsumo) => abierto === f.producto_id && consumo.desde && consumo.hasta
-    ? <DetalleConsumo local={local} area={area} desde={consumo.desde} hasta={consumo.hasta} producto={f.producto_id} grupo={d?.grupos.find(g => g.productos.includes(f.producto_id)) ?? null} /> : null
-  const abrir = (id: string) => setAbierto(x => (x === id ? null : id))
+  const aviso = d && franja(d.teorico)
+  const { desde: del, hasta: al } = consumo
+  const lista = (renglones: Renglon[]) => (
+    <Lista renglones={renglones} angosto={angosto} debio={!!d} abierto={abierto} onAbrir={id => setAbierto(x => (x === id ? null : id))}
+      motivo={f => textoMotivo(f, fechaLarga, del, al)}
+      detalle={x => del && al ? <DetalleConsumo local={local} area={area} desde={del} hasta={al} producto={x.id} grupo={x.grupo} /> : null} />
+  )
   const otrasFechas = mirarOtra && otra?.clave === `${local}:${area}` ? fechasDistintas(consumo, area, otra.fechas, fechaLarga) : null
   return (
     <div className="cnt-paso" data-testid="consumo-area">
-      <p className="cnt-nota" data-testid="consumo-periodo">
-        <strong>{NOMBRE_AREA[area]}</strong>
-        {consumo.desde
-          ? <> · del {fechaLarga(consumo.desde)} al {fechaLarga(consumo.hasta)} ({consumo.dias} {consumo.dias === 1 ? 'día' : 'días'})</>
-          : <> · conteo del {fechaLarga(consumo.hasta)} (primer conteo: falta el anterior)</>}
-      </p>
-      <div className="cnt-subnav" style={{ flexWrap: 'wrap' }}>
+      <div className="cons-periodo">
         <label className="cnt-local">Desde{' '}
           <select aria-label="Desde" value={consumo.desde ?? ''} onChange={e => setDesde(e.target.value || null)}>
             {!consumo.desde && <option value="">—</option>}
@@ -97,15 +93,27 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
           </select>
         </label>
       </div>
-
-      <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c, k.productos)}{d && ` · ${textoCoberturaFichas(d.teorico)}`}
-        {d && consumo.dias !== null && d.teorico.diasConVenta < consumo.dias && ` · hay ventas cargadas en ${d.teorico.diasConVenta} de los ${consumo.dias} días`}</p>
-      {c.parcial && (
-        <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>
-          Un producto entra cuando tiene número en todos sus lugares, aprobados, en las dos fechas. Cada fila dice qué le falta.
-        </Aviso>
+      {hasta === null && masNueva && (
+        <p className="cnt-nota" role="note" data-testid="consumo-mas-nueva">
+          Hay un conteo más nuevo, del {fechaLarga(masNueva)}, aprobado solo a medias. Para verlo, elegilo en «Hasta».
+        </p>
       )}
-      {aviso && <Aviso tipo="atencion" titulo={aviso.titulo}>{aviso.texto} <a href={LIGAR}>Ligar ›</a></Aviso>}
+      {aviso && <p className="cons-franja" role="status" data-testid="consumo-franja"><strong>{aviso.titulo}</strong> {aviso.texto}{aviso.ligar && <> <a href={LIGAR}>Ligar ›</a></>}</p>}
+      {!d && c.parcial && (
+        <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>Cada fila dice qué le falta.</Aviso>
+      )}
+      {d && <Resumen d={d} total={hayColones ? consumo.seGastoCrc : 0} />}
+      <p className="cnt-nota" data-testid="consumo-totales">
+        <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong>
+        {' · '}<span data-testid="consumo-periodo">{NOMBRE_AREA[area]}, {consumo.desde ? <>{consumo.dias} {consumo.dias === 1 ? 'día' : 'días'}</> : 'primer conteo: falta el anterior'}</span>
+        {!d && <> · debió gastarse — <small>{consumo.desde ? '(todavía no está en la base)' : '(sale con el segundo conteo)'}</small></>}
+        {c.parcial && d && <> · {c.productos - c.conConsumo} de {c.productos} productos sin los dos conteos</>}
+        {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
+        {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
+      </p>
+
+      {d ? <Secciones d={d} consumo={consumo} lista={lista} /> : lista(consumo.productos.map(f => ({ id: f.producto_id, seccion: 'sin_ficha', filas: [f], grupo: null, junto: false })))}
+
       {(['desde', 'hasta'] as const).map(x => {
         const faltan = consumo[x] ? faltaContar(consumo, x, area) : []
         return faltan.length > 0 && (
@@ -114,147 +122,194 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
           </p>
         )
       })}
-      {otrasFechas && <p className="cnt-nota" role="note" data-testid="consumo-otras-fechas">{otrasFechas}</p>}
-      {hasta === null && masNueva && (
-        <p className="cnt-nota" role="note" data-testid="consumo-mas-nueva">
-          Hay un conteo más nuevo, del {fechaLarga(masNueva)}, aprobado solo a medias. Para verlo, elegilo en «Hasta».
-        </p>
-      )}
-      <p className="cnt-nota" data-testid="consumo-totales">
-        <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong>{!d && <> · debió gastarse — <small>(todavía no está en la base)</small></>}
-        {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
-        {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
-      </p>
-      {d && <Comparacion d={d} />}
       {k.productos > 0 && (
         <p className="cnt-nota" data-testid="consumo-compartidos">
           <strong>Compartidos (Barra y Cocina): se gastó {colonesTexto(k.seGastoCrc)}</strong> · fuera del total de {NOMBRE_AREA[area]} · {k.conConsumo} de {k.productos} con consumo
           {k.negativos > 0 && <> · {k.negativos} {k.negativos === 1 ? 'negativo' : 'negativos'} sin sumar</>}
           {k.sinCosto > 0 && <> · {k.sinCosto} sin costo (no suman)</>}
+          {d && d.teorico.compartidos.grupos > 0 && <> · diferencia {d.teorico.compartidos.parcial ? 'hasta ' : ''}{colonesConSigno(d.teorico.compartidos.diferencia)}</>}
           . Con las mismas fechas, es la misma línea en Barra y en Cocina: se suma una sola vez.
         </p>
       )}
-      <p className="cnt-nota" data-testid="consumo-costo-al">
-        Colones: lo que se gastó × el costo al {fechaLarga(consumo.hasta)} (promedio de las compras de los 90 días anteriores, sin IVA).
-      </p>
-
-      {angosto ? (
-        <ul className="cons-tarjetas" data-testid="consumo-tarjetas">
-          {filas.map(f => <TarjetaConsumo key={f.producto_id} f={f} x={d && filaDebio(f, d)} abierto={abierto === f.producto_id} onAbrir={() => abrir(f.producto_id)} detalle={detalle(f)}
-            motivo={textoMotivo(f, fechaLarga, consumo.desde, consumo.hasta)} />)}
-        </ul>
-      ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table className="rev-tabla">
-            <thead><tr><th>Producto</th><th>Había</th><th>Entró</th><th>Quedó</th><th>Se gastó</th><th>₡</th><th>Debió gastarse{aviso && '*'}</th>{d && <><th>Diferencia{aviso && '*'}</th><th>₡ de diferencia</th></>}</tr></thead>
-            <tbody>
-              {filas.map(f => {
-                const x = d && filaDebio(f, d)
-                const motivo = textoMotivo(f, fechaLarga, consumo.desde, consumo.hasta)
-                return (
-                  <Fragment key={f.producto_id}>
-                  <tr data-testid={`consumo-${f.producto_id}`} className={f.negativo ? 'rev-negativo' : undefined}>
-                    <td>
-                      <NombreConsumo f={f} puede={!!d} abierto={abierto === f.producto_id} onAbrir={() => abrir(f.producto_id)} />
-                      {motivo && <><br /><span className={`rev-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span></>}
-                      {x?.marca && <span className="rev-marca" data-testid="consumo-marca">{x.marca}</span>}
-                      {marcasFila(f).map(m => <span key={m} className="rev-marca">{m}</span>)}
-                    </td>
-                    <td>{celda(f.habia)}</td>
-                    <td>{celda(f.entro)}</td>
-                    <td>{celda(f.quedo)}</td>
-                    <td data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{celda(f.seGasto)}</td>
-                    <td data-testid="consumo-colones">{colonesTexto(f.colones)}</td>
-                    <td data-testid="consumo-debio">{celda(x?.debio)}</td>
-                    {x && <><td data-testid="consumo-diferencia">{conSigno(x.diferencia)}</td><td data-testid="consumo-diferencia-crc">{colonesConSigno(x.diferenciaCrc)}</td></>}
-                  </tr>
-                  {abierto === f.producto_id && <tr><td colSpan={9}>{detalle(f)}</td></tr>}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {aviso && <p className="cnt-nota" data-testid="consumo-asterisco">* «Debió gastarse» es lo mínimo que se sabe y la diferencia, lo máximo: con más fichas ligadas, una diferencia en más solo puede bajar.</p>}
-      {d && <AlPie d={d} />}
+      {otrasFechas && <p className="cnt-nota" role="note" data-testid="consumo-otras-fechas">{otrasFechas}</p>}
       {consumo.compradoSinLugar.productos > 0 && (
         <p className="cnt-nota" data-testid="consumo-sin-lugar">
           Comprado en el período y sin lugar de conteo: {consumo.compradoSinLugar.productos} productos ·{' '}
           {colonesTexto(consumo.compradoSinLugar.compradoCrc)}. De eso no hay consumo real: se ubican en «Lugares».
         </p>
       )}
+      <details className="cons-plegado cons-como" data-testid="consumo-como">
+        <summary><span>Cómo se calcula</span></summary>
+        <ul>
+          <li data-testid="consumo-cobertura">{textoCobertura(c, k.productos)}. Un producto entra cuando tiene número en todos sus lugares, aprobados, en las dos fechas.</li>
+          <li><strong>Se gastó</strong> = había + entró − quedó.</li>
+          {d && (
+            <>
+              <li><strong>Debió gastarse</strong> = lo vendido × lo que lleva cada ficha ese día, más las cortesías. {textoDebio(d.teorico, colonesTexto)}</li>
+              <li><strong>De más:</strong> se fue producto que ninguna venta explica. <strong>De menos:</strong> porciones chicas, una ficha que pide de más o una compra sin cargar.</li>
+              <li><strong>Parcial:</strong> si falta venta o le faltan fichas, «debió gastarse» es lo mínimo que se sabe. Por eso lo que sale de más va en «Todavía no se sabe», y lo que sale de menos sí se puede mirar.</li>
+              {textoCortesias(d.teorico, colonesTexto) && <li>{textoCortesias(d.teorico, colonesTexto)}</li>}
+            </>
+          )}
+          <li data-testid="consumo-costo-al">Colones: cantidad × el costo al {fechaLarga(consumo.hasta)} (promedio de las compras de los 90 días anteriores, sin IVA).</li>
+        </ul>
+      </details>
     </div>
   )
 }
 
-// Lo que se gastó contra lo que debió gastarse, solo donde se puede comparar (lo mismo de los dos lados), y los que van juntos.
-function Comparacion({ d }: { d: Debio }) {
-  const t = d.teorico
-  const debio = textoDebio(t, colonesTexto)
-  const juntos = gruposJuntos(d)
+// Lo primero que se lee: cuánto se gastó de más y de menos (por separado: juntos se tapan), y sobre qué parte de lo gastado se sabe.
+function Resumen({ d, total }: { d: Debio; total: number }) {
+  const t = d.teorico; const k = t.comparados
+  if (k.grupos === 0) return <p className="cnt-nota" data-testid="consumo-comparacion"><strong>{SIN_COMPARADOS}</strong></p>
+  const r = textoReparto(t, total, x => colonesTexto(x).replace(' ', '\u00a0'))      // que el ₡ no quede solo en un renglón
   return (
     <div data-testid="consumo-comparacion">
-      <p className="cnt-nota"><strong>{textoComparados(t, colonesTexto)}</strong>
-        {t.comparados.mirar > 0 && <> · {t.comparados.mirar} para mirar</>}
-        {t.sinComparar > 0 && <> · {t.sinComparar} con ficha y sin poder comparar (cada fila dice qué le falta)</>}</p>
-      {debio && <p className="cnt-nota">{debio}</p>}
-      {t.compartidos.grupos > 0 && <p className="cnt-nota">Aparte, lo que se cuenta entre las dos áreas: diferencia {t.compartidos.parcial ? 'hasta ' : ''}{colonesConSigno(t.compartidos.diferencia)}.</p>}
-      {juntos.length > 0 && (
-        <ul className="cons-juntos" aria-label="Se comparan juntos">
-          {juntos.map(g => <li key={g.id} data-testid={`grupo-${g.id}`}><strong>«{g.ingredientes.join('» y «')}»</strong> sale de {g.productos.length} productos: {textoJuntos(g)}</li>)}
-        </ul>
-      )}
+      <dl className="cons-resumen">
+        <div className={k.parcial ? 'dudoso' : undefined}><dt>De más{k.parcial && ' sin confirmar, hasta'}</dt><dd>{colonesConSigno(k.deMas)}</dd></div>
+        <div><dt>De menos{k.parcial && !!k.deMenos && ', al menos'}</dt><dd>{colonesConSigno(k.deMenos)}</dd></div>
+      </dl>
+      <p className="cnt-nota"><strong>{r.comparado}</strong>{r.afuera && <> {r.afuera}</>}</p>
     </div>
   )
-}
-function textoJuntos(g: Grupo): string {
-  if (g.diferencia === null) {
-    return g.estado === 'negativo' ? 'uno da negativo: falta una compra o un conteo' : g.sinNumero.length > 0 ? `falta el número de ${g.sinNumero.map(n => `«${n}»`).join(' y ')}` : 'falta un dato para compararlos'
-  }
-  const n = (x: number | null) => (g.tipo === 'colones' ? colonesTexto(x) : `${celda(x)} ${g.unidad ?? ''}`.trim())
-  const enColones = g.tipo === 'colones' || g.diferenciaCrc === null ? '' : ` (${colonesConSigno(g.diferenciaCrc)})`
-  const marca = marcaGrupo(g)
-  return `se gastó ${n(g.seGasto)} · debió gastarse ${g.parcial ? 'al menos ' : ''}${n(g.debio)} · diferencia ${g.parcial ? 'hasta ' : ''}${g.tipo === 'colones' ? colonesConSigno(g.diferencia) : conSigno(g.diferencia)}${enColones}${marca ? ` · ${marca}` : ''}`
-}
-function AlPie({ d: { teorico: t } }: { d: Debio }) {
-  const cortesias = textoCortesias(t, colonesTexto)
-  return (
-    <div data-testid="consumo-al-pie">
-      {t.sinFicha.productos > 0 && (
-        <p className="cnt-nota">Se gastó y ninguna ficha dice cuánto lleva: {t.sinFicha.productos} {t.sinFicha.productos === 1 ? 'producto' : 'productos'} · {colonesTexto(t.sinFicha.seGasto)}
-          {t.sinFicha.sinCosto > 0 && ` (${t.sinFicha.sinCosto} sin costo, no suman)`}. No es una diferencia: falta ligar un ingrediente, o el producto no va en recetas (se marca en «Productos»). <a href={LIGAR}>Ligar ›</a></p>
-      )}
-      {cortesias && <p className="cnt-nota">{cortesias}</p>}
-    </div>
-  )
-}
-function NombreConsumo({ f, puede, abierto, onAbrir }: { f: FilaConsumo; puede: boolean; abierto: boolean; onAbrir: () => void }) {
-  return puede
-    ? <button type="button" className="cnt-link" aria-expanded={abierto} title="De dónde sale" onClick={onAbrir}>{f.nombre} <small>{f.unidad}</small> {abierto ? '▾' : '›'}</button>
-    : <>{f.nombre} <small>{f.unidad}</small></>
 }
 
-// Celular: una tarjeta por producto (nombre y motivo arriba, los cinco números en dos renglones, colones a la derecha).
-function TarjetaConsumo({ f, x, motivo, abierto, onAbrir, detalle }: { f: FilaConsumo; x: FilaDebio | null; motivo: string | null; abierto: boolean; onAbrir: () => void; detalle: React.ReactNode }) {
+const TITULO: Readonly<Record<Seccion, string>> = {
+  mirar: 'Para mirar', negativo: '⚠ Dan negativo: falta una compra o un conteo', faltan: 'Todavía no se sabe', bien: 'Bien: lo que puede errar el conteo',
+  sin_comparar: 'Con ficha y sin poder comparar', sin_ficha: 'Sin ficha', no_van: 'No van en recetas',
+}
+// «Para mirar» abierta; el resto, juntos y plegados, con su plata a la vista.
+function Secciones({ d, consumo, lista }: { d: Debio; consumo: Consumo; lista: (x: Renglon[]) => React.ReactNode }) {
+  const s = secciones(consumo.productos, d)
+  const falta = queFalta(d.teorico)
+  const nota: Partial<Record<Seccion, React.ReactNode>> = {
+    faltan: <>Se gastó más de lo que piden las fichas, pero {d.teorico.parcial ? falta : 'faltan fichas de la otra área o un dato'}: puede no faltar nada. No es un faltante.</>,
+    sin_comparar: 'Cada uno dice qué le falta: un conteo, el costo o un dato para convertir.',
+    sin_ficha: <>Ninguna ficha dice cuánto llevan, o no van en recetas (se marca en «Productos»). No es una diferencia. <a href={LIGAR}>Ligar ›</a></>,
+  }
   return (
-    <li className={`cons-tarjeta${f.negativo ? ' rev-negativo' : ''}`} data-testid={`consumo-${f.producto_id}`}>
+    <>
+      <section data-testid="seccion-mirar" className="cons-seccion">
+        <h3>{TITULO.mirar} ({s.mirar.length})</h3>
+        {s.mirar.length > 0 ? lista(s.mirar)
+          : <p className="cnt-nota">{s.faltan.length > 0 ? `Nada seguro para mirar: ${d.teorico.parcial ? falta : 'faltan datos'}.` : d.teorico.comparados.grupos > 0 ? 'Nada: todo lo que se compara da dentro de lo que puede errar el conteo.' : 'Nada todavía.'}</p>}
+      </section>
+      {(['negativo', 'faltan', 'bien', 'sin_comparar', 'sin_ficha', 'no_van'] as const).map(k => s[k].length > 0 && (
+        <details key={k} className={`cons-plegado${k === 'negativo' ? ' rev-rojo' : ''}`} data-testid={`seccion-${k}`}>
+          <summary><span>{TITULO[k]}{k === 'faltan' && d.teorico.parcial && `: ${falta}`} ({s[k].length})</span><strong>{montoSeccion(k, s[k], d.teorico, colonesTexto)}</strong></summary>
+          {nota[k] && <p className="cnt-nota">{nota[k]}</p>}
+          {lista(s[k])}
+        </details>
+      ))}
+    </>
+  )
+}
+
+interface PropsLista {
+  renglones: Renglon[]; angosto: boolean; debio: boolean; abierto: string | null; onAbrir: (id: string) => void
+  motivo: (f: FilaConsumo) => string | null; detalle: (x: Renglon) => React.ReactNode
+}
+// En el celular, una tarjeta por renglón; en la compu, la tabla. Los mismos números, con el mismo rótulo.
+function Lista(p: PropsLista) {
+  const x = p.renglones
+  if (p.angosto) return <ul className="cons-tarjetas" data-testid="consumo-tarjetas">{x.map(r => <Tarjeta key={r.id} r={r} p={p} />)}</ul>
+  const conDif = p.debio && x.some(r => r.grupo)
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table className="rev-tabla cons-tabla">
+        <thead><tr><th>Producto</th>{conDif && <th>Diferencia</th>}<th>Se gastó</th>{(conDif || !p.debio) && <th>Debió gastarse</th>}<th>Había + entró − quedó</th></tr></thead>
+        <tbody>
+          {x.map(r => {
+            const f = r.filas[0]; const g = r.grupo; const n = numeros(r)
+            return (
+              <Fragment key={r.id}>
+                <tr data-testid={`consumo-${r.id}`} className={f.negativo ? 'rev-negativo' : undefined}>
+                  <td><Nombre r={r} p={p} /><Marcas r={r} p={p} /></td>
+                  {conDif && <td>{g && g.diferencia !== null ? <Diferencia r={r} /> : '—'}</td>}
+                  <td><span data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{n.gasto}</span>{r.junto && ` ${n.unidad}`}<br /><small data-testid="consumo-colones">{n.colones}</small></td>
+                  {(conDif || !p.debio) && <td>{g && (g.parcial || g.parte) && g.debio !== null && <small>al menos </small>}<span data-testid="consumo-debio">{n.debio}</span></td>}
+                  <td>{r.junto ? `${r.filas.length} productos` : <Cuenta f={f} />}</td>
+                </tr>
+                {p.abierto === r.id && <tr><td colSpan={5}><Abierto r={r} p={p} /></td></tr>}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+function numeros(r: Renglon) {
+  const f = r.filas[0]; const g = r.grupo
+  if (!r.junto || !g) return { gasto: celda(f.seGasto), debio: celda(g?.debio), colones: colonesTexto(f.colones), unidad: f.unidad }
+  const n = (x: number | null) => (g.tipo === 'colones' ? colonesTexto(x) : celda(x))
+  const plata = r.filas.some(x => x.colones !== null) ? r.filas.reduce((a, x) => a + (x.colones ?? 0), 0) : null
+  return { gasto: n(g.seGasto), debio: n(g.debio), colones: g.tipo === 'colones' ? '' : colonesTexto(plata), unidad: g.unidad ?? '' }
+}
+function Cuenta({ f }: { f: FilaConsumo }) {
+  return <span className="cons-cuenta"><span>{celda(f.habia)}</span> + <span>{celda(f.entro)}</span> − <span>{celda(f.quedo)}</span></span>
+}
+function Nombre({ r, p }: { r: Renglon; p: PropsLista }) {
+  const f = r.filas[0]; const abierto = p.abierto === r.id
+  const n = r.junto ? <>«{r.grupo?.ingredientes.join('» y «')}» <small>sale de {r.filas.map(x => x.nombre).join(' y ')}</small></> : <>{f.nombre} <small>{f.unidad}</small></>
+  return p.debio ? <button type="button" className="cnt-link" aria-expanded={abierto} title="De dónde sale" onClick={() => p.onAbrir(r.id)}>{n} {abierto ? '▾' : '›'}</button> : n
+}
+function Marcas({ r, p }: { r: Renglon; p: PropsLista }) {
+  const marca = r.grupo && marcaGrupo(r.grupo)
+  return (
+    <>
+      {r.filas.map(f => {
+        const m = p.motivo(f); const de = r.junto ? `${f.nombre}: ` : ''
+        return (
+          <Fragment key={f.producto_id}>
+            {m && <span className={`rev-marca cons-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{de}{m}</span>}
+            {marcasFila(f).map(y => <span key={y} className="rev-marca cons-marca">{de}{y}</span>)}
+          </Fragment>
+        )
+      })}
+      {marca && <span className="rev-marca cons-marca" data-testid="consumo-marca">{marca}</span>}
+    </>
+  )
+}
+// El número grande: la diferencia en colones (en cantidad, si no hay costo), siempre con su rótulo.
+function Diferencia({ r }: { r: Renglon }) {
+  const g = r.grupo
+  if (!g || g.diferencia === null) return null
+  const enCrc = g.diferenciaCrc !== null
+  const cant = g.tipo === 'colones' ? null : <span data-testid="consumo-diferencia">{conSigno(g.diferencia)} {g.unidad}</span>
+  return (
+    <div className={`cons-dif${r.seccion === 'mirar' ? '' : ' apagado'}`}>
+      <small>{rotuloDiferencia(g)}</small>
+      <strong>{enCrc ? <span data-testid="consumo-diferencia-crc">{colonesConSigno(g.diferenciaCrc)}</span> : cant}</strong>
+      {enCrc && cant}
+    </div>
+  )
+}
+function Abierto({ r, p }: { r: Renglon; p: PropsLista }) {
+  return (
+    <>
+      {r.junto && <ul className="cons-juntos">{r.filas.map(f => <li key={f.producto_id}>{f.nombre}: <Cuenta f={f} /> = {celda(f.seGasto)} {f.unidad} · {colonesTexto(f.colones)}</li>)}</ul>}
+      {p.detalle(r)}
+    </>
+  )
+}
+function Tarjeta({ r, p }: { r: Renglon; p: PropsLista }) {
+  const f = r.filas[0]; const g = r.grupo; const n = numeros(r)
+  const conDif = !!g && g.diferencia !== null
+  const colones = <span data-testid="consumo-colones">{n.colones}</span>
+  return (
+    <li className={`cons-tarjeta${f.negativo ? ' rev-negativo' : ''}`} data-testid={`consumo-${r.id}`}>
       <div className="cons-tarjeta-cab">
-        <span><NombreConsumo f={f} puede={!!x} abierto={abierto} onAbrir={onAbrir} /></span>
-        <strong data-testid="consumo-colones">{colonesTexto(f.colones)}</strong>
+        <span><Nombre r={r} p={p} /></span>
+        {conDif ? <Diferencia r={r} /> : <div className="cons-dif apagado"><small>Se gastó</small><strong>{colones}</strong></div>}
       </div>
-      {motivo && <span className={`rev-marca cons-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span>}
-      {x?.marca && <span className="rev-marca cons-marca" data-testid="consumo-marca">{x.marca}</span>}
-      {marcasFila(f).map(m => <span key={m} className="rev-marca cons-marca">{m}</span>)}
+      <Marcas r={r} p={p} />
       <dl className="cons-numeros">
-        <div><dt>Había</dt><dd>{celda(f.habia)}</dd></div>
-        <div><dt>Entró</dt><dd>{celda(f.entro)}</dd></div>
-        <div><dt>Quedó</dt><dd>{celda(f.quedo)}</dd></div>
-        <div><dt>Se gastó</dt><dd data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{celda(f.seGasto)}</dd></div>
-        <div><dt>Debió gastarse{x?.parcial && x.debio !== null && ', al menos'}</dt><dd data-testid="consumo-debio">{celda(x?.debio)}</dd></div>
-        {x && <div><dt>Diferencia{x.parcial && x.diferencia !== null && ', hasta'}</dt><dd><span data-testid="consumo-diferencia">{conSigno(x.diferencia)}</span>{x.diferenciaCrc !== null && <small data-testid="consumo-diferencia-crc"> {colonesConSigno(x.diferenciaCrc)}</small>}</dd></div>}
+        <div><dt>Se gastó</dt><dd><span data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{n.gasto}</span>{r.junto && ` ${n.unidad}`}{conDif && <small> {colones}</small>}</dd></div>
+        {(g || !p.debio) && <div><dt>Debió gastarse{g && (g.parcial || g.parte) && g.debio !== null && ', al menos'}</dt><dd data-testid="consumo-debio">{n.debio}</dd></div>}
+        {!r.junto && <div><dt>Había + entró − quedó</dt><dd><Cuenta f={f} /></dd></div>}
       </dl>
-      {detalle}
+      {p.abierto === r.id && <Abierto r={r} p={p} />}
     </li>
   )
 }

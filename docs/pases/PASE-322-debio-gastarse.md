@@ -9,11 +9,11 @@
     valían cada día; la cobertura por rubro; lo que no se pudo.
   - `inv_consumo_teorico(local, desde, hasta)`: por ingrediente, lo vendido y las cortesías; sin decidir, incompletos y cortesías sin detalle.
   - `inv_consumo_producto(local, área, desde, hasta, producto)`: todo lo de `inv_consumo_real`, igual, más debió gastarse, diferencia, margen,
-    coberturas y «esperado». Con `producto`, de dónde sale.
+    coberturas, `reparto` (a dónde va cada colón de lo gastado: suma justo el total) y «esperado». Con `producto`, de dónde sale.
 - Pantalla: «🗂 Ver conteos» → «Consumo», y «Esperado» en la revisión de un lugar. Guía 6.16, Tareas 6 y 7 bis.
 - **No** toca Caja ni `cash_movements` (I5), sagrados, `inv_movimientos`, `inv_stock`, `inv_consumo_real` ni Edge. Sin `pg_net`.
-- **Va después de la 309 (#648) y la 312 (#652)**: la guarda se para si falta alguna. Con la 321 (#687) puesta antes,
-  la batería da lo mismo; no la necesita ni usa lo que contesta `_recetario_arbol_error`. Si entra otra de número mayor antes, se renumera (R16).
+- **Va después de la 309 (#648) y la 312 (#652)**: la guarda se para si falta alguna. La rama está apilada sobre la **321 (#687)** y usa su
+  misma regla de porciones; no la necesita para correr. Si entra otra de número mayor antes, se renumera (R16).
 
 ## La semana, a mano (ficticia: la siembra de `322_pruebas.sql`)
 A es el primer conteo y B, siete días después. Entra lo del día A y no lo del día B.
@@ -27,7 +27,8 @@ A es el primer conteo y B, siete días después. Entra lo del día A y no lo del
 | J, 1 kilo da 450 ml de IJ y 12,5 ud de IK | 20 − 10 | 10 | 3 000 ÷ 450 + 30 ÷ 12,5 = 9,0667 | 0 | **+0,9333** | × 3 000 = 2 800 |
 
 La compra de X «a confirmar» y la de V del día B no entran. **Margen de X:** 4 lecturas × un octavo = 0,5 botella.
-**Total comparado de Barra (X, V, Y):** 196 100 − (167 760 + 2 160) = **26 180**. **Cobertura de bebida:** 14 300 ÷ 15 800 = 90,5 % → parcial.
+**Total comparado de Barra (X, V, Y):** 196 100 − (167 760 + 2 160) = **26 180** (de más 28 580, de menos −2 400).
+**Reparto:** comparado 196 100 + con ficha y sin comparar 15 000 + sin ficha 3 000 + no va en recetas 1 400 = 215 500, lo gastado. **Cobertura de bebida:** 14 300 ÷ 15 800 = 90,5 % → parcial.
 
 ## Un día, a mano: A+1 (casos D de la batería)
 Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decidir.
@@ -49,6 +50,10 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
 | Cada venta usa la versión, el vínculo y el aprovechamiento de su día; retiros y correcciones, por `_recetario_vigente` | B03 a B08 |
 | Sin decidir no descuenta y baja la cobertura. Incompleta descuenta lo que sabe y también la baja | B02, B10, B11, B16 |
 | Un combo descuenta lo de sus platos una vez; el plato suelto, por su propio código | B09 |
+| Una línea en porciones cuenta solo si la ficha de adentro rinde en porciones, sea del tipo que sea (regla de la 321) | B19 |
+| Un día del período sin ninguna factura cargada: todo es parcial (totales, cada producto y «Esperado») | E08, E09 |
+| Un producto que también usa una ficha de la otra área mira las dos coberturas | E10 |
+| Un código que cambió de ficha: las unidades de cada una | F05 |
 | Líneas en ₡0 con ficha: cortesía, de comida o bebida según el área de la ficha; fuera de la diferencia | A01, A14 |
 | Los totales comparan los mismos productos de los dos lados; lo que ninguna ficha lleva va aparte | A11 |
 | Un producto de un solo lugar: el mismo «se gastó» que la revisión | E01, E02 |
@@ -56,6 +61,9 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
 | Un ingrediente que sale de productos de las dos áreas: el mismo número en las dos y fuera del total de cada una | E07 |
 
 **Limitaciones conocidas**
+- **Supone que se cuenta a la apertura.** Si un área cuenta de noche, lo que ya se vendió ese día queda del lado equivocado: hay que avisarlo
+  antes de publicar fichas de Cocina (hallazgo 6 de la ronda 1; no se hizo).
+- Un día que el local cierra cuenta como «sin ventas cargadas». En prod, los últimos 91 días tienen facturas todos.
 - La comida del personal no se anota todavía (PR 12): queda dentro de la diferencia y la pantalla lo dice.
 - Una preparación contada no se desarma (N7 no existe).
 - «Podrían llevarlo» son todos los códigos sin ficha del rubro, no una adivinanza por producto.
@@ -72,17 +80,18 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
 
 ## Después (solo lectura en PROD)
 1. Ledger: 1 fila `322`, `recetario_debio_gastarse`.
-2. `md5(prosrc)`: `_inv_teorico_nucleo` `c5938d0143422815aa5f613df7b489d8` · `inv_consumo_producto` `9543e5e14d552085bd270a841cecacc7` ·
+2. `md5(prosrc)`: `_inv_teorico_nucleo` `338be4abb8716975dda2efb9f1198e27` · `inv_consumo_producto` `a67e149c966cf88d0f0aa9e4b8c1738e` ·
    `inv_consumo_teorico` `2b77bbe33fc0faad626df351f17eebbe`. `anon`: ninguna. `authenticated`: las dos públicas, la interna no.
 3. Con el JWT del dueño en `begin read only … rollback`: `inv_consumo_producto('santa-teresa', 'barra')` contesta en menos de 3 s, y sus
    `productos` son los de `inv_consumo_real`. Con el de cocina, 42501.
 
 ## Pruebas
-- `python3 scripts/sql/322_pruebas.py` → **322-OK: 91 de 91 · 34 mutaciones muerden · rollback ok**, en Postgres 16 local, sin la 321 y con la 321 antes. **En staging no se
+- `python3 scripts/sql/322_pruebas.py` → **322-OK: 103 de 103 · 41 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 321 (`26926ef2`) antes. **En staging no se
   corrió** (pedido del coordinador): hay que correrla ahí, descartada, antes de pedir la firma.
 - Mutaciones de la fila 10: usar la versión de hoy (m01), ignorar el retiro (m02, m03), un total sin decir que es parcial (m07, m08, y en la
   pantalla). Además: vínculo de hoy, juego de productos, cobertura, cortesías, ventana y día UTC, combo doble, porciones, conversión, negativo,
-  costo posterior, margen, plato de baja, «esperado», compartido y permisos.
+  costo posterior, margen, plato de baja, «esperado», compartido, permisos, porción de algo que rinde en «ud», días sin ventas, unidades por
+  ficha, reparto, de más y de menos, y la otra área.
 - **P2** (local: 3 meses, 300 fichas, 700 códigos, 450 productos contados, 16 000 compras y 31 tramos por cambios con fecha). Meta: menos de
   3 000 ms por llamada. Con las facturas de prod (2 880, 17 280 líneas) y con el triple da parecido, porque pesan más las fichas:
   **700 a 1 700 ms** con la máquina tranquila (CPU por llamada, 0,6 a 1,7 s). Con otros agentes ocupando los dos núcleos (carga 5 a 6)

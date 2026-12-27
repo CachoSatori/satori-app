@@ -1290,7 +1290,7 @@
       "nombre": "recetario_debio_gastarse",
       "bloque": "operacion4",
       "rama": "claude/recetario-debio-gastarse",
-      "destino": "Recetario PR 10 (spec recetario-consumo-por-producto §5): debió gastarse y diferencia. Tres funciones nuevas de solo lectura: _inv_teorico_nucleo (interna), inv_consumo_teorico(local, desde, hasta) e inv_consumo_producto(local, área, desde, hasta, producto), para dueño, contador y manager de su local. No reemplaza ninguna función, no crea tablas ni escribe nada; sin cash_movements (I5) ni sagrados; sin pg_net. Va después de la 309 (#648) y la 312 (#652): la guarda lo exige. 313 a 321 son de otras ramas: si alguna entra después, se renumera esa (R16). PR en borrador con firma."
+      "destino": "Recetario PR 10 (spec recetario-consumo-por-producto §5): debió gastarse y diferencia. Tres funciones nuevas de solo lectura: _inv_teorico_nucleo (interna), inv_consumo_teorico(local, desde, hasta) e inv_consumo_producto(local, área, desde, hasta, producto), para dueño, contador y manager de su local. No reemplaza ninguna función, no crea tablas ni escribe nada; sin cash_movements (I5) ni sagrados; sin pg_net. Va después de la 309 (#648) y la 312 (#652), que la guarda exige, y se apila sobre la 321 (#687). 313 a 320 son de otras ramas: si alguna entra después, se renumera esa (R16). PR en borrador con firma."
     },
     "321": {
       "nombre": "recetario_sin_ciclos",

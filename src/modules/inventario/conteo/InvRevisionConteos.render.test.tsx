@@ -193,12 +193,12 @@ describe('InvRevisionConteos', () => {
       expect(screen.getAllByTestId('marca-esperado').map(x => x.textContent)).toEqual(['⚑ hay menos de lo esperado: conviene recontar antes de aprobar'])
       expect(H_CONSUMO).toHaveBeenCalledWith('local-ficticio', 'barra', null, expect.stringMatching(/^\d{4}-\d\d-\d\d$/))
     })
-    it('con fichas sin ligar es un techo: dice «hasta» y que haya menos NO se marca; que haya más, sí', async () => {
+    it('con fichas sin ligar es un techo: dice «hasta» y que haya menos NO se marca; bajo cero, «falta una compra»', async () => {
       H_CONSUMO.mockResolvedValue(con(true, ['p1', 6], ['p2', -1]))
       await abrirLugar('owner', 'u-owner')
       await screen.findByTestId('nota-esperado')
-      expect(celdaDe('p1')).toBe('hasta 6')
-      expect(screen.getAllByTestId('marca-esperado').map(x => x.textContent)).toEqual(['⚑ hay más de lo esperado: ¿falta una compra o está mal contado?'])
+      expect([celdaDe('p1'), celdaDe('p2')]).toEqual(['hasta 6', 'falta una compra'])
+      expect(screen.getAllByTestId('marca-esperado').map(x => x.textContent)).toEqual(['⚑ falta una compra: se vendió más de lo que había'])
     })
   })
 

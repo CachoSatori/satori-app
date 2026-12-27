@@ -26,6 +26,8 @@ export function DetalleConsumo({ local, area, desde, hasta, producto, grupo }: {
   if (este.error || !este.detalle) return <Aviso tipo="error" titulo={este.error ?? 'No se pudo leer de dónde sale este número.'} />
   const d = este.detalle
   const varios = new Set([...d.conteos.map(c => c.producto), ...d.compras.map(c => c.producto)]).size > 1
+  const veces = new Map<string, number>()      // un código que cambió de ficha en el período sale una vez por ficha
+  for (const v of d.vendido) veces.set(v.codigo, (veces.get(v.codigo) ?? 0) + 1)
   const u = grupo ? (grupo.tipo === 'colones' ? '₡' : grupo.unidad ?? '') : ''
   return (
     <div className="cons-detalle" data-testid={`detalle-${producto}`}>
@@ -48,7 +50,7 @@ export function DetalleConsumo({ local, area, desde, hasta, producto, grupo }: {
       </section>
       <section><h4>3 · Lo vendido</h4>
         {d.vendido.length === 0 ? <p>{grupo ? 'No se vendió nada que lo lleve.' : 'Ninguna ficha dice cuánto lleva.'}</p> : (
-          <ul>{d.vendido.map(v => <li key={v.codigo}>{v.nombre} × {celda(v.uds)}{v.udsCero > 0 && ` + ${celda(v.udsCero)} de cortesía`} = {celda(v.vendido === null ? null : v.vendido + (v.cortesia ?? 0))} {u}
+          <ul>{d.vendido.map(v => <li key={`${v.codigo}|${v.fichaId}`}>{v.nombre}{(veces.get(v.codigo) ?? 0) > 1 && ` (ficha «${v.ficha}»)`} × {celda(v.uds)}{v.udsCero > 0 && ` + ${celda(v.udsCero)} de cortesía`} = {celda(v.vendido === null ? null : v.vendido + (v.cortesia ?? 0))} {u}
             {v.incompleta && <small> · a la ficha «{v.ficha}» le falta algo</small>}{v.publicada && <small> · con la ficha publicada el {fechaLarga(v.publicada)}</small>}</li>)}</ul>)}
       </section>
       <section><h4>4 · Sin ligar</h4>

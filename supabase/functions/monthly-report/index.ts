@@ -24,7 +24,8 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { resumenPropinas, comparadoDe, PROPINAS_VACIO, type PropinasCalc, type SesionFila, type EntryFila, type EmpleadoFila } from './propinas.ts'
+import { comparadoDe } from './propinas.ts'
+import { calcPropinas } from './lecturaPropinas.ts'
 import { mesActualCR, type RangoMes } from './fechas.ts'
 import { elegirPeriodo } from './periodo.ts'
 import { buildVentasEmail, buildPropinasEmail } from './plantilla.ts'
@@ -170,32 +171,6 @@ async function calcVentas(supabase: ReturnType<typeof createClient>, r: RangoMes
     topBebidas: allProds.filter(p=>p.tipo==='bebida').slice(0,5),
     semanas, diasSem,
   }
-}
-
-// Lee las sesiones CERRADAS del rango, sus entries y los empleados; el cálculo es puro (propinas.ts, el mismo
-// de siempre, movido tal cual) para poder correrlo sobre la quincena y sobre la misma quincena del mes anterior.
-// Pool por sesión = calcTurno.totalPool (sagrado, replicado en ./pool.ts; propinaSala con el rol EFECTIVO =
-// covered_role ?? rol base, igual que calcHistory). Atado por pool.test.ts y propinas.test.ts.
-async function calcPropinas(supabase: ReturnType<typeof createClient>, r: RangoMes): Promise<PropinasCalc> {
-  const { data: sessions, error: eSes } = await supabase.from('tip_sessions')
-    .select('id, shift_type, session_date').eq('status','closed')
-    .gte('session_date', r.desde).lte('session_date', r.hasta)
-  exigirLectura('tip_sessions', eSes)
-  const sids = (sessions ?? []).map((s: {id:string}) => s.id)
-
-  if (!sids.length) return { ...PROPINAS_VACIO, fechasConRegistro: [] }
-
-  const { data: sessData, error: eSesData } = await supabase.from('tip_sessions')
-    .select('id,pool_efectivo_crc,pool_efectivo_usd,pool_barra_crc,pool_barra_electronico_crc,exchange_rate,shift_type,session_date')
-    .in('id', sids)
-  exigirLectura('tip_sessions_pool', eSesData)
-  const { data: entries, error: eEnt } = await supabase.from('tip_entries')
-    .select('employee_id, payout_crc, session_id, tip_amount_crc, tip_amount_usd, covered_role').in('session_id', sids)
-  exigirLectura('tip_entries', eEnt)
-  const { data: emps, error: eEmp } = await supabase.from('employees').select('id, full_name, role')
-  exigirLectura('employees', eEmp)
-
-  return resumenPropinas((sessData ?? []) as SesionFila[], (entries ?? []) as EntryFila[], (emps ?? []) as EmpleadoFila[])
 }
 
 // ── SEC-02 (06/11): autenticación, CORS y validación ─────────────────────────

@@ -132,7 +132,8 @@ describe('guarda estática: index.ts usa fechas.ts y no ignora errores de lectur
     const lecturas = (codigo.match(/await supabase\.from\(/g) ?? []).length
     const chequeos = (codigo.match(/exigirLectura\('/g) ?? []).length
     // 16-nov: las 2 lecturas de `ventas_dias` salieron (ventas del PoS, en ventasPos.ts).
-    expect(lecturas).toBe(5)
+    // 27-dic: las 4 de propinas pasaron a lecturaPropinas.ts; que un error corte el reporte lo prueba lecturaPropinas.test.ts.
+    expect(lecturas).toBe(1)
     expect(chequeos).toBe(lecturas)
   })
   it('ventasPos.ts revisa el error de cada lectura (tickets, líneas, nombres)', () => {

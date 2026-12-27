@@ -31,11 +31,19 @@ Lo demás queda en «rechazadas» con su motivo.
 ## Guardas
 Se para sin tocar nada si ya está aplicada (entera o a medias), si `_propina_correccion_estado` o `propina_turno_corregir` no son las de la 318, o si las
 políticas de `tip_entries` no son las tres de la 192. Espera candados 5 s como máximo.
-sha256 del `.sql`: `@@SHA@@`
+sha256 del `.sql`: `b7aa27273f44df2612fbc1f04d635b1d1c2a2a323661298db479c05f8cc01e80`
 
 | Función | `md5(prosrc)` después (el guion no es parte de la huella) |
 |---|---|
-@@HUELLAS@@
+| `_propina_completa_cierre` | `40e1-dc3b8b27d77b5b1311df99e798a8` |
+| `_propina_correccion_estado` | `112b-59d6feae1755193f7593e5043976` |
+| `_propina_eliminar_freno` | `ffda-caf967d590ef56cbdf75c0816390` |
+| `_propina_fila_cerrada_guarda` | `41f9-41edcb030a0c77012b7f640dca95` |
+| `_propina_foto_cierre` | `3b64-cf8ecfef58226184dbdfda131d5d` |
+| `_propina_turno_cerrado_guarda` | `ff45-510c1d4b39d2699cbed2195da298` |
+| `propina_eliminar_previa` | `d128-94e91bdff968f0caa2f56bf1eae1` |
+| `propina_turno_corregir` | `9e39-a30a3dce1f01b06e8b458bb29f16` |
+| `propina_turno_eliminar` | `0a95-50ad7bbbf1e698063c7069eb477b` |
 
 ## Antes y después en prod (solo lectura)
 ```sql
@@ -66,7 +74,7 @@ Medido el 27-dic en prod con la misma consulta, sin escribir: **409 turnos, 1.67
 puesto** (561 de Cocina o Barman, 225 de los de 3 puntos, 5 de 10). En 8 filas el puesto es otro que el de hoy. Los turnos nuevos y los cambios de puesto mueven estos números.
 
 ## Pruebas
-- `325_pruebas.py` en Postgres 16 local, con las migraciones 308 a 324 puestas: @@BATERIA@@. `325_concurrencia.sh`: 6 cruces de dos conexiones.
+- `325_pruebas.py` en Postgres 16 local, con las migraciones 308 a 324 puestas: 114 casos, de ellos 36 mutaciones que caen. `325_concurrencia.sh`: 6 cruces de dos conexiones.
 - La batería de la 318 entera (165 casos, 55 mutaciones) con la 325 encima, corrigiendo los puntos inventados de sus datos.
 - La carga contra `congelar()` de la app: 4.000 turnos al azar, 19.681 filas, 0 diferencias.
 - **Volumen (P2):** con ocho veces las filas de prod, leer todas las propinas como cajero pasa de 165 a 200 ms; un turno, 39 ms.

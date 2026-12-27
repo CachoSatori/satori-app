@@ -10,6 +10,7 @@
 //   · Lo que no se sabe es «—» con su motivo, nunca un cero (RC-5).
 //   · Es por producto, nunca por persona (RC-13). Cortesías, aparte (D-RC-7).
 import type { Consumo, FilaConsumo } from './consumoLogica'
+import { parsearMonto, textoMonto, type Monto } from './fueraLogica'
 
 const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, unknown> : {})
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : [])
@@ -21,7 +22,7 @@ const num = (x: unknown): number | null => {
 }
 const cero = (x: unknown) => num(x) ?? 0
 
-export interface Comparados { grupos: number; productos: number; mirar: number; seGasto: number | null; vendido: number | null; cortesia: number | null; /** 326: la comida del personal anotada. null = la base todavía no la trae. */ personal: number | null; debio: number | null; diferencia: number | null; deMas: number | null; deMenos: number | null; parcial: boolean }
+export interface Comparados { grupos: number; productos: number; mirar: number; seGasto: number | null; vendido: number | null; cortesia: number | null; /** 326: con lo que falta saber. null = la base todavía no lo trae. */ aparte: { cortesia: Monto; personal: Monto } | null; debio: number | null; diferencia: number | null; deMas: number | null; deMenos: number | null; parcial: boolean }
 /** A dónde va lo gastado en el área. `dos_areas`: se compara con productos de la otra área, fuera del total de cada una. */
 export type Clase = 'comparado' | 'sin_comparar' | 'sin_ficha' | 'no_van' | 'dos_areas'
 const CLASES: readonly Clase[] = ['comparado', 'sin_comparar', 'sin_ficha', 'no_van', 'dos_areas']
@@ -41,14 +42,16 @@ export interface Teorico {
   reparto: Readonly<Record<Clase, Parte>>
   cortesias: { comida: Costeado; bebida: Costeado }
   cortesiasSinDetalle: number
-  /** 326: lo anotado en la app. `aMedias`: su ficha no dice todo. `sueltos`: productos anotados que ninguna ficha lleva. null = base sin la 326. */
-  anotado: { personal: number; cortesias: number; aMedias: number; sueltos: ReadonlyMap<string, number> } | null
-  /** 326: lo gastado en el área menos lo que se fue aparte. `falta`: hay algo aparte que no se pudo restar. */
-  costoArea: { aparte: number; crc: number; falta: boolean } | null
+  /** 326: lo anotado en la app. `sueltos`: productos anotados que ninguna ficha lleva. null = base sin la 326. */
+  anotado: { personal: number; cortesias: number; porSaber: PorSaber; sueltos: ReadonlyMap<string, number> } | null
+  /** 326: lo gastado en el área menos lo que se fue aparte. `techo`: falta saber algo de lo aparte, puede ser menos. `piso`: falta contar o costear un producto, puede ser más. */
+  costoArea: { crc: number | null; aparte: Monto; techo: boolean; piso: boolean; sinRestar: boolean } | null
   personalEnPos: number
   /** Ingredientes de borradores sin producto ligado: no se sabe a cuál corresponden. */
   borradoresSinLigar: number
 }
+/** Lo que no se sabe y sigue adentro de la diferencia y del costo del área: `fichas` sin terminar, cortesías `genericas` y `dias` con venta sin comida del personal anotada. */
+export interface PorSaber { fichas: number; genericas: number; dias: number }
 export type EstadoGrupo = 'mirar' | 'medible' | 'sin_dato' | 'negativo' | 'falta_dato'
 const ESTADOS: readonly EstadoGrupo[] = ['mirar', 'medible', 'sin_dato', 'negativo', 'falta_dato']
 /** Un grupo de consumo: un producto solo (casi siempre), o los que se comparan juntos porque una ficha usa cualquiera. */
@@ -95,18 +98,18 @@ const lista = (x: unknown) => arr(x).map(txt).filter(Boolean)
 export function parsearDebio(d: unknown): Debio | null {
   const o = obj(d)
   if (!o.teorico) return null
-  const t = obj(o.teorico); const c = obj(t.cobertura); const k = obj(t.comparados); const s = obj(t.compartidos); const re = obj(t.reparto); const co = obj(t.cortesias); const an = obj(t.anotado); const ca = obj(t.costo_area)
+  const t = obj(o.teorico); const c = obj(t.cobertura); const k = obj(t.comparados); const s = obj(t.compartidos); const re = obj(t.reparto); const co = obj(t.cortesias); const an = obj(t.anotado); const ca = obj(t.costo_area); const ps = obj(an.por_saber)
   return {
     teorico: {
       rubro: t.rubro === 'bebida' ? 'bebida' : 'comida', pct: num(c.pct), sinDecidir: cero(c.sin_decidir),
       parcial: t.parcial !== false,      // si no lo dice, es parcial: nunca se da por completo sin saberlo
       diasConVenta: cero(t.dias_con_venta), diasSinVenta: cero(t.dias_sin_venta),
-      comparados: { grupos: cero(k.grupos), productos: cero(k.productos), mirar: cero(k.mirar), seGasto: num(k.se_gasto_crc), vendido: num(k.vendido_crc), cortesia: num(k.cortesia_crc), personal: num(k.personal_crc), debio: num(k.debio_crc), diferencia: num(k.diferencia_crc), deMas: num(k.de_mas_crc), deMenos: num(k.de_menos_crc), parcial: k.parcial !== false },
+      comparados: { grupos: cero(k.grupos), productos: cero(k.productos), mirar: cero(k.mirar), seGasto: num(k.se_gasto_crc), vendido: num(k.vendido_crc), cortesia: num(k.cortesia_crc), aparte: k.personal ? { cortesia: parsearMonto(k.cortesia), personal: parsearMonto(k.personal) } : null, debio: num(k.debio_crc), diferencia: num(k.diferencia_crc), deMas: num(k.de_mas_crc), deMenos: num(k.de_menos_crc), parcial: k.parcial !== false },
       compartidos: { grupos: cero(s.grupos), diferencia: num(s.diferencia_crc), parcial: s.parcial !== false },
       reparto: Object.fromEntries(CLASES.map(x => { const y = obj(re[x]); return [x, { productos: cero(y.productos), crc: cero(y.crc), sinCosto: cero(y.sin_costo) }] })) as Record<Clase, Parte>,
       cortesias: { comida: costeado(co.comida), bebida: costeado(co.bebida) }, cortesiasSinDetalle: cero(t.cortesias_sin_detalle),
-      anotado: t.anotado ? { personal: cero(an.personal), cortesias: cero(an.cortesias), aMedias: cero(an.a_medias), sueltos: new Map(arr(an.sueltos).map(x => [txt(obj(x).p), cero(obj(x).q)])) } : null,
-      costoArea: num(ca.crc) === null ? null : { aparte: cero(ca.aparte_crc), crc: cero(ca.crc), falta: ca.falta !== false },
+      anotado: t.anotado ? { personal: cero(an.personal), cortesias: cero(an.cortesias), porSaber: { fichas: cero(ps.personal) + cero(ps.cortesia), genericas: cero(ps.genericas), dias: cero(ps.dias) }, sueltos: new Map(arr(an.sueltos).map(x => [txt(obj(x).p), cero(obj(x).q)])) } : null,
+      costoArea: t.costo_area ? { crc: num(ca.crc), aparte: parsearMonto(ca.aparte), techo: ca.techo !== false, piso: ca.piso !== false, sinRestar: ca.sin_restar === true } : null,
       personalEnPos: cero(t.personal_en_pos), borradoresSinLigar: cero(t.borradores_sin_ligar),
     },
     grupos: arr(o.grupos).map((x): Grupo => {
@@ -250,17 +253,29 @@ export function textoReparto(t: Teorico, total: number, colones: (n: number | nu
   }
 }
 export const SIN_COMPARADOS = 'Todavía no hay ningún producto para comparar: hace falta que tenga los dos conteos, una ficha que diga cuánto lleva y su costo.'
+/** Lo que falta saber, en palabras: «la comida del personal de 6 días, 2 cortesías sin decir qué fueron y 1 ficha sin terminar». null = nada. */
+export function textoPorSaber(p: PorSaber): string | null {
+  const x = [p.dias > 0 && `la comida del personal de ${dias(p.dias)}`, p.genericas > 0 && (p.genericas === 1 ? '1 cortesía sin decir qué fue' : `${p.genericas} cortesías sin decir qué fueron`),
+    p.fichas > 0 && (p.fichas === 1 ? '1 anotación o cortesía con la ficha sin terminar' : `${p.fichas} anotaciones o cortesías con la ficha sin terminar`)].filter((y): y is string => !!y)
+  return x.length === 0 ? null : x.length === 1 ? x[0] : `${x.slice(0, -1).join(', ')} y ${x[x.length - 1]}`
+}
 export function textoDebio(t: Teorico, colones: (n: number | null) => string): string | null {
   const k = t.comparados
   if (k.grupos === 0) return null
-  const cuenta = `De lo que se compara: se gastó ${colones(k.seGasto)} y debió gastarse ${k.parcial ? 'al menos ' : ''}${colones(k.debio)} (lo vendido ${colones(k.vendido)} + cortesías ${colones(k.cortesia)}${t.anotado ? ` + comida del personal ${colones(k.personal)}` : ''}).`
-  const marcado = t.personalEnPos > 0 ? ` (el PoS marcó ${t.personalEnPos})` : ''
-  if (!t.anotado) return `${cuenta} La comida del personal todavía no se anota${marcado}: queda dentro de la diferencia.`
-  return `${cuenta}${t.anotado.personal === 0 ? ` En estos días no se anotó comida del personal${marcado}: si hubo, está dentro de la diferencia.` : ''}${t.anotado.aMedias > 0 ? ` ${t.anotado.aMedias === 1 ? 'Una anotación tiene' : `${t.anotado.aMedias} anotaciones tienen`} la ficha incompleta: lo que le falta decir sigue en la diferencia.` : ''}`
+  const falta = t.anotado && textoPorSaber(t.anotado.porSaber)
+  const partes = k.aparte ? `cortesías ${textoMonto(k.aparte.cortesia, colones)} + comida del personal ${textoMonto(k.aparte.personal, colones)}` : `cortesías ${colones(k.cortesia)}`
+  const cuenta = `De lo que se compara: se gastó ${colones(k.seGasto)} y debió gastarse ${k.parcial || falta ? 'al menos ' : ''}${colones(k.debio)} (lo vendido ${colones(k.vendido)} + ${partes}).`
+  if (!t.anotado) return `${cuenta} La comida del personal todavía no se anota${t.personalEnPos > 0 ? ` (el PoS marcó ${t.personalEnPos})` : ''}: queda dentro de la diferencia.`
+  return falta ? `${cuenta} Falta ${falta}: sigue dentro de la diferencia.` : cuenta
 }
-/** El costo del área limpio (RC-14): el único que sirve para compararla. null = la base no lo trae, o no hay nada aparte. */
-export const textoCostoArea = (t: Teorico, area: string, colones: (n: number | null) => string): string | null =>
-  !t.costoArea || (t.costoArea.aparte === 0 && !t.costoArea.falta) ? null : `Costo de ${area}, sin cortesías ni comida del personal: ${t.costoArea.falta ? 'hasta ' : ''}${colones(t.costoArea.crc)}`
+/** El costo del área limpio (RC-14): el único que sirve para compararla. Firme solo si no falta nada; si no, dice para dónde puede errar. null = la base no lo trae. */
+export function textoCostoArea(t: Teorico, area: string, colones: (n: number | null) => string): { monto: string; falta: string | null } | null {
+  const c = t.costoArea
+  if (!c) return null
+  const x = [t.anotado && textoPorSaber(t.anotado.porSaber), c.sinRestar ? 'restar algo anotado que no tiene conteo o costo' : null, c.piso ? 'contar o costear algún producto' : null].filter(Boolean)
+  const como = c.crc === null ? '' : c.techo && c.piso ? 'por ahora ' : c.techo ? 'hasta ' : c.piso ? 'al menos ' : ''
+  return { monto: `Costo de ${area}, sin cortesías ni comida del personal: ${como}${colones(c.crc)}`, falta: x.length > 0 ? `Falta ${x.join('; ')}.` : null }
+}
 /** Sin la 326 en la base. Con ella, lo dice «Comida del personal y cortesías», al pie, con el costo de cada día. */
 export function textoCortesias(t: Teorico, colones: (n: number | null) => string): string | null {
   if (t.anotado) return null

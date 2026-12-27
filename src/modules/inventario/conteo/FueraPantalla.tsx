@@ -55,6 +55,7 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   const [buscado, setBuscado] = useState('')
   const [elegido, setElegido] = useState<Elegido | null>(null)
   const [detalle, setDetalle] = useState<SinDetalle | null>(null)
+  const [anoche, setAnoche] = useState(false)
   const [porQue, setPorQue] = useState<PorQue | null>(null)
   const [nota, setNota] = useState('')
   const [pregunta, setPregunta] = useState<Pregunta | null>(null)
@@ -77,7 +78,8 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   const l = d?.listas && (gerencia || quien) ? d.listas : null
   const propias = fuera.propias(area)
   const enCola = new Set(propias.map(x => x.id))
-  const todas = [...propias, ...(l?.anotado ?? []).filter(x => !enCola.has(x.id))]
+  const corregidas = new Set(fuera.cola.flatMap(x => (x.corrige && !x.rechazo ? [x.corrige] : [])))      // las reemplaza una que está saliendo
+  const todas = [...propias, ...(l?.anotado ?? []).filter(x => !enCola.has(x.id))].filter(x => !corregidas.has(x.id))
   const forma = !d ? 'cargando' : !l ? 'quien' : pregunta ? `pregunta:${pregunta.que}` : `${motivo}:${detalle?.factura ?? ''}:${elegido?.id ?? lista}:${porQue ?? ''}:${anulando ?? ''}`
   const { toques } = useFrenoToques({ revisando: false, producto: elegido ? claveCosa(elegido.cosa) : null, forma })
 
@@ -85,7 +87,7 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
     : motivo === 'cortesia' && lista === 'comidas' ? l.platos : l[lista]
   const encontradas = buscar(cosas, buscado)
 
-  const limpiar = () => { setElegido(null); setDetalle(null); setPorQue(null); setNota(''); setPregunta(null); setYa(new Set()); setBuscado(''); setNueva(null); setAnulando(null) }
+  const limpiar = () => { setElegido(null); setAnoche(false); setDetalle(null); setPorQue(null); setNota(''); setPregunta(null); setYa(new Set()); setBuscado(''); setNueva(null); setAnulando(null) }
   const irA = (m: Motivo) => { limpiar(); setAviso(null); setMotivo(m); setLista(m === 'personal' ? 'comidas' : 'platos') }
   const elegir = (cosa: Cosa, cantidad = 1) => { setAviso(null); setPregunta(null); setYa(new Set()); setAnulando(null); setElegido({ cosa, texto: numeroTexto(cantidad), id: uuid() }) }
   const cantidad = elegido ? leerTecleado(elegido.texto) ?? 0 : 0
@@ -94,14 +96,15 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   function guardar(cosa: Cosa, cuantos: number, id: string, det: SinDetalle | null, contestadas: ReadonlySet<Pregunta['que']>) {
     if (!d || (!gerencia && !quien)) return
     const otroDia = gerencia && diaElegido && diaElegido !== ahora.dia ? diaElegido : null
-    const p = preguntaDe({ cosa, cantidad: cuantos, motivo, detalle: !!det }, otroDia ? [] : todas, otroDia ? [] : l?.pos ?? [], ahora, contestadas)
+    const cuando = anoche ? { dia: menosDias(ahora.dia, 1), turno: 'noche' as const } : ahora
+    const p = preguntaDe({ cosa, cantidad: cuantos, motivo, detalle: !!det }, otroDia ? [] : todas, otroDia || anoche ? [] : l?.pos ?? [], cuando, contestadas)
     setYa(contestadas)
     if (p) { setPregunta(p); return }
     const x: ItemFuera = { ...cosa, id, area, empleado: quien, motivo, cantidad: cuantos, porQue: det || motivo === 'personal' ? null : porQue, nota: !det && motivo === 'cortesia' && porQue === 'otro' ? nota.trim() : null,
-      factura: det?.factura ?? null, codigo: det?.codigo ?? null, dia: det ? null : otroDia, anotada_en: new Date(relojMs()).toISOString(), intentos: 0 }
+      factura: det?.factura ?? null, codigo: det?.codigo ?? null, dia: det ? null : otroDia, anoche: !det && anoche, anotada_en: new Date(relojMs()).toISOString(), intentos: 0 }
     if (!fuera.anotar(x)) { setPregunta(null); setAviso({ tipo: 'error', texto: 'Esta tablet no lo pudo guardar. Probá de nuevo; si sigue, avisale al encargado.' }); return }
     limpiar()
-    setAviso({ tipo: 'hecho', id, texto: det ? `Anotado: la cortesía del ${diaCorto(det.dia)} fue «${cosa.nombre}».` : `Anotado: ${cuanto(cuantos, cosa.unidad)} de «${cosa.nombre}» · ${queEs(motivo, x.porQue, x.nota)}${otroDia ? ` · ${diaCorto(otroDia)}` : ''}.` })
+    setAviso({ tipo: 'hecho', id, texto: det ? `Anotado: la cortesía del ${diaCorto(det.dia)} fue «${cosa.nombre}».` : `Anotado: ${cuanto(cuantos, cosa.unidad)} de «${cosa.nombre}» · ${queEs(motivo, x.porQue, x.nota)}${otroDia ? ` · ${diaCorto(otroDia)}` : anoche ? ' · de anoche' : ''}.` })
   }
   const listo = (contestadas = ya) => { if (elegido && cantidad > 0) guardar(elegido.cosa, cantidad, elegido.id, null, contestadas) }
   const anular = async (id: string) => {
@@ -110,6 +113,10 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
     const r = await fuera.anular(area, id)
     setOcupado(false); setAnulando(null)
     setAviso(r.tipo === 'ok' ? { tipo: 'hecho', texto: 'Anulado. Queda a la vista, tachado.' } : { tipo: 'error', texto: r.tipo === 'red' ? 'No hubo respuesta. Fijate si hay señal y probá de nuevo: anular dos veces no hace nada.' : r.motivo })
+  }
+  const corregir = (x: Anotada, deAnoche: boolean) => {
+    const quedo = fuera.corregir(area, x, deAnoche, uuid())
+    setAviso(quedo ? { tipo: 'hecho', texto: `Corregido: «${x.nombre}» quedó en ${deAnoche ? 'la noche de ayer' : 'este día'}.` } : { tipo: 'error', texto: 'Esta tablet no lo pudo guardar. Probá de nuevo.' })
   }
   const crear = async () => {
     const n = (nueva ?? '').trim()
@@ -144,7 +151,8 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   const ultima = motivo === 'personal' ? ultimaDe(d, propias, ahora) : null
   const hoy = todas.filter(x => x.dia === ahora.dia); const ayer = todas.filter(x => x.dia === menosDias(ahora.dia, 1))
   const sinDetalle = l.sinDetalle.filter(x => !propias.some(p => !p.anulada && fuera.cola.some(c => c.id === p.id && c.factura === x.factura && c.codigo === x.codigo)))
-  const fila = (x: Anotada) => <Fila key={x.id} x={x} sinEnviar={enCola.has(x.id)} abierta={anulando === x.id} ocupado={ocupado} onAbrir={setAnulando} onAnular={anular} />
+  const fila = (x: Anotada) => <Fila key={x.id} x={x} sinEnviar={enCola.has(x.id)} abierta={anulando === x.id} ocupado={ocupado} onAbrir={setAnulando} onAnular={anular}
+    turno={gerencia || x.delPos || x.anulada ? null : x.dia === ahora.dia && x.turno === 'mediodia' ? 'anoche' : x.dia === menosDias(ahora.dia, 1) && x.turno === 'noche' && diaYTurno(Date.parse(x.momento)).dia === ahora.dia ? 'hoy' : null} onTurno={corregir} />
   const pestanas: [Lista, string][] = motivo === 'personal' ? [['comidas', 'Una comida del día'], ['platos', 'Un plato de la carta'], ['productos', 'Un producto']] : [['platos', area === 'barra' ? 'Un trago' : 'Un plato'], ['productos', 'Un producto']]
   return (
     <section className="cnt est cnt-paso fue" data-testid="fuera" {...toques}>
@@ -185,6 +193,8 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
                 <div className="fue-porque">{(Object.keys(TEXTO_POR_QUE) as PorQue[]).map(p => <button key={p} type="button" aria-pressed={porQue === p} className={`cnt-opcion${porQue === p ? ' activa' : ''}`} onClick={() => setPorQue(p)}>{TEXTO_POR_QUE[p]}</button>)}</div>
                 {porQue === 'otro' && <input className="cnt-buscar-campo fue-nota" value={nota} maxLength={NOTA_MAX} autoFocus autoComplete="off" aria-label="Contá qué pasó, sin nombres" placeholder="Contá qué pasó, sin nombres" onChange={e => setNota(e.target.value)} />}
               </>}
+              {!gerencia && ahora.turno === 'mediodia' && <div className="fue-tabs chicas" role="group" aria-label="De qué turno es">
+                {[false, true].map(v => <button key={String(v)} type="button" aria-pressed={anoche === v} className={`cnt-opcion${anoche === v ? ' activa' : ''}`} onClick={() => { setPregunta(null); setAnoche(v) }}>{v ? 'De anoche' : 'De hoy'}</button>)}</div>}
               {gerencia && <label className="cnt-local">Día <input type="date" value={diaElegido ?? ahora.dia} max={ahora.dia} min={menosDias(ahora.dia, 60)} onChange={e => setDia(e.target.value || null)} /></label>}
               <button type="button" className="cnt-accion primaria fue-listo" disabled={cantidad <= 0 || (motivo === 'cortesia' && (!porQue || (porQue === 'otro' && !nota.trim())))} onClick={() => listo()}>Listo</button>
             </div>
@@ -237,11 +247,13 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   )
 }
 
-function Fila({ x, sinEnviar, abierta, ocupado, onAbrir, onAnular }: { x: Anotada; sinEnviar: boolean; abierta: boolean; ocupado: boolean; onAbrir: (id: string | null) => void; onAnular: (id: string) => void }) {
+function Fila({ x, sinEnviar, abierta, ocupado, turno, onAbrir, onAnular, onTurno }: { /** A qué turno se puede pasar. */ turno: 'anoche' | 'hoy' | null; onTurno: (x: Anotada, anoche: boolean) => void; x: Anotada; sinEnviar: boolean; abierta: boolean; ocupado: boolean; onAbrir: (id: string | null) => void; onAnular: (id: string) => void }) {
   const t = `«${x.nombre}» · ${cuanto(x.cantidad, x.unidad)} · ${queEs(x.motivo, x.porQue, x.nota, x.delPos)}${x.delPos ? '' : ` · ${TEXTO_TURNO[x.turno]}`}`
   return (
     <li data-testid={`fuera-${x.id}`} className={x.anulada ? 'anulada' : undefined}>
-      <span>{x.anulada ? <><s>{t}</s> · anulado</> : t}{sinEnviar && <strong> · sin enviar</strong>}</span>
+      <span>{x.anulada ? <><s>{t}</s> · anulado</> : t}{sinEnviar && <strong> · sin enviar</strong>}
+        {x.repetida && <small className="fue-repetida">Posible repetido: otra tablet, o gerencia, anotó lo mismo en este turno. Si es la misma comida, anulá una.</small>}</span>
+      {turno && !abierta && <button type="button" className="cnt-accion texto" onClick={() => onTurno(x, turno === 'anoche')}>{turno === 'anoche' ? 'Es de anoche' : 'Es de hoy'}</button>}
       {!x.anulada && !abierta && <button type="button" className="cnt-accion texto" onClick={() => onAbrir(x.id)}>Anular</button>}
       {abierta && <div className="cnt-pie"><button type="button" className="cnt-accion peligro" disabled={ocupado} onClick={() => onAnular(x.id)}>Sí, anular</button><button type="button" className="cnt-accion" onClick={() => onAbrir(null)}>No</button></div>}
     </li>

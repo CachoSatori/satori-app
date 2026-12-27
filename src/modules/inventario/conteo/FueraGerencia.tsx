@@ -7,7 +7,7 @@ import { todayCR } from '../../../shared/utils'
 import type { Area } from './conteoLogica'
 import { colonesTexto } from './consumoLogica'
 import { FueraPantalla, TITULO_FUERA } from './FueraPantalla'
-import { cuanto, deDonde, diaCorto, meses, queEs, RENGLONES, TEXTO_TURNO, textoFalta, type CostoFuera, type FilaCosto, type Motivo } from './fueraLogica'
+import { cuanto, deDonde, diaCorto, meses, queEs, RENGLONES, TEXTO_TURNO, textoFalta, textoMonto, type CostoFuera, type FilaCosto, type Motivo } from './fueraLogica'
 import { useFuera } from './useFuera'
 import './fuera.css'
 
@@ -41,10 +41,11 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
   const lista = (xs: readonly FilaCosto[]) => (
     <ul className="fue-filas">{xs.map((f, i) => (
       <li key={f.id ?? `${f.momento}${i}`}>
-        <span>{diaCorto(f.dia)}{f.turno && `, ${TEXTO_TURNO[f.turno]}`} · «{f.nombre}» · {cuanto(f.cantidad, f.unidad)} · <strong>{f.estado === 'al_menos' && 'al menos '}{colonesTexto(f.crc)}</strong>
+        <span>{diaCorto(f.dia)}{f.turno && `, ${TEXTO_TURNO[f.turno]}`} · «{f.nombre}» · {cuanto(f.cantidad, f.unidad)} · <strong>{textoMonto(f, colonesTexto)}</strong>
           <small>{f.renglon !== 'personal' && f.fuente === 'app' && `${queEs('cortesia', f.porQue, f.nota)} · `}{deDonde(f)}</small>
           {(f.estado === 'al_menos' || f.estado === 'sin_costo') && <small>Sin costo completo: {textoFalta(f)}.</small>}
           {f.repetido && <span className="rev-marca cons-marca">Posible repetido: el mismo plato, el mismo día, por el PoS y por la app</span>}
+          {f.repetidoApp && <span className="rev-marca cons-marca">Posible repetido: lo mismo, en el mismo turno, anotado desde dos aparatos</span>}
           {f.tarde && <span className="rev-marca cons-marca">Se anotó cuando ese mes ya había terminado</span>}</span>
         {f.id && f.area && (anulando === f.id
           ? <span className="cnt-pie"><button type="button" className="cnt-accion peligro" onClick={() => void anular(f)}>Sí, anular</button><button type="button" className="cnt-accion" onClick={() => setAnulando(null)}>No</button></span>
@@ -60,14 +61,14 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
         <label className="cnt-local">Mes <select value={mes} onChange={e => setMes(e.target.value)}>{opciones.map(m => <option key={m.id} value={m.id}>{m.nombre}</option>)}</select></label>
         <button type="button" className="cnt-accion" onClick={() => setAnotar({ area, inicio: 'personal' })}>Anotar</button>
       </div>
-      <p className="cnt-nota">De todo el local, Barra y Cocina. Van aparte: no están en la diferencia ni en el costo de ninguna de las dos.</p>
+      <p className="cnt-nota">De todo el local, Barra y Cocina. Lo anotado con su ficha completa va aparte: no está en la diferencia ni en el costo de ninguna de las dos. Lo que falta saber sigue adentro, y se dice.</p>
       {error && <Aviso tipo="error" titulo={error} />}
       {!este ? <p className="cnt-nota" role="status">Cargando…</p> : !c ? <Aviso tipo="error" titulo={este.error ?? 'No se pudo leer.'} /> : <>
         {RENGLONES.map(({ id, nombre }) => { const r = c.renglones[id]
           return (
             <details key={id} className="cons-plegado" data-testid={`renglon-${id}`}>
-              <summary><span>{nombre} <small>{r.anotaciones} {r.anotaciones === 1 ? 'anotación' : 'anotaciones'}</small></span><strong>{r.alMenos && r.crc !== null && 'al menos '}{colonesTexto(r.crc)}</strong></summary>
-              {r.anotaciones === 0 ? <p className="cnt-nota">Nada en este mes.</p> : lista(c.filas.filter(f => f.renglon === id))}
+              <summary><span>{nombre} <small>{r.anotaciones} {r.anotaciones === 1 ? 'anotación' : 'anotaciones'}</small></span><strong>{textoMonto(r, colonesTexto)}</strong></summary>
+              {r.anotaciones === 0 ? <p className="cnt-nota">{r.alMenos ? id === 'personal' ? 'Nadie anotó nada en este mes: no se sabe cuánto fue.' : 'Nada con su plato en este mes: falta decir qué fueron las cortesías sin detalle.' : 'Nada en este mes.'}</p> : lista(c.filas.filter(f => f.renglon === id))}
             </details>)
         })}
         {incompletas.length > 0 && <details className="cons-plegado" data-testid="fuera-sin-costo"><summary><span>Sin costo todavía: {incompletas.length} <small>se completan solas cuando se completa su ficha</small></span></summary>{lista(incompletas)}</details>}

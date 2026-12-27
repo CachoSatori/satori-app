@@ -34,6 +34,11 @@ def _entre(txt: str, desde: str, hasta: str) -> str:
 def armar() -> str:
     b322 = leer('scripts/sql/322_pruebas.sql')
     casos = _entre(b322, 'begin;', '-- ── M. Mutaciones')
+    # la siembra trae una cortesía genérica sin detalle: con la 326, el total de cortesías de la 322 ya no sale completo (A14)
+    a14 = "k->'comida'->>'incompleto' = 'false'"
+    if casos.count(a14) != 1:
+        sys.exit('322_pruebas.sql: cambió el caso A14')
+    casos = casos.replace(a14, "k->'comida'->>'incompleto' = 'true'")
     arnes = _entre(b322, 'create function pg_temp.fn(p text)', 'select pg_temp.mutar(null, null')
     p2 = _entre(b322, 'insert into public.locations (id, name) values (\'p322p\'', 'do $p2$')
     p2 = p2[:p2.rindex('do $p2$')] if 'do $p2$' in p2 else p2

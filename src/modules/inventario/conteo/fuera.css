@@ -29,6 +29,7 @@
 .fue-filas li small { display: block; color: var(--c-gris); }
 .fue-filas li.anulada, .fue-filas li.del-pos { color: var(--c-gris); }
 .fue-filas li:has(> .fue-generica) { border: 0; padding: 0.25rem 0; }
+.fue-filas li small.fue-repetida { color: var(--c-laca); font-weight: 700; }
 ul.fue-filas .cnt-accion.texto { border-color: var(--c-linea); color: var(--c-tinta); min-height: 44px; }
 .fue .fue-generica { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; text-align: left; }
 .fue-generica strong { color: var(--c-oro-texto); white-space: nowrap; }

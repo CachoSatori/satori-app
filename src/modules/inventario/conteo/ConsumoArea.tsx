@@ -80,6 +80,7 @@ function Consumido({ local, area, vuelta }: { local: string; area: Area; vuelta:
   const [negativos, sinCosto] = [c.negativos - k.negativos, c.sinCosto - k.sinCosto]
   const d = consumo.debio
   const aviso = d && franja(d.teorico)
+  const costo = d && textoCostoArea(d.teorico, NOMBRE_AREA[area], colonesTexto)
   const { desde: del, hasta: al } = consumo
   const lista = (renglones: Renglon[]) => (
     <Lista renglones={renglones} angosto={angosto} debio={!!d} sueltos={d?.teorico.anotado?.sueltos} abierto={abierto} onAbrir={id => setAbierto(x => (x === id ? null : id))}
@@ -119,7 +120,7 @@ function Consumido({ local, area, vuelta }: { local: string; area: Area; vuelta:
         {c.parcial && d && <> · {c.productos - c.conConsumo} de {c.productos} productos sin los dos conteos</>}
         {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
         {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
-        {d && textoCostoArea(d.teorico, NOMBRE_AREA[area], colonesTexto) && <><br /><strong data-testid="consumo-costo-area">{textoCostoArea(d.teorico, NOMBRE_AREA[area], colonesTexto)}</strong></>}
+        {costo && <><br /><span data-testid="consumo-costo-area"><strong>{costo.monto}</strong>{costo.falta && <> · {costo.falta}</>}</span></>}
       </p>
 
       {d ? <Secciones d={d} consumo={consumo} lista={lista} /> : lista(consumo.productos.map(f => ({ id: f.producto_id, seccion: 'sin_ficha', filas: [f], grupo: null, junto: false })))}

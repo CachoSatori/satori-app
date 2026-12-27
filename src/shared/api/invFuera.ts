@@ -34,7 +34,7 @@ function fuente(q: Quien): Pick<FuenteFuera, 'leer' | 'anotar' | 'anular' | 'com
   return {
     leer: (area, empleado) => rpc('inv_fuera_venta_jefe', { ...de(q), p_area: area, p_empleado: empleado }, 'No se pudo leer lo anotado.'),
     anotar: async (x: ItemFuera, reloj: Date) => resultado(await rpc('inv_fuera_venta_anotar', { ...de(q), p_area: x.area, p_empleado: x.empleado, p_fila: {
-      id: x.id, motivo: x.motivo, receta_id: x.receta, producto_id: x.producto, cantidad: x.cantidad, unidad: x.unidad, por_que: x.porQue, nota: x.nota, factura: x.factura, codigo: x.codigo, dia: x.dia, anotada_en: x.anotada_en, reloj: reloj.toISOString() } }, 'La base no la aceptó.')),
+      id: x.id, motivo: x.motivo, receta_id: x.receta, producto_id: x.producto, cantidad: x.cantidad, unidad: x.unidad, por_que: x.porQue, nota: x.nota, factura: x.factura, codigo: x.codigo, dia: x.dia, anoche: x.anoche === true, corrige: x.corrige ?? null, anotada_en: x.anotada_en, reloj: reloj.toISOString() } }, 'La base no la aceptó.')),
     anular: async (area: Area, empleado: string | null, id: string) => resultado(await rpc('inv_fuera_venta_anular', { ...de(q), p_area: area, p_empleado: empleado, p_id: id }, 'No se pudo anular.')),
     comidaNueva: async (area, empleado, id, nombre) => {
       const r = await rpc('inv_fuera_venta_comida_nueva', { ...de(q), p_area: area, p_empleado: empleado, p_id: id, p_nombre: nombre }, 'No se pudo crear la comida.')

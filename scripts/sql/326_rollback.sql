@@ -25,11 +25,11 @@ select pg_temp.volver326('public._inv_teorico_nucleo(text,date,date)',
   $a$'cortesias_sin_detalle', (select coalesce(sum(f.cantidad), 0) from fv0 f where f.fuente = 'generica'),
     'anotado', jsonb_build_object(      -- 326
       'personal', (select count(*) from fv where fv.personal), 'cortesias', (select count(*) from fv where not fv.personal),
-      -- su ficha no dice todo lo que lleva (o el producto se cuenta en otra unidad): una parte sigue adentro de la diferencia
-      'a_medias', (select count(*) from fv where fv.receta_id is not null and exists (select 1 from falta where falta.ini = fv.ini and falta.raiz = fv.receta_id))
-                + (select count(*) from fv where fv.receta_id is not null and exists (select 1 from vig where vig.ini = fv.ini and vig.receta_id = fv.receta_id and vig.ver is null)
-                                              and not exists (select 1 from falta where falta.ini = fv.ini and falta.raiz = fv.receta_id))
-                + (select count(*) from fv0 f where f.fuente = 'app' and not f.vale),
+      -- lo que no se sabe y sigue adentro de la diferencia y del costo del área: fichas que no dicen todo (o un producto en otra unidad), genéricas y días sin comida anotada
+      'por_saber', (select jsonb_build_object('personal', count(*) filter (where z.falta and z.renglon = 'personal'), 'cortesia', count(*) filter (where z.falta and z.renglon is distinct from 'personal' and z.fuente <> 'generica'),
+                                              'genericas', count(*) filter (where z.fuente = 'generica'), 'dias', (select count(*) from dx where not exists (select 1 from fv0 where fv0.dia = dx.dia and fv0.renglon = 'personal')))
+                      from (select f.fuente, f.renglon, not f.vale or (f.receta_id is not null and (vig.ver is null or mal.raiz is not null)) as falta
+                              from fv0 f left join vig on vig.ini = f.ini and vig.receta_id = f.receta_id left join mal on mal.ini = f.ini and mal.raiz = f.receta_id) z),
       'sueltos', coalesce((select jsonb_agg(jsonb_build_object('p', z.producto_id, 'q', z.q)) from (select fv.producto_id, sum(fv.cantidad) as q from fv
                     where fv.producto_id is not null and not exists (select 1 from fvp where fvp.id = fv.id) group by fv.producto_id) z), '[]'::jsonb)),$a$,
   $b$'cortesias_sin_detalle', (select coalesce(sum(vl.uds), 0) from vl where vl.familia = 17),$b$, '1',
@@ -57,9 +57,9 @@ select pg_temp.volver326('public._inv_teorico_nucleo(text,date,date)',
       from (select cs.codigo, cs.receta_id, mp.rep, mp.jini, sum(cs.uds * cs.porciones / f.porciones) as uds, sum(cs.uds_cero * cs.porciones / f.porciones) as uds_cero   -- en tandas$b$, '1',
   $a$from (select lk.ini, lk.receta_id from lk where lk.receta_id is not null union select fv.ini, fv.receta_id from fv where fv.receta_id is not null) q join vig on$a$,
   $b$from (select distinct lk.ini, lk.receta_id from lk where lk.receta_id is not null) q join vig on$b$, '1',
-  $a$  fv0 as materialized (select f.* from public._inv_fuera_venta(p_local, p_desde, p_hasta) f),      -- 326: lo que salió sin cobrarse
+  $a$  fv0 as materialized (select f.*, (select max(sg.ini) from sg where sg.ini <= f.dia) as ini from public._inv_fuera_venta(p_local, p_desde, p_hasta) f),      -- 326: lo que salió sin cobrarse
   fv as materialized (       -- 326: lo anotado, con el tramo de su día. Lo que el PoS marcó en ₡0 con su plato ya está en `v`
-    select f.id, f.dia, f.renglon = 'personal' as personal, f.receta_id, f.producto_id, f.cantidad, (select max(sg.ini) from sg where sg.ini <= f.dia) as ini from fv0 f where f.vale and f.fuente in ('app', 'detalle')),
+    select f.id, f.dia, f.renglon = 'personal' as personal, f.receta_id, f.producto_id, f.cantidad, f.ini from fv0 f where f.vale and f.fuente in ('app', 'detalle')),
   dx as materialized (       -- a qué tramo va cada día$a$,
   $b$  dx as materialized (       -- a qué tramo va cada día$b$, '1');
 
@@ -78,17 +78,31 @@ select pg_temp.volver326('public.inv_consumo_producto(text,text,date,date,uuid)'
   $b$        'sin_ligar', (select jsonb_build_object('codigos', count(*)$b$, '1',
   $a$'cortesia', round(gr.cortesia, 4), 'personal', round(gr.personal, 4), 'debio'$a$,
   $b$'cortesia', round(gr.cortesia, 4), 'debio'$b$, '1',
-  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal_crc', round(sum(cmp.personal * cmp.costo), 2),$a$,
+  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal', public._inv_monto(sum(cmp.personal * cmp.costo), v_fp), 'cortesia', public._inv_monto(sum(cmp.cortesia * cmp.costo), v_fc),$a$,
   $b$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),$b$, '1',
   $a$'anotado', n->'anotado',
-      -- 326 · el costo del área (RC-14): lo gastado menos lo que se fue aparte, de los MISMOS productos que suma `gasto`. `falta`: hay algo aparte que no se pudo restar
-      'costo_area', (select jsonb_build_object('gasto_crc', (r->>'se_gasto_crc')::numeric, 'aparte_crc', round(z.a + z.b, 2), 'crc', round((r->>'se_gasto_crc')::numeric - z.a - z.b, 2), 'falta', z.falta)
-                       from (select coalesce(sum((gr.cortesia + gr.personal) * gr.costo) filter (where g2.resta), 0) as a, coalesce(bool_or(not g2.resta and g2.suma and gr.cortesia + gr.personal <> 0), false) as falta,
+      -- 326 · el costo del área (RC-14): lo gastado menos lo que se fue aparte, de los MISMOS productos que suma `gasto`. Lo que no se sabe de lo aparte lo hace un techo;
+      -- un producto sin consumo o sin costo, un piso. Firme, solo si no falta nada
+      'costo_area', (select jsonb_build_object('gasto', w.gasto, 'aparte', w.aparte, 'firme', not w.fg and not w.fa, 'techo', w.fa, 'piso', w.fg, 'sin_restar', w.sin_restar,
+                                              'crc', case when (w.gasto->>'crc') is null or ((w.fg or w.fa) and round(w.g - w.a, 2) <= 0) then null else round(w.g - w.a, 2) end)
+                       from (select q.*, public._inv_monto(q.g, q.fg) as gasto, public._inv_monto(q.a, q.fa) as aparte
+                               from (select (r->>'se_gasto_crc')::numeric as g, z.a + z.b as a, z.falta as sin_restar, z.falta or v_fp or v_fc as fa,
+                                            (select coalesce(bool_or(fr.se_gasto is null or fr.se_gasto < 0 or (fr.se_gasto > 0 and fr.colones is null)), false) from fr where fr.orden = 1 and not coalesce(fr.compartido, false)) as fg
+                       from (select coalesce(sum((gr.cortesia + gr.personal) * gr.costo) filter (where g2.resta), 0) as a, coalesce(bool_or(g2.suma and (gr.parte or (not g2.resta and gr.cortesia + gr.personal <> 0))), false) as falta,
                                     (select coalesce(sum(so.q * fr.colones / fr.se_gasto), 0) from jsonb_to_recordset(n->'anotado'->'sueltos') so(p uuid, q numeric)
                                        join fr on fr.producto_id = so.p and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as b
                                from gr cross join lateral (select gr.gasto is not null and gr.costo is not null and not gr.compartido as resta,
-                                                                  exists (select 1 from fr join pr on pr.id = fr.producto_id where pr.g = gr.g and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as suma) g2) z),$a$,
+                                                                  exists (select 1 from fr join pr on pr.id = fr.producto_id where pr.g = gr.g and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as suma) g2) z) q) w),$a$,
   $b$'personal_anotado', null,$b$, '1',
+  $a$'incompleto', z.falta or v_fc)$a$,
+  $b$'incompleto', z.falta)$b$, '1',
+  $a$  -- 326: ¿falta saber algo de la comida del personal? ¿y de las cortesías? Con eso, ningún total sale firme
+  v_fp := (n->'anotado'->'por_saber'->>'personal')::int + (n->'anotado'->'por_saber'->>'dias')::int > 0;
+  v_fc := (n->'anotado'->'por_saber'->>'cortesia')::int + (n->'anotado'->'por_saber'->>'genericas')::int > 0;
+  v_rubro := case p_area when$a$,
+  $b$  v_rubro := case p_area when$b$, '1',
+  $a$v_ids uuid[]; v_res jsonb; v_fp boolean; v_fc boolean;$a$,
+  $b$v_ids uuid[]; v_res jsonb;$b$, '1',
   $a$te.v + te.k + te.s$a$,
   $b$te.v + te.k$b$, '3',
   $a$re.gasto - te.v - te.k - te.s$a$,
@@ -127,6 +141,8 @@ drop function public._inv_fuera_venta_quien(text, text, uuid, text);
 drop function public._inv_fichas_costo(text, uuid[], date[]);
 drop function public._inv_fuera_venta(text, date, date);
 drop function public._inv_fuera_venta_turno(timestamptz);
+drop function public._inv_monto(numeric, boolean);
+drop function public._inv_fuera_venta_repetida(public.inv_consumo_fuera_venta, public.inv_consumo_fuera_venta);
 drop function public._inv_fuera_venta_dia(timestamptz);
 do $tabla326$
 begin

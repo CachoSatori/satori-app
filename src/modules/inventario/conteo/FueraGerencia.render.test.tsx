@@ -23,8 +23,8 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 describe('los tres renglones', () => {
   it('con su costo, «al menos» si falta algo, y cuántas anotaciones', async () => {
     const g = await abrir()
-    expect(plano(g.getByTestId('renglon-personal'))).toMatch(/^Comida del personal 4 anotacionesal menos ₡ 25 844/)
-    expect(plano(g.getByTestId('renglon-cortesia_comida'))).toMatch(/^Cortesías · comida 3 anotaciones₡ 9 262/)
+    expect(plano(g.getByTestId('renglon-personal'))).toMatch(/^Comida del personal 5 anotacionesal menos ₡ 39 106/)
+    expect(plano(g.getByTestId('renglon-cortesia_comida'))).toMatch(/^Cortesías · comida 3 anotacionesal menos ₡ 9 262/)
     expect(plano(g.getByTestId('renglon-cortesia_bebida'))).toMatch(/^Cortesías · bebida 5 anotacionesal menos ₡ 6 400/)
   })
   it('cada fila dice qué, cuánto, quién la anotó y de dónde vino; avisa el posible repetido', async () => {
@@ -34,7 +34,7 @@ describe('los tres renglones', () => {
   })
   it('lo que falta, a la vista: sin costo con su motivo, sin detalle, días sin anotar y anuladas', async () => {
     const g = await abrir()
-    expect(plano(g.getByTestId('fuera-sin-costo'))).toMatch(/^Sin costo todavía: 2 .*la ficha no está publicada\..*falta ligar un ingrediente: Ingrediente Ficticio ISP 322\./)
+    expect(plano(g.getByTestId('fuera-sin-costo'))).toMatch(/^Sin costo todavía: 2 (?=.*la ficha no está publicada\.).*falta ligar un ingrediente: Ingrediente Ficticio ISP 322\./)
     expect(plano(g.getByTestId('fuera-sin-costo'))).toContain('«Ficha Ficticia BOR 322» · 1 porción · —')      // nunca ₡ 0
     expect(plano(g.getByTestId('fuera-genericas'))).toMatch(/^Cortesías sin detalle: 2 .*«VENTA» × 2/); expect(plano(g.getByTestId('fuera-genericas'))).not.toContain('₡')
     expect(plano(g.getByTestId('fuera-dias'))).toMatch(/: 4 .*jue 5-nov · vie 6-nov · sáb 7-nov · dom 8-nov/)
@@ -60,11 +60,35 @@ describe('los tres renglones', () => {
   })
 })
 
+describe('lo que no se sabe nunca es ₡ 0 ni un total firme (RC-5, RC-12)', () => {
+  it('dos tablets con la misma comida: avisa en las dos filas, y solo en esas', async () => {
+    const t = plano((await abrir()).getByTestId('renglon-personal')); expect(t.match(/Posible repetido: lo mismo, en el mismo turno, anotado desde dos aparatos/g)).toHaveLength(2)
+  })
+  it('un renglón del que no se sabe nada dice «—» y por qué, no ₡ 0', async () => {
+    const nada = { crc: 0, al_menos: true, anotaciones: 0, sin_costo: 0 }; F.fueraCosto.mockResolvedValue({ ok: true, data: parsearCosto({ ...COSTO_326, filas: [], renglones: { personal: nada, cortesia_comida: { ...nada, crc: 0.4 }, cortesia_bebida: { ...nada, crc: null } } }) })
+    const g = await abrir(); for (const r of ['personal', 'cortesia_comida', 'cortesia_bebida']) expect(plano(g.getByTestId(`renglon-${r}`))).not.toContain('₡')
+    expect(plano(g.getByTestId('renglon-personal'))).toContain('Nadie anotó nada en este mes: no se sabe cuánto fue.')
+  })
+  it('un cero de verdad sí se dice', async () => {
+    F.fueraCosto.mockResolvedValue({ ok: true, data: parsearCosto({ ...COSTO_326, filas: [], renglones: { ...COSTO_326.renglones, cortesia_comida: { crc: 0, al_menos: false, anotaciones: 0, sin_costo: 0 } } }) })
+    expect(plano((await abrir()).getByTestId('renglon-cortesia_comida'))).toMatch(/₡ 0Nada en este mes\./)
+  })
+  it.each([[true, true, 'por ahora ₡ 100'], [true, false, 'hasta ₡ 100'], [false, true, 'al menos ₡ 100'], [false, false, '₡ 100']])('costo del área: techo %s, piso %s → %s', async (techo, piso, dice) => {
+    const nada = { personal: 0, cortesia: 0, genericas: 0, dias: 0 }
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_326, teorico: { ...BARRA_326.teorico, anotado: { ...BARRA_326.teorico.anotado, por_saber: techo ? { ...nada, dias: 1 } : nada }, costo_area: { ...BARRA_326.teorico.costo_area, crc: 100, techo, piso } } }) })
+    await abrir(); const t = plano(screen.getByTestId('consumo-costo-area')); expect(t).toContain(`: ${dice}`); expect(t.includes('Falta')).toBe(techo || piso)
+  })
+  it('costo del área sin ningún dato: «—»', async () => {
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_326, teorico: { ...BARRA_326.teorico, costo_area: { ...BARRA_326.teorico.costo_area, crc: null } } }) })
+    await abrir(); expect(plano(screen.getByTestId('consumo-costo-area'))).toMatch(/: — · Falta/)
+  })
+})
+
 describe('la diferencia de arriba', () => {
   it('el costo del área sale sin lo que se fue aparte (RC-14), y «debió gastarse» dice sus tres partes', async () => {
     await abrir()
-    expect(plano(screen.getByTestId('consumo-costo-area'))).toBe('Costo de Barra, sin cortesías ni comida del personal: ₡ 199 500')
-    expect(plano(screen.getByTestId('consumo-como'))).toMatch(/lo vendido ₡ 167 760 \+ cortesías ₡ 5 400 \+ comida del personal ₡ 9 600\)\. 2 anotaciones tienen la ficha incompleta/)
+    expect(plano(screen.getByTestId('consumo-costo-area'))).toBe('Costo de Barra, sin cortesías ni comida del personal: por ahora ₡ 199 500 · Falta la comida del personal de 6 días, 1 cortesía sin decir qué fue y 2 anotaciones o cortesías con la ficha sin terminar; contar o costear algún producto.')
+    expect(plano(screen.getByTestId('consumo-como'))).toMatch(/lo vendido ₡ 167 760 \+ cortesías al menos ₡ 5 400 \+ comida del personal al menos ₡ 9 600\)\. Falta la comida del personal de 6 días/)
   })
   it('un producto anotado que ninguna ficha lleva lo dice en su fila; el detalle dice qué se anotó, sin nombres', async () => {
     await abrir()

@@ -8,7 +8,8 @@ import type { ItemFuera } from './colaFuera'
 
 type F = Record<string, unknown>
 const BD = vi.hoisted(() => ({ filas: new Map<string, Record<string, unknown>>(), senal: true, falta: false, jefes: [{ id: 'j1', nombre: 'Jefa F.' }], ultima: null as unknown, pos: [] as unknown[], sinDetalle: [] as Record<string, unknown>[], rechazo: null as null | { motivo: string; credencial?: boolean }, llamadas: [] as string[] }))
-const H = vi.hoisted(() => ({ aparatoCatalogo: vi.fn(async () => ({ ok: false, error: 'x' })), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(), aparatoActivar: vi.fn() }))
+const CAT = vi.hoisted(() => ({ local: 'l', area: 'cocina', hoy: '2026-12-09', fecha_conteo: '2026-12-07', abierta: true, empleados: [{ id: 'e1', nombre: 'Cuenta A.' }], lugares: [{ id: 'L1', nombre: 'Cámara 1', orden: 1, envio: null, productos: [{ id: 'p1', nombre: 'Fruta A', unidad: 'ud', orden: 1 }] }] }))
+const H = vi.hoisted(() => ({ aparatoCatalogo: vi.fn(async () => ({ ok: false, error: 'x' } as unknown)), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(), aparatoActivar: vi.fn() }))
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(async () => ({ ok: false, error: 'x' })) }))
 vi.mock('../../../shared/api/invLugaresAparato', () => ({}))
@@ -30,8 +31,10 @@ vi.mock('../../../shared/api/invFuera', () => {
       if (!BD.senal) return { tipo: 'red' }
       BD.llamadas.push(`anotar ${x.id}`)
       if (BD.rechazo) return { tipo: 'rechazo', ...BD.rechazo }
+      if (!BD.filas.has(x.id) && x.corrige) { const v = BD.filas.get(x.corrige); if (!v || v.anulada) return { tipo: 'rechazo', motivo: 'Esa anotación ya estaba anulada.' }; BD.filas.set(x.corrige, { ...v, anulada: true }) }
+      const t = diaYTurno(Date.parse(x.anotada_en))
       if (!BD.filas.has(x.id)) BD.filas.set(x.id, { id: x.id, motivo: x.motivo, receta_id: x.receta, producto_id: x.producto, nombre: x.nombre, cantidad: x.cantidad, unidad: x.unidad, por_que: x.porQue, nota: x.nota, factura: x.factura, del_pos: !!x.factura, dia_pedido: x.dia, empleado: x.empleado,
-        ...diaYTurno(Date.parse(x.anotada_en)), momento: x.anotada_en, anulada: false })
+        ...(x.anoche ? { dia: menosDias(t.dia, 1), turno: 'noche' } : t), momento: x.anotada_en, anulada: false })
       return { tipo: 'ok' }
     },
     anular: async (_a: string, _e: string, id: string) => {
@@ -44,7 +47,7 @@ vi.mock('../../../shared/api/invFuera', () => {
   return { fueraAparato: (_c: string, l: string, a: string[]) => fuente('aparato', l, a), fueraGerencia: (l: string, a: string[]) => fuente('gerencia', l, a) }
 })
 import ConteoAparato from './ConteoAparato'
-import { diaYTurno } from './fueraLogica'
+import { diaYTurno, menosDias } from './fueraLogica'
 
 const cred = (areas = ['cocina']) => localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify({ credencial: 'v'.repeat(64), local: 'l', areas, nombre: 'Tablet', vence_en: '2027-01-01' }))
 let toques = 0
@@ -146,7 +149,39 @@ describe('sin señal', () => {
   it('una tablet que nunca abrió con señal no inventa la lista', async () => { await senal(false); await abrir(); expect(screen.queryByTestId('botones-fuera')).toBeNull() })
 })
 
+describe('es de anoche', () => {
+  it('al anotar: un toque más, y va a la noche de ayer', async () => {
+    await entrar(); await tocar(/^Igual que ayer/); expect(screen.getByRole('button', { name: 'De hoy' }).getAttribute('aria-pressed')).toBe('true'); await tocar('De anoche'); await tocar('Listo')
+    expect(filas()).toMatchObject([{ dia: '2026-12-08', turno: 'noche' }]); expect(screen.getByTestId('fuera').textContent).toContain('· de anoche.')
+    await tocar(/^Igual que ayer/); await tocar('Listo'); expect(filas()).toHaveLength(2); expect(filas()[1]).toMatchObject({ dia: '2026-12-09' })      // la siguiente no se queda en «anoche», y no es la misma
+  })
+  it('después: «Es de anoche» deja una sola viva; «Es de hoy» la vuelve', async () => {
+    await entrar(); await tocar(/^Igual que ayer/); await tocar('Listo'); await tocar('Es de anoche')
+    expect(filas().map(f => [f.dia, f.anulada])).toEqual([['2026-12-09', true], ['2026-12-08', false]]); expect(hoy()).toMatch(/Ayer.*«Comida del día A» · 14 porciones · comida del personal · noche/)
+    await tocar('Es de hoy'); expect(filas().filter(f => !f.anulada)).toMatchObject([{ dia: '2026-12-09', turno: 'mediodia', cantidad: 14 }])
+  })
+  it('sin señal: si nunca salió, cambia la misma; si no se sabe, sale la primera y después la que la reemplaza', async () => {
+    const r = await abrir(); r.unmount(); await senal(false); await entrar(); await tocar(/^Igual que ayer/); await tocar('Listo'); await tocar('Es de anoche'); expect(cola()).toHaveLength(1)
+    const [x] = cola(); localStorage.setItem('inv.fuera.cola.v1:l', JSON.stringify([{ ...x, intentos: 1 }])); await tocar('Es de hoy'); expect(cola()).toMatchObject([{ id: x.id, anoche: true }, { corrige: x.id, anoche: false }])
+    expect(within(screen.getByTestId('fuera-hoy')).getAllByText(/14 porciones/)).toHaveLength(1); await senal(true); await pasar(100); expect(filas().map(f => [f.dia, f.anulada])).toEqual([['2026-12-08', true], ['2026-12-09', false]]); expect(cola()).toEqual([])
+  })
+  it('a la noche no se ofrece al anotar', async () => { vi.setSystemTime(new Date('2026-12-10T02:00:00Z')); await entrar(); await tocar(/^Igual que ayer/); expect(screen.queryByRole('button', { name: 'De anoche' })).toBeNull() })
+})
+
+describe('no estorba al que cuenta', () => {
+  it('con un lugar abierto el botón no está; y al abrirlo desde el inicio, el conteo sigue montado, con el nombre y lo tecleado', async () => {
+    H.aparatoCatalogo.mockResolvedValue({ ok: true, data: CAT }); await abrir(); await tocar('Cuenta A.'); expect(screen.getByTestId('botones-fuera')).toBeTruthy()
+    await tocar(/Cámara 1/); expect(screen.queryByTestId('botones-fuera')).toBeNull()
+    await tocar('‹ Lugares'); await tocar('Comida del personal y cortesías'); await tocar('Volver al inicio')
+    expect(screen.queryByText('¿Quién cuenta?')).toBeNull(); expect(document.body.textContent).toContain('Cuenta: Cuenta A.')
+  })
+})
+
 describe('anular, rechazos y permisos', () => {
+  it('lo mismo, desde otra tablet en el mismo turno: lo dice en la fila', async () => {
+    BD.filas.set('o', { id: 'o', motivo: 'personal', receta_id: 'c1', nombre: 'Comida del día A', cantidad: 14, unidad: 'porcion', dia: '2026-12-09', turno: 'mediodia', momento: '2026-12-09T18:00:00Z', anulada: false, repetida: true })
+    await entrar(); expect(screen.getByTestId('fuera-o').textContent).toContain('Posible repetido: otra tablet, o gerencia, anotó lo mismo en este turno.')
+  })
   it('se anula, no se borra: queda tachada', async () => {
     await entrar(); await tocar(/^Igual que ayer/); await tocar('Listo'); await tocar('Anular'); await tocar('No'); expect(filas()[0].anulada).toBe(false)
     await tocar('Anular'); await tocar('Sí, anular'); expect(filas()).toMatchObject([{ anulada: true }]); expect(hoy()).toContain('anulado'); expect(screen.getByTestId('fuera-hoy').querySelector('s')).toBeTruthy()

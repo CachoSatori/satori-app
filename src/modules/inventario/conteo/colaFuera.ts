@@ -12,6 +12,10 @@ export interface ItemFuera extends Cosa {
   factura: string | null; codigo: string | null
   /** Solo gerencia. */
   dia: string | null
+  /** Es del turno de la noche anterior a `anotada_en`. */
+  anoche?: boolean
+  /** La anotación que esta reemplaza: la base la anula en la misma operación. */
+  corrige?: string
   /** Reloj del aparato al anotar. */
   anotada_en: string
   intentos: number
@@ -45,6 +49,12 @@ export function anularEnCola(alm: AlmacenFuera, id: string): boolean {
   const x = alm.leer().find(y => y.id === id)
   if (!x) return false
   cambiar(alm, id, y => (y.intentos === 0 ? null : { ...y, anular: true, rechazo: undefined, porCredencial: undefined }))
+  return true
+}
+/** Cambiar el turno de algo que nunca se intentó mandar: es la misma anotación. false: ya salió, o no se sabe; se corrige con otra que la reemplaza. */
+export function cambiarTurno(alm: AlmacenFuera, id: string, anoche: boolean): boolean {
+  if (alm.leer().find(y => y.id === id)?.intentos !== 0) return false
+  cambiar(alm, id, y => ({ ...y, anoche }))
   return true
 }
 export const reintentar = (alm: AlmacenFuera, id: string) => cambiar(alm, id, x => ({ ...x, rechazo: undefined, porCredencial: undefined }))

@@ -19,9 +19,13 @@
 --     vez (índice único), y cuenta por las unidades que el PoS tenga HOY: si la factura se anula, deja de contar.
 --   · Lo de la app es lo que no pasó por una cuenta. Si el PoS ya marcó la misma ficha ese día, sale «posible repetido»: avisa, no anula.
 --   · Decide el MOTIVO, no el área (caso 33): lo del personal es «personal», aunque sea un trago.
+--   · Dos aparatos que anotan lo mismo del mismo turno: también «posible repetido» (al mismo aparato, la pantalla ya le preguntó).
 -- Costo: cantidad × lo que cuesta la ficha ESE día. Incompleta: lo que sabe, «al menos». Sin saber qué fue: sin costo, nunca un promedio.
+-- UNA regla para toda la plata que agrega la 326, `_inv_monto(suma, falta)`: si algo no se sabe, el monto va con `al_menos`; y si lo que se sabe suma
+-- cero, va null (RC-5). Lo que no se sabe: una ficha incompleta o sin publicar, una cortesía sin detalle, un producto que cambió de unidad o sin costo,
+-- y un día con venta en que nadie anotó la comida del personal.
 -- Costo del área = lo gastado − lo que se fue aparte de los MISMOS productos que suma ese total (la crema de un trago regalado sale de Cocina).
--- Día: el de Costa Rica; lo anotado antes de las 5 de la mañana es de la noche anterior.
+-- Día: el de Costa Rica; lo anotado antes de las 5 de la mañana es de la noche anterior. El jefe puede decir que algo es de anoche, o corregirlo después.
 -- Fuera de acá: el P&L (PR 13) y con él el «ajuste» de un mes cerrado (hoy la app no cierra meses): acá solo se marca lo que llegó `tarde`.
 -- No toca Caja ni cash_movements (I5), sagrados, inv_movimientos, conteos, ingesta ni inv_consumo_real. Sin pg_net ni cron.
 -- Vuelta atrás: scripts/sql/326_rollback.sql. Pruebas, mutaciones y P2: scripts/sql/326_pruebas.py.
@@ -54,6 +58,7 @@ create table public.inv_consumo_fuera_venta (
   location_id         text        not null references public.locations (id),
   area                text        not null check (area in ('barra', 'cocina')),      -- la del jefe que la anotó
   dia                 date        not null,
+  turno               text        check (turno in ('mediodia', 'noche')),       -- null: gerencia lo anotó para otro día
   motivo              text        not null check (motivo in ('personal', 'cortesia')),
   receta_id           uuid        references public.inv_recetas (id),
   producto_id         uuid        references public.inv_productos (id),
@@ -112,6 +117,12 @@ $$;
 create function public._inv_fuera_venta_turno(p_momento timestamptz)
 returns text language sql stable set search_path = public, pg_temp as $$
   select case when extract(hour from (p_momento at time zone 'America/Costa_Rica') - interval '5 hours') < 11 then 'mediodia' else 'noche' end
+$$;
+
+-- La regla de la plata (RC-5, RC-12). `p_falta`: algo de lo que tendría que sumar no se sabe.
+create function public._inv_monto(p_suma numeric, p_falta boolean)
+returns jsonb language sql immutable set search_path = public, pg_temp as $$
+  select jsonb_build_object('crc', case when not (coalesce(p_falta, true) and round(coalesce(p_suma, 0), 2) = 0) then round(p_suma, 2) end, 'al_menos', coalesce(p_falta, true) or p_suma is null)
 $$;
 
 -- Lo que salió sin cobrarse en [A, B), cada cosa UNA vez. fuente: pos (₡0 con su ficha) · pos_sin_ficha (₡0 de un código sin decidir) ·
@@ -219,6 +230,14 @@ $$;
 comment on function public._inv_fichas_costo(text, uuid[], date[]) is
   'Mig 326. Costo de una porción de cada ficha cada día, con la regla de inv_receta_costos (309). Interna: devuelve plata y no mira permisos.';
 
+-- ¿Dos anotaciones pueden ser la misma cosa? Lo mismo, del mismo turno y área, desde dos aparatos (o un aparato y gerencia). Avisa; no anula.
+create function public._inv_fuera_venta_repetida(a public.inv_consumo_fuera_venta, b public.inv_consumo_fuera_venta)
+returns boolean language sql immutable set search_path = public, pg_temp as $$
+  select a.id <> b.id and a.anulada_en is null and b.anulada_en is null and a.pos_factura is null and b.pos_factura is null
+     and (a.location_id, a.area, a.dia, a.motivo) = (b.location_id, b.area, b.dia, b.motivo) and (a.receta_id, a.producto_id) is not distinct from (b.receta_id, b.producto_id)
+     and coalesce(a.turno = b.turno, true) and (a.dispositivo_id, a.perfil_id) is distinct from (b.dispositivo_id, b.perfil_id)
+$$;
+
 -- Quién anota: por aparato, el jefe vigente del área (D-RC-9); con sesión, gerencia de ese local.
 create function public._inv_fuera_venta_quien(p_credencial text, p_area text, p_empleado uuid, p_local text)
 returns table (location_id text, dispositivo_id uuid, perfil_id uuid, empleado_id uuid) language plpgsql volatile security definer set search_path = public, pg_temp as $$
@@ -263,7 +282,7 @@ begin
        where r.activa and public._recetario_area_jefe(r.area) = p_area and not public._recetario_plato_de_baja(r.id, j.location_id, v_hoy)),
     pv as materialized (select f.* from public._inv_fuera_venta(j.location_id, v_hoy - 14, v_hoy + 2) f where f.fuente <> 'app'),
     an as materialized (
-      select f.*, coalesce(r.nombre, p.nombre) as nombre from public.inv_consumo_fuera_venta f left join public.inv_recetas r on r.id = f.receta_id left join public.inv_productos p on p.id = f.producto_id
+      select f.*, coalesce(r.nombre, p.nombre) as nombre, f as fila from public.inv_consumo_fuera_venta f left join public.inv_recetas r on r.id = f.receta_id left join public.inv_productos p on p.id = f.producto_id
        where f.location_id = j.location_id and f.area = p_area)
     select jsonb_build_object(
       'area', p_area, 'hoy', v_hoy, 'turno', v_turno, 'ahora', now(), 'jefes', v_jefes, 'jefe', j.empleado_id,
@@ -273,13 +292,15 @@ begin
       'platos', coalesce((select jsonb_agg(jsonb_build_object('id', rec.id, 'nombre', rec.nombre) order by lower(rec.nombre), rec.id) from rec where rec.tipo <> 'preparacion'), '[]'::jsonb),
       'productos', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'nombre', x.nombre, 'unidad', x.unidad) order by lower(x.nombre), x.id) from public._inv_productos_del_area(j.location_id, p_area) x), '[]'::jsonb),
       -- lo último del personal, de un turno anterior a este: es lo que repite «Igual que ayer»
-      'ultima', (select jsonb_build_object('dia', an.dia, 'turno', public._inv_fuera_venta_turno(an.momento), 'receta_id', an.receta_id, 'producto_id', an.producto_id, 'nombre', an.nombre, 'cantidad', trim_scale(an.cantidad), 'unidad', an.unidad)
+      'ultima', (select jsonb_build_object('dia', an.dia, 'turno', coalesce(an.turno, 'mediodia'), 'receta_id', an.receta_id, 'producto_id', an.producto_id, 'nombre', an.nombre, 'cantidad', trim_scale(an.cantidad), 'unidad', an.unidad)
                    from an left join public.inv_recetas r on r.id = an.receta_id left join public.inv_productos p on p.id = an.producto_id
-                  where an.motivo = 'personal' and an.anulada_en is null and (an.dia, public._inv_fuera_venta_turno(an.momento)) < (v_hoy, v_turno) and an.dia >= v_hoy - 14
+                  where an.motivo = 'personal' and an.anulada_en is null and (an.dia, coalesce(an.turno, 'mediodia')) < (v_hoy, v_turno) and an.dia >= v_hoy - 14
                     and coalesce(r.activa, p.activo and p.unidad = an.unidad) order by an.dia desc, an.receta_id is null, an.cantidad desc, an.momento desc limit 1),
       'anotado', coalesce((select jsonb_agg(jsonb_build_object('id', an.id, 'motivo', an.motivo, 'receta_id', an.receta_id, 'producto_id', an.producto_id, 'nombre', an.nombre, 'cantidad', trim_scale(an.cantidad), 'unidad', an.unidad,
-            'por_que', an.por_que, 'nota', an.nota, 'del_pos', an.pos_factura is not null, 'dia', public._inv_fuera_venta_dia(an.momento), 'turno', public._inv_fuera_venta_turno(an.momento), 'momento', an.momento, 'anulada', an.anulada_en is not null) order by an.momento desc, an.id)
-          from an where public._inv_fuera_venta_dia(an.momento) >= v_hoy - 1), '[]'::jsonb),
+            'por_que', an.por_que, 'nota', an.nota, 'del_pos', an.pos_factura is not null, 'momento', an.momento, 'anulada', an.anulada_en is not null,
+            'dia', case when an.pos_factura is null then an.dia else public._inv_fuera_venta_dia(an.momento) end, 'turno', coalesce(an.turno, public._inv_fuera_venta_turno(an.momento)),
+            'repetida', an.anulada_en is null and exists (select 1 from an z where public._inv_fuera_venta_repetida(an.fila, z.fila))) order by an.dia desc, an.momento desc, an.id)
+          from an where an.dia >= v_hoy - 1 or public._inv_fuera_venta_dia(an.momento) >= v_hoy - 1), '[]'::jsonb),
       -- lo que el PoS ya marcó hoy en ₡0 y es de esta área: a la vista y sin poder tocarlo, para que nadie lo anote de nuevo
       'pos', coalesce((select jsonb_agg(jsonb_build_object('nombre', coalesce(rec.nombre, pv.nombre_pos), 'receta_id', pv.receta_id, 'cantidad', trim_scale(pv.cantidad), 'momento', pv.momento) order by pv.momento desc, pv.codigo)
           from pv left join rec on rec.id = pv.receta_id where pv.fuente in ('pos', 'pos_sin_ficha') and pv.dia >= v_hoy and (pv.receta_id is null or rec.id is not null)
@@ -291,16 +312,18 @@ begin
 end $$;
 
 -- ── 4. Anotar ──────────────────────────────────────────────────────────────────────────────────────────────────────
--- p_fila: {id, motivo, receta_id | producto_id, cantidad, unidad, por_que, nota, factura, codigo, anotada_en, reloj, dia (solo gerencia)}
+-- p_fila: {id, motivo, receta_id | producto_id, cantidad, unidad, por_que, nota, factura, codigo, anotada_en, reloj, dia (solo gerencia), anoche, corrige}
+--   anoche: es del turno de la noche anterior. corrige: el id que esta reemplaza; lo anula en la misma operación (o entran las dos cosas, o ninguna).
 create function public.inv_fuera_venta_anotar(p_credencial text, p_area text, p_empleado uuid, p_fila jsonb, p_local text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
-  j record; n public.inv_consumo_fuera_venta; q public.inv_consumo_fuera_venta; v_reloj timestamptz; v_linea record; v_hoy date := public._inv_fuera_venta_dia(now()); v_choque text;
+  j record; n public.inv_consumo_fuera_venta; q public.inv_consumo_fuera_venta; v_reloj timestamptz; v_linea record; v_hoy date := public._inv_fuera_venta_dia(now()); v_choque text; v_anoche boolean; v_corrige uuid;
 begin
   select * into j from public._inv_fuera_venta_quien(p_credencial, p_area, p_empleado, p_local);
   begin
     n.id := (p_fila->>'id')::uuid; n.receta_id := (p_fila->>'receta_id')::uuid; n.producto_id := (p_fila->>'producto_id')::uuid; n.cantidad := (p_fila->>'cantidad')::numeric;
     n.anotada_en := (p_fila->>'anotada_en')::timestamptz; v_reloj := (p_fila->>'reloj')::timestamptz; n.dia := (p_fila->>'dia')::date;
+    v_anoche := coalesce((p_fila->>'anoche')::boolean, false); v_corrige := (p_fila->>'corrige')::uuid;
     -- la del servidor menos lo que esperó en el aparato, medido con el MISMO reloj (302): un reloj mal puesto no corre el día
     n.momento := case when v_reloj is null then least(n.anotada_en, now()) else now() - greatest(v_reloj - n.anotada_en, interval '0') end;
   exception when others then
@@ -319,7 +342,9 @@ begin
   elsif (n.por_que in ('invitacion', 'error', 'degustacion', 'otro')) is not true then raise exception 'decí por qué fue la cortesía' using errcode = '22023'; end if;
   if n.por_que is distinct from 'otro' then n.nota := null;
   elsif n.nota is null or length(n.nota) > 80 then raise exception 'contá en pocas palabras qué pasó (hasta 80 letras)' using errcode = '22023'; end if;
-  if j.perfil_id is null or n.dia is null then n.dia := public._inv_fuera_venta_dia(n.momento); end if;      -- la tablet no elige el día
+  if j.perfil_id is null or n.dia is null then n.dia := public._inv_fuera_venta_dia(n.momento); end if;      -- la tablet no elige el día: solo puede decir «anoche»
+  if n.dia = public._inv_fuera_venta_dia(n.momento) then n.turno := public._inv_fuera_venta_turno(n.momento); end if;
+  if v_anoche and n.pos_factura is null then n.dia := public._inv_fuera_venta_dia(n.momento) - 1; n.turno := 'noche'; end if;
 
   -- reintento o doble toque: antes de mirar catálogos, que pudieron cambiar mientras esperaba
   select * into q from public.inv_consumo_fuera_venta f where f.id = n.id;
@@ -338,12 +363,15 @@ begin
     if n.producto_id is not null and not exists (select 1 from public._inv_productos_del_area(j.location_id, p_area) x where x.id = n.producto_id and x.unidad = n.unidad) then
       raise exception 'ese producto ya no se cuenta en %, o cambió de unidad: abrí de nuevo la lista', case p_area when 'barra' then 'Barra' else 'Cocina' end using errcode = '22023';
     end if;
+    if v_corrige is not null then      -- primero se anula la de antes, con su plazo y su área; si no se puede, no entra ninguna
+      if (public.inv_fuera_venta_anular(p_credencial, p_area, p_empleado, v_corrige, p_local)->>'repetida')::boolean then raise exception 'esa anotación ya estaba anulada: anotala de nuevo si hace falta' using errcode = 'P0001'; end if;
+    end if;
     if j.dispositivo_id is not null and (select count(*) from public.inv_consumo_fuera_venta f where f.dispositivo_id = j.dispositivo_id and f.recibida_en > now() - interval '1 day') >= 200 then
       raise exception 'esta tablet ya anotó 200 cosas hoy: avisale al encargado' using errcode = '54000';
     end if;
     begin
-      insert into public.inv_consumo_fuera_venta (id, location_id, area, dia, motivo, receta_id, producto_id, cantidad, unidad, por_que, nota, pos_factura, pos_codigo, anotada_en, momento, empleado_id, dispositivo_id, perfil_id)
-      values (n.id, j.location_id, p_area, n.dia, n.motivo, n.receta_id, n.producto_id, n.cantidad, n.unidad, n.por_que, n.nota, n.pos_factura, n.pos_codigo, n.anotada_en, n.momento, j.empleado_id, j.dispositivo_id, j.perfil_id);
+      insert into public.inv_consumo_fuera_venta (id, location_id, area, dia, turno, motivo, receta_id, producto_id, cantidad, unidad, por_que, nota, pos_factura, pos_codigo, anotada_en, momento, empleado_id, dispositivo_id, perfil_id)
+      values (n.id, j.location_id, p_area, n.dia, n.turno, n.motivo, n.receta_id, n.producto_id, n.cantidad, n.unidad, n.por_que, n.nota, n.pos_factura, n.pos_codigo, n.anotada_en, n.momento, j.empleado_id, j.dispositivo_id, j.perfil_id);
       return jsonb_build_object('ok', true, 'repetida', false, 'id', n.id);
     exception when unique_violation then
       get stacked diagnostics v_choque = constraint_name;
@@ -352,7 +380,7 @@ begin
     end;
   end if;
   if (q.location_id, q.area, q.motivo, q.receta_id, q.producto_id, q.por_que, q.nota, q.pos_factura, q.pos_codigo, q.empleado_id, q.perfil_id, q.anotada_en) is distinct from
-     (j.location_id, p_area, n.motivo, n.receta_id, n.producto_id, n.por_que, n.nota, n.pos_factura, n.pos_codigo, j.empleado_id, j.perfil_id, n.anotada_en) or (q.pos_factura is null and q.cantidad is distinct from n.cantidad) then
+     (j.location_id, p_area, n.motivo, n.receta_id, n.producto_id, n.por_que, n.nota, n.pos_factura, n.pos_codigo, j.empleado_id, j.perfil_id, n.anotada_en) or (q.pos_factura is null and (q.cantidad is distinct from n.cantidad or (j.perfil_id is null and q.dia is distinct from n.dia and v_anoche))) then
     raise exception 'ese id ya se usó para otra anotación' using errcode = '23505';
   end if;
   return jsonb_build_object('ok', true, 'repetida', true, 'id', q.id);
@@ -416,32 +444,36 @@ begin
       select d.dia, z.producto_id, z.referencia from (select f.dia, array_agg(distinct f.producto_id) as ps from f where f.vale and f.producto_id is not null group by f.dia) d
         cross join lateral public._inv_costos_a_fecha(p_local, d.dia, d.ps) z),
     x as materialized (
-      select f.*, coalesce(r.nombre, p.nombre, f.nombre_pos) as nombre, f.cantidad * coalesce(c.costo, pc.referencia) as crc,
+      select f.*, coalesce(r.nombre, p.nombre, f.nombre_pos) as nombre, f.cantidad * coalesce(c.costo, pc.referencia) as bruto, a.turno as turno_nota,
              case when f.fuente = 'generica' then 'sin_detalle' when c.completo or pc.referencia is not null then 'completo' when c.costo > 0 then 'al_menos' else 'sin_costo' end as estado,
              case when f.fuente = 'pos_sin_ficha' then '[{"tipo": "codigo_sin_ficha"}]'::jsonb when not f.vale and f.producto_id is not null then '[{"tipo": "cambio_unidad"}]'::jsonb
                   when f.producto_id is not null and pc.referencia is null then '[{"tipo": "producto_sin_costo"}]'::jsonb else coalesce(c.faltan, '[]'::jsonb) end as faltan,
              a.por_que, a.nota, a.area as area_nota, a.recibida_en, a.momento as anotada, coalesce(e.full_name, pf.full_name) as quien, dv.nombre as aparato,
              -- caso 31: la misma ficha, el mismo día, por el PoS y por la app
-             f.receta_id is not null and exists (select 1 from f g where g.receta_id = f.receta_id and g.dia = f.dia and (g.fuente = 'app') <> (f.fuente = 'app')) as repetido
-        from f left join c on c.receta_id = f.receta_id and c.dia = f.dia and f.vale left join pc on pc.producto_id = f.producto_id and pc.dia = f.dia
+             f.receta_id is not null and exists (select 1 from f g where g.receta_id = f.receta_id and g.dia = f.dia and (g.fuente = 'app') <> (f.fuente = 'app')) as repetido,
+             f.fuente = 'app' and exists (select 1 from f g join public.inv_consumo_fuera_venta z on z.id = g.id where g.fuente = 'app' and g.dia = f.dia and public._inv_fuera_venta_repetida(a, z)) as repetido_app
+        from f left join c on c.receta_id = f.receta_id and c.dia = f.dia and f.vale left join pc on pc.producto_id = f.producto_id and pc.dia = f.dia and f.vale
         left join public.inv_recetas r on r.id = f.receta_id left join public.inv_productos p on p.id = f.producto_id
         left join public.inv_consumo_fuera_venta a on a.id = f.id left join public.employees e on e.id = a.empleado_id left join public.profiles pf on pf.id = a.perfil_id left join public.inv_dispositivos dv on dv.id = a.dispositivo_id),
+    dv as (select distinct (tk.fecha_registra at time zone 'America/Costa_Rica')::date as dia from public.pos_ndf_tickets tk      -- los días con venta que ya terminaron
+             where tk.local = p_local and tk.estado = 'C' and tk.fecha_registra >= (p_desde::timestamp at time zone 'America/Costa_Rica') and tk.fecha_registra < (least(p_hasta, v_hoy)::timestamp at time zone 'America/Costa_Rica')),
+    sin as materialized (select dv.dia from dv where not exists (select 1 from f where f.dia = dv.dia and f.renglon = 'personal')),
     uno as (select min(z.dia) as dia from public.inv_consumo_fuera_venta z where z.location_id = p_local and z.motivo = 'personal' and z.anulada_en is null)
     select jsonb_build_object('local', p_local, 'desde', p_desde, 'hasta', p_hasta,
-      'renglones', (select jsonb_object_agg(q.r, jsonb_build_object('crc', z.crc, 'al_menos', z.falta > 0, 'anotaciones', z.n, 'sin_costo', z.falta, 'cantidad', trim_scale(z.cant)))
+      'renglones', (select jsonb_object_agg(q.r, public._inv_monto(z.suma, z.falta > 0 or case q.r when 'personal' then exists (select 1 from sin) else exists (select 1 from x where x.estado = 'sin_detalle') end)
+                                                           || jsonb_build_object('anotaciones', z.n, 'sin_costo', z.falta, 'cantidad', trim_scale(z.cant)))
                       from unnest(array['personal', 'cortesia_comida', 'cortesia_bebida']) q(r) cross join lateral (
-                        select case when count(*) = 0 then 0 else round(sum(x.crc), 2) end as crc, count(*) as n, count(*) filter (where x.estado <> 'completo') as falta, coalesce(sum(x.cantidad), 0) as cant from x where x.renglon = q.r) z),
+                        select coalesce(sum(x.bruto) filter (where x.estado in ('completo', 'al_menos')), 0) as suma, count(*) as n, count(*) filter (where x.estado <> 'completo') as falta, coalesce(sum(x.cantidad), 0) as cant from x where x.renglon = q.r) z),
       'sin_costo', (select count(*) from x where x.estado in ('al_menos', 'sin_costo')),
       'sin_detalle', (select coalesce(sum(x.cantidad), 0) from x where x.estado = 'sin_detalle'),
       -- días con venta y sin nada anotado, desde la primera vez que se anotó; el de hoy todavía no terminó. null = nunca se anotó
       'empezo', (select uno.dia from uno),
-      'dias_sin_personal', coalesce((select jsonb_agg(d.dia order by d.dia) from (select distinct (tk.fecha_registra at time zone 'America/Costa_Rica')::date as dia from public.pos_ndf_tickets tk
-             where tk.local = p_local and tk.estado = 'C' and tk.fecha_registra >= (p_desde::timestamp at time zone 'America/Costa_Rica') and tk.fecha_registra < (least(p_hasta, v_hoy)::timestamp at time zone 'America/Costa_Rica')) d, uno
-            where d.dia >= uno.dia and not exists (select 1 from f where f.dia = d.dia and f.renglon = 'personal')), '[]'::jsonb),
-      'filas', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'fuente', x.fuente, 'renglon', x.renglon, 'dia', x.dia, 'momento', x.momento, 'turno', case when x.fuente = 'app' and public._inv_fuera_venta_dia(x.momento) = x.dia then public._inv_fuera_venta_turno(x.momento) end,
-            'nombre', x.nombre, 'nombre_pos', case when x.fuente = 'detalle' then x.nombre_pos end, 'cantidad', trim_scale(x.cantidad), 'unidad', x.unidad, 'crc', round(x.crc, 2), 'estado', x.estado, 'faltan', x.faltan, 'por_que', x.por_que, 'nota', x.nota,
-            'area', x.area_nota, 'quien', x.quien, 'aparato', x.aparato, 'repetido', x.repetido, 'factura', case when x.fuente = 'generica' then x.factura end, 'codigo', case when x.fuente = 'generica' then x.codigo end,
-            'se_puede', x.fuente = 'generica' and x.dia >= v_hoy - 14, 'tarde', coalesce(date_trunc('month', public._inv_fuera_venta_dia(x.anotada)) > date_trunc('month', x.dia), false)) order by x.dia desc, x.momento desc, x.n) from x), '[]'::jsonb),
+      'dias_sin_personal', coalesce((select jsonb_agg(sin.dia order by sin.dia) from sin, uno where sin.dia >= uno.dia), '[]'::jsonb),
+      'filas', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'fuente', x.fuente, 'renglon', x.renglon, 'dia', x.dia, 'momento', x.momento, 'turno', case when x.fuente = 'app' then x.turno_nota end,
+            'nombre', x.nombre, 'nombre_pos', case when x.fuente = 'detalle' then x.nombre_pos end, 'cantidad', trim_scale(x.cantidad), 'unidad', x.unidad, 'estado', x.estado, 'faltan', x.faltan, 'por_que', x.por_que, 'nota', x.nota,
+            'area', x.area_nota, 'quien', x.quien, 'aparato', x.aparato, 'repetido', x.repetido, 'repetido_app', x.repetido_app, 'factura', case when x.fuente = 'generica' then x.factura end, 'codigo', case when x.fuente = 'generica' then x.codigo end,
+            'se_puede', x.fuente = 'generica' and x.dia >= v_hoy - 14, 'tarde', coalesce(date_trunc('month', public._inv_fuera_venta_dia(x.anotada)) > date_trunc('month', x.dia), false))
+            || public._inv_monto(case when x.estado in ('completo', 'al_menos') then x.bruto end, x.estado <> 'completo') order by x.dia desc, x.momento desc, x.n) from x), '[]'::jsonb),
       'anuladas', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'motivo', a.motivo, 'dia', a.dia, 'nombre', coalesce(r.nombre, p.nombre), 'cantidad', trim_scale(a.cantidad), 'unidad', a.unidad, 'quien', coalesce(e.full_name, pf.full_name),
             'anulo', coalesce(e2.full_name, p2.full_name), 'anulada_en', a.anulada_en) order by a.dia desc, a.momento desc, a.id)
           from public.inv_consumo_fuera_venta a left join public.inv_recetas r on r.id = a.receta_id left join public.inv_productos p on p.id = a.producto_id left join public.employees e on e.id = a.empleado_id left join public.profiles pf on pf.id = a.perfil_id
@@ -466,9 +498,9 @@ end $$;
 
 select pg_temp.editar326('public._inv_teorico_nucleo(text,date,date)',
   $a$  dx as materialized (       -- a qué tramo va cada día$a$,
-  $b$  fv0 as materialized (select f.* from public._inv_fuera_venta(p_local, p_desde, p_hasta) f),      -- 326: lo que salió sin cobrarse
+  $b$  fv0 as materialized (select f.*, (select max(sg.ini) from sg where sg.ini <= f.dia) as ini from public._inv_fuera_venta(p_local, p_desde, p_hasta) f),      -- 326: lo que salió sin cobrarse
   fv as materialized (       -- 326: lo anotado, con el tramo de su día. Lo que el PoS marcó en ₡0 con su plato ya está en `v`
-    select f.id, f.dia, f.renglon = 'personal' as personal, f.receta_id, f.producto_id, f.cantidad, (select max(sg.ini) from sg where sg.ini <= f.dia) as ini from fv0 f where f.vale and f.fuente in ('app', 'detalle')),
+    select f.id, f.dia, f.renglon = 'personal' as personal, f.receta_id, f.producto_id, f.cantidad, f.ini from fv0 f where f.vale and f.fuente in ('app', 'detalle')),
   dx as materialized (       -- a qué tramo va cada día$b$, '1',
   $a$from (select distinct lk.ini, lk.receta_id from lk where lk.receta_id is not null) q join vig on$a$,
   $b$from (select lk.ini, lk.receta_id from lk where lk.receta_id is not null union select fv.ini, fv.receta_id from fv where fv.receta_id is not null) q join vig on$b$, '1',
@@ -497,11 +529,11 @@ select pg_temp.editar326('public._inv_teorico_nucleo(text,date,date)',
   $b$'cortesias_sin_detalle', (select coalesce(sum(f.cantidad), 0) from fv0 f where f.fuente = 'generica'),
     'anotado', jsonb_build_object(      -- 326
       'personal', (select count(*) from fv where fv.personal), 'cortesias', (select count(*) from fv where not fv.personal),
-      -- su ficha no dice todo lo que lleva (o el producto se cuenta en otra unidad): una parte sigue adentro de la diferencia
-      'a_medias', (select count(*) from fv where fv.receta_id is not null and exists (select 1 from falta where falta.ini = fv.ini and falta.raiz = fv.receta_id))
-                + (select count(*) from fv where fv.receta_id is not null and exists (select 1 from vig where vig.ini = fv.ini and vig.receta_id = fv.receta_id and vig.ver is null)
-                                              and not exists (select 1 from falta where falta.ini = fv.ini and falta.raiz = fv.receta_id))
-                + (select count(*) from fv0 f where f.fuente = 'app' and not f.vale),
+      -- lo que no se sabe y sigue adentro de la diferencia y del costo del área: fichas que no dicen todo (o un producto en otra unidad), genéricas y días sin comida anotada
+      'por_saber', (select jsonb_build_object('personal', count(*) filter (where z.falta and z.renglon = 'personal'), 'cortesia', count(*) filter (where z.falta and z.renglon is distinct from 'personal' and z.fuente <> 'generica'),
+                                              'genericas', count(*) filter (where z.fuente = 'generica'), 'dias', (select count(*) from dx where not exists (select 1 from fv0 where fv0.dia = dx.dia and fv0.renglon = 'personal')))
+                      from (select f.fuente, f.renglon, not f.vale or (f.receta_id is not null and (vig.ver is null or mal.raiz is not null)) as falta
+                              from fv0 f left join vig on vig.ini = f.ini and vig.receta_id = f.receta_id left join mal on mal.ini = f.ini and mal.raiz = f.receta_id) z),
       'sueltos', coalesce((select jsonb_agg(jsonb_build_object('p', z.producto_id, 'q', z.q)) from (select fv.producto_id, sum(fv.cantidad) as q from fv
                     where fv.producto_id is not null and not exists (select 1 from fvp where fvp.id = fv.id) group by fv.producto_id) z), '[]'::jsonb)),$b$, '1');
 
@@ -520,15 +552,26 @@ select pg_temp.editar326('public.inv_consumo_producto(text,text,date,date,uuid)'
   $a$te.k as cortesia, te.v + te.k as debio$a$, $b$te.k as cortesia, te.s as personal, te.v + te.k as debio$b$, '1',
   $a$re.gasto - te.v - te.k$a$, $b$re.gasto - te.v - te.k - te.s$b$, '2',      -- 326: lo del personal no es diferencia (D-RC-7)
   $a$te.v + te.k$a$, $b$te.v + te.k + te.s$b$, '3',
+  $a$v_ids uuid[]; v_res jsonb;$a$, $b$v_ids uuid[]; v_res jsonb; v_fp boolean; v_fc boolean;$b$, '1',
+  $a$  v_rubro := case p_area when$a$, $b$  -- 326: ¿falta saber algo de la comida del personal? ¿y de las cortesías? Con eso, ningún total sale firme
+  v_fp := (n->'anotado'->'por_saber'->>'personal')::int + (n->'anotado'->'por_saber'->>'dias')::int > 0;
+  v_fc := (n->'anotado'->'por_saber'->>'cortesia')::int + (n->'anotado'->'por_saber'->>'genericas')::int > 0;
+  v_rubro := case p_area when$b$, '1',
+  $a$'incompleto', z.falta)$a$, $b$'incompleto', z.falta or v_fc)$b$, '1',
   $a$'personal_anotado', null,$a$, $b$'anotado', n->'anotado',
-      -- 326 · el costo del área (RC-14): lo gastado menos lo que se fue aparte, de los MISMOS productos que suma `gasto`. `falta`: hay algo aparte que no se pudo restar
-      'costo_area', (select jsonb_build_object('gasto_crc', (r->>'se_gasto_crc')::numeric, 'aparte_crc', round(z.a + z.b, 2), 'crc', round((r->>'se_gasto_crc')::numeric - z.a - z.b, 2), 'falta', z.falta)
-                       from (select coalesce(sum((gr.cortesia + gr.personal) * gr.costo) filter (where g2.resta), 0) as a, coalesce(bool_or(not g2.resta and g2.suma and gr.cortesia + gr.personal <> 0), false) as falta,
+      -- 326 · el costo del área (RC-14): lo gastado menos lo que se fue aparte, de los MISMOS productos que suma `gasto`. Lo que no se sabe de lo aparte lo hace un techo;
+      -- un producto sin consumo o sin costo, un piso. Firme, solo si no falta nada
+      'costo_area', (select jsonb_build_object('gasto', w.gasto, 'aparte', w.aparte, 'firme', not w.fg and not w.fa, 'techo', w.fa, 'piso', w.fg, 'sin_restar', w.sin_restar,
+                                              'crc', case when (w.gasto->>'crc') is null or ((w.fg or w.fa) and round(w.g - w.a, 2) <= 0) then null else round(w.g - w.a, 2) end)
+                       from (select q.*, public._inv_monto(q.g, q.fg) as gasto, public._inv_monto(q.a, q.fa) as aparte
+                               from (select (r->>'se_gasto_crc')::numeric as g, z.a + z.b as a, z.falta as sin_restar, z.falta or v_fp or v_fc as fa,
+                                            (select coalesce(bool_or(fr.se_gasto is null or fr.se_gasto < 0 or (fr.se_gasto > 0 and fr.colones is null)), false) from fr where fr.orden = 1 and not coalesce(fr.compartido, false)) as fg
+                       from (select coalesce(sum((gr.cortesia + gr.personal) * gr.costo) filter (where g2.resta), 0) as a, coalesce(bool_or(g2.suma and (gr.parte or (not g2.resta and gr.cortesia + gr.personal <> 0))), false) as falta,
                                     (select coalesce(sum(so.q * fr.colones / fr.se_gasto), 0) from jsonb_to_recordset(n->'anotado'->'sueltos') so(p uuid, q numeric)
                                        join fr on fr.producto_id = so.p and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as b
                                from gr cross join lateral (select gr.gasto is not null and gr.costo is not null and not gr.compartido as resta,
-                                                                  exists (select 1 from fr join pr on pr.id = fr.producto_id where pr.g = gr.g and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as suma) g2) z),$b$, '1',
-  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),$a$, $b$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal_crc', round(sum(cmp.personal * cmp.costo), 2),$b$, '1',
+                                                                  exists (select 1 from fr join pr on pr.id = fr.producto_id where pr.g = gr.g and fr.orden = 1 and fr.se_gasto > 0 and fr.colones is not null and not coalesce(fr.compartido, false)) as suma) g2) z) q) w),$b$, '1',
+  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),$a$, $b$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal', public._inv_monto(sum(cmp.personal * cmp.costo), v_fp), 'cortesia', public._inv_monto(sum(cmp.cortesia * cmp.costo), v_fc),$b$, '1',
   $a$'cortesia', round(gr.cortesia, 4), 'debio'$a$, $b$'cortesia', round(gr.cortesia, 4), 'personal', round(gr.personal, 4), 'debio'$b$, '1',
   $a$        'sin_ligar', (select jsonb_build_object('codigos', count(*)$a$,
   $b$        'anotado', coalesce((select jsonb_agg(jsonb_build_object('nombre', coalesce(rr.nombre, 'el producto, tal cual'), 'cortesia', round(x.k, 4), 'personal', round(x.s, 4)) order by x.k + x.s desc nulls last, x.r)      -- 326
@@ -539,7 +582,7 @@ select pg_temp.editar326('public.inv_consumo_producto(text,text,date,date,uuid)'
 do $acl326$
 declare f text;
 begin
-  foreach f in array array['_inv_fuera_venta_candado()', '_inv_fuera_venta_dia(timestamptz)', '_inv_fuera_venta_turno(timestamptz)', '_inv_fuera_venta(text,date,date)', '_inv_fichas_costo(text,uuid[],date[])', '_inv_fuera_venta_quien(text,text,uuid,text)',
+  foreach f in array array['_inv_fuera_venta_candado()', '_inv_fuera_venta_dia(timestamptz)', '_inv_fuera_venta_turno(timestamptz)', '_inv_monto(numeric,boolean)', '_inv_fuera_venta_repetida(public.inv_consumo_fuera_venta,public.inv_consumo_fuera_venta)', '_inv_fuera_venta(text,date,date)', '_inv_fichas_costo(text,uuid[],date[])', '_inv_fuera_venta_quien(text,text,uuid,text)',
       'inv_fuera_venta_jefe(text,text,uuid,text)', 'inv_fuera_venta_anotar(text,text,uuid,jsonb,text)', 'inv_fuera_venta_anular(text,text,uuid,uuid,text)', 'inv_fuera_venta_comida_nueva(text,text,uuid,uuid,text,text)', 'inv_fuera_venta_costo(text,date,date)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
   end loop;

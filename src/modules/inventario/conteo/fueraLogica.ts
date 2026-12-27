@@ -3,6 +3,15 @@
 //   · El PoS y la app se cuentan una sola vez (lo hace la base). Acá se pregunta antes de anotar algo que ya está a la vista.
 import { coincide, nombreUnidad, numeroTexto, type Area } from './conteoLogica'
 
+/** Un monto de la 326. `alMenos`: algo de lo que tendría que sumar no se sabe. `crc` null: no se sabe nada (RC-5: nunca un ₡ 0 por eso). */
+export interface Monto { crc: number | null; alMenos: boolean }
+/** Si la base no dice que está completo, no lo está; y un cero (o algo que se vería como cero) de algo incompleto no es un cero. */
+export function parsearMonto(x: unknown): Monto {
+  const y = o(x); const crc = n(y.crc); const alMenos = crc === null || y.al_menos !== false
+  return { crc: crc !== null && alMenos && Math.round(crc) === 0 ? null : crc, alMenos }
+}
+export const textoMonto = (m: Monto, colones: (n: number | null) => string): string => (m.crc === null ? '—' : `${m.alMenos ? 'al menos ' : ''}${colones(m.crc)}`)
+
 export type Motivo = 'personal' | 'cortesia'
 export type PorQue = 'invitacion' | 'error' | 'degustacion' | 'otro'
 export const TEXTO_POR_QUE: Readonly<Record<PorQue, string>> = { invitacion: 'Invitación de la casa', error: 'Un error o una demora', degustacion: 'Degustación', otro: 'Otro…' }
@@ -13,7 +22,7 @@ export const NOMBRE_MAX = 60
 
 /** Qué se sirvió: una ficha (en porciones) o un producto (en su unidad de conteo). */
 export interface Cosa { receta: string | null; producto: string | null; nombre: string; unidad: string }
-export interface Anotada extends Cosa { id: string; motivo: Motivo; cantidad: number; porQue: PorQue | null; nota: string | null; delPos: boolean; dia: string; turno: Turno; momento: string; anulada: boolean }
+export interface Anotada extends Cosa { id: string; motivo: Motivo; cantidad: number; porQue: PorQue | null; nota: string | null; delPos: boolean; dia: string; turno: Turno; momento: string; anulada: boolean; /** Otra tablet (o gerencia) anotó lo mismo en ese turno. */ repetida?: boolean }
 export interface Ultima extends Cosa { cantidad: number; dia: string; turno: Turno }
 export interface DelPos { nombre: string; receta: string | null; cantidad: number; momento: string }
 /** Una cortesía que el PoS marcó con un código genérico: no dice qué fue. `antes`: la ficha que se contestó la última vez para ese código. */
@@ -45,7 +54,7 @@ export function parsearFuera(x: unknown, ahora = Date.now()): DatosFuera {
       ultima: r.ultima && n(u.cantidad) !== null ? { ...cosa(u), cantidad: n(u.cantidad)!, dia: s(u.dia), turno: turno(u.turno) } : null,
       anotado: a(r.anotado).flatMap(y => { const f = o(y); const c = n(f.cantidad)
         return s(f.id) && c !== null ? [{ ...cosa(f), id: s(f.id), motivo: f.motivo === 'cortesia' ? 'cortesia' as const : 'personal' as const, cantidad: c, porQue: s(f.por_que) in TEXTO_POR_QUE ? f.por_que as PorQue : null, nota: s(f.nota) || null,
-          delPos: f.del_pos === true, dia: s(f.dia), turno: turno(f.turno), momento: s(f.momento), anulada: f.anulada === true }] : [] }),
+          delPos: f.del_pos === true, dia: s(f.dia), turno: turno(f.turno), momento: s(f.momento), anulada: f.anulada === true, repetida: f.repetida === true }] : [] }),
       pos: a(r.pos).map(y => { const f = o(y); return { nombre: s(f.nombre), receta: s(f.receta_id) || null, cantidad: n(f.cantidad) ?? 0, momento: s(f.momento) } }),
       sinDetalle: a(r.sin_detalle).map(y => { const f = o(y); return { factura: s(f.factura), codigo: s(f.codigo), nombre: s(f.nombre), cantidad: n(f.cantidad) ?? 1, dia: s(f.dia), antes: s(f.antes) || null } }).filter(y => y.factura && y.codigo),
     },
@@ -110,14 +119,14 @@ export const claveCosa = (c: Cosa) => c.receta ?? c.producto ?? ''
 export type Renglon = 'personal' | 'cortesia_comida' | 'cortesia_bebida'
 export const RENGLONES: readonly { id: Renglon; nombre: string; va: string }[] = [
   { id: 'personal', nombre: 'Comida del personal', va: 'costo de empleado' }, { id: 'cortesia_comida', nombre: 'Cortesías · comida', va: 'cortesías, comida' }, { id: 'cortesia_bebida', nombre: 'Cortesías · bebida', va: 'cortesías, bebida' }]
-export interface FilaCosto {
+export interface FilaCosto extends Monto {
   id: string | null; fuente: 'pos' | 'pos_sin_ficha' | 'generica' | 'detalle' | 'app'; renglon: Renglon | null; dia: string; turno: Turno | null; momento: string
-  nombre: string; nombrePos: string | null; cantidad: number; unidad: string; crc: number | null; estado: 'completo' | 'al_menos' | 'sin_costo' | 'sin_detalle'
-  faltan: { tipo: string; nombre: string | null }[]; porQue: PorQue | null; nota: string | null; area: Area | null; quien: string | null; aparato: string | null; repetido: boolean; tarde: boolean; sePuede: boolean
+  nombre: string; nombrePos: string | null; cantidad: number; unidad: string; estado: 'completo' | 'al_menos' | 'sin_costo' | 'sin_detalle'
+  faltan: { tipo: string; nombre: string | null }[]; porQue: PorQue | null; nota: string | null; area: Area | null; quien: string | null; aparato: string | null; /** Por el PoS y por la app. */ repetido: boolean; /** Desde dos aparatos. */ repetidoApp: boolean; tarde: boolean; sePuede: boolean
 }
 export interface Anulada { id: string; motivo: Motivo; dia: string; nombre: string; cantidad: number; unidad: string; quien: string | null; anulo: string | null; en: string }
 export interface CostoFuera {
-  renglones: Record<Renglon, { crc: number | null; alMenos: boolean; anotaciones: number; sinCosto: number }>
+  renglones: Record<Renglon, Monto & { anotaciones: number; sinCosto: number }>
   sinCosto: number; sinDetalle: number; empezo: string | null; diasSinPersonal: string[]; filas: FilaCosto[]; anuladas: Anulada[]
 }
 const FUENTES = ['pos', 'pos_sin_ficha', 'generica', 'detalle', 'app']; const ESTADOS = ['completo', 'al_menos', 'sin_costo', 'sin_detalle']
@@ -125,13 +134,13 @@ const esArea = (x: unknown): Area | null => (x === 'barra' || x === 'cocina' ? x
 export function parsearCosto(x: unknown): CostoFuera {
   const r = o(x); const re = o(r.renglones)
   return {
-    renglones: Object.fromEntries(RENGLONES.map(({ id }) => { const y = o(re[id]); return [id, { crc: n(y.crc), alMenos: y.al_menos !== false, anotaciones: n(y.anotaciones) ?? 0, sinCosto: n(y.sin_costo) ?? 0 }] })) as CostoFuera['renglones'],
+    renglones: Object.fromEntries(RENGLONES.map(({ id }) => { const y = o(re[id]); return [id, { ...parsearMonto(y), anotaciones: n(y.anotaciones) ?? 0, sinCosto: n(y.sin_costo) ?? 0 }] })) as CostoFuera['renglones'],
     sinCosto: n(r.sin_costo) ?? 0, sinDetalle: n(r.sin_detalle) ?? 0, empezo: s(r.empezo) || null, diasSinPersonal: a(r.dias_sin_personal).map(s).filter(Boolean),
     filas: a(r.filas).map((y): FilaCosto => { const f = o(y)
       return { id: s(f.id) || null, fuente: (FUENTES.includes(s(f.fuente)) ? f.fuente : 'app') as FilaCosto['fuente'], renglon: RENGLONES.find(q => q.id === f.renglon)?.id ?? null, dia: s(f.dia), turno: f.turno ? turno(f.turno) : null, momento: s(f.momento),
-        nombre: s(f.nombre), nombrePos: s(f.nombre_pos) || null, cantidad: n(f.cantidad) ?? 0, unidad: s(f.unidad), crc: n(f.crc), estado: (ESTADOS.includes(s(f.estado)) ? f.estado : 'sin_costo') as FilaCosto['estado'],
+        nombre: s(f.nombre), nombrePos: s(f.nombre_pos) || null, cantidad: n(f.cantidad) ?? 0, unidad: s(f.unidad), ...parsearMonto(f), estado: (ESTADOS.includes(s(f.estado)) ? f.estado : 'sin_costo') as FilaCosto['estado'],
         faltan: a(f.faltan).map(q => ({ tipo: s(o(q).tipo), nombre: s(o(q).nombre) || null })), porQue: s(f.por_que) in TEXTO_POR_QUE ? f.por_que as PorQue : null, nota: s(f.nota) || null, area: esArea(f.area),
-        quien: s(f.quien) || null, aparato: s(f.aparato) || null, repetido: f.repetido === true, tarde: f.tarde === true, sePuede: f.se_puede === true } }),
+        quien: s(f.quien) || null, aparato: s(f.aparato) || null, repetido: f.repetido === true, repetidoApp: f.repetido_app === true, tarde: f.tarde === true, sePuede: f.se_puede === true } }),
     anuladas: a(r.anuladas).map(y => { const f = o(y); return { id: s(f.id), motivo: f.motivo === 'cortesia' ? 'cortesia' as const : 'personal' as const, dia: s(f.dia), nombre: s(f.nombre), cantidad: n(f.cantidad) ?? 0, unidad: s(f.unidad), quien: s(f.quien) || null, anulo: s(f.anulo) || null, en: s(f.anulada_en) } }),
   }
 }

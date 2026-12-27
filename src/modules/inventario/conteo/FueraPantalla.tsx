@@ -253,8 +253,9 @@ function Fila({ x, sinEnviar, abierta, ocupado, turno, onAbrir, onAnular, onTurn
     <li data-testid={`fuera-${x.id}`} className={x.anulada ? 'anulada' : undefined}>
       <span>{x.anulada ? <><s>{t}</s> · anulado</> : t}{sinEnviar && <strong> · sin enviar</strong>}
         {x.repetida && <small className="fue-repetida">Posible repetido: otra tablet, o gerencia, anotó lo mismo en este turno. Si es la misma comida, anulá una.</small>}</span>
-      {turno && !abierta && <button type="button" className="cnt-accion texto" onClick={() => onTurno(x, turno === 'anoche')}>{turno === 'anoche' ? 'Es de anoche' : 'Es de hoy'}</button>}
-      {!x.anulada && !abierta && <button type="button" className="cnt-accion texto" onClick={() => onAbrir(x.id)}>Anular</button>}
+      {!x.anulada && !abierta && <div className="fue-acciones">
+        {turno && <button type="button" className="cnt-accion texto" onClick={() => onTurno(x, turno === 'anoche')}>{turno === 'anoche' ? 'Es de anoche' : 'Es de hoy'}</button>}
+        <button type="button" className="cnt-accion texto" onClick={() => onAbrir(x.id)}>Anular</button></div>}
       {abierta && <div className="cnt-pie"><button type="button" className="cnt-accion peligro" disabled={ocupado} onClick={() => onAnular(x.id)}>Sí, anular</button><button type="button" className="cnt-accion" onClick={() => onAbrir(null)}>No</button></div>}
     </li>
   )

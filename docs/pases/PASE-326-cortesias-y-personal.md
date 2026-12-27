@@ -23,14 +23,21 @@ D-RC-9. **Firma: pendiente.** Además, **validación física del dueño** con la
 
 - El detalle queda atado a **factura + código**, no al id de la línea: la ingesta (250) borra y vuelve a poner las líneas. Único en la base.
 - El mismo plato el mismo día por las dos vías: la tablet pregunta antes; gerencia ve «posible repetido». Nunca se anula solo.
+- **Dos tablets** (o una tablet y gerencia) con lo mismo del mismo turno y área: «posible repetido» en gerencia y en la tablet. Cuentan las dos hasta que alguien anula una.
+- **«De anoche»:** el jefe lo dice al anotar o lo corrige después. Corregir anula la anterior y anota la nueva en la misma operación: o entran las dos cosas, o ninguna.
+
+**La plata que no se sabe (RC-5, RC-12), una sola regla:** `_inv_monto(suma, falta)`. Si falta saber algo, el monto dice `al_menos`; si lo que se sabe suma cero, va null («—»).
+Falta saber algo con una ficha sin terminar o sin publicar, una cortesía sin detalle, un producto que cambió de unidad o sin costo, o un día con venta sin comida del
+personal anotada. El **costo del área** es firme solo si no falta nada; si no: `techo` («hasta»), `piso` («al menos», falta contar o costear un producto) o los dos («por ahora»).
 
 ## 3 · Cómo vienen hoy las cortesías del PoS (prod, solo lectura, 27-dic, 180 días)
 - **106 líneas con la familia de cortesías**, una por factura, casi todas de una unidad; 13 en diciembre. Son **4 códigos y ninguno está ligado**.
 - **Distinto de lo que dice la spec:** los nombres de esos códigos sí nombran un postre o una entrada. Igual se tratan como genéricos: el código no tiene ficha y «Ligar» no los ofrece.
-  Por eso «Decir qué fue» muestra el nombre del PoS y propone primero lo que se contestó la última vez. **Para decidir:** ligarlos una vez y listo (otra migración).
+  Por eso «Decir qué fue» muestra el nombre del PoS y propone primero lo que se contestó la última vez. **Lo decide el dueño:** ligarlos una vez.
+  **Previo al pase:** ninguno de los 4 tiene hoy una ficha de plato que elegir; sin esas fichas, «Decir qué fue» no se puede contestar.
 - Líneas en ₡0 con un plato de verdad: 28 en 180 días y ninguna en los últimos 30. Las otras de ₡0 son códigos que no gastan producto.
-- **10 facturas enteras sin cobrar** (dueños o sin cobro): sus líneas traen monto, así que cuentan como vendidas. Ya salen de la diferencia, pero **no van a
-  «Cortesías»**. La spec no las nombra: queda para decidir antes del P&L.
+- **6 facturas enteras sin cobrar** (14 unidades): sus líneas traen monto, así que cuentan como vendidas. Ya salen de la diferencia, pero **no van a «Cortesías»**.
+  La spec no las nombra: lo decide el dueño antes del P&L. (Hay 4 más de dueños: 2 se pagaron y 2 están en ₡0 y ya cuentan como cortesía.)
 - Las fichas publicadas en prod son 26 y todas de reventa de Barra: al empezar, casi toda la comida va a salir «sin costo todavía».
 
 ## 4 · Las 10 anotaciones, a mano (ficticias: `326_pruebas.sql`, caso C01)
@@ -50,15 +57,15 @@ Un gramo de I3 = 230 000 ÷ 29 800 = ₡ 7,71812. Un ml de IJ = 3 000 ÷ 450. Un
 | 10 | La genérica × 4 del PoS: «fue T3» | 4 × 1 543,62 | 6 174,50 | comida (caso 7) |
 
 Más lo que el PoS marcó en ₡0 con su plato: 2 TB (2 160) y 1 T3 (1 543,62). **Personal 25 843,85 (al menos) · Cortesías comida 9 261,74 · Cortesías bebida 5 320 (al menos).**
-Costo de Barra: 215 500 − (480 ml × 24 + 2 400 + 1 000) = **200 580**. Diferencia de X: 7,5 − 5,8533 − 0,24 − 0,4 = 1,0067 botellas.
+Costo de Barra: 215 500 − (480 ml × 24 + 2 400 + 1 000) = **200 580, «por ahora»**: hay 2 fichas sin terminar, 6 días sin comida anotada y productos sin conteo. Diferencia de X: 7,5 − 5,8533 − 0,24 − 0,4 = 1,0067 botellas.
 
 ## 5 · Antes, después y humo (PROD, solo lectura)
 **Antes:** ledger con `322` y sin `326` · `to_regclass('public.inv_consumo_fuera_venta')` nulo · `md5(prosrc)` de las tres de la 322 = los de la guarda.
 
 **Después**
 1. Ledger: 1 fila `326`, `cortesias_y_personal`.
-2. `md5(prosrc)`: `_inv_teorico_nucleo` `0d00565d2d762ca3081500b9d8fec851` · `inv_consumo_teorico` `5612d324e2a8c6564f70fe02d1126816` · `inv_consumo_producto`
-   `ae92437439bd4414254ddaa9ce2af139` · `_inv_fuera_venta` `7e4d1f5e60e0efdca1df0188d7547fe2` · `inv_fuera_venta_costo` `aab8dddfbae5a55f564beefbd013002c`.
+2. `md5(prosrc)`: `_inv_teorico_nucleo` `9e428e231593d5b0ad501738319f9886` · `inv_consumo_teorico` `5612d324e2a8c6564f70fe02d1126816` · `inv_consumo_producto`
+   `a90a200fede778f0241d5b0469e9845d` · `_inv_fuera_venta` `7e4d1f5e60e0efdca1df0188d7547fe2` · `inv_fuera_venta_costo` `be105ba85125d65698d183cdc5cd12d8` · `_inv_monto` `daddd32830deac539583dcd65a4e3ad3`.
 3. `anon` ejecuta solo `inv_fuera_venta_jefe`, `_anotar`, `_anular` y `_comida_nueva`; la tabla, nadie.
 4. Con el JWT del dueño en `begin read only … rollback`: `inv_fuera_venta_costo` del mes contesta en menos de 3 s; con el de cocina, 42501.
 5. `inv_consumo_producto('santa-teresa', 'barra')`: antes = después, salvo los campos nuevos.
@@ -66,15 +73,17 @@ Costo de Barra: 215 500 − (480 ml × 24 + 2 400 + 1 000) = **200 580**. Difere
 **Validación física (el dueño, tablet de Cocina):** inicio → «Comida del personal y cortesías» → una comida nueva → «Listo» → «Anular». Y una vez con el wifi apagado.
 
 ## 6 · Pruebas
-- `python3 scripts/sql/326_pruebas.py` → **326-OK: 141 de 141 · 35 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 322 puesta en la misma corrida y
-  con la 322 de antes. Corre también los casos de la 322 con la 326 puesta: sin nada anotado, «Debió gastarse» da lo mismo. **En staging no se corrió** (pedido
+- `python3 scripts/sql/326_pruebas.py` → **326-OK: 169 de 169 · 50 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 322 puesta en la misma corrida y
+  con la 322 de antes. Corre también los casos de la 322 con la 326 puesta: sin nada anotado, «Debió gastarse» da lo mismo (salvo A14: el total de cortesías de la 322 ahora dice «incompleto» si hay una sin detalle). **En staging no se corrió** (pedido
   del coordinador): va ahí, descartada, antes de la firma.
 - Mutaciones de la fila 12: en la diferencia (n01, n02) · el costo del área sin restar (n03, n04) · una anulada (n05) · dos veces la misma genérica (n07) · costo a una
   sin detalle (n08) · un trago del personal a cortesías (n09) · un colón al aparato (n10). El resto: permisos, plazo, día, unidad, costo del día, porciones, doble conteo.
+- **F03 recorre toda la plata** de las dos respuestas en 11 situaciones (nada anotado, todo completo, solo agua, cambio de unidad, sin publicar, incompleta, genérica, el PoS
+  incompleto o sin ligar, las 10): cada cifra dice si le falta algo y ninguna es un ₡ 0 inventado (n37 a n46). Dos tablets: G01, G02. De anoche y corregir: G03 a G05.
 - El costo por ficha se compara con `inv_receta_costos` (309), ficha por ficha, en tres fechas, y con 300 fichas (D16, P2b): 0 distintas.
 - A la vez, seis conexiones: la misma genérica entra una sola vez; el mismo id, también.
 - **P2** (el triple de prod en facturas, más 1 460 anotaciones y 300 genéricas; meta 3 000 ms): costo de un mes **0,6 s** · de 3 meses 1,5 a 2,1 s · la pantalla de la
-  tablet 0,04 s · consumo de Cocina, una semana 0,6 s, 3 meses 0,9 a 1,5 s.
+  tablet 0,04 s · consumo de Cocina, una semana 0,6 s, 3 meses 0,9 a 1,9 s.
 - Convive con la 316 (merma): las dos puestas, en ese orden.
 
 ## 7 · Parada y vuelta atrás

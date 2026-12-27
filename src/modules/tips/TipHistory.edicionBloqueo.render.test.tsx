@@ -9,8 +9,8 @@ const api = vi.hoisted(() => ({
   corregir: vi.fn(async () => ({ caso: 'sin_pago', diferencia: 0, eleccion: null, movimiento_id: null, repetido: false })),
 }))
 const ENTRIES = [
-  { id: 't1', employee_id: 'e1', hours_worked: 6, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: 60, payout_crc: 0 },
-  { id: 't2', employee_id: 'e2', hours_worked: 8, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: 40, payout_crc: 0 },
+  { id: 't1', employee_id: 'e1', hours_worked: 6, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: 60, payout_crc: 6000 },
+  { id: 't2', employee_id: 'e2', hours_worked: 8, tip_amount_crc: 0, tip_amount_usd: 0, covered_role: null, points: 40, payout_crc: 8000 },
 ]
 vi.mock('../../shared/api/tips', () => ({ getTipEntriesBySession: vi.fn(async () => ENTRIES) }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))

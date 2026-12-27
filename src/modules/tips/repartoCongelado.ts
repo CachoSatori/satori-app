@@ -79,19 +79,22 @@ const barraDe = (t: Pick<TurnoCerrado, 'pool_barra_crc' | 'pool_barra_electronic
 /** `points` se guarda con 4 decimales: más allá es ruido de la división. */
 const redondeo4 = (n: number) => Math.round(n * 10000) / 10000
 
-function deducirPuesto(e: EntradaCerrada, pts: number, enBarra: boolean | null, hoy: UserRole | undefined, puntosHoy: PuntosRol): Omit<LineaCongelada, 'entrada' | 'pts_rol'> {
+/** `mismoValor`: en ese turno otra persona con el puesto que esta tiene hoy entró con los puntos de hoy: ese puesto no cambió de valor. */
+function deducirPuesto(e: EntradaCerrada, pts: number, enBarra: boolean | null, hoy: UserRole | undefined, mismoValor: boolean, puntosHoy: PuntosRol): Omit<LineaCongelada, 'entrada' | 'pts_rol'> {
   if (e.covered_role) return { rol: e.covered_role as UserRole, origen: 'cubrio', posibles: [], barraClara: true }
   const cabe = (r: UserRole) => enBarra === null || esBarra(r) === enBarra
-  const posibles = ROL_ORDER.filter(r => cabe(r) && puntosHoy.some(p => p.role === r && Number(p.points) === pts))
-  if (hoy && posibles.includes(hoy)) return { rol: hoy, origen: 'puntos', posibles: [], barraClara: true }
-  if (posibles.length === 1) return { rol: posibles[0], origen: 'puntos', posibles: [], barraClara: true }
+  const valen = (r: UserRole) => puntosHoy.some(p => p.role === r && Number(p.points) === pts)
+  // Los puntos no son los de su puesto de hoy: o le cambiaron el puesto a la persona, o los puntos al puesto. Lo segundo se
+  // descarta solo si ese turno lo desmiente; si no, el de hoy sigue siendo uno de los posibles.
+  const posibles = ROL_ORDER.filter(r => cabe(r) && (valen(r) || (r === hoy && !mismoValor)))
+  if (hoy && valen(hoy) && cabe(hoy)) return { rol: hoy, origen: 'puntos', posibles: [], barraClara: true }
+  if (posibles.length === 1) return { rol: posibles[0], origen: valen(posibles[0]) ? 'puntos' : 'hoy', posibles: [], barraClara: true }
   if (posibles.length > 1) {
     return { rol: posibles[0], origen: 'varios', posibles, barraClara: enBarra !== null || new Set(posibles.map(esBarra)).size === 1 }
   }
-  // Ningún puesto vale hoy esos puntos: cambiaron los puntos. Nada contradice el puesto de hoy si es del mismo lado.
-  if (hoy && cabe(hoy)) return { rol: hoy, origen: 'hoy', posibles: [], barraClara: true }
   if (enBarra) return { rol: 'barman', origen: 'varios', posibles: [...BAR_ROLES], barraClara: true }
-  return { rol: 'salonero', origen: 'ninguno', posibles: [], barraClara: enBarra !== null }
+  return { rol: 'salonero', origen: 'ninguno', // cualquiera de salón: la plata es la misma
+    posibles: [], barraClara: enBarra !== null }
 }
 
 /**
@@ -106,12 +109,17 @@ export function congelar(turno: TurnoCerrado, entradas: readonly EntradaCerrada[
   const tc = num(turno.exchange_rate), barra = barraDe(turno), pozo = Number(turno.pool_total_crc)
   const totalPuntos = entradas.reduce((s, e) => s + Number(e.points), 0)
   const tasa = totalPuntos > 0 ? (pozo - barra) / totalPuntos : 0
-  const lineas = entradas.map((entrada): LineaCongelada => {
-    const pts_rol = redondeo4(Number(entrada.points) / Number(entrada.hours_worked))
+  const porHora = entradas.map(e => redondeo4(Number(e.points) / Number(e.hours_worked)))
+  const mismoValor = new Set(entradas.flatMap((e, i) => {
+    const r = (e.covered_role || rolHoy.get(e.employee_id)) as UserRole | undefined
+    return r && puntosHoy.some(p => p.role === r && Number(p.points) === porHora[i]) ? [r] : []
+  }))
+  const lineas = entradas.map((entrada, i): LineaCongelada => {
+    const pts_rol = porHora[i], hoy = rolHoy.get(entrada.employee_id)
     // Con pozo de barra, lo dice lo pagado. Sin él, solo se sabe que quien tenía propina propia no estaba en barra.
     const enBarra = barra > 0 ? Number(entrada.payout_crc) - Number(entrada.points) * tasa > 0.5 + 1e-6
       : num(entrada.tip_amount_crc) > 0 || num(entrada.tip_amount_usd) > 0 ? false : null
-    return { entrada, pts_rol, ...deducirPuesto(entrada, pts_rol, enBarra, rolHoy.get(entrada.employee_id), puntosHoy) }
+    return { entrada, pts_rol, ...deducirPuesto(entrada, pts_rol, enBarra, hoy, !!hoy && mismoValor.has(hoy), puntosHoy) }
   })
 
   // La prueba: el reparto de siempre, con lo deducido, tiene que dar lo pagado. El pozo es el guardado: si sus partes no
@@ -192,7 +200,7 @@ export function repartirEdicion(c: RepartoCongelado, filas: readonly FilaEdicion
     if (!sigue) {
       const p = puntosDelPuesto(c, rol)
       pts_rol = p.pts
-      if (f.active && p.deHoy) avisos.push(`${f.employeeName}: nadie quedó como ${ROL_LABELS[rol]} en ese turno, así que entra con los puntos de hoy (${p.pts} por hora).`)
+      if (f.active && p.deHoy) avisos.push(`${f.employeeName}: no quedó guardado que alguien estuviera como ${ROL_LABELS[rol]} en ese turno: entra con los puntos de hoy (${p.pts} por hora).`)
     }
     if (f.active && sigue && !l.barraClara && barra > 0) sinPuesto.push(f.employeeName)
     return { employeeId: f.employeeId, employeeName: f.employeeName, role: rol, active: f.active, hours: f.hours,

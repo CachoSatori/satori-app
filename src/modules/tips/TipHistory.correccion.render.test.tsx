@@ -184,7 +184,7 @@ it('después de un choque con otro aparato, al volver a abrir se ve lo que hay a
   await waitFor(() => expect(document.body.textContent).toMatch(/31\.000/))
 })
 it('borrar la barra electrónica baja lo que corresponde: 44.000 pagados → 40.000, diferencia −4.000', async () => {
-  const ses = { ...SES, pool_barra_electronico_crc: 4000 } as unknown as TipSession
+  const ses = { ...SES, pool_barra_electronico_crc: 4000, pool_total_crc: 64000 } as unknown as TipSession
   H.previa.mockImplementation(async () => previaDe(ses, ENTRADAS, { caso: 'dia_cerrado', pagos: 1, pago: { id: 'p', monto: 44000, dia: '2026-12-20' }, vigente: 44000 }))
   await abrir(); const caja = await screen.findByTestId('correccion-cerrada')
   fireEvent.change(screen.getByTitle(/^Barra electrónico/), { target: { value: '' } })
@@ -193,9 +193,9 @@ it('borrar la barra electrónica baja lo que corresponde: 44.000 pagados → 40.
 
 describe('qué se manda', () => {
   it('la cobertura, y la barra electrónica borrada va en 0', async () => {
-    const ses = { ...SES, pool_barra_electronico_crc: 4000, pool_barra_crc: 0 } as unknown as TipSession
+    const ses = { ...SES, pool_barra_electronico_crc: 4000, pool_barra_crc: 0, pool_total_crc: 64000 } as unknown as TipSession
     const emps = [...EMPS, { id: 'c', full_name: 'Caro Barra', role: 'barman', is_active: true }] as unknown as Employee[]
-    H.previa.mockImplementation(async () => previaDe(ses, [{ ...ent('a', 30000, 27000) }, { ...ent('b', 10000, 37000), covered_role: 'runner' }, ent('c', 0, 0)]))
+    H.previa.mockImplementation(async () => previaDe(ses, [ent('a', 30000, 30000), { ...ent('b', 10000, 15000), covered_role: 'runner', points: 40 }, { ...ent('c', 0, 19000), points: 40 }]))
     render(<TipHistory sessions={[ses]} employees={emps} rolePoints={[...PUNTOS, { role: 'runner', points: 5 }, { role: 'barman', points: 5 }] as unknown as RoleTipPoints[]} isManager />)
     fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
     const editar = await screen.findByRole('button', { name: /Editar/ }); await waitFor(() => expect((editar as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(editar)
@@ -250,7 +250,7 @@ describe('abrir', () => {
     expect(screen.queryByRole('button', { name: /Guardar cambios/ })).toBeNull()
   })
   it('se edita lo que la base tiene AHORA, no la copia de la pantalla; sacar a alguien va en «quitar»', async () => {
-    H.previa.mockImplementation(async () => previaDe(SES, [ent('a', 31000, 30500), ent('b', 10000, 30500)], { huella: 'h9' }))
+    H.previa.mockImplementation(async () => previaDe({ ...SES, pool_total_crc: 61000 }, [ent('a', 31000, 30500), ent('b', 10000, 30500)], { huella: 'h9' }))
     await abrir()
     await waitFor(() => expect(electronico(0).value).toBe('31000'))
     expect(screen.queryByTestId('correccion-cerrada')).toBeNull()   // sin pago en Caja: ni motivo ni elección

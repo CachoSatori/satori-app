@@ -107,6 +107,8 @@ describe('Historial · lo pagado manda', () => {
 })
 
 describe('Historial · ✏ Editar no acepta negativos', () => {
+  // Puntos guardados que dan lo pagado: si no, el turno no se edita (repartoCongelado.ts).
+  beforeEach(() => { H.entries = [ent('a', 25000, 100), ent('b', 20000, 80), ent('c', 15000, 60)] })
   async function abrirEdicion() {
     render(<TipHistory sessions={[ses]} employees={[emp('a'), emp('b'), emp('c')]} rolePoints={PUNTOS} isManager />)
     fireEvent.click(screen.getByTitle('Ver detalle y acciones'))

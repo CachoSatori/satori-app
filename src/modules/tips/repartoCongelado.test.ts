@@ -1,0 +1,199 @@
+// Un turno cerrado conserva los puntos y puestos con que se cerró. Todo ficticio.
+import { describe, expect, it } from 'vitest'
+import type { UserRole } from '../../shared/types/database'
+import { calcTurno, type DraftLine } from '../../shared/utils/tipCalculations'
+import { congelar, puntosDelPuesto, repartirEdicion, textoPuesto, type EntradaCerrada, type FilaEdicion, type PozosEdicion, type RepartoCongelado, type TurnoCerrado } from './repartoCongelado'
+
+type Puntos = Partial<Record<UserRole, number>>
+const DE_ENTONCES: Puntos = { salonero: 10, barman: 5, barback: 4, runner: 3, cocina: 5, cajero: 3, manager: 3 }
+const tabla = (p: Puntos) => Object.entries(p).map(([role, points]) => ({ role: role as UserRole, points: points! }))
+interface P { id: string; rol: UserRole; h: number; cubre?: UserRole; crc?: number; usd?: number }
+
+/** Cierra un turno como lo hace la app: con los puntos de ese día. */
+function cerrar(ps: P[], pozo: { ef?: number; usd?: number; barra?: number; elec?: number; tc?: number } = {}, puntos: Puntos = DE_ENTONCES) {
+  const { ef = 0, usd = 0, barra = 0, elec = 0, tc = 500 } = pozo
+  const { totals, updatedLines } = calcTurno(ps.map((p): DraftLine => ({ employeeId: p.id, employeeName: p.id, role: p.cubre ?? p.rol, active: true, hours: p.h,
+    propina_crc: p.crc ?? 0, propina_usd: p.usd ?? 0, pts_rol: puntos[p.cubre ?? p.rol] ?? 0, pts_val: 0, take_home: 0 })), ef, usd, barra + elec, tc)
+  const entradas = ps.map((p, i): EntradaCerrada => ({ employee_id: p.id, hours_worked: p.h, tip_amount_crc: p.crc ?? 0, tip_amount_usd: p.usd ?? 0, covered_role: p.cubre ?? null,
+    points: Math.round(updatedLines[i].pts_val * 1e4) / 1e4, payout_crc: Math.round(updatedLines[i].take_home) }))
+  const turno: TurnoCerrado = { fecha: '2026-11-10', pool_efectivo_crc: ef, pool_efectivo_usd: usd, pool_barra_crc: barra, pool_barra_electronico_crc: elec, exchange_rate: tc, pool_total_crc: totals.totalPool }
+  return { turno, entradas, rolHoy: new Map(ps.map(p => [p.id, p.rol])) }
+}
+type Turno = ReturnType<typeof cerrar>
+const con = (t: Turno, hoy: Partial<Record<string, UserRole>>) => new Map([...t.rolHoy, ...Object.entries(hoy) as [string, UserRole][]])
+
+/** El formulario recién abierto, con las filas en otro orden y con 0 como vacío, igual que la pantalla. */
+const abrir = (c: RepartoCongelado): FilaEdicion[] => c.lineas.map(({ entrada: e, rol }): FilaEdicion => ({ employeeId: e.employee_id, employeeName: e.employee_id, role: rol,
+  coveredRole: (e.covered_role ?? '') as UserRole | '', active: true, hours: e.hours_worked, propina_crc: e.tip_amount_crc || '', propina_usd: e.tip_amount_usd || '' })).reverse()
+const pozos = (t: TurnoCerrado): PozosEdicion => ({ efectivoCRC: t.pool_efectivo_crc || '', efectivoUSD: t.pool_efectivo_usd || '', barraCRC: t.pool_barra_crc || '', barraElecCRC: t.pool_barra_electronico_crc || '' })
+const cambiar = (fs: FilaEdicion[], id: string, c: Partial<FilaEdicion>) => fs.map(f => f.employeeId === id ? { ...f, ...c } : f)
+const nueva = (id: string, role: UserRole, hours: number): FilaEdicion => ({ employeeId: id, employeeName: id, role, coveredRole: '', active: true, hours, propina_crc: '', propina_usd: '' })
+const despues = (r: ReturnType<typeof repartirEdicion>) => Object.fromEntries(r.cambios.map(c => [c.employeeId, c.despues]))
+
+const COMPLETO: P[] = [
+  { id: 'ana', rol: 'salonero', h: 7.25, crc: 31250.5, usd: 12.35 }, { id: 'beto', rol: 'salonero', h: 6, crc: 18000 }, { id: 'caro', rol: 'barman', h: 8 },
+  { id: 'dani', rol: 'barback', h: 5.5 }, { id: 'eli', rol: 'runner', h: 7.33 }, { id: 'fer', rol: 'cocina', h: 8 }, { id: 'gabi', rol: 'runner', h: 6, cubre: 'barman' }, { id: 'hugo', rol: 'cajero', h: 8, crc: 2500 },
+]
+const TURNOS: Array<[string, Turno]> = [
+  ['completo, con barra, cobertura y dólares', cerrar(COMPLETO, { ef: 43210, usd: 17.5, barra: 9000, elec: 6543, tc: 505.37 })],
+  ['sin barra', cerrar([{ id: 'ana', rol: 'salonero', h: 5, crc: 10000 }, { id: 'fer', rol: 'cocina', h: 5 }, { id: 'eli', rol: 'runner', h: 5 }], { ef: 20001 })],
+  ['barra sin nadie que la cobre', cerrar([{ id: 'ana', rol: 'salonero', h: 5, crc: 10000 }], { ef: 1000, barra: 4000 })],
+  ['puntos con decimales', cerrar([{ id: 'ana', rol: 'salonero', h: 7.33 }, { id: 'eli', rol: 'runner', h: 6.67 }], { ef: 55555 }, { salonero: 9.5, runner: 3.25 })],
+]
+// Lo que puede haber cambiado desde el cierre: nada, los puestos, los puntos, o alguien que esta vista no puede leer.
+const HOY: Array<[string, (t: Turno) => ReadonlyMap<string, UserRole>, Puntos]> = [
+  ['nada cambió', t => t.rolHoy, DE_ENTONCES],
+  ['a todos les cambiaron el puesto', t => new Map([...t.rolHoy.keys()].map(k => [k, 'manager' as UserRole])), DE_ENTONCES],
+  ['cambiaron los puntos', t => t.rolHoy, { salonero: 7, barman: 9, barback: 2, runner: 6, cocina: 1, cajero: 8, manager: 2 }],
+  ['no se puede leer a nadie', () => new Map(), DE_ENTONCES],
+]
+
+describe('guardar sin tocar nada no cambia nada, al colón', () => {
+  it.each(TURNOS.flatMap(([a, t]) => HOY.map(([b, r, p]) => [`${a} · ${b}`, t, r(t), p] as const)))('%s', (_, t, rolHoy, puntos) => {
+    const c = congelar(t.turno, t.entradas, rolHoy, tabla(puntos))
+    expect(c).toMatchObject({ reproduce: true, bloqueo: null })
+    const r = repartirEdicion(c, abrir(c), pozos(t.turno), t.turno.exchange_rate, rolHoy)
+    expect(despues(r)).toEqual(Object.fromEntries(t.entradas.map(e => [e.employee_id, e.payout_crc])))
+    expect(r.cambios.filter(x => x.tocada || x.antes !== x.despues)).toEqual([])
+    expect(r.totals.totalPool).toBe(t.turno.pool_total_crc)
+    const pts = new Map(r.updatedLines.map(l => [l.employeeId, Math.round(l.pts_val * 1e4) / 1e4]))
+    for (const e of t.entradas) expect(pts.get(e.employee_id)).toBe(e.points)
+    expect(r.avisos).toEqual([])
+  })
+})
+
+describe('corregir a una persona no usa los puestos ni los puntos de hoy', () => {
+  // General 60.000 · Ana 8 h × 10, Beto 8 h × 10, Eli (runner) 8 h × 5 → 240.000 … 300 por punto
+  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'beto', rol: 'salonero', h: 8 }, { id: 'eli', rol: 'runner', h: 8 }], { ef: 60000 }, { salonero: 10, runner: 5 })
+  const editar = (rolHoy: ReadonlyMap<string, UserRole>, puntos: Puntos) => {
+    const c = congelar(t.turno, t.entradas, rolHoy, tabla(puntos))
+    return despues(repartirEdicion(c, cambiar(abrir(c), 'beto', { hours: 4 }), pozos(t.turno), 500, rolHoy))
+  }
+  // Beto a 4 h: 80 + 40 + 40 = 160 puntos → 375 por punto.
+  const BIEN = { ana: 30000, beto: 15000, eli: 15000 }
+  it('nada cambió', () => { expect(editar(t.rolHoy, { salonero: 10, runner: 5 })).toEqual(BIEN) })
+  it('Eli hoy es salonero: conserva sus puntos de runner', () => { expect(editar(con(t, { eli: 'salonero' }), { salonero: 10, runner: 5 })).toEqual(BIEN) })
+  it('el runner vale hoy 9 puntos: conserva los 5 de ese turno', () => { expect(editar(t.rolHoy, { salonero: 10, runner: 9 })).toEqual(BIEN) })
+  it('los dos cambios juntos', () => { expect(editar(con(t, { ana: 'barman', eli: 'cocina' }), { salonero: 6, runner: 9, barman: 2, cocina: 1 })).toEqual(BIEN) })
+  it('marca a quien le cambia sin que lo hayan tocado', () => {
+    const c = congelar(t.turno, t.entradas, t.rolHoy, tabla({ salonero: 10, runner: 5 }))
+    const r = repartirEdicion(c, cambiar(abrir(c), 'beto', { hours: 4 }), pozos(t.turno), 500, t.rolHoy)
+    expect(r.cambios).toEqual([
+      { employeeId: 'ana', nombre: 'ana', antes: 24000, despues: 30000, tocada: false },
+      { employeeId: 'beto', nombre: 'beto', antes: 24000, despues: 15000, tocada: true },
+      { employeeId: 'eli', nombre: 'eli', antes: 12000, despues: 15000, tocada: false }])
+  })
+  it('sacar a alguien: «después» vacío, y el pozo va a los demás', () => {
+    const c = congelar(t.turno, t.entradas, t.rolHoy, tabla({ salonero: 10, runner: 5 }))
+    const r = repartirEdicion(c, cambiar(abrir(c), 'eli', { active: false }), pozos(t.turno), 500, t.rolHoy)
+    expect(r.cambios.find(x => x.employeeId === 'eli')).toMatchObject({ antes: 12000, despues: null, tocada: true })
+    expect(despues(r)).toMatchObject({ ana: 30000, beto: 30000 })
+  })
+})
+
+describe('el pozo de barra lo cobra quien lo cobró', () => {
+  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'caro', rol: 'barman', h: 8 }, { id: 'fer', rol: 'cocina', h: 8 }], { ef: 60000, barra: 10000 })
+  it('hoy están cruzados (barman ↔ cocina, los dos valen 5): la barra sigue siendo de Caro', () => {
+    const hoy = con(t, { caro: 'cocina', fer: 'barman' })
+    const c = congelar(t.turno, t.entradas, hoy, tabla(DE_ENTONCES))
+    expect(c.lineas.map(l => l.rol)).toEqual(['salonero', 'barman', 'cocina'])
+    const r = repartirEdicion(c, cambiar(abrir(c), 'ana', { hours: 4 }), pozos(t.turno), 500, hoy)
+    expect(despues(r)).toEqual({ ana: 20000, caro: 30000, fer: 20000 })   // 40+40+40 puntos → 500; Caro + 10.000 de barra
+  })
+  it('sin barra ese día y sin saber quién estaba: si agregan barra, pide elegir el puesto', () => {
+    const s = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'fer', rol: 'cocina', h: 8 }], { ef: 60000 })   // Ana, con 10, prueba que salonero sigue valiendo 10
+    const hoy = con(s, { fer: 'salonero' })
+    const c = congelar(s.turno, s.entradas, hoy, tabla(DE_ENTONCES))
+    expect(textoPuesto(c.lineas[1])).toBe('Barman o Cocina')
+    const p = { ...pozos(s.turno), barraCRC: 5000 }
+    expect(repartirEdicion(c, abrir(c), p, 500, hoy).falta).toMatch(/no quedó guardado si fer estaba en barra.*«Cubrió como»/)
+    const r = repartirEdicion(c, cambiar(abrir(c), 'fer', { coveredRole: 'barman' }), p, 500, hoy)
+    expect(r.falta).toBeNull()
+    expect(despues(r)).toEqual({ ana: 40000, fer: 25000 })
+    expect(repartirEdicion(c, abrir(c), pozos(s.turno), 500, hoy).falta).toBeNull()
+  })
+})
+
+describe('agregar a alguien o cambiar la cobertura', () => {
+  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'eli', rol: 'runner', h: 8 }], { ef: 60000 }, { salonero: 10, runner: 5 })
+  const HOY_VALE: Puntos = { salonero: 7, runner: 9, cocina: 5 }
+  const c = congelar(t.turno, t.entradas, t.rolHoy, tabla(HOY_VALE))
+  it('entra con los puntos de ese puesto en ese turno, sin aviso', () => {
+    const r = repartirEdicion(c, [...abrir(c), nueva('ivo', 'salonero', 4)], pozos(t.turno), 500, t.rolHoy)
+    expect(r.draft.find(d => d.employeeId === 'ivo')!.pts_rol).toBe(10)
+    expect(r.avisos).toEqual([])
+    expect(r.cambios.find(x => x.employeeId === 'ivo')).toMatchObject({ antes: null, despues: 15000, tocada: true })
+  })
+  it('nadie lo tenía: los de hoy, con aviso', () => {
+    const r = repartirEdicion(c, [...abrir(c), nueva('ivo', 'cocina', 8)], pozos(t.turno), 500, t.rolHoy)
+    expect(r.draft.find(d => d.employeeId === 'ivo')!.pts_rol).toBe(5)
+    expect(r.avisos).toEqual(['ivo: no quedó guardado que alguien estuviera como Cocina en ese turno: entra con los puntos de hoy (5 por hora).'])
+  })
+  it('sin marcar no avisa ni aparece en el antes y después', () => {
+    const r = repartirEdicion(c, [...abrir(c), { ...nueva('ivo', 'cocina', 8), active: false }], pozos(t.turno), 500, t.rolHoy)
+    expect(r.avisos).toEqual([]); expect(r.cambios).toHaveLength(2)
+  })
+  it('Eli pasa a cubrir salón: los 10 de ese turno, no los 7 de hoy; y al deshacerlo vuelve a sus 5', () => {
+    const pts = (f: FilaEdicion[]) => repartirEdicion(c, f, pozos(t.turno), 500, t.rolHoy).draft.find(d => d.employeeId === 'eli')!.pts_rol
+    const cubre = cambiar(abrir(c), 'eli', { coveredRole: 'salonero' })
+    expect(pts(cubre)).toBe(10)
+    expect(pts(cambiar(cubre, 'eli', { coveredRole: '' }))).toBe(5)
+  })
+  it('una cobertura guardada sirve de referencia para ese puesto', () => {
+    const s = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'eli', rol: 'runner', h: 8, cubre: 'barback' }], { ef: 1000, barra: 100 }, { salonero: 10, barback: 4 })
+    expect(puntosDelPuesto(congelar(s.turno, s.entradas, s.rolHoy, tabla({ barback: 8 })), 'barback')).toEqual({ pts: 4, deHoy: false })
+  })
+})
+
+describe('lo que no se puede reproducir no se edita', () => {
+  const t = cerrar(COMPLETO, { ef: 40000, barra: 8000 })
+  const bloqueo = (turno: Partial<TurnoCerrado>, entradas = t.entradas) => congelar({ ...t.turno, ...turno }, entradas, t.rolHoy, tabla(DE_ENTONCES))
+  it('la carga inicial (antes del 19-may) queda en solo lectura aunque la cuenta diera', () => {
+    expect(bloqueo({ fecha: '2026-05-18' })).toMatchObject({ bloqueo: 'anterior', reproduce: false })
+    expect(bloqueo({ fecha: '2026-05-19' }).bloqueo).toBeNull()
+  })
+  it('lo pagado difiere en ₡1 de una sola persona', () => {
+    expect(bloqueo({}, t.entradas.map((e, i) => i === 0 ? { ...e, payout_crc: e.payout_crc! + 1 } : e))).toMatchObject({ bloqueo: 'no_reproduce', reproduce: false })
+  })
+  it('falta un pago, los puntos o el pozo', () => {
+    expect(bloqueo({}, t.entradas.map((e, i) => i ? e : { ...e, payout_crc: null })).bloqueo).toBe('sin_dato')
+    expect(bloqueo({}, t.entradas.map((e, i) => i ? e : { ...e, points: null })).bloqueo).toBe('sin_dato')
+    expect(bloqueo({ pool_total_crc: null }).bloqueo).toBe('sin_dato')
+    expect(bloqueo({}, []).bloqueo).toBe('sin_dato')
+  })
+  it('las partes no suman el pozo guardado: se sabe el puesto, pero la base no aceptaría el cambio', () => {
+    expect(bloqueo({ pool_efectivo_crc: 35000 })).toMatchObject({ bloqueo: 'pozo', reproduce: true })
+  })
+})
+
+describe('la base suma el pozo con el puesto de hoy (mig 318): se avisa antes', () => {
+  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8, crc: 10000 }, { id: 'beto', rol: 'salonero', h: 8 }], { ef: 20000 })
+  const falta = (hoy: ReadonlyMap<string, UserRole>, f: (x: FilaEdicion[]) => FilaEdicion[] = x => x) => {
+    const c = congelar(t.turno, t.entradas, hoy, tabla(DE_ENTONCES))
+    return repartirEdicion(c, f(abrir(c)), pozos(t.turno), 500, hoy).falta
+  }
+  it('de salón a barra con propina propia: no se puede guardar, y dice quién y por qué', () => {
+    expect(falta(con(t, { ana: 'barman' }))).toMatch(/^Por ahora este turno no se puede guardar: ana \(hoy Barman, ese día en salón\)/)
+  })
+  it('sin propina propia, o entre puestos de salón: se guarda', () => {
+    expect(falta(con(t, { beto: 'barman' }))).toBeNull()
+    expect(falta(con(t, { ana: 'runner' }))).toBeNull()
+  })
+  it('si al corregir le cargan propina propia, también se avisa', () => {
+    expect(falta(con(t, { beto: 'barman' }), x => cambiar(x, 'beto', { propina_crc: 3000 }))).toContain('beto (hoy Barman')
+  })
+})
+
+describe('qué puesto se muestra', () => {
+  const t = cerrar(COMPLETO, { ef: 40000, barra: 8000 })
+  it('el que cubrió, el único que vale esos puntos, o los posibles', () => {
+    const hoy = con(t, { ana: 'cocina', dani: 'salonero', eli: 'salonero' })
+    const l = Object.fromEntries(congelar(t.turno, t.entradas, hoy, tabla(DE_ENTONCES)).lineas.map(x => [x.entrada.employee_id, textoPuesto(x)]))
+    expect(l).toMatchObject({ ana: 'Salonero', dani: 'Barback', eli: 'Runner, Cajero o Encargado', gabi: 'Barman', hugo: 'Cajero', caro: 'Barman', fer: 'Cocina' })
+  })
+  it('si no se sabe si cambió la persona o el valor del puesto, nombra los dos', () => {
+    const s = cerrar([{ id: 'ana', rol: 'salonero', h: 8 }, { id: 'eli', rol: 'runner', h: 8 }], { ef: 60000 }, { salonero: 10, runner: 5 })
+    const c = congelar(s.turno, s.entradas, s.rolHoy, tabla({ salonero: 7, runner: 9, cocina: 5 }))
+    expect(c.lineas.map(textoPuesto)).toEqual(['Salonero', 'Runner o Cocina'])
+  })
+})

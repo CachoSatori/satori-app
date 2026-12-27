@@ -1,0 +1,132 @@
+// @vitest-environment happy-dom
+// Un turno cerrado se muestra y se corrige con los puestos y puntos con que se cerró, no con los de hoy. Todo ficticio.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Employee, RoleTipPoints, TipSession } from '../../shared/types/database'
+import type { PedidoCorreccion } from '../../shared/api/propinaCorreccion'
+
+const H = vi.hoisted(() => ({ entradas: [] as unknown[], ses: {} as unknown, corregir: vi.fn() }))
+vi.mock('../../shared/api/tips', () => ({ getTipEntriesBySession: vi.fn(async () => H.entradas), getAttendanceHistory: vi.fn(async () => []) }))
+vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
+vi.mock('../../shared/api/propinaCorreccion', async orig => ({ ...await orig<object>(), corregirTurno: H.corregir,
+  leerPrevia: vi.fn(async () => (await import('./previaFalsa.testutil')).previaDe(H.ses, H.entradas)) }))
+import TipHistory from './TipHistory'
+import TipQuincenal from './TipQuincenal'
+import TipStats from './TipStats'
+
+// Pozo 100.000 · Ana y Beto saloneros (8 h × 10), Eli barback (8 h × 4), Caro barman (8 h × 1) → 200 puntos, ₡500 cada uno; 8.000 de barra, por horas
+const ent = (id: string, points: number, payout: number, crc = 0) => ({ id: `t-${id}`, session_id: 's1', employee_id: id, hours_worked: 8, tip_amount_crc: crc, tip_amount_usd: 0, points, payout_crc: payout, covered_role: null })
+const ENTRADAS = [ent('a', 80, 40000, 20000), ent('b', 80, 40000), ent('e', 32, 20000), ent('c', 8, 8000)]
+const SES = { id: 's1', session_date: '2026-11-20', shift_type: 'PM', status: 'closed', exchange_rate: 500, pool_efectivo_crc: 80000, pool_efectivo_usd: 0,
+  pool_barra_crc: 8000, pool_barra_electronico_crc: 0, pool_total_crc: 108000 } as unknown as TipSession
+const emp = (id: string, full_name: string, role: string) => ({ id, full_name, role, is_active: true }) as unknown as Employee
+// Hoy a Eli lo pasaron a salonero.
+const EMPS = [emp('a', 'Ana Prueba', 'salonero'), emp('b', 'Beto Prueba', 'salonero'), emp('c', 'Caro Prueba', 'barman'), emp('e', 'Eli Prueba', 'salonero'), emp('i', 'Ivo Prueba', 'cocina')]
+const PUNTOS = [['salonero', 10], ['barman', 1], ['barback', 4], ['cocina', 5]].map(([role, points]) => ({ role, points })) as unknown as RoleTipPoints[]
+const pedido = () => H.corregir.mock.calls[0][0] as PedidoCorreccion
+const guardar = () => screen.getByRole('button', { name: /Guardar cambios/ }) as HTMLButtonElement
+const fila = (id: string) => screen.getByTestId(`cambio-${id}`).textContent!
+const cuadro = (nombre: string) => within(screen.getByText(nombre, { selector: 'div[style*="700"]' }).parentElement!.parentElement!.parentElement!)
+
+async function ver(emps = EMPS) {
+  render(<TipHistory sessions={[H.ses as TipSession]} employees={emps} rolePoints={PUNTOS} isManager />)
+  fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+  return await screen.findByRole('button', { name: /Editar/ }) as HTMLButtonElement
+}
+async function editar(emps = EMPS) {
+  const b = await ver(emps); await waitFor(() => expect(b.disabled).toBe(false)); fireEvent.click(b)
+  await screen.findByTestId('cambios-por-persona')
+}
+beforeEach(() => { vi.clearAllMocks(); H.entradas = ENTRADAS; H.ses = SES
+  H.corregir.mockResolvedValue({ caso: 'sin_pago', diferencia: 0, eleccion: null, movimiento_id: null, repetido: false }) })
+afterEach(() => { cleanup() })
+
+describe('corregir', () => {
+  it('guardar sin tocar nada manda exactamente lo guardado, aunque a Eli le cambiaron el puesto', async () => {
+    await editar()
+    expect(screen.getByTestId('puntos-del-cierre').textContent).toContain('puntos y puestos de ese turno')
+    expect(screen.getByTestId('cambios-por-persona').textContent).toContain('No cambia la propina de nadie.')
+    fireEvent.click(guardar())
+    await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    const p = Object.fromEntries(pedido().personas.map(x => [x.employee_id, [x.hours_worked, x.points, x.payout_crc, x.covered_role]]))
+    expect(p).toEqual({ a: [8, 80, 40000, null], b: [8, 80, 40000, null], e: [8, 32, 20000, null], c: [8, 8, 8000, null] })
+    expect(pedido().pozos.pool_total_crc).toBe(108000)
+  })
+  it('corregir las horas de Beto: Eli conserva sus 4 puntos y su barra, y se ve antes → después', async () => {
+    await editar()
+    fireEvent.change(cuadro('Beto Prueba').getByDisplayValue('8'), { target: { value: '4' } })
+    // 100.000 / (80+40+32+8 = 160) = 625
+    expect(fila('a')).toBe('Ana PruebaLe cambia y no lo tocaste₡40.000₡50.000+₡10.000')
+    expect(fila('b')).toBe('Beto Prueba₡40.000₡25.000−₡15.000')
+    expect(fila('e')).toBe('Eli PruebaLe cambia y no lo tocaste₡20.000₡24.000+₡4.000')
+    expect(screen.getByTestId('cambios-por-persona').textContent).toContain('También le cambia a 3 personas que no tocaste')
+    fireEvent.click(guardar())
+    await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    expect(pedido().personas.find(x => x.employee_id === 'e')).toMatchObject({ points: 32, payout_crc: 24000 })
+  })
+  it('Eli dice el puesto de ese día y el de hoy', async () => {
+    await editar()
+    expect(cuadro('Eli Prueba').getByText(/Barback · hoy Salonero/)).toBeTruthy()
+    expect(cuadro('Eli Prueba').getByRole('option', { name: 'Ese día (Barback)' })).toBeTruthy()
+  })
+  it('agregar a Ivo, de un puesto que nadie tuvo: avisa que entra con los puntos de hoy', async () => {
+    await editar()
+    fireEvent.click(cuadro('Ivo Prueba').getByRole('checkbox'))
+    fireEvent.change(cuadro('Ivo Prueba').getAllByRole('spinbutton')[0], { target: { value: '8' } })
+    expect(screen.getByTestId('aviso-puntos-hoy').textContent).toContain('Ivo Prueba: no quedó guardado que alguien estuviera como Cocina')
+    expect(fila('i')).toContain('No estaba')
+    expect(guardar().disabled).toBe(false)
+  })
+  it('Ana pasó de salón a barra y ese día tuvo propina propia: explica por qué todavía no se puede guardar', async () => {
+    await editar(EMPS.map(e => e.id === 'a' ? emp('a', 'Ana Prueba', 'barman') : e))
+    expect(screen.getByTestId('falta-reparto').textContent).toContain('Ana Prueba (hoy Barman, ese día en salón)')
+    expect(guardar().disabled).toBe(true)
+    fireEvent.click(guardar()); expect(H.corregir).not.toHaveBeenCalled()
+  })
+})
+
+describe('solo lectura', () => {
+  it.each([
+    ['anterior a la app', { session_date: '2026-03-10' }, ENTRADAS, 'Este turno es anterior a la app y no se puede volver a repartir.'],
+    ['no da lo que se pagó', {}, [ent('a', 80, 41000, 20000), ...ENTRADAS.slice(1)], 'Con los puntos guardados de este turno no da lo que se pagó.'],
+    ['el pozo no es la suma de sus partes', { pool_efectivo_crc: 70000 }, ENTRADAS, 'El pozo guardado de este turno no es la suma'],
+  ])('%s: «✏ Editar» gris y el motivo a la vista', async (_, ses, entradas, texto) => {
+    H.ses = { ...SES, ...ses }; H.entradas = entradas
+    const b = await ver()
+    expect((await screen.findByTestId('turno-solo-lectura')).textContent).toContain(texto)
+    expect(b.disabled).toBe(true)
+  })
+  it('si en la base ya no se puede reproducir, al tocar «✏ Editar» no entra y lo dice', async () => {
+    const b = await ver(); await waitFor(() => expect(b.disabled).toBe(false))
+    H.entradas = [ent('a', 80, 41000, 20000), ...ENTRADAS.slice(1)]
+    fireEvent.click(b)
+    expect((await screen.findByTestId('error-edicion')).textContent).toContain('no da lo que se pagó')
+    expect(screen.queryByRole('button', { name: /Guardar cambios/ })).toBeNull()
+  })
+})
+
+describe('el puesto que se muestra es el de ese turno', () => {
+  it('Historial', async () => {
+    await ver()
+    expect((await screen.findByText('Eli Prueba', { selector: 'div' })).parentElement!.textContent).toContain('Barback · 🍸 barra ₡4.000 · serv ₡16.000')
+    expect(screen.queryByTestId('modal-puesto-hoy')).toBeNull()
+  })
+  it('Historial, si no se puede deducir: el de hoy, y lo dice', async () => {
+    H.ses = { ...SES, session_date: '2026-03-10' }
+    await ver()
+    expect((await screen.findByText('Eli Prueba', { selector: 'div' })).parentElement!.textContent).toContain('Salonero')
+    expect(screen.getByTestId('modal-puesto-hoy').textContent).toContain('se muestra el de hoy')
+  })
+  it('Estadísticas: lo que cobró Eli suma en barback', async () => {
+    render(<TipStats sessions={[SES]} calcCache={{}} employees={EMPS} rolePoints={PUNTOS} />)
+    expect((await screen.findByText('18.5%')).parentElement!.textContent).toMatch(/Barback.*₡20\.000/)   // 20.000 / 108.000
+  })
+  it('Quincenal: la columna «Rol» del CSV', async () => {
+    let csv: Blob | undefined
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(b => { csv = b as Blob; return 'blob:x' })
+    render(<TipQuincenal sessions={[SES]} calcCache={{}} employees={EMPS} rolePoints={PUNTOS} />)
+    await screen.findByText('Eli Prueba')
+    fireEvent.click(screen.getByRole('button', { name: /CSV planilla/ }))
+    expect(await csv!.text()).toContain('"Eli Prueba","barback"')
+  })
+})

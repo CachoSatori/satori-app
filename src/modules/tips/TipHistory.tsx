@@ -10,7 +10,8 @@ import { copiaDe } from '../../shared/offline/cache'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { avisosCierrePropinas } from './guardasCierre'
 import { sinRepartirTurno } from './sinRepartir'
-import CambiosPorPersona from './CambiosPorPersona'
+import CambiosPorPersona, { ResumenCambios } from './CambiosPorPersona'
+import PuestosPorConfirmar from './PuestosPorConfirmar'
 import { repartirEdicion, textoPuesto, TEXTO_BLOQUEO, type FilaEdicion, type RepartoCongelado } from './repartoCongelado'
 import { avisosPagado, esRepartoPagado, personasDelTurno, puestoDe, repartoPagado, sumarFaltantes, TEXTO_SIN_DATO, type RepartoPagado } from './repartoPagado'
 import { alEscribir, esIlegible, sinIlegibles, validarHorasEdicion, validarTurno, valorInput } from './validarTurno'
@@ -569,7 +570,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                   {/* Empleados */}
                   <div style={{ background: 'var(--c-fondo)', border: `1px solid ${BORDER}`, borderRadius: 2 }}>
                     {eRows.map(r => {
-                      const eff = (r.coveredRole || r.role) as UserRole
+                      const eff = (r.coveredRole || r.confirmado || r.role) as UserRole
                       const hasPropina = !NO_PROPINA_ROLES.includes(eff)
                       const pay = payoutMap.get(r.employeeId) ?? 0
                       return (
@@ -632,6 +633,10 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       )
                     })}
                   </div>
+                  {reparto && !problemaEdit && (
+                    <PuestosPorConfirmar personas={reparto.porConfirmar} deshabilitado={saving}
+                      onElegir={(id, rol) => setRow(id, NO_PROPINA_ROLES.includes(rol) ? { confirmado: rol, propina_crc: '', propina_usd: '' } : { confirmado: rol })} />
+                  )}
                   {reparto && !problemaEdit && <CambiosPorPersona cambios={reparto.cambios} avisos={reparto.avisos} />}
                   {rev && (
                     <CorreccionCerrada r={rev} motivo={motivo} onMotivo={setMotivo} onElegir={setEleccion} deshabilitado={saving}
@@ -665,6 +670,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                   {rev?.falta && !reparto?.falta && !avisosEdit.length && !sinRepartir && (
                     <div data-testid="falta-correccion" style={{ flexBasis: '100%', fontSize: '0.8rem', color: MUTED }}>{rev.falta}</div>
                   )}
+                  {reparto && !problemaEdit && <ResumenCambios cambios={reparto.cambios} />}
                   <button onClick={() => handleSaveEdit(modalSession, modalCalc)} disabled={saving || bloqueaEdit}
                     style={{ padding: '7px 16px', borderRadius: 4, border: `1px solid ${TEAL}`, background: TEAL, color: 'var(--c-fondo)', fontWeight: 700, fontSize: '0.82rem', cursor: (saving || bloqueaEdit) ? 'default' : 'pointer', opacity: (saving || bloqueaEdit) ? 0.6 : 1 }}>
                     {saving ? 'Guardando…' : '💾 Guardar cambios'}
@@ -687,8 +693,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                     </button>
                   )}
                   {isManager && onDeleteSession && (
-                    <button onClick={() => { onDeleteSession(modalSession); closeModal() }}
-                      style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${RED}`, background: 'transparent', color: RED, fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}>
+                    <button onClick={() => { onDeleteSession(modalSession); closeModal() }} disabled={!modalCalc || !!bloqueo} title={bloqueo ?? undefined}
+                      style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${RED}`, background: 'transparent', color: RED, fontWeight: 700, fontSize: '0.8rem', cursor: modalCalc && !bloqueo ? 'pointer' : 'default', opacity: modalCalc && !bloqueo ? 1 : 0.5 }}>
                       🗑 Eliminar
                     </button>
                   )}

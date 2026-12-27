@@ -28,13 +28,14 @@ const guardar = () => screen.getByRole('button', { name: /Guardar cambios/ }) as
 const fila = (id: string) => screen.getByTestId(`cambio-${id}`).textContent!
 const cuadro = (nombre: string) => within(screen.getByText(nombre, { selector: 'div[style*="700"]' }).parentElement!.parentElement!.parentElement!)
 
-async function ver(emps = EMPS) {
-  render(<TipHistory sessions={[H.ses as TipSession]} employees={emps} rolePoints={PUNTOS} isManager />)
+const eliminar = vi.fn()
+async function ver(emps = EMPS, puntos = PUNTOS) {
+  render(<TipHistory sessions={[H.ses as TipSession]} employees={emps} rolePoints={puntos} isManager onDeleteSession={eliminar} />)
   fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
   return await screen.findByRole('button', { name: /Editar/ }) as HTMLButtonElement
 }
-async function editar(emps = EMPS) {
-  const b = await ver(emps); await waitFor(() => expect(b.disabled).toBe(false)); fireEvent.click(b)
+async function editar(emps = EMPS, puntos = PUNTOS) {
+  const b = await ver(emps, puntos); await waitFor(() => expect(b.disabled).toBe(false)); fireEvent.click(b)
   await screen.findByTestId('cambios-por-persona')
 }
 beforeEach(() => { vi.clearAllMocks(); H.entradas = ENTRADAS; H.ses = SES
@@ -77,6 +78,36 @@ describe('corregir', () => {
     expect(fila('i')).toContain('No estaba')
     expect(guardar().disabled).toBe(false)
   })
+  it('al lado de «Guardar»: cuántas personas cambian y la mayor diferencia; tocarlo lleva a la tabla', async () => {
+    await editar()
+    expect(screen.getByTestId('resumen-cambios').textContent).toBe('No cambia la propina de nadie.')
+    fireEvent.change(cuadro('Beto Prueba').getByDisplayValue('8'), { target: { value: '4' } })
+    const r = screen.getByTestId('resumen-cambios')
+    expect(r.textContent).toBe('Les cambia a 4 personas. La mayor diferencia: Beto Prueba, −₡15.000. Ver a cada uno')
+    expect(r.parentElement).toBe(guardar().parentElement)
+    const ir = vi.fn(); Element.prototype.scrollIntoView = ir
+    fireEvent.click(r)
+    expect(ir.mock.contexts[0]).toBe(screen.getByTestId('cambios-por-persona'))
+  })
+  it('cargar barra con Cocina y Barman valiendo lo mismo, hoy cruzados: no guarda hasta confirmar, y paga a quien se dijo', async () => {
+    H.ses = { ...SES, pool_efectivo_crc: 60000, pool_barra_crc: 0, pool_total_crc: 60000 }
+    H.entradas = [ent('a', 80, 30000), ent('c', 40, 15000), ent('i', 40, 15000)]   // ese día: Caro en barra, Ivo en cocina
+    const hoy = [emp('a', 'Ana Prueba', 'salonero'), emp('c', 'Caro Prueba', 'cocina'), emp('i', 'Ivo Prueba', 'barman')]
+    await editar(hoy, [['salonero', 10], ['barman', 5], ['cocina', 5]].map(([role, points]) => ({ role, points })) as unknown as RoleTipPoints[])
+    expect(screen.queryByTestId('puestos-por-confirmar')).toBeNull(); expect(guardar().disabled).toBe(false)
+    fireEvent.change(screen.getByTitle(/^Barra efectivo/), { target: { value: '8000' } })
+    const caja = within(screen.getByTestId('puestos-por-confirmar'))
+    const radios = caja.getAllByRole('radio') as HTMLInputElement[]
+    expect(radios.map(r => r.parentElement!.textContent)).toEqual(['Cocina (su puesto de hoy)', 'Barman', 'Barman (su puesto de hoy)', 'Cocina'])
+    expect(radios.some(r => r.checked)).toBe(false)
+    expect(screen.getByTestId('falta-reparto').textContent).toContain('Falta confirmar el puesto de Caro Prueba y Ivo Prueba')
+    expect(guardar().disabled).toBe(true)
+    fireEvent.click(radios[1]); expect(guardar().disabled).toBe(true)
+    fireEvent.click(caja.getAllByRole('radio')[3])
+    expect(guardar().disabled).toBe(false)
+    fireEvent.click(guardar()); await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    expect(Object.fromEntries(pedido().personas.map(p => [p.employee_id, [p.payout_crc, p.covered_role]]))).toEqual({ a: [30000, null], c: [23000, null], i: [15000, null] })
+  })
   it('Ana pasó de salón a barra y ese día tuvo propina propia: explica por qué todavía no se puede guardar', async () => {
     await editar(EMPS.map(e => e.id === 'a' ? emp('a', 'Ana Prueba', 'barman') : e))
     expect(screen.getByTestId('falta-reparto').textContent).toContain('Ana Prueba (hoy Barman, ese día en salón)')
@@ -89,12 +120,19 @@ describe('solo lectura', () => {
   it.each([
     ['anterior a la app', { session_date: '2026-03-10' }, ENTRADAS, 'Este turno es anterior a la app y no se puede volver a repartir.'],
     ['no da lo que se pagó', {}, [ent('a', 80, 41000, 20000), ...ENTRADAS.slice(1)], 'Con los puntos guardados de este turno no da lo que se pagó.'],
+    ['se cerró sin puntos', { pool_barra_crc: 0, pool_total_crc: 100000 }, ENTRADAS.map(e => ({ ...e, points: 0, payout_crc: 0 })), 'Este turno se cerró sin puntos'],
     ['el pozo no es la suma de sus partes', { pool_efectivo_crc: 70000 }, ENTRADAS, 'El pozo guardado de este turno no es la suma'],
-  ])('%s: «✏ Editar» gris y el motivo a la vista', async (_, ses, entradas, texto) => {
+  ])('%s: «✏ Editar» y «🗑 Eliminar» grises, y el motivo a la vista', async (_, ses, entradas, texto) => {
     H.ses = { ...SES, ...ses }; H.entradas = entradas
     const b = await ver()
     expect((await screen.findByTestId('turno-solo-lectura')).textContent).toContain(texto)
     expect(b.disabled).toBe(true)
+    const e = screen.getByRole('button', { name: /Eliminar/ }) as HTMLButtonElement
+    expect(e.disabled).toBe(true); fireEvent.click(e); expect(eliminar).not.toHaveBeenCalled()
+  })
+  it('un turno que sí se puede corregir también se puede eliminar', async () => {
+    await ver(); const e = screen.getByRole('button', { name: /Eliminar/ }) as HTMLButtonElement
+    await waitFor(() => expect(e.disabled).toBe(false)); fireEvent.click(e); expect(eliminar).toHaveBeenCalledTimes(1)
   })
   it('si en la base ya no se puede reproducir, al tocar «✏ Editar» no entra y lo dice', async () => {
     const b = await ver(); await waitFor(() => expect(b.disabled).toBe(false))

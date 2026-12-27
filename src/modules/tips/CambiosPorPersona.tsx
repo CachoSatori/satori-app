@@ -3,14 +3,18 @@
 import { formatCRC } from '../../shared/utils/tipCalculations'
 import type { CambioPersona } from './repartoCongelado'
 
+const ID = 'cambios-por-persona'
+
 const GOLD = 'var(--c-oro-texto)', BORDER = 'var(--c-linea)', MUTED = 'var(--c-gris)'
 const num = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', padding: '0.4rem 0 0.4rem 0.6rem', verticalAlign: 'top' } as const
 
+const cambia = (c: CambioPersona) => c.antes !== c.despues
+const diferencia = (c: CambioPersona) => (c.despues ?? 0) - (c.antes ?? 0)
+
 export default function CambiosPorPersona({ cambios, avisos }: { cambios: CambioPersona[]; avisos: string[] }) {
-  const cambia = (c: CambioPersona) => c.antes !== c.despues
   const sinTocar = cambios.filter(c => cambia(c) && !c.tocada).length
   return (
-    <section aria-label="Cómo queda la propina de cada persona" data-testid="cambios-por-persona" style={{ marginTop: '0.9rem', fontSize: '0.84rem', lineHeight: 1.4 }}>
+    <section id={ID} tabIndex={-1} aria-label="Cómo queda la propina de cada persona" data-testid="cambios-por-persona" style={{ marginTop: '0.9rem', fontSize: '0.84rem', lineHeight: 1.4 }}>
       <p style={{ margin: 0 }}>
         <strong>Cómo queda cada persona.</strong>{' '}
         {!cambios.some(cambia) ? 'No cambia la propina de nadie.'
@@ -28,7 +32,7 @@ export default function CambiosPorPersona({ cambios, avisos }: { cambios: Cambio
         </thead>
         <tbody>
           {cambios.map(c => {
-            const dif = (c.despues ?? 0) - (c.antes ?? 0)
+            const dif = diferencia(c)
             return (
               <tr key={c.employeeId} data-testid={`cambio-${c.employeeId}`} style={{ borderTop: `1px solid ${BORDER}` }}>
                 <td style={{ padding: '0.4rem 0', verticalAlign: 'top' }}>
@@ -46,5 +50,22 @@ export default function CambiosPorPersona({ cambios, avisos }: { cambios: Cambio
         </tbody>
       </table>
     </section>
+  )
+}
+
+/** Una línea al lado de «Guardar cambios»: la tabla queda debajo de toda la lista y en el teléfono no se ve. Tocarla lleva ahí. */
+export function ResumenCambios({ cambios }: { cambios: CambioPersona[] }) {
+  const con = cambios.filter(cambia)
+  if (!con.length) return <div data-testid="resumen-cambios" style={{ flexBasis: '100%', fontSize: '0.8rem', color: MUTED }}>No cambia la propina de nadie.</div>
+  const mayor = con.reduce((m, c) => Math.abs(diferencia(c)) > Math.abs(diferencia(m)) ? c : m)
+  const dif = diferencia(mayor)
+  const ir = () => { const t = document.getElementById(ID); t?.scrollIntoView({ block: 'start' }); t?.focus({ preventScroll: true }) }
+  return (
+    <button type="button" data-testid="resumen-cambios" onClick={ir}
+      style={{ flexBasis: '100%', minHeight: 40, padding: 0, border: 'none', background: 'none', font: 'inherit', fontSize: '0.8rem', lineHeight: 1.35, textAlign: 'left', color: 'var(--c-tinta)', cursor: 'pointer' }}>
+      <strong>{con.length === 1 ? 'Le cambia a 1 persona.' : `Les cambia a ${con.length} personas.`}</strong>{' '}
+      La mayor diferencia: {mayor.nombre}, {dif > 0 ? '+' : '−'}{formatCRC(Math.abs(dif))}.{' '}
+      <span style={{ color: 'var(--c-teal)', textDecoration: 'underline' }}>Ver a cada uno</span>
+    </button>
   )
 }

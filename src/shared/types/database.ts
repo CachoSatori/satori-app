@@ -84,6 +84,9 @@ export interface TipEntry {
   points: number | null
   payout_crc: number | null
   covered_role: UserRole | null
+  /** Con qué entró al reparto (mig 325): vacío = no consta. */
+  rol_cierre?: UserRole | null
+  pts_rol_cierre?: number | null
   created_at: string
   updated_at: string
 }

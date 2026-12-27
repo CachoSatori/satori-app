@@ -3,6 +3,7 @@ import type { TipSession, Employee, RoleTipPoints, UserRole } from '../../shared
 import { getTipEntriesBySession } from '../../shared/api/tips'
 import { corregirTurno, ErrorCorreccion, leerPrevia, type Eleccion, type Previa } from '../../shared/api/propinaCorreccion'
 import CorreccionCerrada from './CorreccionCerrada'
+import EliminarTurno from './EliminarTurno'
 import { electronicoDe, revisar, textoGuardado } from './correccionTurno'
 import { fechaCorta } from '../cash/fechaPendiente'
 import { formatCRC, formatNum, ROL_LABELS, ROL_ORDER, NO_PROPINA_ROLES, type HistoryCalc, type HistoryRow } from '../../shared/utils/tipCalculations'
@@ -23,7 +24,6 @@ interface Props {
   employees:       Employee[]
   rolePoints:      RoleTipPoints[]
   onCalcReady?:    (sessionId: string, calc: HistoryCalc) => void
-  onDeleteSession?: (session: TipSession) => void
   onSaved?:        () => void | Promise<void>
   isManager?:      boolean
 }
@@ -81,7 +81,7 @@ const TEXTO_PUESTO_HOY = 'De este turno no quedó guardado el puesto de cada per
 const conPuestoDeHoy = (c: HistoryCalc) => c.rows.some(r => 'puestoDeHoy' in r && r.puestoDeHoy === true)
 const avisosDe = (c: HistoryCalc | null | undefined) => (esRepartoPagado(c) ? avisosPagado(sumarFaltantes([c]), formatCRC) : [])
 
-export default function TipHistory({ sessions, employees, rolePoints, onCalcReady, onDeleteSession, onSaved, isManager }: Props) {
+export default function TipHistory({ sessions, employees, rolePoints, onCalcReady, onSaved, isManager }: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [calcCache,  setCalcCache]  = useState<Record<string, HistoryCalc>>({})
   const [loadingId,  setLoadingId]  = useState<string | null>(null)
@@ -107,6 +107,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const [eleccion,  setEleccion]  = useState<Eleccion | null>(null)
   const [montoOk,   setMontoOk]   = useState<number | null>(null)
   const [guardado,  setGuardado]  = useState<string | null>(null)
+  const [eliminando, setEliminando] = useState(false)
   const modalActual = useRef<string | null>(null)
   // Un guardado sin respuesta (o que chocó) deja la copia de la pantalla en duda: al salir se vuelve a leer todo.
   const enDuda = useRef<string | null>(null)
@@ -116,7 +117,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
 
   useLayoutEffect(() => { modalActual.current = modalId }, [modalId])
   const closeModal = useCallback(() => {
-    setModalId(null); setEditMode(false); setEditErr(null)
+    setModalId(null); setEditMode(false); setEliminando(false); setEditErr(null)
     const sid = enDuda.current
     if (!sid) return
     enDuda.current = null
@@ -175,7 +176,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     setExpandedId(s.id)
     loadCalc(s)
   }
-  const openModal = (s: TipSession) => { setModalId(s.id); setEditMode(false); setEditErr(null); setGuardado(null); loadCalc(s) }
+  const openModal = (s: TipSession) => { setModalId(s.id); setEditMode(false); setEliminando(false); setEditErr(null); setGuardado(null); loadCalc(s) }
 
   // Cerrar modal con Escape (no cierra si está guardando)
   useEffect(() => {
@@ -295,6 +296,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
           covered_role: r.coveredRole || null,
           points: trabajo.get(r.employeeId)?.pts_val ?? 0,
           payout_crc: Math.round(trabajo.get(r.employeeId)?.take_home ?? 0),
+          rol: reparto.puestos.get(r.employeeId)!.rol,
+          rol_confirmado: !r.coveredRole && !!reparto.puestos.get(r.employeeId)!.elegido,
         })),
         quitar: previa.entradas.map(e => e.employee_id).filter(id => !trabajo.has(id)),
         pozos: {
@@ -692,6 +695,10 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                     Cancelar
                   </button>
                 </>
+              ) : eliminando ? (
+                <EliminarTurno key={modalSession.id} sesion={modalSession.id} turno={`${modalSession.session_date} · ${shiftLabel(modalSession.shift_type)}`} onOcupado={setSaving}
+                  onSalir={enDudaAhora => { if (enDudaAhora) { enDuda.current = modalSession.id; closeModal() } else setEliminando(false) }}
+                  onListo={() => { setGuardado(`✓ Turno ${modalSession.session_date} · ${shiftLabel(modalSession.shift_type)} eliminado. Quedó registrado con su motivo.`); closeModal(); void Promise.resolve(onSaved?.()).catch(() => {}) }} />
               ) : (
                 <>
                   {isManager && bloqueo && !incompleto(modalCalc) && (
@@ -704,8 +711,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       {abriendo ? 'Leyendo…' : '✏ Editar'}
                     </button>
                   )}
-                  {isManager && onDeleteSession && (
-                    <button onClick={() => { onDeleteSession(modalSession); closeModal() }} disabled={!modalCalc || !!bloqueo} title={bloqueo ?? undefined}
+                  {isManager && (
+                    <button onClick={() => { setEditErr(null); setEliminando(true) }} disabled={!modalCalc || !!bloqueo} title={bloqueo ?? undefined}
                       style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${RED}`, background: 'transparent', color: RED, fontWeight: 700, fontSize: '0.8rem', cursor: modalCalc && !bloqueo ? 'pointer' : 'default', opacity: modalCalc && !bloqueo ? 1 : 0.5 }}>
                       🗑 Eliminar
                     </button>

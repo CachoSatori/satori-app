@@ -5,7 +5,7 @@
 // se guarda. Vale igual para quien sigue en su puesto, para quien deja de cubrir otro y para quien se agrega.
 //
 // Qué dice un turno del puesto de una persona:
-//   · si cubrió otro, está guardado (`covered_role`) y es ese;
+//   · si la base guardó con cuál entró (`rol_cierre`, mig 325), es ese; si cubrió otro (`covered_role`), también;
 //   · de lo pagado sale si estaba en barra (repartoCongelado.ts);
 //   · un mismo puesto vale lo mismo para todos en un mismo turno: dos personas con puntos distintos no tuvieron el mismo;
 //   · el puesto vale los puntos de hoy, salvo que el turno dé motivo para dudarlo (`sospechosos`).
@@ -14,8 +14,8 @@
 // El puesto decide la plata por dos vías, y nada más: si la persona entra al pozo de barra (y si su propina propia va al
 // pozo), y cuántos puntos valía el puesto de quien entra.
 //
-// Límite: si cambiaron los puntos de un puesto y en el turno nada lo muestra, no hay de dónde saberlo. Se termina cuando el
-// puesto quede guardado en la fila.
+// Límite: si cambiaron los puntos de un puesto y en el turno nada lo muestra, no hay de dónde saberlo. No pasa con
+// los turnos cerrados desde la mig 325, que tienen el puesto guardado.
 
 import { BAR_ROLES, ROL_LABELS, ROL_ORDER } from '../../shared/utils/tipCalculations'
 import type { UserRole } from '../../shared/types/database'
@@ -25,7 +25,7 @@ export const esBarra = (r: string | null | undefined) => BAR_ROLES.includes(r as
 const valorHoy = (puntosHoy: PuntosRol, r: UserRole) => Number(puntosHoy.find(p => p.role === r)?.points ?? 0)
 
 /** Lo que el turno guarda de una persona. `enBarra` null = no se sabe. `hoy`: su puesto actual, si esta vista lo puede leer. */
-export interface DatoPuesto { pts: number; enBarra: boolean | null; cubrio: UserRole | null; hoy: UserRole | undefined }
+export interface DatoPuesto { pts: number; enBarra: boolean | null; cubrio: UserRole | null; /** El que guardó la base. */ guardado?: UserRole | null; hoy: UserRole | undefined }
 interface Candidatos { pts: number; puede: readonly UserRole[] }
 
 /** ¿Hay una forma de darle a cada persona uno de sus puestos posibles sin que un puesto valga dos cosas? */
@@ -43,13 +43,14 @@ function cabenTodos(todas: readonly Candidatos[], vale: ReadonlyMap<UserRole, nu
 /** Los puestos posibles de cada persona del turno, según ese turno. Nunca queda vacío. */
 export function puestosPosibles(datos: readonly DatoPuesto[], puntosHoy: PuntosRol): UserRole[][] {
   const cabe = (d: DatoPuesto, r: UserRole) => d.enBarra === null || esBarra(r) === d.enBarra
+  const consta = (d: DatoPuesto) => d.cubrio ?? d.guardado ?? null
   const vale = (d: DatoPuesto, r: UserRole) => valorHoy(puntosHoy, r) === d.pts
   // Alguien entró con puntos que hoy no vale ningún puesto posible: los puntos cambiaron, y pudo ser en cualquiera.
-  const cambiaron = datos.some(d => d.cubrio ? !vale(d, d.cubrio) : !ROL_ORDER.some(r => cabe(d, r) && vale(d, r)))
+  const cambiaron = datos.some(d => consta(d) ? !vale(d, consta(d)!) : !ROL_ORDER.some(r => cabe(d, r) && vale(d, r)))
   // Alguien no entró con los puntos de su puesto de hoy: o le cambiaron el puesto a la persona, o los puntos a ese puesto.
-  const sospechosos = new Set(cambiaron ? ROL_ORDER : datos.flatMap(d => (!d.cubrio && d.hoy && !vale(d, d.hoy) ? [d.hoy] : [])))
+  const sospechosos = new Set(cambiaron ? ROL_ORDER : datos.flatMap(d => (!consta(d) && d.hoy && !vale(d, d.hoy) ? [d.hoy] : [])))
   const lineas = datos.map((d): Candidatos => ({ pts: d.pts,
-    puede: d.cubrio ? [d.cubrio] : ROL_ORDER.filter(r => cabe(d, r) && (vale(d, r) || sospechosos.has(r))) }))
+    puede: consta(d) ? [consta(d)!] : ROL_ORDER.filter(r => cabe(d, r) && (vale(d, r) || sospechosos.has(r))) }))
   if (!cabenTodos(lineas)) return lineas.map(l => [...l.puede])
   return lineas.map(l => l.puede.filter(r => cabenTodos(lineas, new Map([[r, l.pts]]))))
 }

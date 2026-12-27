@@ -16,6 +16,22 @@ const POZO = { efectivoCRC: 20000, efectivoUSD: 0, barraCRC: 0, barraElecCRC: 0 
 const mandar = (antes: ReturnType<typeof f> | null, ahora: ReturnType<typeof f> | null, employee_id = 'e1') => aplicarFila({ session_id: 's1', employee_id, antes, ahora })
 beforeEach(() => srv.reset())
 
+describe('lo cierran en el medio y la base ya no escribe (mig 325)', () => {
+  const cerrado = { message: 'Ese turno de propinas ya está cerrado', code: 'PC011', status: 400 }
+  it('una persona: se dice «cerrado», no un error', async () => {
+    srv.fallar = p => (p.op === 'update' ? cerrado : null)
+    expect(await mandar(f(6), f(7))).toEqual({ estado: 'cerrado' })
+  })
+  it('el cierre: devuelve false y no llega a cerrar', async () => {
+    srv.fallar = p => (p.op === 'update' && p.tabla === 'tip_entries' ? cerrado : null)
+    expect(await cerrarTurno('s1', POZO, 20000, [{ id: 't-e1', vista: f(6), points: 60, payout_crc: 20000 }], 'u1')).toBe(false)
+    expect(srv.escrituras().filter(p => p.tabla === 'tip_sessions')).toEqual([])
+  })
+  it('otro error del cierre sigue saliendo', async () => {
+    srv.fallar = p => (p.op === 'update' ? { message: 'x', code: '42501', status: 403 } : null)
+    await expect(cerrarTurno('s1', POZO, 20000, [{ id: 't-e1', vista: f(6), points: 60, payout_crc: 20000 }], 'u1')).rejects.toMatchObject({ code: '42501' })
+  })
+})
 describe('aplicarFila', () => {
   it('manda solo lo que cambió y mira siempre el rol cubierto', async () => {
     expect(await mandar(f(6), f(6, 500))).toEqual({ estado: 'guardado', fila: f(6, 500) })

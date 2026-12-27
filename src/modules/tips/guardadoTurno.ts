@@ -175,6 +175,7 @@ export function motivoEnEspanol(e: unknown): string {
   if (status === 0 || /failed to fetch|networkerror|load failed|fetch failed|se cortó la conexión|aborted/i.test(message)) return 'no hay conexión con el servidor.'
   if (status === 401 || /jwt|token/i.test(message)) return 'la sesión venció: volvé a entrar.'
   if (/hours_worked_check/.test(message)) return 'las horas tienen que ser mayores que 0.'
+  if (code === 'PC011') return 'ese turno ya está cerrado. Se corrige en «Historial».'
   if (code === '42501' || /row-level security|permission denied/i.test(message)) return 'tu usuario no tiene permiso para guardar esto. Avisá al owner.'
   if (code === '22003' || /numeric field overflow/i.test(message)) return 'el número es demasiado grande.'
   if (code === '23503' || /foreign key/i.test(message)) return 'el turno o la persona ya no existen.'

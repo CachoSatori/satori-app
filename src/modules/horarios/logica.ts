@@ -103,7 +103,8 @@ export function cuentas(v: Pick<Vista, 'turnos' | 'fuera' | 'puestos' | 'persona
 }
 
 // ── Avisos ──
-export interface AvisoRegla { empleado_id: string; regla: 'turnos' | 'dobles' | 'seguidos' | 'horas_dia' | 'descanso' | 'puesto'; texto: string; pideMotivo: boolean }
+/** `empleado_id` vacío = no es de una persona (dotación). */
+export interface AvisoRegla { empleado_id: string; regla: 'dotacion' | 'turnos' | 'dobles' | 'seguidos' | 'horas_dia' | 'descanso' | 'puesto'; texto: string; pideMotivo: boolean }
 
 /** Los del dueño (turnos y dobles) piden motivo para publicar; los demás solo se muestran (reglas sin confirmar por el abogado). */
 export function avisosDe(v: Vista): AvisoRegla[] {
@@ -125,6 +126,11 @@ export function avisosDe(v: Vista): AvisoRegla[] {
       const a = suyos[i - 1], b = suyos[i]
       if (b.dia !== a.dia && b.dia >= v.lunes && b.dia <= domingo && desde(b) - hasta(a) < 12 * 60) poner('descanso', `menos de 12 h entre el ${diaCorto(a.dia)} y el ${diaCorto(b.dia)}`)
     }
+  }
+  // Más gente que la dotación de la temporada (la plantilla). Un puesto que la plantilla no nombra no tiene tope.
+  for (const d of v.dotacion ?? []) for (const [i, dia] of diasDe(v.lunes).entries()) {
+    const n = v.turnos.filter(t => t.empleado_id && cuenta(t) && t.dia === dia && t.puesto_id === d.puesto_id && esManana(t) === d.manana).length
+    if (n > d.dias[i]) out.push({ empleado_id: '', regla: 'dotacion', pideMotivo: false, texto: `${diaCorto(dia)}: ${n} en ${v.puestos.find(p => p.id === d.puesto_id)?.nombre ?? ''} de ${d.manana ? 'mañana' : 'tarde y noche'} (la plantilla dice ${d.dias[i]})` })
   }
   return out
 }

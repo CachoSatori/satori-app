@@ -296,6 +296,10 @@ begin
     'personas', public._hor_personas(p_local, s.id),
     'limites', jsonb_build_object('max_turnos', coalesce((select max_turnos from public.hor_plantillas where location_id = p_local and temporada = s.temporada), 6),
                                   'max_dobles', coalesce((select max_dobles from public.hor_plantillas where location_id = p_local and temporada = s.temporada), 1)),
+    -- la dotación de la plantilla de esa temporada, por puesto, mañana o noche y día: pasarla solo avisa
+    'dotacion', coalesce((select jsonb_agg(jsonb_build_object('puesto_id', q.puesto_id, 'manana', q.manana, 'dias', q.dias) order by q.puesto_id, q.manana) from (
+                 select x.puesto_id, x.entrada < time '15:00' as manana, jsonb_build_array(sum(cantidades[1]), sum(cantidades[2]), sum(cantidades[3]), sum(cantidades[4]), sum(cantidades[5]), sum(cantidades[6]), sum(cantidades[7])) as dias
+                   from public.hor_plantilla_turnos x where x.location_id = p_local and x.temporada = s.temporada and x.tipo in ('normal', 'refuerzo') group by 1, 2) q), '[]'::jsonb),
     -- lo que esas personas tienen fuera de esta semana y local: para el choque, el conteo de dos locales y los días seguidos
     'fuera', coalesce((select jsonb_agg(jsonb_build_object('empleado_id', t.empleado_id, 'dia', t.dia, 'entrada', to_char(t.entrada, 'HH24:MI'),
                  'salida', to_char(t.salida, 'HH24:MI'), 'tipo', t.tipo, 'area', p.area, 'otro_local', p.location_id <> p_local) order by t.dia, t.entrada, t.id)

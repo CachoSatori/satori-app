@@ -161,3 +161,4 @@
 .hor-puestos small { color: var(--c-gris); font-size: 13px; }
 .hor-puestos li[data-baja] input { text-decoration: line-through; }
 .hor-junto { white-space: nowrap; }
+@media (max-width: 599px) { .hor-pt-cab > :first-child { order: -2; } .hor-pt-cab > :last-child { order: -1; } }

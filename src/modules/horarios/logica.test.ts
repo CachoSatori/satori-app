@@ -76,6 +76,11 @@ describe('avisos', () => {
   })
 })
 
+it('más gente que la dotación de la temporada solo avisa, sin pedir motivo; lo vacío no cuenta', () => {
+  const v = vista([t(0, 'barra', M, 'caro'), t(0, 'barra', M, 'ana'), t(1, 'barra', M, 'caro'), t(1, 'barra', M, null)], { dotacion: [{ puesto_id: 'barra', manana: true, dias: [1, 1, 1, 1, 1, 1, 1] }] })
+  expect(avisosDe(v)).toEqual([{ empleado_id: '', regla: 'dotacion', pideMotivo: false, texto: 'lun 4: 2 en Barra de mañana (la plantilla dice 1)' }])
+})
+
 describe('a quién poner', () => {
   it('primero a quien le faltan turnos; el que se pisa, al final y con «pasar acá»; el que no cubre el puesto, después', () => {
     const celda = t(0, 'salon', '17:00-23:00', null), deBeto = t(0, 'salon', N, 'beto')

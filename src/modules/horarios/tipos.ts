@@ -50,7 +50,7 @@ export interface Vista {
   acceso: 'edita' | 'lee' | 'personal'
   semana: CabezaSemana | null
   turnos: Turno[]; puestos: Puesto[]; personas: Persona[]
-  limites?: Limites; fuera?: TurnoFuera[]; anterior?: { lunes: string } | null; cambios?: Cambio[]
+  limites?: Limites; dotacion?: { puesto_id: string; manana: boolean; dias: number[] }[]; fuera?: TurnoFuera[]; anterior?: { lunes: string } | null; cambios?: Cambio[]
 }
 export interface Limites { max_turnos: number; max_dobles: number }
 

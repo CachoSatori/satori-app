@@ -77,6 +77,8 @@ select pg_temp.r('A03 la dotación del dueño, por día: mañana 2 barra y 2 sal
     (select dia, jsonb_object_agg(q, n) x from (select t.dia, p.nombre || case when t.entrada < '15:00' then ' m' else ' n' end q, count(*) n
        from public.hor_turnos t join public.hor_puestos p on p.id = t.puesto_id where t.semana_id = pg_temp.sid('p324a', pg_temp.l()) group by 1, 2) y group by dia) z));
 select pg_temp.edita('MA', 'p324a', pg_temp.l(), pg_temp.op('a1', 'p324a', pg_temp.l(), 'Salón', '11:00', '16:00', 'ana'));
+select pg_temp.r('A10 la gerencia recibe la dotación por puesto, franja y día (barra de noche: 16–22 + refuerzo = 2)', exists (select 1 from jsonb_array_elements(pg_temp.ver('CO', 'p324a', pg_temp.l())->'dotacion') x
+  where x @> jsonb_build_object('puesto_id', pg_temp.puesto('p324a', 'Barra'), 'manana', false, 'dias', '[2, 2, 2, 2, 2, 2, 2]'::jsonb)));
 select pg_temp.r('A04 el personal NO lee el borrador: sin semana, sin turnos, sin nombres', bool_and(pg_temp.ver(q, 'p324a', pg_temp.l()) @> '{"semana": null}' and jsonb_array_length(pg_temp.ver(q, 'p324a', pg_temp.l())->'turnos') = 0
   and pg_temp.ver(q, 'p324a', pg_temp.l())::text !~ 'Fictici')) from unnest(array['SA', 'CA']) q;
 select pg_temp.r('A05 otro local, sin local, inactivo y anon: 42501', bool_and(pg_temp.err(pg_temp.ver(q, 'p324a', pg_temp.l())) = '42501')) from unnest(array['SB', 'SN', 'IN', 'MB', null]) q;

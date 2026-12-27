@@ -25,7 +25,7 @@ const repartir = (ls: ReadonlyArray<{ id: string; rol: UserRole; pts: number; h:
 
 interface Caso { c: RepartoCongelado; filas: FilaEdicion[]; ef: number; barra: number; rolHoy: Map<string, UserRole>; verdad: Map<string, Verdad>; entonces: Tabla; hoy: Tabla; barraAntes: number }
 
-function inventar(r: ReturnType<typeof azar>, cambianPuntos: boolean): Caso | null {
+function inventar(r: ReturnType<typeof azar>, cambianPuntos: boolean, guardado = false): Caso | null {
   const entonces: Tabla = r.si(0.5) ? { ...REAL } : Object.fromEntries(ROL_ORDER.map(x => [x, r.de([2, 3, 4, 5])]))
   const hoy = { ...entonces }
   if (cambianPuntos) for (let k = r.de([1, 1, 2]); k--;) hoy[r.de(ROL_ORDER)] = r.de([1, 2, 3, 4, 5, 6])
@@ -40,7 +40,8 @@ function inventar(r: ReturnType<typeof azar>, cambianPuntos: boolean): Caso | nu
     return { id: p.id, rol, pts: entonces[rol], h: r.de([4, 6, 8]), crc: !NO_PROPINA_ROLES.includes(rol) && r.si(0.3) ? 9000 : 0 } })
   const { totals, updatedLines } = repartir(antes, ef, barraAntes)
   const entradas = antes.map((l, i): EntradaCerrada => ({ employee_id: l.id, hours_worked: l.h, tip_amount_crc: l.crc, tip_amount_usd: 0, covered_role: gente[i].cubre,
-    points: Math.round(updatedLines[i].pts_val * 1e4) / 1e4, payout_crc: Math.round(updatedLines[i].take_home) }))
+    points: Math.round(updatedLines[i].pts_val * 1e4) / 1e4, payout_crc: Math.round(updatedLines[i].take_home),
+    ...(guardado ? { rol_cierre: l.rol, pts_rol_cierre: l.pts } : {}) }))
   const turno: TurnoCerrado = { fecha: '2026-11-10', pool_efectivo_crc: ef, pool_efectivo_usd: 0, pool_barra_crc: barraAntes, exchange_rate: TC, pool_total_crc: totals.totalPool }
   const nuevos = ['m', 'n'].slice(0, r.de([0, 0, 1, 2])).map(id => persona(id, false))
   const todos = [...gente, ...nuevos], rolHoy = new Map(todos.map(p => [p.id, p.hoy]))
@@ -134,11 +135,13 @@ function probar(k: Caso): { mal: string | null; preguntas: number } {
 const verdadALaVista = (k: Caso) => k.c.lineas.every(l => { const v = k.verdad.get(l.entrada.employee_id)!; return l.alternativas.includes(v.cubre ?? v.propio) })
 
 describe('ninguna elección de puesto cambia la plata sin que se pregunte', () => {
-  it.each([['los puntos de los puestos no cambiaron', false], ['cambiaron los puntos de uno o dos puestos', true]] as const)('%s', (_, cambian) => {
+  // Con el puesto y los puntos que la base guarda al cerrar (mig 325) no queda ese límite: `sinRastro` tiene que ser 0.
+  it.each([['los puntos de los puestos no cambiaron', false, false], ['cambiaron los puntos de uno o dos puestos', true, false],
+    ['no cambiaron, con el puesto guardado al cerrar', false, true], ['cambiaron, con el puesto guardado al cerrar', true, true]] as const)('%s', (_, cambian, guardado) => {
     const r = azar(SEMILLA + Number(cambian)), males: Record<string, number> = {}
     let corridos = 0, conPregunta = 0, sinRastro = 0, primero: unknown = null
     while (corridos < CASOS) {
-      const k = inventar(r, cambian)
+      const k = inventar(r, cambian, guardado)
       if (!k) continue
       corridos++
       const { mal, preguntas } = probar(k)
@@ -152,6 +155,6 @@ describe('ninguna elección de puesto cambia la plata sin que se pregunte', () =
     if (process.env.AZAR) process.stderr.write(`${JSON.stringify({ corridos, conPregunta, sinRastro, males })}\n`)
     expect(males, JSON.stringify(primero)).toEqual({})
     expect(conPregunta).toBeGreaterThan(CASOS / 10)
-    if (!cambian) expect(sinRastro).toBe(0)
+    if (!cambian || guardado) expect(sinRastro).toBe(0)
   }, 60_000 + CASOS * 40)
 })

@@ -80,6 +80,8 @@ puesto** (563 de 5 puntos, casi todas Cocina o Barman; 225 de 3; 2 de 4; 23 de 1
   puestos menos que los que la app deduce y ninguno de más. En ningún caso guardó un puesto que no fuera el verdadero.
 - La app contra la base: 3.963 correcciones al azar (horas, propinas, coberturas, barra, gente que entra y sale, puestos y puntos cambiados después): la
   base aceptó todas y guardó lo mismo, al colón.
+- La búsqueda al azar del #691, con el puesto guardado al cerrar: 40.000 casos, ninguno reparte mal callado. Sin guardarlo, si cambian los puntos de un puesto,
+  377 de 20.000 (1,9 %).
 - **Volumen (P2):** con ocho veces las filas de prod, leer todas las propinas como cajero pasa de 165 a 200 ms; un turno, 39 ms.
 
 ## Qué valida el dueño (en prod, con la app actualizada)

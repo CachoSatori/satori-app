@@ -2,7 +2,8 @@
 // que tenía turno: las ventas y los ajustes del Cierre del día se guardan sin turno y quedaban afuera casi todos los ingresos.
 // El día de un movimiento es `diaDelMovimiento` (el del turno; sin turno, el día de Costa Rica en que se registró).
 // No suman: rechazados, traspasos (incluye el retiro de dueños a banco) y asientos de apertura. Los pendientes sí. Dólares aparte.
-import type { CashMovement } from '../../shared/types/database'
+import type { CashMovement, CreditApplication, MovementType } from '../../shared/types/database'
+import { formatDate, MOVEMENT_LABELS } from './cashUtils'
 import { isAperturaAjuste, sumaEnEgresos } from './egresoPeriodo'
 import { esPostCorte, fechaOperativa, SUBCAT_AJUSTE_CIERRE, SUBCAT_VENTAS_CIERRE } from './cierrePozo'
 
@@ -71,3 +72,33 @@ export const conVentasSinPropinas = (movs: CashMovement[]): boolean => movs.some
   const dia = fechaOperativa(m, new Map())
   return dia >= VENTAS_SIN_PROPINAS_DESDE && !esPostCorte(dia)
 })
+
+// ── Lo que Caja → Resumen y el Reporte mensual dicen con las mismas palabras ──
+const MN = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+export const nombreMesCorto = (ym: string): string => `${MN[Number(ym.slice(5, 7))]} ${ym.slice(0, 4)}`
+
+export const categoriaDe = (m: CashMovement): string =>
+  m.subcategory?.trim() || `${MOVEMENT_LABELS[m.movement_type as MovementType] ?? m.movement_type} · sin categoría`
+
+export const QUE_ES_RESULTADO = '«Resultado» es el efectivo y el banco de Caja, con los pagos pendientes ya restados y sin las ventas con tarjeta: '
+  + 'no es la utilidad del negocio (esa está en Finanzas).'
+export const AVISO_VENTAS_SIN_PROPINAS = 'Del 28/06 al 21/07/2026 las ventas del cierre se guardaron ya sin las propinas pagadas, y esas propinas '
+  + 'también están en los egresos: en esos días se restan dos veces.'
+
+/** Los cierres sellados en otro mes que tocan a `ym` (en el que quedaron sus ventas o en el que faltan), un texto por mes del sello. */
+export function avisosCierresCorridos(filas: { m: CashMovement; mes: string }[], ym: string): { mes: string; texto: string }[] {
+  const r = new Map<string, string[]>()
+  for (const { dia, mes } of cierresSelladosEnOtroMes(filas))
+    if (mes === ym || dia.startsWith(ym)) r.set(mes, [...(r.get(mes) ?? []), formatDate(dia)])
+  return [...r].map(([mes, dias]) => ({ mes, texto:
+    `${dias.length === 1 ? `El cierre del ${dias[0]} se selló` : `Los cierres del ${dias.join(', ')} se sellaron`} en ${nombreMesCorto(mes)}: `
+    + 'sus ventas cuentan en ese mes, igual que en Movimientos.' }))
+}
+
+/** Parte de los egresos que se cubrió con saldo a favor: la factura queda por su total y el crédito le baja lo que se transfiere. */
+export function cubiertoConSaldoAFavor(movs: CashMovement[], aplicaciones: Pick<CreditApplication, 'applied_to_movement_id' | 'amount_applied' | 'reversed'>[]): number {
+  const aplicado = new Map<string, number>()
+  for (const a of aplicaciones) if (!a.reversed && a.applied_to_movement_id)
+    aplicado.set(a.applied_to_movement_id, (aplicado.get(a.applied_to_movement_id) ?? 0) + (a.amount_applied || 0))
+  return movs.filter(sumaEnEgresos).reduce((s, m) => s + (aplicado.get(m.id) ?? 0), 0)
+}

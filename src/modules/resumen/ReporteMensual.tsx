@@ -5,12 +5,12 @@
  * - Selector de mes/año (default: mes actual)
  * - Ventas: total neto, PAX, Prom/PAX, mejor/peor día, % contra los mismos días del mes anterior (`mismosDias`)
  * - Propinas: pool total, desglose Q1/Q2, top 3 earners, cantidad de turnos
- * - Caja: ingresos totales, egresos por subcategoría (top 3), saldo neto
+ * - Caja: ingresos, egresos y resultado del mes, iguales a Movimientos y Caja → Resumen (`cajaDelMes.ts`), con sus avisos
  * - Compartir (navigator.share → WhatsApp, fallback clipboard) + Imprimir
  *
  * Datos de ventas: del PoS (16-nov, nunca más el xls), solo el mes elegido y el anterior
  * (`ventasDelRango`); antes del corte del PoS (2024-01-05), `ventas_hist` (`cargarHistEager`).
- * Para propinas y caja consulta el rango del mes vía supabase.
+ * Para propinas consulta el rango del mes vía supabase.
  */
 import { ventaPorPersonaDeTotales } from '../ventas/indicadores'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -22,12 +22,14 @@ import { cargarHistEager, ventasDelRango } from '../../modules/ventas/ventasFuen
 import { getActiveEmployees } from '../../shared/api/tips'
 import { monthRangeBounds } from '../../shared/utils/dateRange'
 import type { DiasMap, HistMap } from '../../shared/types/ventas'
-import type { Employee, MovementType } from '../../shared/types/database'
+import type { Employee } from '../../shared/types/database'
 import {
   getContabilidadDays, fi, fmtDate, fmtMonthLabel, daysInMonth, todayISO,
 } from '../../modules/ventas/ventasUtils'
 import { mesAnteriorDe, mismosDias, netaEnRango, textoMismosDias } from '../../modules/ventas/mismosDias'
-import { isEgreso } from '../../modules/cash/cashUtils'
+import { fd } from '../../shared/utils'
+import type { Monto } from '../../modules/cash/periodoCaja'
+import { leerCajaDelMes, type CajaMes } from './cajaDelMes'
 import { ErrorLectura } from '../../shared/ui/estandar'
 
 // ── Types for the assembled report ──────────────────────────────
@@ -42,10 +44,6 @@ interface VentasBlock {
 interface PropinasBlock {
   pool: number; q1: number; q2: number; turnos: number
   top: Array<{ name: string; payout: number }>
-}
-interface CajaBlock {
-  ingresos: number; egresos: number; neto: number
-  topEgresos: Array<{ subcat: string; amt: number }>
 }
 
 // ── Data assembly ───────────────────────────────────────────────
@@ -121,42 +119,23 @@ async function fetchPropinas(ym: string, emps: Employee[]): Promise<PropinasBloc
   return { pool, q1, q2, turnos: rows.length, top }
 }
 
-async function fetchCaja(ym: string): Promise<CajaBlock> {
-  // created_at fue corregido a la fecha real de transacción durante la migración
-  const { data, error } = await supabase
-    .from('cash_movements')
-    .select('movement_type, amount_crc, subcategory, status, created_at')
-    // Límite superior EXCLUSIVO = 1° del mes siguiente 00:00Z (no `${ym}-31T23:59:59Z`, inválido → 400).
-    .gte('created_at', monthRangeBounds(ym).startTs)
-    .lt('created_at', monthRangeBounds(ym).endExclusiveTs)
-  if (error) throw new Error(error.message)
-
-  const movs = ((data ?? []) as Array<{
-    movement_type: MovementType; amount_crc: number; subcategory: string; status: string
-  }>).filter(m => m.status !== 'rechazado')
-
-  let ingresos = 0, egresos = 0
-  const bySub: Record<string, number> = {}
-  for (const m of movs) {
-    if (m.movement_type === 'ingreso') ingresos += m.amount_crc
-    else if (isEgreso(m.movement_type)) {
-      egresos += m.amount_crc
-      if (m.amount_crc > 0) {
-        const k = m.subcategory?.trim() || m.movement_type
-        bySub[k] = (bySub[k] ?? 0) + m.amount_crc
-      }
-    }
-  }
-  const topEgresos = Object.entries(bySub)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([subcat, amt]) => ({ subcat, amt }))
-
-  return { ingresos, egresos, neto: ingresos - egresos, topEgresos }
+// ── Caja: los ₡ y, aparte y sin convertir, los dólares ─────────
+const conSigno = (n: number, f: (n: number) => string) => `${n > 0 ? '+' : ''}${f(n)}`
+const montoTexto = ({ crc, usd }: Monto) => [crc !== 0 || usd === 0 ? fi(crc) : '', usd !== 0 ? fd(usd) : ''].filter(Boolean).join(' · ')
+const aparte = (usd: number, texto = fd(usd)) => usd !== 0 ? `${texto} aparte` : undefined
+/** Lo que hay que saber para leer los tres totales; igual en pantalla y al compartir. */
+function notasCaja(c: CajaMes): string[] {
+  const n = c.pendientes.cantidad
+  return [
+    ...(n > 0 ? [`Pagos pendientes, ya sumados en los egresos y los ingresos: ${montoTexto(c.pendientes)} (${n}).`] : []),
+    ...(c.saldoAFavor > 0 ? [`De los egresos, ${fi(c.saldoAFavor)} se cubrió con saldo a favor de proveedores: no se transfirió.`] : []),
+    ...(c.noSuman.length > 0 ? [`No suman (tampoco en Movimientos): ${c.noSuman.map(x => `${x.nombre} ${montoTexto(x)}`).join(', ')}.`] : []),
+    ...c.avisos,
+  ]
 }
 
 // ── Share text ──────────────────────────────────────────────────
-function buildShareText(ym: string, v: VentasBlock, p: PropinasBlock, c: CajaBlock): string {
+function buildShareText(ym: string, v: VentasBlock, p: PropinasBlock, c: CajaMes): string {
   const L: string[] = []
   L.push(`里 SATORI — Reporte ${fmtMonthLabel(ym)}`)
   L.push('')
@@ -172,10 +151,13 @@ function buildShareText(ym: string, v: VentasBlock, p: PropinasBlock, c: CajaBlo
   p.top.forEach((t, i) => L.push(`  ${i + 1}. ${t.name}: ${fi(t.payout)}`))
   L.push('')
   L.push('金 CAJA')
-  L.push(`  Ingresos: ${fi(c.ingresos)}`)
-  L.push(`  Egresos: ${fi(c.egresos)}`)
-  L.push(`  Neto: ${c.neto >= 0 ? '+' : ''}${fi(c.neto)}`)
-  c.topEgresos.forEach(e => L.push(`    · ${e.subcat}: ${fi(e.amt)}`))
+  const { ingresos, egresos, resultado } = c.cuenta
+  L.push(`  Ingresos: ${fi(ingresos.crc)}`)
+  L.push(`  Egresos: ${fi(egresos.crc)}`)
+  L.push(`  Resultado: ${conSigno(resultado.crc, fi)}`)
+  if (ingresos.usd !== 0 || egresos.usd !== 0) L.push(`  Dólares aparte: +${fd(ingresos.usd)} / -${fd(egresos.usd)}`)
+  c.egresos.slice(0, 3).forEach(e => L.push(`    · ${e.nombre}: ${montoTexto(e)}`))
+  notasCaja(c).forEach(n => L.push(`  _${n}_`))
   return L.join('\n')
 }
 
@@ -206,7 +188,7 @@ export default function ReporteMensual() {
 
   const [ventas, setVentas] = useState<VentasBlock | null>(null)
   const [propinas, setPropinas] = useState<PropinasBlock | null>(null)
-  const [caja, setCaja] = useState<CajaBlock | null>(null)
+  const [caja, setCaja] = useState<CajaMes | null>(null)
 
   // Lo que no cambia con el mes (histórico viejo y empleados) se lee una vez; si falló, se vuelve a pedir.
   const base = useRef<{ hist?: HistMap; emps?: Employee[] }>({})
@@ -240,7 +222,7 @@ export default function ReporteMensual() {
       return { h, delPos, bloque: computeVentas(ym, delPos, h) }
     }
     const leerPropinas = async () => fetchPropinas(ym, base.current.emps ??= await getActiveEmployees())
-    const [v, p, c] = await Promise.allSettled([leerVentas(), leerPropinas(), fetchCaja(ym)])
+    const [v, p, c] = await Promise.allSettled([leerVentas(), leerPropinas(), leerCajaDelMes(ym)])
     for (const r of [v, p, c]) if (r.status === 'rejected') console.error(r.reason)
     if (mia !== vuelta.current) return
     if (v.status === 'fulfilled') { setHist(v.value.h); setDias(v.value.delPos) }
@@ -373,21 +355,24 @@ export default function ReporteMensual() {
               {!caja ? sinLeer('los movimientos de caja') : (
                 <>
                   <KpiGrid items={[
-                    { label: 'Ingresos', val: fi(caja.ingresos) },
-                    { label: 'Egresos', val: fi(caja.egresos) },
-                    { label: 'Saldo neto', val: `${caja.neto >= 0 ? '+' : ''}${fi(caja.neto)}`, bold: true },
+                    { label: 'Ingresos', val: fi(caja.cuenta.ingresos.crc), sub: aparte(caja.cuenta.ingresos.usd) },
+                    { label: 'Egresos', val: fi(caja.cuenta.egresos.crc), sub: aparte(caja.cuenta.egresos.usd) },
+                    { label: 'Resultado', val: conSigno(caja.cuenta.resultado.crc, fi), sub: aparte(caja.cuenta.resultado.usd, conSigno(caja.cuenta.resultado.usd, fd)), bold: true },
                   ]} />
-                  {caja.topEgresos.length > 0 && (
+                  {caja.egresos.length > 0 && (
                     <div style={{ marginTop: '0.75rem' }}>
                       <div style={{ fontSize: '0.65rem', color: 'var(--c-gris)', marginBottom: '0.4rem' }}>Top egresos por categoría</div>
-                      {caja.topEgresos.map(e => (
-                        <div key={e.subcat} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.85rem' }}>
-                          <span>{e.subcat}</span>
-                          <strong style={{ color: 'var(--c-laca)' }}>{fi(e.amt)}</strong>
+                      {caja.egresos.slice(0, 3).map(e => (
+                        <div key={e.nombre} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--c-linea)', fontSize: '0.85rem' }}>
+                          <span>{e.nombre}</span>
+                          <strong style={{ color: 'var(--c-laca)' }}>{montoTexto(e)}</strong>
                         </div>
                       ))}
                     </div>
                   )}
+                  <div data-testid="notas-caja" style={{ marginTop: '0.75rem', fontSize: '0.78rem', color: 'var(--c-gris)', lineHeight: 1.45 }}>
+                    {notasCaja(caja).map(n => <p key={n} style={{ margin: '0 0 0.4rem' }}>{n}</p>)}
+                  </div>
                 </>
               )}
             </Section>
@@ -423,13 +408,14 @@ function Section({ title, color, children }: { title: string; color: string; chi
   )
 }
 
-function KpiGrid({ items }: { items: Array<{ label: string; val: string; bold?: boolean }> }) {
+function KpiGrid({ items }: { items: Array<{ label: string; val: string; sub?: string; bold?: boolean }> }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.75rem' }}>
       {items.map(k => (
         <div key={k.label} style={{ background: 'var(--c-panel)', border: '1px solid var(--c-linea)', borderRadius: 3, padding: '0.6rem 0.75rem' }}>
           <div style={{ fontSize: '0.62rem', color: 'var(--c-gris)', marginBottom: '0.25rem' }}>{k.label}</div>
           <div style={{ fontSize: k.bold ? '1.05rem' : '0.92rem', fontWeight: k.bold ? 700 : 500, color: k.bold ? 'var(--c-tinta)' : 'var(--c-gris)', fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>{k.val}</div>
+          {k.sub && <div style={{ fontSize: '0.75rem', color: 'var(--c-azul)', fontVariantNumeric: 'tabular-nums', marginTop: 2 }}>{k.sub}</div>}
         </div>
       ))}
     </div>

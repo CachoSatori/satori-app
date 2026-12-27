@@ -1,13 +1,16 @@
 import { useState, useMemo, useEffect } from 'react'
 import type { CashMovement, CashSession, CashCierreDia, CreditApplication } from '../../shared/types/database'
 import type { MovementType } from '../../shared/types/database'
-import { MOVEMENT_LABELS, EGRESO_TYPES, isEgreso, fi, fd, formatDate } from './cashUtils'
+import { MOVEMENT_LABELS, EGRESO_TYPES, isEgreso, fi, fd } from './cashUtils'
 import { getCierresDia } from '../../shared/api/cash'
 import { computeOverShort } from './cuadro'
 import { COLOR_TONO } from './textoDiferencia'
 import { sumaEnEgresos } from './egresoPeriodo'
 import { filasDelLocal, LOCAL_CAJA } from './fechaPendiente'
-import { agrupar, cierresSelladosEnOtroMes, conVentasSinPropinas, cuentaPeriodo, noSuman, pendientesDe, sumaEnIngresos, type Monto } from './periodoCaja'
+import {
+  agrupar, AVISO_VENTAS_SIN_PROPINAS, avisosCierresCorridos, categoriaDe, conVentasSinPropinas, cubiertoConSaldoAFavor, cuentaPeriodo,
+  nombreMesCorto as fmtMonth, noSuman, pendientesDe, QUE_ES_RESULTADO, sumaEnIngresos, type Monto,
+} from './periodoCaja'
 import { diaDelMovimiento } from './supplierCredits'
 
 interface Props {
@@ -15,13 +18,6 @@ interface Props {
   sessions:  CashSession[]
   applications?: CreditApplication[]
 }
-
-const MN = ['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
-function fmtMonth(ym: string) {
-  const [y, m] = ym.split('-')
-  return `${MN[Number(m)]} ${y}`
-}
-const categoria = (m: CashMovement) => m.subcategory?.trim() || `${MOVEMENT_LABELS[m.movement_type as MovementType] ?? m.movement_type} · sin categoría`
 
 /** Los dólares van aparte, sin convertir: nunca entran en la cuenta de ₡. */
 const Dolares = ({ usd, signo = '' }: { usd: number; signo?: string }) => usd === 0 ? null : (
@@ -86,31 +82,20 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
   const { ingresosPorCategoria, ingresosByMethod, egresosPorTipo, egresosBySubcat, afuera, ventasSinPropinas } = useMemo(() => {
     const ing = delPeriodo.filter(sumaEnIngresos), egr = delPeriodo.filter(sumaEnEgresos)
     return {
-      ingresosPorCategoria: agrupar(ing, categoria),
+      ingresosPorCategoria: agrupar(ing, categoriaDe),
       ingresosByMethod: agrupar(ing, m => m.method?.trim() || 'Efectivo'),
       egresosPorTipo: agrupar(egr, m => m.movement_type),
-      egresosBySubcat: agrupar(egr, categoria),
+      egresosBySubcat: agrupar(egr, categoriaDe),
       afuera: noSuman(delPeriodo),
       ventasSinPropinas: conVentasSinPropinas(delPeriodo),
     }
   }, [delPeriodo])
 
   // Saldo a favor: la factura queda por su total y el crédito le baja lo que se transfiere. Movimientos suma el total; acá se dice cuánto.
-  const conSaldoAFavor = useMemo(() => {
-    const aplicado = new Map<string, number>()
-    for (const a of applications) if (!a.reversed && a.applied_to_movement_id)
-      aplicado.set(a.applied_to_movement_id, (aplicado.get(a.applied_to_movement_id) ?? 0) + (a.amount_applied || 0))
-    return delPeriodo.filter(sumaEnEgresos).reduce((s, m) => s + (aplicado.get(m.id) ?? 0), 0)
-  }, [applications, delPeriodo])
+  const conSaldoAFavor = useMemo(() => cubiertoConSaldoAFavor(delPeriodo, applications), [applications, delPeriodo])
 
   // Cierres sellados en otro mes: se avisa en los dos meses (en el que quedaron sus ventas y en el que faltan).
-  const cierresCorridos = useMemo(() => {
-    if (selMonth === 'all') return []
-    const r = new Map<string, string[]>()
-    for (const { dia, mes } of cierresSelladosEnOtroMes(filas))
-      if (mes === selMonth || dia.startsWith(selMonth)) r.set(mes, [...(r.get(mes) ?? []), formatDate(dia)])
-    return [...r]
-  }, [filas, selMonth])
+  const cierresCorridos = useMemo(() => selMonth === 'all' ? [] : avisosCierresCorridos(filas, selMonth), [filas, selMonth])
 
   const monthlyTrend = useMemo(() => availableMonths.slice(0, 6).map(ym => {
     const c = cuentaPeriodo(porMes.get(ym) ?? [])
@@ -182,23 +167,9 @@ export default function CashResumen({ movements, sessions, applications = [] }: 
           )}
         </div>
       </div>
-      <p data-testid="que-es-resultado" style={nota}>
-        «Resultado» es el efectivo y el banco de Caja, con los pagos pendientes ya restados y sin las ventas con tarjeta: no es la utilidad del negocio
-        (esa está en Finanzas).
-      </p>
-      {cierresCorridos.map(([mes, dias]) => (
-        <p key={mes} data-testid="cierre-corrido" style={nota}>
-          {dias.length === 1 ? `El cierre del ${dias[0]} se selló` : `Los cierres del ${dias.join(', ')} se sellaron`} en {fmtMonth(mes)}: sus
-          ventas cuentan en ese mes, igual que en Movimientos.
-        </p>
-      ))}
-
-      {ventasSinPropinas && (
-        <p data-testid="ventas-sin-propinas" style={nota}>
-          Del 28/06 al 21/07/2026 las ventas del cierre se guardaron ya sin las propinas pagadas, y esas propinas también están en
-          los egresos: en esos días se restan dos veces.
-        </p>
-      )}
+      <p data-testid="que-es-resultado" style={nota}>{QUE_ES_RESULTADO}</p>
+      {cierresCorridos.map(({ mes, texto }) => <p key={mes} data-testid="cierre-corrido" style={nota}>{texto}</p>)}
+      {ventasSinPropinas && <p data-testid="ventas-sin-propinas" style={nota}>{AVISO_VENTAS_SIN_PROPINAS}</p>}
 
       {/* Ingresos */}
       <div className="cd-resumen-section">

@@ -48,6 +48,12 @@ export const MODULES: Module[] = [
     // manager: SOLO su propio rendimiento · owner: además «Ver como» a otro empleado (solo lectura).
     roles: ['salonero', 'barman', 'barback', 'runner', 'cocina', 'manager', 'owner'], grupo: 'equipo',
   },
+  {
+    // Horarios PR 1 (SPEC-horarios-personal, mig 324): owner y manager arman; el contador mira; el personal ve lo publicado de su local.
+    id: 'horarios', path: '/horarios', label: 'Horarios', kanji: '番',
+    description: 'La semana del equipo', ready: true,
+    roles: ['owner', 'manager', 'contador', 'cajero', 'salonero', 'barman', 'barback', 'runner', 'cocina'], grupo: 'equipo',
+  },
   // "Mis Propinas" ya vive como pestaña dentro de Mi Rendimiento → card redundante removida.
   // La ruta /mis-propinas sigue redirigiendo a /mi-rendimiento?tab=propinas (App.tsx), sin romper links viejos.
   {
@@ -142,7 +148,7 @@ export const GRUPOS: { id: Grupo; label: string }[] = [
 const ORDEN_EN_GRUPO: Record<Grupo, string[]> = {
   operacion: ['cash', 'tips', 'club'],
   ventas:    ['pulso', 'dashboard'],
-  equipo:    ['mi-rendimiento', 'sops'],
+  equipo:    ['horarios', 'mi-rendimiento', 'sops'],
   gestion:   ['resumen', 'semana', 'reporte-mensual', 'finanzas', 'inventario', 'recetario', 'proveedores', 'clientes'],
   ajustes:   ['admin', 'prueba'],
 }
@@ -208,7 +214,7 @@ function itemDe(m: Module): ItemMenu {
 
 /** Qué módulos van primero en la barra inferior. Los que no entran quedan en «Más». */
 const PRIORIDAD_BARRA = [
-  'cash', 'tips', 'dashboard', 'club', 'mi-rendimiento',
+  'cash', 'tips', 'dashboard', 'club', 'horarios', 'mi-rendimiento',
   'resumen', 'sops', 'inventario', 'recetario', 'proveedores', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
   'pulso', 'admin', 'prueba',
 ]

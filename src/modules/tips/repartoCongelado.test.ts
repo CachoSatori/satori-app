@@ -154,6 +154,8 @@ describe('lo que no se puede reproducir no se edita', () => {
   })
   it('lo pagado difiere en ₡1 de una sola persona', () => {
     expect(bloqueo({}, t.entradas.map((e, i) => i === 0 ? { ...e, payout_crc: e.payout_crc! + 1 } : e))).toMatchObject({ bloqueo: 'no_reproduce', reproduce: false })
+    const [, s] = TURNOS[1]   // sin barra: la diferencia no se puede leer como «estaba en barra»
+    expect(congelar(s.turno, s.entradas.map((e, i) => i === 0 ? { ...e, payout_crc: e.payout_crc! + 1 } : e), s.rolHoy, tabla(DE_ENTONCES)).bloqueo).toBe('no_reproduce')
   })
   it('falta un pago, los puntos o el pozo', () => {
     expect(bloqueo({}, t.entradas.map((e, i) => i ? e : { ...e, payout_crc: null })).bloqueo).toBe('sin_dato')

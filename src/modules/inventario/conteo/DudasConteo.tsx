@@ -11,12 +11,15 @@ import type { Respuestas } from './useRespuestasDudas'
 
 export interface ProductoArea { id: string; nombre: string; unidad: string }
 /** `reconteo`: gerencia pidió contar ese lugar de nuevo. Ahí no se ofrece «Hay cero» ni «No está acá»: un toque lo daría por hecho. */
-export interface LugarParaContar { id: string; nombre: string; reconteo: boolean }
+export interface LugarParaContar { id: string; nombre: string; reconteo: boolean
+  /** 323: la tablet ya sabe qué productos pidieron recontar ahí (`reconteo` dice si es este). */
+  conPedido?: boolean }
 /** Los lugares donde se puede recontar esa duda. Ninguno: el producto ya no está en ese lugar, el lugar está aprobado o la fecha cerró. */
 export type DondeContar = (d: Duda) => LugarParaContar[]
 export interface AccionesDuda {
   donde: DondeContar
-  contar: (lugar: string, producto: string) => void
+  /** `deNuevo`: ya tiene número en ese lugar. Se recuenta a ciegas y solo ese producto (323). */
+  contar: (lugar: string, producto: string, deNuevo: boolean) => void
   /** «Hay cero» / «No está acá»: una línea más del conteo, a nombre del jefe. */
   anotar: (lugar: string, producto: string, que: 'cero' | 'no_esta') => void
   responder: (r: Pick<RespuestaDuda, 'causa' | 'cantidad' | 'otro'>, d: Duda) => void
@@ -65,13 +68,13 @@ function Tarjeta({ d, ver, hoy, dada, acciones, ocupado }: { d: Duda; ver: VerDu
       {paso === 'ver' && pedidos.length > 0 && <p className="cnt-nota">Pidieron contar de nuevo {pedidos.map(l => l.nombre).join(' y ')}: contalo entero.</p>}
       {paso === 'ver' && (d.clase === 'lugar_sin_numero' && lugar ? (
         <div className="dud-botones">
-          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar.id, d.productoId)}>Contarlo</button>
+          <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(lugar.id, d.productoId, false)}>Contarlo</button>
           {!lugar.reconteo && <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar.id, d.productoId, 'cero')}>Hay cero</button>}
           {!lugar.reconteo && <button type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.anotar(lugar.id, d.productoId, 'no_esta')}>No está acá</button>}
         </div>
       ) : (
         <div className="dud-botones">
-          {d.clase !== 'lugar_sin_numero' && donde.map(l => <button key={l.id} type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(l.id, d.productoId)}>Contarlo de nuevo en {l.nombre}</button>)}
+          {d.clase !== 'lugar_sin_numero' && donde.map(l => <button key={l.id} type="button" className="cnt-accion" disabled={ocupado} onClick={() => acciones.contar(l.id, d.productoId, true)}>Contarlo de nuevo en {l.nombre}</button>)}
           <button type="button" className="cnt-accion" onClick={() => setPaso('causas')}>{d.clase === 'lugar_sin_numero' ? '¿Qué pasó?' : 'Está bien: ¿qué pasó?'}</button>
         </div>
       ))}

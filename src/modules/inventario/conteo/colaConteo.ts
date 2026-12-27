@@ -52,7 +52,9 @@ export interface AlmacenCola {
 export interface AConfirmar { producto_id: string; cantidad: number; fecha: string | null; vez_pasada: number | null }
 
 /** 267 · línea que la base NO guardó porque ya tenía un dato más nuevo de ese producto (otro aparato o envío). */
-export interface Descartada { producto_id: string; nombre: string }
+export interface Descartada { producto_id: string; nombre: string
+  /** 323: en un reconteo, por qué: otra persona ya lo había recontado, o el producto ya no está en ese lugar. */
+  motivo?: 'ya_recontado' | 'ya_no_esta' }
 
 /** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
 export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[]
@@ -71,11 +73,11 @@ export type Enviar = (item: ItemCola) => Promise<ResultadoEnvio>
 /** Pide la lista actual del lugar (para «lista vieja»). `undefined` = el lugar ya no está; `'red'` = sin señal. */
 export type ListaActual = (item: ItemCola) => Promise<LugarConteo | undefined | 'red'>
 
-/** Guarda en la cola. Mismo id: pisa (no duplica). Un completo saca de la cola los parciales SIN mandar de ese lugar. */
+/** Guarda en la cola. Mismo id: pisa (no duplica). Un completo saca de la cola los parciales SIN mandar de ese lugar (323: un reconteo no, sale aparte). */
 export function encolar(alm: AlmacenCola, item: ItemCola): void {
   let items = alm.leer().filter(i => i.id !== item.id)
   if (item.envio.tipo === 'completo') {
-    items = items.filter(i => !(i.estado === 'pendiente' && i.envio.tipo === 'parcial' && i.local === item.local
+    items = items.filter(i => !(i.estado === 'pendiente' && i.envio.tipo === 'parcial' && !i.envio.reconteo && i.local === item.local
       && i.envio.lugar_id === item.envio.lugar_id && i.fecha_catalogo === item.fecha_catalogo))
   }
   alm.guardar([...items, item])

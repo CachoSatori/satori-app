@@ -1,0 +1,31 @@
+// Contrato con la 323: las RPC existen con esos argumentos, la firma vieja sigue sirviendo, y un 502 al mandar un conteo se reintenta.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const H = vi.hoisted(() => ({ rpc: vi.fn() }))
+vi.mock('./supabase', () => ({ supabase: { rpc: H.rpc } }))
+import { aparatoEnviar, conteoPedirReconteo } from './invConteo'
+import { reconteosLeer } from './invReconteo'
+const SQL = readFileSync(join(__dirname, '../../../supabase/migrations/323_reconteo_a_ciegas.sql'), 'utf8')
+const firma = (f: string) => [...new RegExp(`create (?:or replace )?function public\\.${f}\\(([^)]*)\\)`).exec(SQL)![1].matchAll(/(p_\w+) [^,]*?(default)?(?=,|$)/g)].map(m => ({ n: m[1], d: !!m[2] }))
+const envio = { id: 'x', lugar_id: 'L', empleado_id: 'e', tipo: 'parcial' as const, enviado_en: 'x', lineas: [] }
+beforeEach(() => H.rpc.mockReset())
+
+describe('contrato 323', () => {
+  it('argumentos de cada llamada; sin elegir productos, la de siempre', async () => {
+    H.rpc.mockResolvedValue({ data: [], error: null })
+    await reconteosLeer('l', 'barra', '2026-12-28'); expect(Object.keys(H.rpc.mock.calls[0][1])).toEqual(firma('inv_conteo_reconteos').map(a => a.n))
+    await conteoPedirReconteo('e', 'motivo', ['p']); expect(Object.keys(H.rpc.mock.calls[1][1])).toEqual(firma('inv_conteo_pedir_reconteo').map(a => a.n))
+    await conteoPedirReconteo('e', 'motivo'); expect(Object.keys(H.rpc.mock.calls[2][1])).toEqual(firma('inv_conteo_pedir_reconteo').filter(a => !a.d).map(a => a.n))
+  })
+  it('502 al mandar un conteo: no es un rechazo, se reintenta con el mismo id; con código de la base, sí es', async () => {
+    H.rpc.mockResolvedValueOnce({ data: null, error: { message: '<html>502 Bad Gateway</html>' } }); expect(await aparatoEnviar('c', envio)).toEqual({ tipo: 'red' })
+    H.rpc.mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: 'la fecha ya cerró' } }); expect(await aparatoEnviar('c', envio)).toMatchObject({ tipo: 'rechazo', motivo: 'La fecha ya cerró.' })
+  })
+  it('las que no se guardaron dicen por qué', async () => {
+    H.rpc.mockResolvedValueOnce({ data: { descartadas: [{ producto_id: 'p', nombre: 'N', motivo: 'ya_recontado' }, { producto_id: 'q', nombre: 'M', motivo: 'otro' }] }, error: null })
+    expect(await aparatoEnviar('c', envio)).toMatchObject({ descartadas: [{ producto_id: 'p', motivo: 'ya_recontado' }, { producto_id: 'q', nombre: 'M' }] })
+  })
+  it('nada nuevo para la tablet sin sesión: ninguna función más para anon', () => { expect(SQL).not.toMatch(/grant execute[^;]*anon/) })
+})

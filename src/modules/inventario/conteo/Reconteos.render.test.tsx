@@ -1,0 +1,51 @@
+// @vitest-environment happy-dom
+// 323 · «Ver conteos» → pedir reconteo eligiendo productos o todo el lugar, sumar a un pedido abierto y ver antes → después. Datos ficticios.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { PedirReconteo, ReconteosLugar } from './Reconteos'
+import { parsearReconteos } from './reconteoLogica'
+import type { EnvioRevision } from './revisionLogica'
+
+const ENVIO = { id: 'e1', lugar_id: 'L1', tipo: 'completo', estado: 'vigente', aprobado_en: null, reconteo: null } as unknown as EnvioRevision
+const PRODUCTOS = [{ id: 'p1', nombre: 'Cerveza B', unidad: 'botella', contado: 47 }, { id: 'p2', nombre: 'Sake A', unidad: 'botella', contado: null }]
+const fila = (x: object) => ({ pedido: 'a', lugar_id: 'L1', producto_id: 'p1', nombre: 'Cerveza B', unidad: 'botella', estado: 'pendiente', origen: 'gerencia', motivo: 'no cierra', antes: 47, pidio: 'Mana F.', pidio_en: '2026-12-28T16:00:00Z', ...x })
+const montar = (p: { envio?: EnvioRevision; reconteos?: ReturnType<typeof parsearReconteos> | null; rol?: string } = {}) => {
+  const onPedir = vi.fn(async () => true); render(<PedirReconteo rol={p.rol ?? 'manager'} envio={p.envio ?? ENVIO} productos={PRODUCTOS} reconteos={p.reconteos === undefined ? [] : p.reconteos} onPedir={onPedir} />)
+  return { u: userEvent.setup(), onPedir }
+}
+const confirmar = () => screen.getByRole('button', { name: 'Confirmar reconteo' }) as HTMLButtonElement
+afterEach(() => cleanup())
+
+describe('pedir', () => {
+  it('hay que elegir: algunos productos o todo el lugar', async () => {
+    const { u, onPedir } = montar(); await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); await u.type(screen.getByLabelText(/Motivo/), 'no me cierra')
+    expect(confirmar().disabled).toBe(true); await u.click(screen.getByLabelText('Solo algunos productos')); expect(confirmar().disabled).toBe(true)
+    await u.click(screen.getByLabelText(/Cerveza B/)); await u.click(confirmar()); expect(onPedir).toHaveBeenCalledWith(ENVIO, 'no me cierra', ['p1'])
+    await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); await u.type(screen.getByLabelText(/Motivo/), 'todo'); await u.click(screen.getByLabelText('Todo el lugar')); await u.click(confirmar())
+    expect(onPedir).toHaveBeenLastCalledWith(ENVIO, 'todo')
+  })
+  it('con un pedido abierto se suman otros; lo ya pedido no se toca. Con todo pedido, no hay botón', async () => {
+    const envio = { ...ENVIO, reconteo: { motivo: 'x', en: null, por: null } }
+    const { u, onPedir } = montar({ envio, reconteos: parsearReconteos([fila({})]) }); await u.click(screen.getByRole('button', { name: 'Pedir reconteo de otros productos' })); await u.click(screen.getByLabelText('Solo algunos productos'))
+    expect((screen.getByLabelText(/Cerveza B/) as HTMLInputElement).disabled).toBe(true); await u.click(screen.getByLabelText(/Sake A/)); await u.type(screen.getByLabelText(/Motivo/), 'este también'); await u.click(confirmar())
+    expect(onPedir).toHaveBeenCalledWith(envio, 'este también', ['p2']); cleanup()
+    montar({ envio, reconteos: parsearReconteos([fila({}), fila({ producto_id: 'p2' })]) }); expect(screen.queryByRole('button')).toBeNull()
+  })
+  it('una base sin la 323: como antes, todo el lugar y sin elegir; quien no es gerencia, nada', async () => {
+    const { u, onPedir } = montar({ reconteos: null }); await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); expect(screen.queryByLabelText('Todo el lugar')).toBeNull()
+    await u.type(screen.getByLabelText(/Motivo/), 'mirar'); await u.click(confirmar()); expect(onPedir).toHaveBeenCalledWith(ENVIO, 'mirar'); cleanup()
+    montar({ rol: 'barman' }); expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+it('antes → después, quién lo pidió y quién lo contó', () => {
+  render(<ReconteosLugar reconteos={parsearReconteos([
+    fila({ estado: 'cumplido', despues: '52', conto: 'Ana P.', conto_en: '2026-12-28T17:00:00Z' }), fila({ producto_id: 'p2', nombre: 'Sake A', estado: 'cumplido', antes: 5, despues: 5, conto: 'Ana P.', conto_en: '2026-12-28T17:00:00Z', origen: 'tablet' }),
+    fila({ producto_id: 'p3', nombre: 'Agua D' }), fila({ producto_id: 'p4', nombre: 'Vino C', antes: null, estado: 'contado', despues: null, despues_no_esta: true, conto: 'Ana P.', conto_en: '2026-12-28T17:00:00Z' }), fila({ producto_id: 'p5', nombre: 'Ron E', estado: 'anulado' })])} />)
+  const t = (id: string) => screen.getByTestId(`reconteo-${id}`).textContent
+  expect(t('p1')).toContain('47 → 52'); expect(t('p1')).toContain('Cambió.Pidió: Mana F. · 28/12 10:00 · Contó: Ana P. · 28/12 11:00 · «no cierra»')
+  expect(t('p2')).toContain('5 → 5'); expect(t('p2')).toContain('Dio lo mismo.'); expect(t('p2')).toContain('(por una duda)')
+  expect(t('p3')).toContain('47 → falta contarlo'); expect(t('p4')).toContain('sin número → no está acá'); expect(t('p4')).toContain('Espera a que se cuente el resto'); expect(t('p5')).toContain('ya no está en el lugar')
+  expect(screen.getByTestId('reconteos-lugar').textContent).toContain('falta contar 1 de 5')
+})

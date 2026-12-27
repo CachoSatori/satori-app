@@ -20,12 +20,17 @@ export interface FuenteCierre {
   /** 314: lo raro del conteo, solo para el jefe del área. Sin ellas (o con una base sin la 314), el cierre sigue como antes. */
   dudas?: (area: Area, empleado: string, fecha: string) => Promise<ResultadoCierre<VerDudas>>
   dudaResponder?: (r: RespuestaDuda) => Promise<ResultadoRespuesta>
+  /** Cuánto se espera antes de cada nueva pregunta «¿quedó cerrado?» si la base no contestó (ms). */
+  esperasMs?: readonly number[]
 }
+const ESPERAS_MS: readonly number[] = [1000, 3000]
+/** No contestó la base: se cortó la señal, o contestó la puerta (502, 504…). El cierre pudo haber quedado hecho. */
+const sinSaber = (r: ResultadoCierre<unknown>): boolean => !r.ok && (r.red === true || r.sinCodigo === true)
 /** 314 · lo que la pantalla de cierre necesita del conteo para las dudas. */
 export interface DudasDelCierre {
   respuestas: Respuestas
   donde: DondeContar
-  contar: (lugar: string, producto: string, jefe: string) => void
+  contar: (lugar: string, producto: string, jefe: string, deNuevo: boolean) => void
   /** Una línea más del conteo, a nombre del jefe. `false`: el aparato no la pudo guardar. */
   anotar: (lugar: string, producto: string, que: 'cero' | 'no_esta', jefe: string) => boolean
   productos: AccionesDuda['productos']
@@ -53,6 +58,9 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
   const [cerrando, setCerrando] = useState(false)
   // un id por intento de cierre: si se corta la respuesta y se toca de nuevo, es el MISMO cierre
   const id = useRef<string | null>(null)
+  /** El cierre que se mandó y del que todavía no se sabe si quedó. Se vuelve a mandar IGUAL (mismo id): la base dice si ya estaba cerrado o por qué no. */
+  const [enDuda, setEnDuda] = useState<PedidoCierre | null>(null)
+  const [comprobando, setComprobando] = useState(false)
   const vivo = useRef(true)
   useEffect(() => { vivo.current = true; return () => { vivo.current = false } }, [])
 
@@ -94,23 +102,52 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
 
   async function cerrar(aMedias: boolean) {
     if (!ver || !quien || cerrando) return
-    setCerrando(true); setAviso(null)
     id.current ??= nuevoId()
     const confirmar = ver.resumen.lugares.flatMap(l => l.distintos.filter(d => !d.confirmado && confirmados.has(claveDistinto(l, d))).map(d => ({ lugar_id: l.id, producto_id: d.producto_id })))
-    const r = await fuente.cerrar(area, { id: id.current, fecha: ver.fecha, empleado: quien, huella: ver.huella, aMedias, confirmar })
+    await mandarCierre({ id: id.current, fecha: ver.fecha, empleado: quien, huella: ver.huella, aMedias, confirmar })
+  }
+  /** Cierra y dice la verdad: cerró, no cerró (y por qué) o todavía no se sabe. */
+  async function mandarCierre(p: PedidoCierre) {
+    if (cerrando) return
+    setCerrando(true); setAviso(null)
+    let r = await fuente.cerrar(area, p)
+    const dudoso = enDuda !== null || sinSaber(r)
+    for (const ms of fuente.esperasMs ?? ESPERAS_MS) {
+      if (!sinSaber(r) || !vivo.current) break
+      setComprobando(true)
+      await new Promise(listo => setTimeout(listo, ms))
+      r = await fuente.cerrar(area, p)
+    }
     if (!vivo.current) return
-    setCerrando(false)
+    setCerrando(false); setComprobando(false)
     if (r.ok) { onCerrado(r.data); return }
-    setPreguntando(false)
-    // sin respuesta: puede haber quedado cerrado. Se conserva el id y se dice; tocar de nuevo no hace dos cierres
-    setAviso(r.red ? 'Se cortó la señal y no sabemos si quedó cerrado. Cuando vuelva, tocá «Cerrar» de nuevo: no se cierra dos veces.' : r.error)
+    if (sinSaber(r)) { setEnDuda(p); return }
+    setEnDuda(null); setPreguntando(false)
+    setAviso(dudoso ? `No quedó cerrado. ${r.error}` : r.error)
     if (r.cambio) await cargar()
   }
+  // volvió la señal: se comprueba solo
+  const comprobarRef = useRef(() => {})
+  useEffect(() => { comprobarRef.current = () => { if (enDuda) void mandarCierre(enDuda) } })
+  useEffect(() => {
+    const ir = () => comprobarRef.current()
+    window.addEventListener('online', ir)
+    return () => window.removeEventListener('online', ir)
+  }, [])
 
   const titulo = <h2 className="cnt-titulo">Cerrar conteo de {NOMBRE_AREA[area]}</h2>
   const volver = <button type="button" className="cnt-accion texto" onClick={onVolver}>Volver</button>
   const deNuevo = (texto: string) => <button type="button" className="cnt-accion" onClick={() => { setVer(null); setError(null); setFalta(null); void cargar() }}>{texto}</button>
 
+  if (enDuda) return (
+    <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}
+      <div data-testid="cierre-sin-saber"><Aviso tipo="atencion" titulo="Todavía no sabemos si el conteo quedó cerrado.">
+        Se cortó la comunicación justo al cerrar. Lo contado está guardado. Cuando vuelva la señal se comprueba solo, o tocá «Comprobar»: si no había quedado, se cierra ahora; nunca se cierra dos veces.
+      </Aviso></div>
+      <div className="cnt-pie"><button type="button" className="cnt-accion primaria" disabled={cerrando} onClick={() => void mandarCierre(enDuda)}>{cerrando ? 'Comprobando…' : 'Comprobar'}</button>
+        <button type="button" className="cnt-accion texto" disabled={cerrando} onClick={onVolver}>Volver</button></div>
+    </section>
+  )
   if (error) return (
     <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}
       {error.red ? <Aviso tipo="atencion" titulo="Sin señal: todavía no se puede cerrar.">Lo contado está guardado en este aparato y sale solo cuando vuelva la señal. No se perdió nada y el conteo sigue abierto.</Aviso>
@@ -143,7 +180,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
       {r.aparte.map(x => <Aviso key={x.nombre} tipo="atencion" titulo={textoAparte(x)} />)}
       {abiertas > 0 && <Aviso tipo="atencion" titulo={textoSinContestar(abiertas)} />}
       <div className="cnt-pie">
-        <button type="button" className="cnt-accion primaria" disabled={cerrando} onClick={() => void cerrar(!completo)}>{cerrando ? 'Cerrando…' : completo ? 'Sí, cerrar' : 'Sí, cerrar a medias'}</button>
+        <button type="button" className="cnt-accion primaria" disabled={cerrando} onClick={() => void cerrar(!completo)}>{comprobando ? 'Comprobando si quedó cerrado…' : cerrando ? 'Cerrando…' : completo ? 'Sí, cerrar' : 'Sí, cerrar a medias'}</button>
         <button type="button" className="cnt-accion" disabled={cerrando} onClick={() => setPreguntando(false)}>Todavía no</button>
       </div>
     </section>
@@ -189,7 +226,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
         : losAvisos.error ? <p className="cnt-nota" role="status" data-testid="dudas-error">{losAvisos.error}</p>
         : losAvisos.ver && <DudasConteo ver={losAvisos.ver} hoy={todayCR()} respuestas={dudas.respuestas.de} ocupado={anotando || losAvisos.huella !== ver.huella} acciones={{
           // la lista de la tablet puede ser de antes: si la base dice que ese lugar tiene un reconteo pedido, vale lo de la base
-          donde: d => dudas.donde(d).map(l => ({ ...l, reconteo: l.reconteo || r.lugares.some(x => x.id === l.id && (x.estado === 'reconteo' || x.estado === 'vale_reconteo')) })), productos: dudas.productos, contar: (l, p) => dudas.contar(l, p, quien),
+          donde: d => dudas.donde(d).map(l => ({ ...l, reconteo: l.reconteo || !l.conPedido && r.lugares.some(x => x.id === l.id && (x.estado === 'reconteo' || x.estado === 'vale_reconteo')) })), productos: dudas.productos, contar: (l, p, deNuevo) => dudas.contar(l, p, quien, deNuevo),
           anotar: (l, p, que) => {
             if (!dudas.anotar(l, p, que, quien)) { setAviso('No se pudo guardar en este aparato (memoria llena o bloqueada). Probá de nuevo; si sigue, avisá al encargado.'); return }
             setAnotando(true); void cargar().finally(() => { if (vivo.current) setAnotando(false) })

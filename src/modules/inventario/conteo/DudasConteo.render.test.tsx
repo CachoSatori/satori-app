@@ -184,16 +184,34 @@ describe('recontar', () => {
 })
 
 describe('en más de un lugar', () => {
-  it('dice cuánto se contó en cada uno y deja elegir a cuál ir; ahí abre con lo de ESE lugar', async () => {
+  it('dice cuánto se contó en cada uno y deja elegir a cuál ir; ahí abre solo ese producto, sin el número', async () => {
     const s = armar({ dos: true }); const { u } = await entrar(s); const d = await tarjeta('d1')
     expect(d.textContent).toContain('Pasó de 43 a 65 botellas'); expect(d.textContent).toContain('Contado en Heladera: 33 · Estante: 32')
     expect(within(d).getAllByRole('button').map(x => x.textContent)).toEqual(['Contarlo de nuevo en Heladera', 'Contarlo de nuevo en Estante', 'Está bien: ¿qué pasó?'])
     await u.click(boton(d, 'Contarlo de nuevo en Estante'))
     expect((await screen.findByTestId('teclado-caja')).textContent).toContain('Cerveza B')
-    expect(screen.getByTestId('pantalla-lugar').textContent).toContain('Estante'); expect(screen.getByTestId('valor-p1').textContent).toMatch(/^32/)
+    expect(screen.getByTestId('pantalla-lugar').textContent).toContain('Estante'); expect(screen.getByTestId('valor-p1').textContent).toMatch(/^—/)      // 323: a ciegas
     await u.click(screen.getByRole('button', { name: '1' })); await u.click(screen.getByRole('button', { name: '0' })); await u.click(screen.getByRole('button', { name: 'Guardar y volver a Cerrar conteo' }))
     await screen.findByTestId('cierre-cuenta'); await waitFor(() => expect(screen.queryByTestId('duda-d1')).toBeNull())      // 33 + 10 = 43
-    expect(s.srv.recibidos.at(-1)?.envio).toMatchObject({ lugar_id: 'L2', lineas: [{ producto_id: 'p1', cantidad: 10 }] })
+    expect(s.srv.recibidos.at(-1)?.envio).toMatchObject({ lugar_id: 'L2', lineas: [{ producto_id: 'p1', cantidad: 10 }], reconteo: { propio: true } })
+  })
+  it('323 · «Contarlo de nuevo» sin teclear no manda nada; con el mismo número, sí', async () => {
+    const s = armar({ dos: true }); const { u } = await entrar(s)
+    await u.click(boton(await tarjeta('d1'), 'Contarlo de nuevo en Estante'))
+    expect((await screen.findByTestId('pantalla-lugar')).textContent).not.toMatch(/32|33|65/); expect(screen.queryByTestId('renglon-p3')).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Listo ›' })); await u.click(screen.getByRole('button', { name: 'Guardar y volver a Cerrar conteo' }))
+    await screen.findByTestId('cierre-cuenta'); expect(s.srv.recibidos).toEqual([])
+    await u.click(boton(await tarjeta('d1'), 'Contarlo de nuevo en Estante'))
+    await u.click(await screen.findByRole('button', { name: '3' })); await u.click(screen.getByRole('button', { name: '2' })); await u.click(screen.getByRole('button', { name: 'Guardar y volver a Cerrar conteo' }))
+    await waitFor(() => expect(s.srv.recibidos.at(-1)?.envio).toMatchObject({ lineas: [{ producto_id: 'p1', cantidad: 32 }], reconteo: { propio: true } }))
+  })
+  it('323 · gerencia pidió otro producto de ese lugar: la duda se recuenta igual; si pidió ese mismo, se abre lo que pidió', async () => {
+    const s = armar({ dos: true }); s.srv.pedir('L2', ['p3']); const { u } = await entrar(s)
+    await u.click(boton(await tarjeta('d1'), 'Contarlo de nuevo en Estante'))
+    await screen.findByTestId('renglon-p1'); expect(screen.queryByTestId('renglon-p3')).toBeNull(); cleanup()
+    const t = armar({ dos: true }); t.srv.pedir('L2', ['p1', 'p3']); const { u: w } = await entrar(t)
+    await w.click(boton(await tarjeta('d1'), 'Contarlo de nuevo en Estante'))
+    await screen.findByTestId('renglon-p1'); expect(screen.getByTestId('renglon-p3')).toBeTruthy()
   })
   it('un lugar que ya vale completo no se ofrece, aunque el reparto lo diga', async () => {
     const s = armar({ dos: true }); s.srv.vigentes.get('L2')!.aprobado = true

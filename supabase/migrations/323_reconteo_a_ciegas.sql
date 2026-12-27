@@ -218,7 +218,7 @@ begin
     if v_prev.reconteo_en is not null and exists (select 1 from public.inv_conteo_reconteos q where q.lugar_id = v_prev.lugar_id and q.fecha_conteo = v_prev.fecha_conteo and q.estado in ('pendiente', 'contado')) then
       -- entró un conteo que no es el reconteo pedido (la app vieja, uno que estaba en la cola): no lo cumple
       if v_prev.aprobado_en is not null then
-        raise exception 'ese lugar está aprobado y pidieron recontar solo algunos productos: actualizá la app para verlos. Este envío no cambió nada' using errcode = 'P0001';
+        raise exception 'ese lugar está aprobado y pidieron recontar solo algunos productos: contá primero esos (si no los ves, actualizá la app). Este envío no cambió nada' using errcode = 'P0001';
       end if;
       update public.inv_conteo_envios set reconteo_motivo = v_prev.reconteo_motivo, reconteo_por = v_prev.reconteo_por, reconteo_en = v_prev.reconteo_en where id = v_id;
     end if;

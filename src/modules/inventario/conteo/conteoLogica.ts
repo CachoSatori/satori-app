@@ -55,7 +55,11 @@ const esUnidadBase = (x: unknown): x is UnidadBase => x === 'g' || x === 'ml' ||
  */
 export interface EnvioServidor { tipo: string; aprobado: boolean; reconteo: boolean; reconteo_motivo: string | null; lineas?: LineaServidor[]
   /** 302: productos que hoy ya respondieron «No está en este lugar» (sin aprobar). */
-  no_esta?: string[] }
+  no_esta?: string[]
+  /** 323: qué hay que volver a contar. Sin esto (base sin la 323), el reconteo es de todo el lugar, como antes. */
+  pedido?: PedidoReconteo }
+/** 323: un pedido de reconteo abierto. `productos`: los que faltan. `contados`: los que ya se recontaron y esperan a esos. La base no manda el número anterior de ninguno. */
+export interface PedidoReconteo { id: string; motivo: string; productos: string[]; contados: number }
 /** 267: una línea ya enviada hoy (lista blanca: producto, número y confirmaciones; nada de stock, costo ni proveedor). */
 export interface LineaServidor {
   producto_id: string; cantidad: number; cerradas: number | null; fraccion: Fraccion | null
@@ -130,6 +134,8 @@ export interface EnvioConteo {
   lineas: LineaEnvio[]
   /** 302: ids que «no están en este lugar». Sin ninguno, la clave no viaja. */
   no_esta?: string[]
+  /** 323: contesta un pedido de reconteo (la base lo da por cumplido solo con esto), o es «Contarlo de nuevo» de una duda (`propio`). */
+  reconteo?: { pedido: string } | { propio: true }
 }
 
 // ── Parser del catálogo: lista blanca de campos ─────────────────────────────────────────────────────────────────────
@@ -165,6 +171,12 @@ export function parsearLineas(x: unknown): LineaServidor[] {
   })
 }
 
+/** 323: el pedido de reconteo, solo sus ids (nunca un número). */
+function parsearPedido(x: unknown): PedidoReconteo | null {
+  const o = obj(x)
+  return txt(o.id) ? { id: txt(o.id), motivo: txt(o.motivo), productos: arr(o.productos).map(txt).filter(Boolean), contados: num(o.contados) ?? 0 } : null
+}
+
 export function parsearCatalogo(x: unknown): CatalogoConteo | null {
   const o = obj(x)
   if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
@@ -175,10 +187,11 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
     lugares: arr(o.lugares).map(l => {
       const lo = obj(l)
       const env = lo.envio ? obj(lo.envio) : null
+      const pedido = parsearPedido(env?.pedido)
       return {
         id: txt(lo.id), nombre: txt(lo.nombre), orden: num(lo.orden) ?? 0,
         envio: env && txt(env.tipo) ? { tipo: txt(env.tipo), aprobado: env.aprobado === true, reconteo: env.reconteo === true,
-          reconteo_motivo: txt(env.reconteo_motivo) || null, lineas: parsearLineas(env.lineas),
+          reconteo_motivo: (pedido ? pedido.motivo : txt(env.reconteo_motivo)) || null, ...(pedido ? { pedido } : {}), lineas: parsearLineas(env.lineas),
           ...(arr(env.no_esta).some(txt) ? { no_esta: arr(env.no_esta).map(txt).filter(Boolean) } : {}) } : null,
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
@@ -367,7 +380,7 @@ export type ArmadoEnvio =
  */
 export function armarEnvio(a: {
   id: string; lugar: LugarConteo; empleado_id: string | null; tipo: TipoEnvio
-  valores: Readonly<Record<string, ValorLinea>>; enviado_en: string
+  valores: Readonly<Record<string, ValorLinea>>; enviado_en: string; reconteo?: EnvioConteo['reconteo']
 }): ArmadoEnvio {
   if (!a.empleado_id) return { ok: false, motivo: 'sin_nombre', productos: [], texto: 'Elegí quién cuenta.' }
   const pendientes = a.lugar.productos.filter(p => pendienteDe(a.valores[p.id] ?? VACIO, p) !== null)
@@ -395,7 +408,7 @@ export function armarEnvio(a: {
     return { ok: false, motivo: 'sin_lineas', productos: [], texto: 'Todavía no anotaste ningún número.' }
   }
   return { ok: true, envio: { id: a.id, lugar_id: a.lugar.id, empleado_id: a.empleado_id, tipo: a.tipo,
-    enviado_en: a.enviado_en, lineas, ...(noEsta.length > 0 ? { no_esta: noEsta } : {}) } }
+    enviado_en: a.enviado_en, lineas, ...(noEsta.length > 0 ? { no_esta: noEsta } : {}), ...(a.reconteo ? { reconteo: a.reconteo } : {}) } }
 }
 
 /**
@@ -417,7 +430,7 @@ export function ajustarALista(envio: EnvioConteo, lugar: LugarConteo | undefined
 // ── Estado de un lugar en la lista ──────────────────────────────────────────────────────────────────────────────────
 // B4 (dueño, 14-dic): en la lista, «sin contar» / «guardado (N de M)» / «terminado». Lo que pide hacer algo (no se
 // pudo enviar, números para confirmar, aprobado, volver a contar) sigue ganando: es un aviso, no un avance.
-export type EstadoLugar = 'sin_contar' | 'guardado' | 'terminado' | 'a_confirmar' | 'aprobado' | 'reconteo' | 'rechazado'
+export type EstadoLugar = 'sin_contar' | 'guardado' | 'terminado' | 'a_confirmar' | 'aprobado' | 'reconteo' | 'recontado' | 'rechazado'
 export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   sin_contar: 'Sin contar',
   guardado: 'Guardado',
@@ -425,6 +438,7 @@ export const TEXTO_ESTADO: Readonly<Record<EstadoLugar, string>> = {
   a_confirmar: 'Hay números para confirmar',
   aprobado: 'Aprobado: no se vuelve a contar',
   reconteo: '↺ Volver a contar',
+  recontado: 'Recontado',
   rechazado: 'No se pudo enviar: mirá el aviso',
 }
 export function estadoLugar(l: LugarConteo, o: {
@@ -433,9 +447,12 @@ export function estadoLugar(l: LugarConteo, o: {
   pendiente?: boolean
   /** En la cola hay un «terminar» (completo) de este lugar esperando señal. */
   terminadoEnCola?: boolean
+  /** 323: cuántos de los productos pedidos faltan volver a contar (sin pedido, null). */
+  porRecontar?: number | null
 }): EstadoLugar {
   if (o.rechazado) return 'rechazado'
   if (o.aConfirmar) return 'a_confirmar'
+  if (l.envio?.pedido) return o.porRecontar === 0 ? 'recontado' : 'reconteo'      // 323: solo contar lo pedido lo saca de «volver a contar»
   if (l.envio?.reconteo && !o.pendiente && !o.terminadoEnCola) return 'reconteo'
   if (l.envio?.aprobado && !l.envio.reconteo) return 'aprobado'
   if (o.terminadoEnCola || (l.envio?.tipo === 'completo' && !l.envio.aprobado && !o.pendiente)) return 'terminado'
@@ -581,3 +598,16 @@ export function conProductoAgregado(c: CatalogoConteo, lugarId: string, p: Produ
     }),
   }
 }
+
+// ── 323 · Reconteo a ciegas ─────────────────────────────────────────────────────────────────────────────────────────
+/** Qué se recuenta: los productos de un pedido de gerencia, o el de una duda del jefe (`pedido` null). */
+export interface Recontar { pedido: string | null; productos: readonly string[] }
+/** Lo que falta recontar de un lugar: lo pedido que sigue en la lista, menos lo que este aparato ya contestó. Sin pedido, null. */
+export function porRecontar(l: LugarConteo, contestados: ReadonlySet<string>): string[] | null {
+  const p = l.envio?.pedido
+  return p ? l.productos.map(x => x.id).filter(id => p.productos.includes(id) && !contestados.has(id)) : null
+}
+/** El lugar como lo ve quien recuenta: solo esos productos y NADA de lo que ya se sabe de ellos. */
+export const lugarACiegas = (l: LugarConteo, r: Recontar): LugarConteo => ({ ...l, envio: null, productos: l.productos.filter(p => r.productos.includes(p.id)) })
+export const marcaReconteo = (r: Recontar): NonNullable<EnvioConteo['reconteo']> => (r.pedido ? { pedido: r.pedido } : { propio: true })
+export const textoPorRecontar = (n: number): string => (n === 1 ? '1 producto para volver a contar' : `${n} productos para volver a contar`)

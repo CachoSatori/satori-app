@@ -62,9 +62,9 @@ function inventar(r: ReturnType<typeof azar>, cambianPuntos: boolean): Caso | nu
     }
     filas = filas.map(x => x.employeeId === id ? { ...x, ...cambio } : x)
   }
-  // Barra y cocina no cargan propina propia: la pantalla borra esos cuadros.
-  filas = filas.map(f => NO_PROPINA_ROLES.includes((f.coveredRole || gente.find(p => p.id === f.employeeId)!.propio) as UserRole) ? { ...f, propina_crc: '' } : f)
-  filas = [...filas, ...nuevos.map((p): FilaEdicion => ({ employeeId: p.id, employeeName: p.id, coveredRole: '', active: true, hours: r.de([4, 8]), propina_crc: '', propina_usd: '' }))]
+  // Barra y cocina no cargan propina propia: la pantalla borra esos cuadros. La mitad de las veces se deja, como si no lo hiciera.
+  if (r.si(0.5)) filas = filas.map(f => NO_PROPINA_ROLES.includes((f.coveredRole || gente.find(p => p.id === f.employeeId)!.propio) as UserRole) ? { ...f, propina_crc: '' } : f)
+  filas = [...filas, ...nuevos.map((p): FilaEdicion => ({ employeeId: p.id, employeeName: p.id, coveredRole: '', active: true, hours: r.de([4, 8]), propina_crc: r.si(0.2) ? 7000 : '', propina_usd: '' }))]
   return { c, filas, ef, barra, rolHoy, verdad: new Map(todos.map(p => [p.id, p])), entonces, hoy, barraAntes }
 }
 
@@ -111,11 +111,16 @@ function probar(k: Caso): { mal: string | null; preguntas: number } {
     const r = repartirEdicion(k.c, filas, { efectivoCRC: k.ef, efectivoUSD: '', barraCRC: k.barra, barraElecCRC: '' }, TC, k.rolHoy)
     if (preguntas > k.filas.length) return { mal: 'no termina de preguntar', preguntas }
     const pendientes = r.porConfirmar.filter(p => !p.elegido)
-    const frena = /^(Falta confirmar|Los puestos que|No se puede guardar)/.test(r.falta ?? '')
+    const frena = /^(Falta confirmar|Los puestos que|No se puede guardar: en ese turno)/.test(r.falta ?? '')
     const posibles = todas(k, dicho)
     if (!pendientes.length) {
       if (frena) return { mal: `frena sin preguntar: ${r.falta}`, preguntas }
       if (posibles.size !== 1) return { mal: 'calló: hay elecciones que cambian la plata', preguntas }
+      // Lo que se manda (efectivo, barra y lo propio de cada persona) contra lo que cobran: si no da, tiene que frenar; si da, no.
+      const activas = r.updatedLines.filter(l => l.active)
+      const manda = k.ef + k.barra + activas.reduce((s, l) => s + (Number(l.propina_crc) || 0), 0), cobran = activas.reduce((s, l) => s + Math.round(l.take_home), 0)
+      const descuadra = Math.abs(manda - cobran) > activas.length, freno = /lo cargado suma/.test(r.falta ?? '')
+      if (descuadra !== freno) return { mal: descuadra ? 'deja guardar plata que nadie cobra' : 'frena un reparto que cuadra', preguntas }
       const da = JSON.stringify([Math.round(r.totals.totalPool), r.updatedLines.filter(l => l.active).map(l => [l.employeeId, Math.round(l.take_home), l.pts_val])])
       if (!posibles.has(da)) return { mal: 'reparte de una forma que ninguna elección da', preguntas }
       const delTurno = new Map(k.c.lineas.map(l => { const v = k.verdad.get(l.entrada.employee_id)!; return [v.id, v.cubre ?? v.propio] as const }))

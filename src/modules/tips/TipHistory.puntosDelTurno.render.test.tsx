@@ -115,6 +115,25 @@ describe('corregir', () => {
     fireEvent.click(guardar()); await waitFor(() => expect(H.corregir).toHaveBeenCalled())
     expect(Object.fromEntries(pedido().personas.map(p => [p.employee_id, [p.payout_crc, p.covered_role]]))).toEqual({ a: [30000, null], c: [23000, null], i: [15000, null] })
   })
+  it('barra y cocina recién abiertas no muestran «Electrónico»; salón sí', async () => {
+    H.ses = { ...SES, pool_efectivo_crc: 72000, pool_barra_crc: 8000, pool_total_crc: 80000 }
+    H.entradas = [ent('a', 80, 40000), ent('c', 40, 28000), ent('i', 24, 12000)]
+    await editar([emp('a', 'Ana Prueba', 'salonero'), emp('c', 'Caro Prueba', 'barman'), emp('i', 'Ivo Prueba', 'cocina')],
+      [['salonero', 10], ['barman', 5], ['cocina', 3]].map(([role, points]) => ({ role, points })) as unknown as RoleTipPoints[])
+    expect(cuadro('Ana Prueba').getAllByRole('spinbutton')).toHaveLength(3)
+    expect(cuadro('Caro Prueba').getAllByRole('spinbutton')).toHaveLength(1)
+    expect(cuadro('Ivo Prueba').getAllByRole('spinbutton')).toHaveLength(1)
+  })
+  it('si alguien de barra ya trae un monto propio: se ve, no guarda, y al borrarlo sí', async () => {
+    H.ses = { ...SES, pool_efectivo_crc: 72000, pool_barra_crc: 8000, pool_total_crc: 80000 }
+    H.entradas = [ent('a', 80, 48000), ent('c', 40, 32000, 9000)]
+    await editar([emp('a', 'Ana Prueba', 'salonero'), emp('c', 'Caro Prueba', 'barman')], [['salonero', 10], ['barman', 5]].map(([role, points]) => ({ role, points })) as unknown as RoleTipPoints[])
+    expect(screen.getByTestId('falta-reparto').textContent).toContain('Caro Prueba (Barman) tiene propina propia')
+    expect(guardar().disabled).toBe(true)
+    fireEvent.click(guardar()); expect(H.corregir).not.toHaveBeenCalled()
+    fireEvent.change(cuadro('Caro Prueba').getByDisplayValue('9000'), { target: { value: '' } })
+    expect(guardar().disabled).toBe(false)
+  })
   it('quitar la cobertura de quien hoy tiene otro puesto: no guarda hasta decir el suyo de ese día', async () => {
     // Ivo es de Cocina y cubrió Runner; hoy es Barman. 72.000 + 8.000 de barra.
     H.ses = { ...SES, pool_efectivo_crc: 72000, pool_barra_crc: 8000, pool_total_crc: 80000 }

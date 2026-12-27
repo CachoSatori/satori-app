@@ -12,7 +12,7 @@
 //
 // Si no se sabe el puesto de alguien y la corrección hace que importe, se pide confirmarlo antes de guardar.
 
-import { BAR_ROLES, calcTurno, ROL_LABELS, type DraftLine, type PoolTotals } from '../../shared/utils/tipCalculations'
+import { BAR_ROLES, calcTurno, formatCRC, ROL_LABELS, type DraftLine, type PoolTotals } from '../../shared/utils/tipCalculations'
 import type { UserRole } from '../../shared/types/database'
 import { decidirPuestos, esBarra, nombrarPuestos, puestosPosibles, type DatoPuesto, type PersonaEnTurno, type PuestoDecidido, type PuestoPorConfirmar, type PuntosRol } from './puestoDelTurno'
 export type { PuestoPorConfirmar } from './puestoDelTurno'
@@ -209,8 +209,23 @@ export function repartirEdicion(c: RepartoCongelado, filas: readonly FilaEdicion
     return { employeeId: f.employeeId, nombre: f.employeeName, antes: e ? Number(e.payout_crc) : null, despues: despues.get(f.employeeId) ?? null,
       tocada: !e || !mismaFila(f, e) }
   })
-  const falta = faltaPuesto ?? rechazoDeLaBase(filas, draft, pozos, tc, rolHoy, totals.totalPool)
+  const falta = faltaPuesto ?? noSeReparteTodo(pozos, tc, updatedLines) ?? rechazoDeLaBase(filas, draft, pozos, tc, rolHoy, totals.totalPool)
   return { draft, totals, updatedLines, cambios, avisos, porConfirmar, puestos, falta }
+}
+
+/**
+ * El freno general, con lo que se manda y no con cómo se cargó: el efectivo, la barra y lo electrónico de cada persona tienen
+ * que ser lo que se reparte. Si sobra algo, Caja lo pagaría y no le tocaría a nadie. Sin redondear: no hay resto que perdonar.
+ */
+function noSeReparteTodo(pozos: PozosEdicion, tc: number, lineas: readonly DraftLine[]): string | null {
+  const activas = lineas.filter(l => l.active)
+  const propina = (l: DraftLine) => num(l.propina_crc) + num(l.propina_usd) * tc
+  const cargado = num(pozos.efectivoCRC) + num(pozos.efectivoUSD) * tc + num(pozos.barraCRC) + num(pozos.barraElecCRC) + activas.reduce((s, l) => s + propina(l), 0)
+  const repartido = activas.reduce((s, l) => s + l.take_home, 0)
+  if (Math.abs(cargado - repartido) < 0.01) return null
+  const enBarra = activas.filter(l => esBarra(l.role) && propina(l) !== 0).map(l => `${l.employeeName} (${ROL_LABELS[l.role]})`)
+  const porque = enBarra.length ? ` ${enBarra.join(' y ')} tiene propina propia, y la de barra va en «Barra electrónico ₡», no en la persona: pasala ahí y borrá la suya.` : ' Revisá los montos, las horas y los puestos.'
+  return `No se puede guardar: lo cargado suma ${formatCRC(cargado)} y se reparte ${formatCRC(repartido)}. La diferencia no la cobraría nadie.${porque}`
 }
 
 /**

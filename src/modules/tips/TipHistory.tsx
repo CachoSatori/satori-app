@@ -582,8 +582,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                     {eRows.map(r => {
                       const d = reparto?.puestos.get(r.employeeId)
                       const puesto = puestoEnFila(r, d)
-                      // Sin confirmar el puesto no se esconde lo cargado: lo decide la respuesta.
-                      const hasPropina = r.propina_crc !== '' || r.propina_usd !== '' || (d ? (d.pendiente ? d.opciones : [d.rol]) : []).some(x => !NO_PROPINA_ROLES.includes(x))
+                      // Barra y cocina no cargan propina propia. Un monto ya cargado (o ilegible) sí se ve, para poder borrarlo; un 0 no es un monto.
+                      const hasPropina = [r.propina_crc, r.propina_usd].some(v => v !== '' && v !== 0) || (d ? (d.pendiente ? d.opciones : [d.rol]) : []).some(x => !NO_PROPINA_ROLES.includes(x))
                       const pay = payoutMap.get(r.employeeId) ?? 0
                       return (
                         <div key={r.employeeId} style={{ borderBottom: `1px solid ${BORDER}`, padding: '0.5rem 0.7rem', background: r.active ? 'var(--c-teal-fondo)' : undefined }}>

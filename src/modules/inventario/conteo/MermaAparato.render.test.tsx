@@ -286,7 +286,7 @@ describe('el inicio y lo que no se muestra', () => {
     expect(screen.getByTestId('merma').textContent).toContain('El recorte de limpieza no se anota: ya está en la receta. La comida del personal y las cortesías tampoco van acá.')
   })
   it('quien estaba contando vuelve al mismo lugar', async () => {
-    await abrir(); const nombre = screen.getAllByRole('button', { name: 'Nombre B.' })[0]; await tocar(nombre); await tocar(screen.getByText('Seco')); expect(screen.getByText('Salsa B')).toBeTruthy()
+    await abrir(); const nombre = screen.getAllByRole('button', { name: 'Nombre B.' })[0]; await tocar(nombre); await tocar(screen.getByText('Seco')); await pasar(100); expect(screen.getByText('Salsa B')).toBeTruthy()
     await tocar('Anotar merma'); await tocar(merma().getByRole('button', { name: 'Volver al inicio' })); expect(screen.queryByText('¿Quién cuenta?')).toBeNull(); expect(screen.getByText('Salsa B')).toBeTruthy()
   })
 })

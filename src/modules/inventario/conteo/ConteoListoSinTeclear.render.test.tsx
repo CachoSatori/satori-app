@@ -33,7 +33,7 @@ const entrar = async (valores: Record<string, ValorLinea>) => {
   const u = userEvent.setup()
   render(<ConteoFlujo fuente={fuente()} />)
   await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
-  await u.click(screen.getByRole('button', { name: /^Estante/ }))
+  await u.click(screen.getByRole('button', { name: /^Estante/ })); await screen.findByTestId('pantalla-lugar')
   return u
 }
 const boton = (name: string) => screen.getByRole('button', { name })
@@ -68,10 +68,10 @@ describe('«Listo ›» sin teclear', () => {
   it('volver de otro lugar: el primer producto sigue con su número', async () => {
     const u = await entrar({ a: n(12) })
     await u.click(boton('‹ Lugares'))
-    await u.click(screen.getByRole('button', { name: /^Bodega/ }))
+    await u.click(screen.getByRole('button', { name: /^Bodega/ })); await screen.findByTestId('pantalla-lugar')
     expect(pantalla()).toBe('—')
     await u.click(boton('‹ Lugares'))
-    await u.click(screen.getByRole('button', { name: /^Estante/ }))
+    await u.click(screen.getByRole('button', { name: /^Estante/ })); await screen.findByTestId('pantalla-lugar')
     expect(pantalla()).toBe('12')
     await u.click(boton('Listo ›'))
     expect(valor('a')).toMatch(/^12 /)
@@ -260,7 +260,7 @@ describe('«Guardar y seguir» guarda lo que se ve en el teclado, aunque falte �
   it('tecleado sin «Listo» y tocar otra fila, o salir del lugar: no se pierde', async () => {
     const u = await entrar(LLENO)
     await u.click(boton('5')); await u.click(screen.getByTestId('prod-b')); await u.click(boton('6'))
-    await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ }))
+    await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ })); await screen.findByTestId('pantalla-lugar')
     expect([valor('a'), valor('b')].map(x => x?.split(' ')[0])).toEqual(['5', '6'])
   })
   it('después de guardar con algo sin responder y volver al lugar: la suma no se repite', async () => {
@@ -303,7 +303,7 @@ describe('«Guardar y seguir» guarda lo que se ve en el teclado, aunque falte �
     soltar(); await new Promise(r => setTimeout(r, 20))
     expect(enviados).toHaveLength(1)
     expect(cantidades()).toEqual({ a: 5, b: 4, g: 500 })
-    await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ }))
+    await screen.findByText('Bodega', { selector: '.cnt-area' }); await u.click(boton('‹ Lugares')); await u.click(screen.getByRole('button', { name: /^Estante/ })); await screen.findByTestId('pantalla-lugar')
     await u.click(boton('7')); await guardar(u)
     if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(boton('‹ Lugares'))
     soltar(); await new Promise(r => setTimeout(r, 20))

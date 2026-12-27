@@ -51,6 +51,14 @@ export function guardarBorrador(modo: ModoConteo, local: string, lugar: string, 
 }
 export const borrarBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => borrar(claveBorrador(modo, local, lugar, fecha))
 
+/** 323: lo tecleado en un reconteo va aparte de lo tecleado en el lugar: es de ESE pedido y no se mezcla. */
+export const claveRecontar = (lugar: string, pedido: string) => `${lugar}#${pedido}`
+/** 323: saca del borrador del lugar unos productos (los mandaron a recontar, o ya se recontaron): lo demás queda. */
+export function soltarBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string, productos: readonly string[]): void {
+  const b = leerBorrador(modo, local, lugar, fecha)
+  if (b && productos.some(p => p in b.valores)) guardarBorrador(modo, local, lugar, fecha, { ...b, valores: Object.fromEntries(Object.entries(b.valores).filter(([p]) => !productos.includes(p))) })
+}
+
 /** El borrador que vale para abrir el lugar: el del formato nuevo, o uno viejo si la base no tiene nada del lugar hoy. */
 export function leerBorradorVigente(modo: ModoConteo, local: string, lugar: LugarConteo, fecha: string): Borrador | null {
   const b = leerBorrador(modo, local, lugar.id, fecha)

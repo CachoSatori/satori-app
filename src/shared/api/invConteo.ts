@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 import {
   AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo, type ProductoConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-import { clasificarError, type AConfirmar, type Cambiada, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import { clasificarError, NO_ENTRO_POR_PEDIDO, type AConfirmar, type Cambiada, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
   SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, textoErrorReconteo,
   type MovimientoFlujo,
@@ -65,7 +65,7 @@ const nOnull = (x: unknown): number | null => {
 }
 /** 267 · «descartadas»: líneas que la base no guardó porque tenía un dato más nuevo (producto y su nombre). */
 export function descartadas(d: unknown): Descartada[] {
-  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre) } }).filter(x => x.producto_id)
+  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre), ...(r.motivo === 'ya_recontado' || r.motivo === 'ya_no_esta' || r.motivo === 'ya_no_pedido' ? { motivo: r.motivo } : {}) } as Descartada }).filter(x => x.producto_id)
 }
 /** 302 · «cambiadas»: respuestas de otro que este envío cambió (número ↔ «no está en este lugar»). */
 export function cambiadas(d: unknown): Cambiada[] {
@@ -81,8 +81,9 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
   try {
     const { data, error } = await sb.rpc(fn, args)
     if (error) {
+      if (!error.code) return { tipo: 'red' }      // 323: sin código contestó la puerta (502, 504) y no la base: pudo guardarlo. Se reintenta con el mismo id
       const c = clasificarError(error)
-      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo), credencial: c.credencial } : c
+      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: /reconteo de un lugar ya aprobado|pidieron recontar solo algunos/i.test(error.message ?? '') ? NO_ENTRO_POR_PEDIDO : textoError(error, c.motivo), credencial: c.credencial } : c
     }
     const r = o(data)
     return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar),
@@ -329,9 +330,11 @@ export interface PedidoReconteo { repetido: boolean; motivo: string; aprobado: b
  * 254 · «Pedir reconteo» de un lugar (owner o manager del local, con motivo). El envío queda marcado y el aparato o la
  * sesión pueden mandar uno nuevo para ese lugar y fecha. El error vuelve traducido para la pantalla, nunca crudo.
  */
-export async function conteoPedirReconteo(envio: string, motivo: string): Promise<Resultado<PedidoReconteo>> {
+export async function conteoPedirReconteo(envio: string, motivo: string, productos?: string[]): Promise<Resultado<PedidoReconteo>> {
   try {
-    const { data, error } = await sb.rpc('inv_conteo_pedir_reconteo', { p_envio: envio, p_motivo: motivo })
+    // 323: qué productos. Sin elegir, todo el lugar (así también anda con una base sin la 323)
+    const { data, error } = productos ? await sb.rpc('inv_conteo_pedir_reconteo', { p_envio: envio, p_motivo: motivo, p_productos: productos })
+      : await sb.rpc('inv_conteo_pedir_reconteo', { p_envio: envio, p_motivo: motivo })
     if (error) {
       const red = clasificarError(error).tipo === 'red'
       return { ok: false, error: red ? SIN_SENAL : textoErrorReconteo(error.code, error.message ?? ''), code: error.code, red }

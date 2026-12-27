@@ -52,7 +52,9 @@ export interface AlmacenCola {
 export interface AConfirmar { producto_id: string; cantidad: number; fecha: string | null; vez_pasada: number | null }
 
 /** 267 · línea que la base NO guardó porque ya tenía un dato más nuevo de ese producto (otro aparato o envío). */
-export interface Descartada { producto_id: string; nombre: string }
+export interface Descartada { producto_id: string; nombre: string
+  /** 323: en un reconteo, por qué: otra persona ya lo había recontado, el producto ya no está en ese lugar, o gerencia retiró el pedido. */
+  motivo?: 'ya_recontado' | 'ya_no_esta' | 'ya_no_pedido' }
 
 /** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
 export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[]
@@ -71,11 +73,11 @@ export type Enviar = (item: ItemCola) => Promise<ResultadoEnvio>
 /** Pide la lista actual del lugar (para «lista vieja»). `undefined` = el lugar ya no está; `'red'` = sin señal. */
 export type ListaActual = (item: ItemCola) => Promise<LugarConteo | undefined | 'red'>
 
-/** Guarda en la cola. Mismo id: pisa (no duplica). Un completo saca de la cola los parciales SIN mandar de ese lugar. */
+/** Guarda en la cola. Mismo id: pisa (no duplica). Un completo saca de la cola los parciales SIN mandar de ese lugar (323: un reconteo no, sale aparte). */
 export function encolar(alm: AlmacenCola, item: ItemCola): void {
   let items = alm.leer().filter(i => i.id !== item.id)
   if (item.envio.tipo === 'completo') {
-    items = items.filter(i => !(i.estado === 'pendiente' && i.envio.tipo === 'parcial' && i.local === item.local
+    items = items.filter(i => !(i.estado === 'pendiente' && i.envio.tipo === 'parcial' && !i.envio.reconteo && i.local === item.local
       && i.envio.lugar_id === item.envio.lugar_id && i.fecha_catalogo === item.fecha_catalogo))
   }
   alm.guardar([...items, item])
@@ -158,6 +160,10 @@ export function reactivarPorCredencial(alm: AlmacenCola): number {
   }))
   return n
 }
+
+/** 323: contado antes de que pidieran recontar un lugar ya aprobado. No se puede mandar de otra forma: no traba el lugar ni el cierre, y se va con «Entendido». */
+export const NO_ENTRO_POR_PEDIDO = 'Ese lugar ya estaba aprobado y pidieron volver a contarlo: lo que mandaste era de antes y no entró.'
+export const esDeAntesDelPedido = (i: Pick<ItemCola, 'estado' | 'motivo'>): boolean => i.estado === 'rechazado' && i.motivo === NO_ENTRO_POR_PEDIDO
 
 export const TEXTO_POR_CREDENCIAL =
   'Este aparato no está habilitado. Quedó guardado: cuando el gerente lo vuelva a habilitar con un código nuevo, sale solo, sin perder lo tecleado.'

@@ -45,6 +45,7 @@ describe('contrato 244 — cliente del conteo', () => {
     expect(ll.length).toBeGreaterThanOrEqual(18)
     for (const { fn, args } of ll) {
       expect(f.has(fn), fn).toBe(true)
+      if (fn === 'inv_conteo_pedir_reconteo' && args.length === 3) continue      // 323: la firma con productos, en invReconteo.contrato323
       expect(args, fn).toEqual(f.get(fn))
     }
   })

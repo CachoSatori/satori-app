@@ -31,7 +31,7 @@ const fuente = (): FuenteConteo => ({
 const abrirLugar = async (u: ReturnType<typeof userEvent.setup>) => {
   render(<ConteoFlujo fuente={fuente()} />)
   await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
-  await u.click(screen.getByRole('button', { name: /Estante/ }))
+  await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar')
 }
 const boton = (name: string) => screen.queryByRole('button', { name })
 

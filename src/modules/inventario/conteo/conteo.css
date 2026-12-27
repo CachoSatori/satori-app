@@ -412,3 +412,12 @@
 .mer-tarjetas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
 .mer-tarjetas summary { cursor: pointer; min-height: 44px; display: flex; flex-direction: column; justify-content: center; list-style: none; }
 .mer-tarjetas details[open] summary { margin-bottom: 0.4rem; }
+
+/* 323 · reconteo a ciegas: qué se pide y antes → después */
+.rec-que { border: 0; padding: 0; margin: 0 0 0.6rem; min-width: 0; }
+.rec-que > label, .rec-productos label { min-height: 44px; display: flex; align-items: center; gap: 0.5rem; }
+.rec-productos { list-style: none; margin: 0 0 0.4rem 1.6rem; padding: 0; max-height: 50vh; overflow-y: auto; }
+.rec-lista { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+.rec-lista li { padding: 0.45rem 0; border-top: 1px solid var(--c-linea); }
+.rec-lista p { margin: 0; }
+.rec-cambio { font-variant-numeric: tabular-nums; }

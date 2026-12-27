@@ -10,6 +10,7 @@ import './sinFrenoToques.testutil'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenLocal, CLAVE_COLA, type ItemCola } from './colaConteo'
 import { listaCorta, parsearCatalogo } from './conteoLogica'
+import { colaSinLoPedido, olvidarLoPedido } from './loPedido'
 import { parsearVer } from './cierreLogica'
 import { parsearDudas } from './dudasLogica'
 
@@ -100,12 +101,20 @@ describe('lo que no pidieron no se toca', () => {
   })
 })
 
+it('olvidar toca la cola y los avisos guardados, y deja como estaban lo que no salió, lo que espera que habiliten el aparato y la respuesta a ese pedido', async () => {
+  yaSabia(); const { fuente } = armar(['p1']); const r = await fuente.catalogo('barra'); if (!r.ok) throw new Error('sin lista')
+  olvidarLoPedido(fuente.almacen, 'aparato', r.data); expect(guardado().replace(/^inv.conteo.catalogo.*$/m, '')).not.toMatch(/4747|5151/)
+  const quedan = [item('a', 'pendiente'), item('b', 'rechazado', undefined, { por_credencial: true }), { ...item('c', 'rechazado'), envio: { ...item('c', 'rechazado').envio, reconteo: { pedido: 'ped' } } }]
+  expect(colaSinLoPedido(quedan, r.data)).toEqual(quedan)
+})
+
 describe('el pedido llega con la pantalla abierta', () => {
   it('contando ese lugar: el producto sale de la lista, con su pregunta, y no se manda; lo demás sigue', async () => {
     const s = armar(null); const u = await lista(s); await u.click(boton(/Heladera/)); await screen.findByTestId('renglon-p1')
     await u.click(screen.getByTestId('prod-p1')); await u.click(boton('8')); await u.click(boton('Listo ›')); expect((await screen.findByTestId('vez-pasada')).textContent).toContain('5151')
     s.b.pedido = ['p1']; localStorage.setItem(CLAVE_COLA, JSON.stringify([item('v0', 'pendiente', [linea('p3', 60)])])); window.dispatchEvent(new Event('online'))      // sale algo de la cola y baja la lista nueva
     expect((await screen.findByTestId('pedido-nuevo')).textContent).toContain('El encargado pidió volver a contar Cerveza B'); await waitFor(() => limpio('lugar abierto')); expect(screen.queryByTestId('renglon-p1')).toBeNull()
+    expect(localStorage.getItem(`inv.conteo.borrador:aparato:l:L1:${HOY}`) ?? '').not.toContain('p1')      // el 8 que estaba tecleando no vuelve al borrador
     s.b.enviados.length = 0; await u.click(screen.getByTestId('prod-p2')); await u.click(boton('Listo ›')); await u.click(screen.getByTestId('prod-p3')); await u.click(boton('6')); await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(s.b.enviados).toHaveLength(1)); expect(s.b.enviados[0].envio.lineas.map(l => l.producto_id)).toEqual(['p3'])      // ni p1, ni p2 por tocar «Listo» sin teclear
   })

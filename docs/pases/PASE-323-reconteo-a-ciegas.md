@@ -10,7 +10,9 @@
   gerencia ve antes → después, con quién pidió y quién contó. «Contarlo de nuevo» desde una duda (314) usa lo mismo.
 - **No cambia cómo cierra el jefe:** `inv_aparato_cierre_cerrar`, `_inv_cierre_resumen`, `_inv_conteo_guardar`, `inv_conteo_aprobar`, `_inv_anclas`, `inv_stock` e
   `inv_consumo_real` quedan byte a byte iguales. Un lugar con un pedido sin cumplir se comporta al cerrar igual que hoy: aprobado, sigue valiendo; sin aprobar, no vale.
-- **Esquema:** una tabla, `inv_conteo_reconteos` (RLS sin políticas ni grants). Diez funciones cambian y siete son nuevas; ninguna nueva para `anon`.
+- **Esquema:** una tabla, `inv_conteo_reconteos` (RLS sin políticas ni grants). Once funciones cambian y ocho son nuevas; ninguna nueva para `anon`.
+- **A ciegas, con una sola lista:** `_inv_lo_pedido` dice qué está pedido y todo lo que tapa pregunta ahí. En el cierre, lo pedido sale solo en `recontar`; en «Lugares y
+  orden» (`inv_aparato_lugares`, 270) figura «contado» tenga número o no: hasta recontarlo, el jefe no lo saca de ese lugar desde la tablet.
 - **Datos:** carga en la tabla nueva los pedidos abiertos que todavía se pueden contar (27-dic en prod: 0).
 - **No toca:** `inv_movimientos`, `cash_movements` (I5), sagrados, Edge ni secretos.
 
@@ -28,29 +30,31 @@
 
 ## Huellas (md5 de `prosrc` sin espacios)
 
-Las de antes están en la guarda de la migración; el 27-dic, las doce que ya viven en prod coinciden (la de `inv_aparato_dudas` es de la 314, que todavía no está).
+Las de antes están en la guarda de la migración; el 27-dic, las trece que ya viven en prod coinciden (la de `inv_aparato_dudas` es de la 314, que todavía no está).
 
 | Función | después |
 |---|---|
-| `_inv_conteo_catalogo` | `ffd0930b3a2db74251d41d51f4b9f1c3` |
-| `_inv_conteo_recibir` | `d4d756c5a520f88c58b84d765bf57deb` |
+| `_inv_conteo_catalogo` | `012eb007c979dbd45da859861311e307` |
+| `_inv_conteo_recibir` | `23e2efacf931012a4ceab4360b7a3938` |
 | `_inv_en_lugar` | `cbb8a3445c54ae60e8c89a9e2ec46c42` |
-| `_inv_reconteo_abierto` | `4a1b5555cd9007b539464e114dd6045d` |
+| `_inv_lo_pedido` | `27b5a690abbb529db74454e16f046c2d` |
+| `_inv_reconteo_abierto` | `2732974cf879e76ef519ffe87888a859` |
 | `_inv_reconteo_ajustar` | `da50419a5393656b680b03cebbf63166` |
 | `_inv_reconteo_resolver` | `688c3ceedafa31da631a15a236aba5a3` |
-| `_inv_reconteo_tapar` | `687b854340563a2b3f481da85c1f091e` |
+| `_inv_reconteo_tapar` | `c3bf3ba921025cf30e3223e5a1ba81b2` |
 | `inv_aparato_catalogo` | `0f67430567389184a767102dec8ab201` |
 | `inv_aparato_cierre_ver` | `abd1cbe2a817fa1f5cdcc13ee846bb16` |
-| `inv_aparato_dudas` | `e0713c25ff7c67326067f5caf59646ff` |
+| `inv_aparato_dudas` | `6c58c661d29c3c3598966de3bc9421f1` |
 | `inv_aparato_enviar` | `0e07b554fcafe87a6771575b78f5cda3` |
-| `inv_aparato_vez_pasada` | `9dbcfe32bf197ae1a2c2fbd049efc20b` |
+| `inv_aparato_lugares` | `bdbbb43a3644c823e4b7e92484bea5ec` |
+| `inv_aparato_vez_pasada` | `e63135f578f1bdc73bc727ccc4f76440` |
 | `inv_conteo_catalogo` | `67e0272caf9126bba2e19b370829b960` |
 | `inv_conteo_enviar` | `f69be3fe98cb72ea4666bcc6a35e2886` |
 | `inv_conteo_pedir_reconteo` | `ba2fcc845fde6219c00fe39d531c55b3` |
 | `inv_conteo_reconteos` | `1ba3bfaeadddd941f1729072fc90f7a7` |
-| `inv_conteo_vez_pasada` | `8a8fa981f8290fdfe83a11f5dee0b912` |
+| `inv_conteo_vez_pasada` | `0fe16745bb1e6868a66d3101bdb89f91` |
 
-sha256 del `.sql`: `e90499007133b19fabd66334a3f61a255b408566758f7b75863897c1ee6f90e1`.
+sha256 del `.sql`: `dad61e2be7f6f8c06411d97dac4e3f6e089d251a4818b1fffe17afcfe83e3445`.
 
 ## Consultas de antes y después (solo lectura, sin nombres)
 
@@ -58,25 +62,27 @@ sha256 del `.sql`: `e90499007133b19fabd66334a3f61a255b408566758f7b75863897c1ee6f
 begin read only;
 select max(version) from supabase_migrations.schema_migrations;                                   -- después: 323, una fila
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where pronamespace = 'public'::regnamespace
-   and (proname ~ 'reconteo|_inv_conteo_recibir|_inv_en_lugar|vez_pasada|conteo_catalogo|aparato_catalogo|conteo_enviar|aparato_enviar|aparato_dudas|cierre'
+   and (proname ~ 'reconteo|_inv_conteo_recibir|_inv_en_lugar|vez_pasada|conteo_catalogo|aparato_catalogo|_inv_lo_pedido|aparato_lugares|conteo_enviar|aparato_enviar|aparato_dudas|cierre'
      or proname in ('_inv_conteo_guardar', 'inv_conteo_aprobar', '_inv_anclas', 'inv_stock', 'inv_consumo_real')) order by 1;   -- las del cierre y las cinco últimas, iguales
 select count(*), md5(string_agg(concat_ws(':', envio_id, producto_id, cantidad), '|' order by envio_id, producto_id)) from public.inv_conteo_lineas;   -- igual
 select count(*) from public.inv_conteo_envios where estado = 'vigente' and reconteo_en is not null and fecha_conteo >= current_date - 1;                -- pedidos abiertos
 -- después
 select relrowsecurity, has_table_privilege('anon', oid, 'select'), has_table_privilege('authenticated', oid, 'select') from pg_class where oid = 'public.inv_conteo_reconteos'::regclass;   -- true, false, false
 select count(distinct pedido) from public.inv_conteo_reconteos;                                   -- = pedidos abiertos de «antes»
-select proname, has_function_privilege('anon', oid, 'execute') from pg_proc where pronamespace = 'public'::regnamespace and proname ~ 'reconteo|_inv_conteo_recibir|_inv_en_lugar';   -- false en todas
+select proname, has_function_privilege('anon', oid, 'execute') from pg_proc where pronamespace = 'public'::regnamespace and proname ~ 'reconteo|_inv_conteo_recibir|_inv_en_lugar|_inv_lo_pedido';   -- false en todas
 commit;
 ```
 
 ## Prueba (27-dic)
 
-- **Postgres 16 local** (`scripts/sql/323_pruebas.py`): «323-OK 64 casos con 105 chequeos (39 mutaciones caen)». El número de antes se busca en la **respuesta entera** de la base
-  al aparato: lista para contar, «la vez pasada», resumen del cierre, dudas y respuesta del envío.
+- **Postgres 16 local** (`scripts/sql/323_pruebas.py`): «323-OK 84 casos con 115 chequeos (48 mutaciones caen)».
+- **La recorrida** (s19 y s20): llama a TODAS las funciones que una tablet puede ejecutar (salen del catálogo de la base: una nueva entra sola) en locales iguales en todo salvo la respuesta
+  anterior del producto pedido (otro número, cero, «no está»). Si una sola respuesta cambia, falla y dice cuál. Dos diferencias se aceptan, a propósito: sacar del lugar algo ya contado
+  (la base lo frena, 270) y cuántos productos con número tuvo un cierre ya hecho (el cierre no se toca). La mitad de la tablet: `LoPedido.render.test.tsx`.
 - **Varias conexiones** (`scripts/sql/323_concurrencia.sh`): dos tablets con lo mismo, una mitad cada una, y pedir mientras contestan; 40 s con seis aparatos: 0 trabas y cada
   pedido cumplido con su número en el conteo que lo cumplió.
-- **P2, local** (`323_pruebas.py medir`; 800 productos en 20 lugares, 24 000 líneas; prod tiene 475, 18 y 6887): lista 31 a 47 ms, pedir 2 a 12, contestar 40 productos 21 a 30, resumen
-  del cierre 14 a 31, gerencia 2 a 10. **Falta medir en staging** (Postgres 17), en transacción descartada, antes de la firma.
+- **P2, local** (`323_pruebas.py medir`; 800 productos en 20 lugares, 24 000 líneas; prod tiene 475, 18 y 6887): con la máquina cargada, lista 70 a 88 ms, pedir 4 a 15, contestar 40 productos 35 a 58, resumen
+  del cierre 46 a 72, gerencia 11 a 13. **Falta medir en staging** (Postgres 17), en transacción descartada, antes de la firma.
 - **App construida contra la base local**, con la tablet nueva y con la app del #668 (vieja) frente a la base nueva: ver el PR.
 
 ## Criterios de parada
@@ -86,7 +92,8 @@ La guarda falla · alguna huella distinta · `anon` ejecuta algo nuevo · cambia
 ## Vuelta atrás
 
 `scripts/sql/323_rollback.sql` (probada: ida, vuelta e ida; las funciones vuelven a ser las de antes). Un pedido abierto sigue pedido, como en la 307; lo recontado de un pedido a medias no
-entra. Con algún reconteo, la tabla queda sin acceso, como rastro. Con la 323 en el ledger va como migración nueva (regla 10).
+entra. Con algún reconteo, la tabla queda sin acceso, como rastro, y **la 323 se puede volver a
+aplicar** (V04 a V09): sigue sobre esa tabla si es la misma (si no, se para), no pierde filas, retoma el pedido que siga abierto y deja sin efecto el que mientras tanto se contó entero. Con la 323 en el ledger va como migración nueva (regla 10).
 
 ## Firma y bitácora
 

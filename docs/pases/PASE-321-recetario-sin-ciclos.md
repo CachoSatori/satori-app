@@ -23,7 +23,8 @@ Drive pendiente; 0 revisiones de jefes y 0 retiros. Desde que se publiquen ficha
 
 ## Orden
 Después de la 309 (#648) y la 312 (#652): la guarda se para si falta alguna o si cambió algo de lo que usa. No depende de la 308, 310, 311 ni
-313 a 320. Probada sobre 308–320 de sus ramas reales y sobre 309 + 312 solas. El parche pendiente del #652 cambia comentarios y un bloque de
+313 a 320. Probada sobre las 308 a 320 de sus ramas reales (en la
+base local la 318 y la 320 no terminaron de aplicarse, por objetos de prod que ahí faltan; no tocan el recetario) y sobre 309 + 312 solas. El parche pendiente del #652 cambia comentarios y un bloque de
 aviso, no funciones: no mueve estas huellas; aun así, el paso 2 de «Antes» lo comprueba.
 
 ## Antes (solo lectura en PROD `yiczgdtirrkdvohdquzf`)

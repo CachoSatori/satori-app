@@ -29,13 +29,14 @@ export const abiertos = (rs: readonly Reconteo[]): Reconteo[] => rs.filter(r => 
 const valor = (n: number | null, noEsta: boolean, vacio: string): string => (noEsta ? 'no está acá' : n === null ? vacio : numeroTexto(n))
 export const textoAntes = (r: Reconteo): string => valor(r.antes, r.antesNoEsta, 'sin número')
 export function textoDespues(r: Reconteo): string {
-  if (r.estado === 'anulado') return 'ya no está en el lugar'
+  if (r.estado === 'anulado') return 'quedó sin efecto'
   if (r.estado === 'pendiente') return 'falta contarlo'
   return valor(r.despues, r.despuesNoEsta, '—')
 }
 /** Qué dejó el recuento, dicho simple. */
 export function textoResultado(r: Reconteo): string {
   if (r.estado === 'contado') return 'Espera a que se cuente el resto de lo pedido.'
+  if (r.estado === 'anulado') return 'Salió del lugar, o el lugar se contó entero de nuevo.'
   if (r.estado !== 'cumplido') return ''
   return r.antes === r.despues && r.antesNoEsta === r.despuesNoEsta ? 'Dio lo mismo.' : 'Cambió.'
 }

@@ -46,7 +46,7 @@ afterEach(() => cleanup())
 describe.each([['sin aprobar', false], ['ya aprobado', true]])('un lugar %s', (_n, aprobado) => {
   it('muestra solo lo pedido, vacío, y nada en la pantalla dice los números de antes', async () => {
     const s = armar({ aprobado }); await lista(s)
-    expect((await screen.findByTestId('por-recontar-L1')).textContent).toBe('2 productos para volver a contar')
+    expect((await screen.findByTestId('por-recontar-L1')).textContent).toBe('Falta volver a contar: Cerveza B y Sake A')
     expect(screen.getByTestId('motivo-reconteo-L1').textContent).toBe('El encargado pidió volver a contar: no me cierra')    // sin el aviso para la app vieja
     await userEvent.setup().click(screen.getByRole('button', { name: /Heladera/ }))
     expect((await screen.findByTestId('reconteo-a-ciegas')).textContent).toContain('Contá de nuevo solo estos 2 productos')
@@ -63,7 +63,7 @@ describe.each([['sin aprobar', false], ['ya aprobado', true]])('un lugar %s', (_
     await tecla(u, '4'); await tecla(u, '7'); await tecla(u, 'Listo ›'); await guardar(u)
     await u.click(await screen.findByTestId('guardar-a-medias'))
     await waitFor(() => expect(s.srv.recibidos).toHaveLength(1)); expect(s.srv.recibidos[0].envio).toMatchObject({ tipo: 'parcial', reconteo: { pedido: 'ped-1' }, lineas: [{ producto_id: 'p1', cantidad: 47 }] })
-    await waitFor(() => expect(screen.getByTestId('por-recontar-L1').textContent).toBe('1 producto para volver a contar')); expect(s.srv.pedidos.size).toBe(1)
+    await waitFor(() => expect(screen.getByTestId('por-recontar-L1').textContent).toBe('Falta volver a contar: Sake A')); expect(s.srv.pedidos.size).toBe(1)
     await u.click(screen.getByRole('button', { name: /Heladera/ })); await screen.findByTestId('reconteo-a-ciegas'); expect(screen.queryByTestId('renglon-p1')).toBeNull()
     await u.click(screen.getByTestId('no-hay-p2')); await guardar(u)
     await waitFor(() => expect(s.srv.pedidos.size).toBe(0)); expect([s.q('p1'), s.q('p2'), s.q('p3')]).toEqual([47, 0, 61])
@@ -84,7 +84,7 @@ describe('sin pista', () => {
   })
   it('si la base mandara un número de más en el pedido, la app no lo guarda', () => {
     const c = parsearCatalogo({ ...CRUDO, lugares: [{ ...CRUDO.lugares[0], envio: { tipo: 'completo', reconteo: true, reconteo_motivo: 'viejo', pedido: { id: 'x', motivo: 'm', productos: ['p1'], contados: 0, antes: 47 } } }] })
-    expect(c?.lugares[0].envio?.pedido).toEqual({ id: 'x', motivo: 'm', productos: ['p1'], contados: 0 }); expect(c?.lugares[0].envio?.reconteo_motivo).toBe('m')
+    expect(c?.lugares[0].envio?.pedido).toEqual({ id: 'x', motivo: 'm', productos: ['p1'], contados: 0, tapados: ['p1'] }); expect(c?.lugares[0].envio?.reconteo_motivo).toBe('m')
   })
   it('lo tecleado y sin guardar de antes del pedido no aparece ni se manda; lo de otro producto queda', async () => {
     const s = armar({ pide: ['p1'] }); const v = (cantidad: number) => ({ cantidad, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false })
@@ -92,7 +92,7 @@ describe('sin pista', () => {
     const u = await entrar(s); expect(screen.getByTestId('valor-p1').textContent).toMatch(/^—/)
     expect(Object.keys(JSON.parse(localStorage.getItem(BORRADOR('L1'))!).valores)).toEqual(['p3'])
     await volver(u); await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
-    expect(screen.getByTestId('confirmar-terminar').textContent).toContain('Heladera: 1 producto para volver a contar.'); expect(screen.queryByTestId('sin-responder')).toBeNull()
+    expect(screen.getByTestId('confirmar-terminar').textContent).toContain('Heladera: falta volver a contar Cerveza B.'); expect(screen.queryByTestId('sin-responder')).toBeNull()
     await u.click(screen.getByRole('button', { name: 'Sí, terminé' }))
     await waitFor(() => expect(s.srv.recibidos).toHaveLength(1)); expect(s.srv.recibidos[0].envio).toMatchObject({ lineas: [{ producto_id: 'p3', cantidad: 62 }] }); expect(s.srv.recibidos[0].envio.reconteo).toBeUndefined()
     expect(s.srv.pedidos.size).toBe(1)

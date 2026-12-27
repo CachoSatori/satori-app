@@ -7,7 +7,7 @@ import { PedirReconteo, ReconteosLugar } from './Reconteos'
 import { parsearReconteos } from './reconteoLogica'
 import type { EnvioRevision } from './revisionLogica'
 
-const ENVIO = { id: 'e1', lugar_id: 'L1', tipo: 'completo', estado: 'vigente', aprobado_en: null, reconteo: null } as unknown as EnvioRevision
+const ENVIO = { id: 'e1', lugar_id: 'L1', lugar: 'Heladera', tipo: 'completo', estado: 'vigente', aprobado_en: null, reconteo: null } as unknown as EnvioRevision
 const PRODUCTOS = [{ id: 'p1', nombre: 'Cerveza B', unidad: 'botella', contado: 47 }, { id: 'p2', nombre: 'Sake A', unidad: 'botella', contado: null }]
 const fila = (x: object) => ({ pedido: 'a', lugar_id: 'L1', producto_id: 'p1', nombre: 'Cerveza B', unidad: 'botella', estado: 'pendiente', origen: 'gerencia', motivo: 'no cierra', antes: 47, pidio: 'Mana F.', pidio_en: '2026-12-28T16:00:00Z', ...x })
 const montar = (p: { envio?: EnvioRevision; reconteos?: ReturnType<typeof parsearReconteos> | null; rol?: string } = {}) => {
@@ -32,6 +32,11 @@ describe('pedir', () => {
     expect(onPedir).toHaveBeenCalledWith(envio, 'este también', ['p2']); cleanup()
     montar({ envio, reconteos: parsearReconteos([fila({}), fila({ producto_id: 'p2' })]) }); expect(screen.queryByRole('button')).toBeNull()
   })
+  it('en un lugar sin aprobar avisa, antes de pedir, que no vale nada hasta que lo recuenten y que mejor después del cierre; aprobado o ya pedido, no', async () => {
+    const { u } = montar(); await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); const t = screen.getByTestId('aviso-traba').textContent
+    expect(t).toContain('los 2 productos de Heladera no valen hasta que recuenten lo que pidas'); expect(t).toContain('después del cierre'); cleanup()
+    const b = montar({ envio: { ...ENVIO, aprobado_en: '2026-12-28T18:00:00Z' } }); await b.u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); expect(screen.queryByTestId('aviso-traba')).toBeNull()
+  })
   it('una base sin la 323: como antes, todo el lugar y sin elegir; quien no es gerencia, nada', async () => {
     const { u, onPedir } = montar({ reconteos: null }); await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); expect(screen.queryByLabelText('Todo el lugar')).toBeNull()
     await u.type(screen.getByLabelText(/Motivo/), 'mirar'); await u.click(confirmar()); expect(onPedir).toHaveBeenCalledWith(ENVIO, 'mirar'); cleanup()
@@ -46,6 +51,6 @@ it('antes → después, quién lo pidió y quién lo contó', () => {
   const t = (id: string) => screen.getByTestId(`reconteo-${id}`).textContent
   expect(t('p1')).toContain('47 → 52'); expect(t('p1')).toContain('Cambió.Pidió: Mana F. · 28/12 10:00 · Contó: Ana P. · 28/12 11:00 · «no cierra»')
   expect(t('p2')).toContain('5 → 5'); expect(t('p2')).toContain('Dio lo mismo.'); expect(t('p2')).toContain('(por una duda)')
-  expect(t('p3')).toContain('47 → falta contarlo'); expect(t('p4')).toContain('sin número → no está acá'); expect(t('p4')).toContain('Espera a que se cuente el resto'); expect(t('p5')).toContain('ya no está en el lugar')
+  expect(t('p3')).toContain('47 → falta contarlo'); expect(t('p4')).toContain('sin número → no está acá'); expect(t('p4')).toContain('Espera a que se cuente el resto'); expect(t('p5')).toContain('quedó sin efecto')
   expect(screen.getByTestId('reconteos-lugar').textContent).toContain('falta contar 1 de 5')
 })

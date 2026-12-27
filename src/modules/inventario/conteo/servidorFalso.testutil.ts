@@ -52,7 +52,7 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
         const cerrado = !!v?.aprobado && v.tipo !== 'parcial'
         const p = pedidos.get(l.id)      // 323: de lo pedido no viaja ningún número; el motivo de siempre lleva el aviso para la app vieja
         return v ? { ...l, envio: { tipo: v.tipo, aprobado: cerrado, reconteo: !!p, reconteo_motivo: p ? `${p.motivo} · Para recontar, actualizá la app` : null,
-          ...(p ? { pedido: { id: p.id, motivo: p.motivo, contados: p.resp.size, productos: p.productos.filter(x => !p.resp.has(x)) } } : {}),
+          ...(p ? { pedido: { id: p.id, motivo: p.motivo, contados: p.resp.size, productos: p.productos.filter(x => !p.resp.has(x)), tapados: p.productos } } : {}),
           no_esta: [...(v.noEsta?.keys() ?? [])].filter(x => !p?.productos.includes(x)),
           lineas: (cerrado ? [] : [...v.lineas.values()]).filter(x => !p?.productos.includes(x.producto_id)).map(x => ({ ...x, en: undefined })) } } : l
       }) })! }

@@ -2,7 +2,8 @@
 // confirma: completo o a medias. Sin señal no se cierra (la base tiene que tener todo): lo contado sigue guardado y sale solo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
+import { NOMBRE_AREA, fechaLarga, listaCorta, type Area, type CatalogoConteo } from './conteoLogica'
+import { loPedido, verSinLoPedido } from './loPedido'
 import { claveDistinto, claveMarca, confirmadosDe, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 import { todayCR } from '../../../shared/utils'
@@ -38,9 +39,11 @@ export interface DudasDelCierre {
 
 const listado = (xs: readonly string[]) => xs.join(', ')
 
-export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, marcas, onMarcas, dudas, onCerrado, onVolver }: {
+export function CerrarConteo({ area, fecha, fuente, catalogo, empleado, nuevoId, mandar, marcas, onMarcas, dudas, onCerrado, onVolver }: {
   /** El conteo anterior que quedó sin cerrar; sin ella, el actual. */
   fecha?: string
+  /** La lista de la tablet: si llega un pedido de reconteo con esta pantalla abierta, lo pedido se tapa en el acto (323). */
+  catalogo?: CatalogoConteo
   area: Area; fuente: FuenteCierre; empleado: string | null; nuevoId: () => string
   /** Manda lo que este aparato tenga en la cola y dice qué quedó sin mandar. */
   mandar: () => Promise<SinMandar>
@@ -49,7 +52,8 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
   dudas?: DudasDelCierre
   onCerrado: (c: Cierre) => void; onVolver: () => void
 }) {
-  const [ver, setVer] = useState<VerCierre | null>(null)
+  const [leido, setVer] = useState<VerCierre | null>(null)
+  const ver = useMemo(() => (leido && catalogo ? verSinLoPedido(leido, catalogo) : leido), [leido, catalogo])
   const [falta, setFalta] = useState<SinMandar | null>(null)
   const [error, setError] = useState<{ texto: string; red: boolean } | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -93,7 +97,9 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
   }, [fuente, area, olvidar])
   useEffect(() => { if (ver && quien) void Promise.resolve().then(() => pedirAvisos(quien, ver)) }, [ver, quien, pedirAvisos])
   // mientras se vuelven a mirar, quedan los de antes (sin tocar): nada se mueve bajo el dedo
-  const losAvisos = avisos && avisos.jefe === quien ? avisos : null
+  const pedidos = new Set(ver && catalogo?.fecha_conteo === ver.fecha ? catalogo.lugares.flatMap(l => [...loPedido(l)]) : [])   // 323: la pregunta dice el número
+  const deAhora = avisos && avisos.jefe === quien ? avisos : null
+  const losAvisos = deAhora?.ver && pedidos.size > 0 ? { ...deAhora, ver: { ...deAhora.ver, dudas: deAhora.ver.dudas.filter(d => !pedidos.has(d.productoId)) } } : deAhora
   const abiertas = losAvisos?.ver && dudas ? sinContestar(losAvisos.ver, dudas.respuestas.de) : 0
 
   // una sola vez al entrar; después, con «Mirar de nuevo»
@@ -201,6 +207,7 @@ export function CerrarConteo({ area, fecha, fuente, empleado, nuevoId, mandar, m
           <li key={l.id} className="cnt-bloque" data-testid={`cierre-${l.id}`}>
             <p><strong>{l.nombre}</strong>{textoLugar(l, ver.sePuedeContar) ? <> · {textoLugar(l, ver.sePuedeContar)}</> : l.distintos.length === 0 && pendientesDe(l).length === 0 && ' ✓'}</p>
             {pendientesDe(l, confirmados).length > 0 && <p className="cnt-cierre-faltan"><span className="cnt-nota">Falta:</span> {listado(pendientesDe(l, confirmados))}</p>}
+            {l.recontar.length > 0 && <p className="cnt-cierre-faltan" data-testid={`cierre-recontar-${l.id}`}><span className="cnt-nota">Falta volver a contar:</span> {listaCorta(l.recontar)}</p>}
             {l.salen.length > 0 && valeAlCerrar(l, confirmados) && <p className="cnt-nota">Al cerrar salen de este lugar, porque dijeron que no están acá: <strong>{listado(l.salen)}</strong>.</p>}
             {l.quedan.map(q => <p key={q.nombre} className="cnt-nota"><strong>{q.nombre}</strong>: dijeron que no está acá{q.antes ? `, pero antes habían contado ${q.antes}` : ', pero después lo volvieron a poner'}. Se queda, sin número.</p>)}
             {l.distintos.map(d => (

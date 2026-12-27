@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { MOTIVO_MAX, motivoValido, puedePedirReconteo, ROLES_REABREN, type EnvioRevision } from './revisionLogica'
 import { abiertos, textoAntes, textoConto, textoDespues, textoPidio, textoResultado, type Reconteo } from './reconteoLogica'
 import { numeroTexto } from './conteoLogica'
+import { Aviso } from '../../../shared/ui/estandar'
 
 export interface ProductoRecontable { id: string; nombre: string; unidad: string; contado: number | null }
 
@@ -23,6 +24,8 @@ export function PedirReconteo({ rol, envio, productos, reconteos, onPedir }: {
   const valido = motivoValido(motivo)
   const cuales = elegidos.filter(id => !ya.has(id) && productos.some(p => p.id === id))
   const listo = reconteos === null || que === 'todo' || que === 'algunos' && cuales.length > 0
+  // 307: un lugar sin aprobar con un pedido abierto no vale entero, tampoco si el jefe cierra. Se dice antes de pedir, con la salida
+  const traba = !envio.aprobado_en && !envio.reconteo
   const cerrar = () => { setAbierto(false); setMotivo(''); setQue(null); setElegidos([]) }
   if (!abierto) {
     return (
@@ -42,6 +45,11 @@ export function PedirReconteo({ rol, envio, productos, reconteos, onPedir }: {
       setPidiendo(false)
       if (hecho) cerrar()
     }}>
+      {traba && (
+        <div data-testid="aviso-traba"><Aviso tipo="atencion" titulo={`Si lo pedís ahora, ${productos.length > 1 ? `los ${productos.length} productos de ${envio.lugar} no valen` : `${envio.lugar} no vale`} hasta que recuenten lo que pidas.`}>
+          Ni siquiera si el jefe cierra: este lugar todavía no está aprobado. Mejor pedilo <strong>después del cierre</strong>: así lo contado sigue valiendo mientras recuentan. Se puede hasta el día siguiente al conteo.
+        </Aviso></div>
+      )}
       {reconteos !== null && (
         <fieldset className="rec-que">
           <legend className="cnt-etq">¿Qué hay que volver a contar?</legend>

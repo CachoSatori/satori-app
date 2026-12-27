@@ -1,8 +1,8 @@
 /* Mig 326 · «Comida del personal y cortesías». Aparte de conteo.css: solo lo de esta pantalla. En el celular, una columna; desde 768 px, dos. */
 .fue-inicio { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
 .fue-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.5rem; }
-.fue-tabs.chicas .cnt-opcion { min-height: 48px; padding: 0.4rem 0.6rem; font-size: 0.92rem; }
-.fue-tabs .cnt-opcion.activa { border-width: 2px; }
+.fue .fue-tabs.chicas .cnt-opcion { min-height: 48px; padding: 0.4rem 0.6rem; font-size: 0.92rem; }
+.fue .fue-tabs .cnt-opcion.activa { border-width: 2px; }
 .fue-aviso:empty { display: none; }
 .fue-hecho { display: flex; align-items: center; gap: 0.5rem; }
 .fue-hecho > :first-child { flex: 1; min-width: 0; }
@@ -10,27 +10,27 @@
 .fue-cuerpo { display: flex; flex-direction: column; gap: 1rem; }
 .fue-form, .fue-elegido, .fue-nueva { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
 .fue .cnt-subtitulo { margin: 0; }
-.fue-form > .cnt-buscar-campo, .fue-nueva .cnt-buscar-campo, .fue-nota { flex: none; width: 100%; box-sizing: border-box; min-height: 48px; }
-.fue-igual { display: flex; flex-direction: column; gap: 0.15rem; min-height: 72px; justify-content: center; text-align: left; border: 2px solid var(--c-oro); overflow-wrap: anywhere; }
+.fue .fue-form > .cnt-buscar-campo, .fue .fue-nueva .cnt-buscar-campo, .fue .fue-nota { flex: none; width: 100%; box-sizing: border-box; min-height: 48px; }
+.fue .fue-igual { display: flex; flex-direction: column; gap: 0.15rem; min-height: 72px; justify-content: center; text-align: left; border: 2px solid var(--c-oro); overflow-wrap: anywhere; }
 .fue-igual strong { color: var(--c-oro-texto); font-size: 1.05rem; }
 .fue-lista, .fue-porque { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.5rem; }
-.fue-lista .cnt-opcion { min-height: 56px; overflow-wrap: anywhere; }
+.fue .fue-lista .cnt-opcion { min-height: 56px; overflow-wrap: anywhere; }
 .fue-lista small { display: block; font-weight: 400; }
-.fue-mas { border-style: dashed; }
-.fue-que { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.fue .fue-mas { border-style: dashed; }
+.fue .fue-que { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
 .fue-que .cnt-link { min-height: 44px; padding: 0 0.5rem; }
 .fue-cuantos { display: flex; align-items: center; gap: 0.5rem; }
-.fue-cuantos .cnt-tecla { flex: 0 0 64px; min-height: 64px; font-size: 1.8rem; }
-.fue-cuantos .cnt-buscar-campo { flex: 0 1 110px; min-height: 64px; text-align: center; font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.fue-listo { min-height: 60px; font-size: 1.15rem; }
+.fue .fue-cuantos .cnt-tecla { flex: 0 0 64px; min-height: 64px; font-size: 1.8rem; }
+.fue .fue-cuantos .cnt-buscar-campo { flex: 0 1 110px; min-height: 64px; text-align: center; font-size: 1.7rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fue .fue-listo { min-height: 60px; font-size: 1.15rem; }
 .fue-filas { list-style: none; margin: 0; padding: 0; }
 .fue-filas li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; padding: 0.4rem 0; border-top: 1px solid var(--c-linea); font-size: 0.92rem; }
 .fue-filas li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
 .fue-filas li small { display: block; color: var(--c-gris); }
 .fue-filas li.anulada, .fue-filas li.del-pos { color: var(--c-gris); }
 .fue-filas li:has(> .fue-generica) { border: 0; padding: 0.25rem 0; }
-.fue-filas .cnt-accion.texto { border-color: var(--c-linea); color: var(--c-tinta); min-height: 44px; }
-.fue-generica { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; text-align: left; }
+ul.fue-filas .cnt-accion.texto { border-color: var(--c-linea); color: var(--c-tinta); min-height: 44px; }
+.fue .fue-generica { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; text-align: left; }
 .fue-generica strong { color: var(--c-oro-texto); white-space: nowrap; }
 .fue input[type='date'], .fue-ger select { min-height: 44px; font-size: 16px; padding: 0 0.4rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo); color: var(--c-tinta); }
 @media (min-width: 768px) {

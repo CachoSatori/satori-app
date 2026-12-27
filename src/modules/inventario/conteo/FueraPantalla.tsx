@@ -178,7 +178,7 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
                 <button type="button" className="cnt-tecla" aria-label="Uno menos" disabled={cantidad <= 1} onClick={() => paso(-1)}>−</button>
                 <input className="cnt-buscar-campo" type="text" inputMode="decimal" autoComplete="off" aria-label="Cuánto" value={elegido.texto} onFocus={e => e.target.select()} onChange={e => setElegido({ ...elegido, texto: e.target.value.slice(0, 7) })} />
                 <button type="button" className="cnt-tecla" aria-label="Uno más" onClick={() => paso(1)}>+</button>
-                <span>{elegido.cosa.unidad === 'porcion' ? 'porciones' : cuanto(cantidad, elegido.cosa.unidad).replace(/^\S+\s/, '')}</span>
+                <span>{cuanto(cantidad, elegido.cosa.unidad).replace(/^\S+\s/, '')}</span>
               </div>
               {motivo === 'cortesia' && <>
                 <p className="cnt-etq">¿Por qué?</p>
@@ -238,7 +238,7 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
 }
 
 function Fila({ x, sinEnviar, abierta, ocupado, onAbrir, onAnular }: { x: Anotada; sinEnviar: boolean; abierta: boolean; ocupado: boolean; onAbrir: (id: string | null) => void; onAnular: (id: string) => void }) {
-  const t = `«${x.nombre}» · ${cuanto(x.cantidad, x.unidad)} · ${queEs(x.motivo, x.porQue, x.nota, x.delPos)} · ${TEXTO_TURNO[x.turno]}`
+  const t = `«${x.nombre}» · ${cuanto(x.cantidad, x.unidad)} · ${queEs(x.motivo, x.porQue, x.nota, x.delPos)}${x.delPos ? '' : ` · ${TEXTO_TURNO[x.turno]}`}`
   return (
     <li data-testid={`fuera-${x.id}`} className={x.anulada ? 'anulada' : undefined}>
       <span>{x.anulada ? <><s>{t}</s> · anulado</> : t}{sinEnviar && <strong> · sin enviar</strong>}</span>

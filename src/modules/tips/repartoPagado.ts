@@ -13,10 +13,12 @@
 //     actuales; el nombre no) se cuentan y se suman en `ocultos`, sin nombre;
 //   · si falta lo guardado (payout o pozo en null), la fila queda «sin dato guardado» (monto 0 y marca),
 //     nunca el recalculado.
-// `calcHistory` se sigue usando solo para nombre, rol efectivo y horas de cada fila visible.
+// `calcHistory` se sigue usando solo para nombre y horas de cada fila visible. El PUESTO es el de ese turno cuando se puede
+// deducir de lo guardado (repartoCongelado.ts); si no, el de hoy, y `puestoDeHoy` lo marca para que la pantalla lo diga.
 
-import { BAR_ROLES, calcHistory, type HistoryCalc, type HistoryRow } from '../../shared/utils/tipCalculations'
+import { BAR_ROLES, calcHistory, ROL_LABELS, type HistoryCalc, type HistoryRow } from '../../shared/utils/tipCalculations'
 import type { UserRole } from '../../shared/types/database'
+import { congelar, textoPuesto, type RepartoCongelado } from './repartoCongelado'
 import { calcSinRepartir, sinRepartirHistoria, textoSinRepartir, type SinRepartir } from './sinRepartir'
 
 export interface EntradaGuardada {
@@ -36,11 +38,18 @@ export interface SesionGuardada {
   pool_barra_electronico_crc?: number | null
   exchange_rate:              number
   pool_total_crc?:            number | null
+  /** Día del turno: `session_date` en la tabla, `fecha` en la lectura previa a corregir. */
+  session_date?:              string | null
+  fecha?:                     string | null
 }
 
 export interface FilaPagada extends HistoryRow {
   /** true = no hay payout guardado: `payout_crc` vale 0 y la pantalla dice «sin dato guardado». */
   sinDato: boolean
+  /** Etiqueta del puesto. Si dos puestos valían lo mismo ese turno, los nombra a los dos. */
+  puesto: string
+  /** true = no se pudo deducir el puesto de ese turno: `role` y `puesto` son los de hoy. */
+  puestoDeHoy: boolean
 }
 
 export interface Ocultos {
@@ -70,6 +79,8 @@ export interface RepartoPagado extends HistoryCalc {
   desgloseCoherente: boolean
   /** Plata del pozo que nadie cobró (aviso del #320), medida sobre lo pagado cuando está guardado. */
   sinRepartir: SinRepartir | null
+  /** Puntos y puestos con que se cerró: con esto se corrige el turno. */
+  congelado: RepartoCongelado
 }
 
 const valido = (v: unknown): v is number =>
@@ -101,14 +112,22 @@ export function repartoPagado(
   const porEmpleado = new Map(entradas.map(e => [e.employee_id, e]))
   const visibles = new Set(empleados.map(e => e.id))
 
+  const congelado = congelar({ ...sesion, fecha: sesion.session_date ?? sesion.fecha }, entradas,
+    new Map(empleados.map(e => [e.id, e.role])), puntosRol)
+  const deTurno = new Map(congelado.reproduce ? congelado.lineas.map(l => [l.entrada.employee_id, l]) : [])
+
   const rows: FilaPagada[] = calc.rows.map(r => {
     const e = porEmpleado.get(r.employeeId)
+    const l = deTurno.get(r.employeeId)
     const pagado = e && valido(e.payout_crc)
     return {
       ...r,
       payout_crc: pagado ? Math.round(Number(e.payout_crc)) : 0,
       pts_val:    e && valido(e.points) ? Number(e.points) : r.pts_val,
       sinDato:    !pagado,
+      role:       l?.rol ?? r.role,
+      puesto:     l ? textoPuesto(l) : ROL_LABELS[r.role],
+      puestoDeHoy: l ? l.origen === 'hoy' : !r.coveredRole,
     }
   })
 
@@ -165,7 +184,7 @@ export function repartoPagado(
     ...calc, rows, totalPool, totalPoints,
     generalPool: desglose?.generalPool ?? calc.generalPool,
     generalRate: desglose?.generalRate ?? calc.generalRate,
-    ocultos, sinDato, pozoSinDato, incompleto, desgloseCoherente: desglose !== null, sinRepartir,
+    ocultos, sinDato, pozoSinDato, incompleto, desgloseCoherente: desglose !== null, sinRepartir, congelado,
   }
 }
 
@@ -173,6 +192,11 @@ export function repartoPagado(
 export function personasDelTurno(c: HistoryCalc): number {
   return c.rows.length + (esRepartoPagado(c) ? c.ocultos.entradas : 0)
 }
+
+/** Etiqueta del puesto de una fila: el de ese turno si se pudo deducir. */
+export const puestoDe = (r: HistoryRow): string => ('puesto' in r ? (r as FilaPagada).puesto : ROL_LABELS[r.role])
+/** Para agrupar por puesto: el rol, o la etiqueta si no se sabe cuál de varios fue. */
+export const clavePuesto = (r: HistoryRow): string => (puestoDe(r) === ROL_LABELS[r.role] ? r.role : puestoDe(r))
 
 export function esRepartoPagado(c: HistoryCalc | null | undefined): c is RepartoPagado {
   return !!c && 'ocultos' in c && 'sinDato' in c

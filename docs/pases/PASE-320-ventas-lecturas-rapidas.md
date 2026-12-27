@@ -34,7 +34,11 @@
 | `pos_ventas_mix` | `7d5eaef43ced23e843f823c36ead8b28` | `dba3fd83fd78fd2658fefafda2a7fd3d` |
 | `pos_categoria_efectiva` (solo se mira) | `304cb8432d943ef99ada3aa953f81516` | igual |
 
-Las de «antes» salen del repo (261, 263 y 198) y de staging. **En prod no se leyeron:** es la primera lectura previa.
+Las de «antes» salen del repo (261, 263 y 198) y de staging. **En prod, las cinco coinciden** (coordinador, solo lectura, 26-dic, con el ledger en 307).
+Repetir la lectura el día del pase: es la primera lectura previa.
+
+Batería, dos cosas para saber al correrla: si un caso cae devuelve «320-FALLAN» pero sale con código 0 (leer la fila, no el código), y el tope fijo de
+100 llamadas de «la categoría no se resuelve por línea» puede caer sin error si el catálogo tiene muchos más códigos con categoría propia.
 
 ## Consultas de antes y después (solo lectura)
 

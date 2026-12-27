@@ -53,6 +53,11 @@ export function DetalleConsumo({ local, area, desde, hasta, producto, grupo }: {
           <ul>{d.vendido.map(v => <li key={`${v.codigo}|${v.fichaId}`}>{v.nombre}{(veces.get(v.codigo) ?? 0) > 1 && ` (ficha «${v.ficha}»)`} × {celda(v.uds)}{v.udsCero > 0 && ` + ${celda(v.udsCero)} de cortesía`} = {celda(v.vendido === null ? null : v.vendido + (v.cortesia ?? 0))} {u}
             {v.incompleta && <small> · a la ficha «{v.ficha}» le falta algo</small>}{v.publicada && <small> · con la ficha publicada el {fechaLarga(v.publicada)}</small>}</li>)}</ul>)}
       </section>
+      {d.anotado.length > 0 && (
+        <section data-testid="detalle-anotado"><h4>Servido sin cobrar, y anotado</h4>
+          <ul>{d.anotado.map(x => <li key={x.nombre}>{x.nombre}: {[x.personal ? `${celda(x.personal)} ${u} para el personal` : null, x.cortesia ? `${celda(x.cortesia)} ${u} de cortesía` : null].filter(Boolean).join(' · ') || 'falta un dato para convertirlo'}</li>)}</ul>
+        </section>
+      )}
       <section><h4>4 · Sin ligar</h4>
         {d.sinLigar.codigos === 0 ? <p>Todo lo que se vendió del rubro tiene ficha asignada.</p> : (
           <p>{d.sinLigar.codigos === 1 ? '1 código vendido sin ficha podría llevarlo' : `${d.sinLigar.codigos} códigos vendidos sin ficha podrían llevarlo`} ({celda(d.sinLigar.uds)} vendidos): {d.sinLigar.primeros.map(p => `${p.nombre} × ${celda(p.uds)}`).join(' · ')}{d.sinLigar.codigos > d.sinLigar.primeros.length && '…'}{' '}

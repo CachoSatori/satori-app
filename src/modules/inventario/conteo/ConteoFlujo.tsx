@@ -75,7 +75,7 @@ function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
   return { catalogo: null, deGuardado: false, error: r.error }
 }
 
-export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
+export function ConteoFlujo({ fuente, onOcupado }: { fuente: FuenteConteo; /** true con un lugar abierto o cerrando el conteo: quien lo monta no ofrece otra cosa arriba. */ onOcupado?: (x: boolean) => void }) {
   const [area, setArea] = useState<Area | null>(fuente.areas.length === 1 ? fuente.areas[0] : null)
   const [catalogo, setCatalogo] = useState<CatalogoConteo | null>(null)
   const [deGuardado, setDeGuardado] = useState(false)
@@ -191,6 +191,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const rechazados = cola.filter(i => i.estado === 'rechazado')
   const aConfirmar = cola.filter(i => i.estado === 'confirmar')
   const lugar = catalogo?.lugares.find(l => l.id === lugarId) ?? null
+  const ocupado = lugarId !== null || cerrando !== null || !!confirmando
+  useEffect(() => { onOcupado?.(ocupado) }, [ocupado, onOcupado])
   const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
   // 307: donde hay cierre del jefe, lo que traba el área es el CIERRE (de la base, para todos los aparatos), no «terminada»

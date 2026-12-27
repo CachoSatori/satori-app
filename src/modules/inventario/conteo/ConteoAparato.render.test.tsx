@@ -10,6 +10,7 @@ const H = vi.hoisted(() => ({
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))
 vi.mock('../../../shared/api/invConteo', () => H)
+vi.mock('../../../shared/api/invFuera', () => { const no = async () => ({ ok: false, falta: true, error: '' }); return { fueraCosto: no, fueraAparato: (_c: string, local: string, areas: string[]) => ({ modo: 'aparato', local, areas, leer: no, anotar: no, anular: no, comidaNueva: no }) } })   // base sin la 326: no se ofrece nada
 // 269: la encuesta de ubicación (botón del inicio y link #encuesta)
 const E = vi.hoisted(() => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
 vi.mock('../../../shared/api/invEncuesta', () => E)

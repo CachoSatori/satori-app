@@ -8,6 +8,8 @@ import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => { const consumoLeer = vi.fn(); return { consumoLeer, consumoProductoLeer: consumoLeer } })
 vi.mock('../../../shared/api/invConsumo', () => H)
+vi.mock('../../../shared/api/recetarioVinculos', () => ({ leerCandidatos: vi.fn(), ligarVenta: vi.fn() }))
+vi.mock('../../../shared/api/invFuera', () => { const no = async () => ({ ok: false, falta: true, error: '' }); return { fueraCosto: no, fueraAparato: (_c: string, local: string, areas: string[]) => ({ modo: 'aparato', local, areas, leer: no, anotar: no, anular: no, comidaNueva: no }) } })   // base sin la 326: no se ofrece nada
 import { ConsumoArea } from './ConsumoArea'
 import { parsearConsumo } from './consumoLogica'
 

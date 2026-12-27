@@ -8,7 +8,7 @@ import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('../../shared/api/supabase', () => {
   const cadena = (): unknown => {
-    const p: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(ok) }
+    const p: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: [], count: 0, error: null }).then(ok) }
     return new Proxy(p, { get: (o, k) => (k in o ? o[k as string] : () => cadena()) })
   }
   return { supabase: { from: () => cadena() } }

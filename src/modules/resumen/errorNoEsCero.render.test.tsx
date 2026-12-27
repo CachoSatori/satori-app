@@ -15,11 +15,11 @@ vi.mock('../../shared/api/supabase', () => {
   const turno = (id: string, session_date: string, status = 'closed') => ({ id, session_date, status, pool_total_crc: 60_000, pool_efectivo_crc: 0, pool_efectivo_usd: 0, pool_barra_crc: 0, pool_barra_electronico_crc: 0, exchange_rate: 500 })
   const filas: Record<string, unknown[]> = {
     tip_sessions: [turno('a', '2026-12-22')], tip_entries: [{ session_id: 'a', employee_id: 'e1', payout_crc: 60_000 }],
-    cash_movements: [{ movement_type: 'ingreso', amount_crc: 70_000, subcategory: '', status: 'aprobado', created_at: '2026-12-22T20:00:00Z' }],
+    cash_movements: [{ id: 'm', session_id: null, location_id: 'santa-teresa', movement_type: 'ingreso', amount_crc: 70_000, subcategory: '', status: 'aprobado', created_at: '2026-12-22T20:00:00Z' }],
   }
   return { supabase: { from: (t: string) => {
-    const q: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve(H.falla.has(t) ? { data: null, error } : { data: filas[t], error: null }).then(ok) }
-    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt']) q[m] = () => q
+    const q: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve(H.falla.has(t) ? { data: null, error } : { data: filas[t] ?? [], count: filas[t]?.length ?? 0, error: null }).then(ok) }
+    for (const m of ['select', 'eq', 'in', 'gte', 'lte', 'lt', 'like', 'order', 'range']) q[m] = () => q
     return q
   } } }
 })
@@ -71,13 +71,14 @@ describe('Reporte Mensual', () => {
   const listo = () => waitFor(() => expect(texto()).not.toContain('Cargando'))
   it.each([
     ['tip_sessions', 'las propinas', 'Pool total'], ['tip_entries', 'las propinas', 'Pool total'], ['employees', 'las propinas', 'Pool total'],
-    ['cash_movements', 'los movimientos de caja', 'Saldo neto'], ['pos', 'las ventas', 'Venta neta'], ['ventas_hist', 'las ventas', 'Venta neta'],
+    ['cash_movements', 'los movimientos de caja', 'Resultado'], ['cash_sessions', 'los movimientos de caja', 'Resultado'],
+    ['credit_applications', 'los movimientos de caja', 'Resultado'], ['pos', 'las ventas', 'Venta neta'], ['ventas_hist', 'las ventas', 'Venta neta'],
   ])('si falla %s: esa sección lo dice, las otras siguen y no se comparte ni se imprime', async (falla, que, cifra) => {
     H.falla.add(falla)
     montar(<ReporteMensual />)
     expect((await screen.findByRole('alert')).textContent).toContain(`No se pudieron leer ${que}.`)
     expect(screen.queryByText(cifra)).toBeNull()
-    expect(['Pool total', 'Saldo neto', 'Venta neta'].filter(c => screen.queryByText(c))).toHaveLength(2)
+    expect(['Pool total', 'Resultado', 'Venta neta'].filter(c => screen.queryByText(c))).toHaveLength(2)
     expect([boton(/Compartir/)!.disabled, boton(/Imprimir/)!.disabled]).toEqual([true, true])
     H.falla.clear()
     fireEvent.click(boton(/Reintentar/)!)

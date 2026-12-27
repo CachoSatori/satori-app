@@ -16,7 +16,7 @@ describe('contrato 291 — consumo real por producto', () => {
     expect(firma).not.toBeNull()
     const args = (firma?.[1] ?? '').split(',').map(a => a.trim().split(/\s+/)[0])
     expect(args).toEqual(['p_local', 'p_area', 'p_desde', 'p_hasta'])
-    const llamadas = [...cliente.matchAll(/\.rpc\('(\w+)',\s*\{([^}]*)\}/g)]
+    const llamadas = [...cliente.matchAll(/\.rpc\('(\w+)',\s*\{([^}]*)\}/g)].filter(x => x[1] !== 'inv_consumo_producto')   // 322: su contrato es aparte
     expect(llamadas).toHaveLength(1)
     expect(llamadas[0][1]).toBe('inv_consumo_real')
     expect([...llamadas[0][2].matchAll(/(p_\w+)\s*:/g)].map(x => x[1])).toEqual(args)

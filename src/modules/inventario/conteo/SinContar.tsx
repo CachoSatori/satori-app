@@ -1,4 +1,4 @@
-// «Se compra y no se cuenta», arriba de «Consumo»: cuánta plata se compró de productos que nadie cuenta, y cuáles son. Es del local
+// «Se compra y no se cuenta», abajo de «Consumo»: cuánta plata se compró de productos que nadie cuenta, y cuáles son. Es del local
 // entero (Barra y Cocina juntas): un producto «general» saldría dos veces si se partiera por área. Solo lectura; un error se dice.
 import { useEffect, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'

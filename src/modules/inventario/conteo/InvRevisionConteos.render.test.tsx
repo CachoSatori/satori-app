@@ -16,9 +16,10 @@ vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ o
 vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
-vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
+vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO, consumoProductoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: async () => ({ ok: false, error: 'sin datos' }) }))   // su prueba: SinContar.render
 import { InvRevisionConteos } from './InvRevisionConteos'
+import { parsearConsumo } from './consumoLogica'
 import { MOTIVO_DEJAR, MOTIVO_TODOS_SALEN, MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_SIN_NUMEROS, motivoAConfirmar } from './revisionLogica'
 
 const CFG = [{ id: 'L1', nombre: 'Estante A', orden: 1, productos: [
@@ -176,6 +177,29 @@ describe('InvRevisionConteos', () => {
   it('contador: lee el detalle y no tiene «Aprobar»', async () => {
     await abrirLugar('contador', 'u-cont')
     expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull()
+  })
+
+  describe('322 · «Esperado»', () => {
+    afterEach(() => { H_CONSUMO.mockReset() })
+    const con = (parcial: boolean, ...gs: [string, number][]) => ({ ok: true, data: parsearConsumo({
+      desde: '2026-12-01', hasta: '2026-12-07', teorico: { rubro: 'bebida', parcial, cobertura: { pct: parcial ? 0.4 : 1 } },
+      grupos: gs.map(([id, esperado]) => ({ id, tipo: 'producto', productos: [id], estado: 'sin_dato', parcial, margen: 0.25, esperado })) }) })
+    const celdaDe = (p: string) => within(screen.getByTestId(`fila-${p}`)).getByTestId('esperado').textContent
+    it('se ve antes de aprobar, y lo que se aleja más que el margen se marca', async () => {
+      H_CONSUMO.mockResolvedValue(con(false, ['p1', 6], ['p2', 0.2]))
+      await abrirLugar('owner', 'u-owner')
+      expect(await screen.findByTestId('nota-esperado')).toBeTruthy()
+      expect([celdaDe('p1'), celdaDe('p2')]).toEqual(['6', '0,2'])
+      expect(screen.getAllByTestId('marca-esperado').map(x => x.textContent)).toEqual(['⚑ hay menos de lo esperado: conviene recontar antes de aprobar'])
+      expect(H_CONSUMO).toHaveBeenCalledWith('local-ficticio', 'barra', null, expect.stringMatching(/^\d{4}-\d\d-\d\d$/))
+    })
+    it('con fichas sin ligar es un techo: dice «hasta» y que haya menos NO se marca; bajo cero, «falta una compra»', async () => {
+      H_CONSUMO.mockResolvedValue(con(true, ['p1', 6], ['p2', -1]))
+      await abrirLugar('owner', 'u-owner')
+      await screen.findByTestId('nota-esperado')
+      expect([celdaDe('p1'), celdaDe('p2')]).toEqual(['hasta 6', 'falta una compra'])
+      expect(screen.getAllByTestId('marca-esperado').map(x => x.textContent)).toEqual(['⚑ falta una compra: se vendió más de lo que había'])
+    })
   })
 
   it('«ESPERADO» NUNCA ES 0; consumo y marcas se ven; ya no queda el «Pedir reconteo (próximamente)» por fila', async () => {

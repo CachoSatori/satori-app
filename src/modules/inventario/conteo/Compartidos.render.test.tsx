@@ -17,7 +17,7 @@ const CONSUMO = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
-vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: CONSUMO }))
+vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: CONSUMO, consumoProductoLeer: CONSUMO }))
 vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: async () => ({ ok: false, error: 'sin datos' }) }))   // su prueba: SinContar.render
 vi.mock('../../../shared/api/invCompartidos', () => K)
 import { ConsumoArea } from './ConsumoArea'

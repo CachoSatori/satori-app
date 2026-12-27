@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-const H = vi.hoisted(() => ({ consumoLeer: vi.fn() }))
+const H = vi.hoisted(() => { const consumoLeer = vi.fn(); return { consumoLeer, consumoProductoLeer: consumoLeer } })
 vi.mock('../../../shared/api/invConsumo', () => H)
 import { ConsumoArea } from './ConsumoArea'
 import { parsearConsumo } from './consumoLogica'

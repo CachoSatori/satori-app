@@ -319,6 +319,11 @@
 .cons-numeros dt { font-size: 0.68rem; color: var(--c-gris); }
 .cons-numeros dd { margin: 0; }
 .cons-tarjeta.rev-negativo { border-color: var(--c-laca); }
+.cons-detalle { text-align: left; font-size: 0.82rem; padding: 0.5rem 0; overflow-wrap: anywhere; }
+.cons-detalle h4 { margin: 0.5rem 0 0.15rem; font-size: 0.78rem; color: var(--c-gris); }
+.cons-detalle ul, .cons-juntos { margin: 0; padding-left: 1.1rem; }
+.cons-detalle p { margin: 0; }
+.cons-juntos { font-size: 0.82rem; }
 
 /* 307 · cierre del conteo por el jefe del área */
 .cnt-cierre-cuenta { margin: 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
@@ -332,8 +337,66 @@
 .cnt-cierre-mal { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--c-laca); }
 .cnt-cierre-mal .cnt-link { min-height: 44px; margin-right: 0.75rem; }
 
-/* «Se compra y no se cuenta» (arriba de «Consumo») */
+/* «Se compra y no se cuenta» (abajo de «Consumo») */
 .sinc { margin-bottom: 1rem; }
 .sinc p, .sinc h3 { margin: 0; }
 .sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .sinc-filtros { flex-wrap: wrap; }
+
+/* 322 · «Consumo»: una franja, el resumen, «Para mirar» abierta y lo demás plegado con su plata a la vista. */
+.cons-periodo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+.cons-periodo .cnt-local select { display: block; width: 100%; margin: 0.15rem 0 0; min-height: 44px; }
+.cons-franja { margin: 0; padding: 0.45rem 0.65rem; border-left: 2px solid var(--c-oro); font-size: 0.85rem; line-height: 1.4; }
+.cons-franja strong { color: var(--c-oro-texto); }
+.cons-franja a, .cons-plegado a { color: var(--c-oro-texto); }
+.cons-resumen { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin: 0 0 0.5rem; font-variant-numeric: tabular-nums; }
+.cons-resumen div { border: 1px solid var(--c-linea); border-radius: 10px; padding: 0.45rem 0.65rem; }
+.cons-resumen dt { font-size: 0.75rem; color: var(--c-gris); }
+.cons-resumen dd { margin: 0; font-size: 1.25rem; font-weight: 700; white-space: nowrap; }
+.cons-resumen .dudoso dd { color: var(--c-gris); font-weight: 500; }
+.cons-seccion h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.cons-seccion h3 small { font-size: 0.85rem; font-weight: 500; color: var(--c-gris); white-space: nowrap; }
+.cons-seccion > .cnt-nota { margin-bottom: 0.5rem; }
+.cons-seccion > .cons-plegado { margin-top: 0.5rem; }
+.cons-plegado { border: 1px solid var(--c-linea); border-radius: 10px; padding: 0 0.65rem; }
+.cons-plegado[open] { padding-bottom: 0.65rem; }
+.cons-plegado > summary { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: 44px; cursor: pointer; font-size: 0.85rem; list-style: none; }
+.cons-plegado > summary::-webkit-details-marker { display: none; }
+.cons-plegado > summary > span::before { content: '› '; color: var(--c-gris); }
+.cons-plegado[open] > summary > span::before { content: '▾ '; }
+.cons-plegado > summary strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cons-plegado > .cnt-nota { margin-bottom: 0.5rem; }
+.cons-plegado.rev-rojo { font-weight: 400; }
+.cons-plegado.rev-rojo > :not(summary) { color: var(--c-tinta); }
+.cons-como ul { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; line-height: 1.45; }
+.cons-dif { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cons-dif small { font-size: 0.7rem; color: var(--c-gris); }
+.cons-dif strong { font-size: 1.2rem; }
+.cons-dif > span { font-size: 0.78rem; }
+.cons-dif.apagado strong { font-size: 1rem; font-weight: 500; color: var(--c-gris); }
+.cons-cuenta { white-space: nowrap; }
+.cons-tabla .cons-marca { display: block; }
+.cons-tabla td:nth-last-child(1), .cons-tabla th:nth-last-child(1) { text-align: right; }
+.cons-tabla td[colspan] { text-align: left; }
+.cons-tabla .cons-dif strong { font-size: 1.05rem; }
+.cons-tabla .cnt-link { text-align: left; }
+.cons-tarjeta-cab .cnt-link { text-align: left; }
+
+/* 322 · La revisión de un lugar en el celular: cada producto en bloque, con «Contado» y «Esperado» juntos y las marcas a la vista. */
+@media (max-width: 760px) {
+  .rev-lugar, .rev-lugar tbody { display: block; }
+  .rev-lugar thead { display: none; }
+  .rev-lugar tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem 0.5rem; padding: 0.55rem 0; border-bottom: 1px solid var(--c-linea); }
+  .rev-lugar td, .rev-lugar td:first-child, .rev-lugar td:nth-last-child(1) { border: none; padding: 0; text-align: left; }
+  .rev-lugar td:first-child, .rev-lugar .rev-marcas { grid-column: 1 / -1; }
+  .rev-lugar td:first-child { font-weight: 600; }
+  .rev-lugar td small { font-weight: 400; font-size: 0.72rem; }
+  .rev-lugar td[data-etq]::before { content: attr(data-etq); display: block; font-size: 0.68rem; color: var(--c-gris); }
+  .rev-lugar td[data-etq='Contado'], .rev-lugar td[data-etq='Esperado'] { font-size: 1rem; font-weight: 600; }
+  .rev-lugar td:first-child { order: 0; }
+  .rev-lugar td[data-etq='Contado'] { order: 1; }
+  .rev-lugar td[data-etq='Esperado'] { order: 2; }
+  .rev-lugar td { order: 3; }
+  .rev-lugar .rev-marcas { order: 4; }
+  .rev-lugar .rev-marcas:empty { display: none; }
+}

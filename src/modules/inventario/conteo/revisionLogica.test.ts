@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar,
   puedeConfirmar, textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario, parsearRevision,
-  parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision, MOTIVO_RECONTEO_PEDIDO, motivoValido,
+  parsearStock, puedeAprobar, textoErrorAprobar, type EnvioRevision, MOTIVO_RECONTEO_PEDIDO, motivoValido,
   puedePedirReconteo, textoErrorReconteo, MOTIVO_SIN_NUMEROS, TEXTO_ESTADO_REVISION, cuentaAMedias, estadoDeEnvio,
   textoAMedias, puedeAprobarDejando, MOTIVO_TODOS_SALEN, MOTIVO_DEJAR, MOTIVO_ACTUALIZAR_APP, type NoEsta,
 } from './revisionLogica'
@@ -209,8 +209,7 @@ describe('armarDetalle: consumo = vez pasada + compras − contado; nunca un cer
     const sinPrev = armarDetalle({ ...base, fechaPrevia: null, lineasPrevias: null })
     for (const f of sinPrev) { expect(f.compras).toBeNull(); expect(f.vezPasada).toBeNull(); expect(f.consumo).toBeNull() }
   })
-  it('«ESPERADO» NUNCA ES 0: es «—» hasta que haya recetas', () => {
-    for (const f of armarDetalle(base)) { expect(f.esperado).toBeNull(); expect(textoEsperado(f)).toBe('—') }
+  it('vacío no es cero: una celda sin dato es «—»', () => {
     expect(celda(null)).toBe('—')
     expect(celda(0)).toBe('0')
   })

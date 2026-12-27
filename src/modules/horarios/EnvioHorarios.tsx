@@ -47,7 +47,7 @@ export function HorariosSinMandar({ menos }: { menos?: string }) {
               : p.motivo === 'error' ? `${plural(p.cambios, 'cambio no se pudo', 'cambios no se pudieron')} guardar`
               : `${plural(p.cambios, 'cambio sin mandar', 'cambios sin mandar')}. Se ${p.cambios === 1 ? 'manda solo' : 'mandan solos'} cuando haya señal, con la app abierta`),
             p.topes > 0 && `${plural(p.topes, 'cambio tuyo no entró', 'cambios tuyos no entraron')}: hay que resolver${p.topes === 1 ? 'lo' : 'los'}`].filter(Boolean).join(' · ')}.{' '}
-          <Link to={`/horarios?local=${encodeURIComponent(p.local)}&semana=${p.lunes}`}>Abrir la semana</Link>
+          <Link className="est-btn texto" to={`/horarios?local=${encodeURIComponent(p.local)}&semana=${p.lunes}`}>Abrir la semana</Link>
         </Aviso>
       ))}
     </div>

@@ -162,6 +162,9 @@ describe('publicar con lo propio sin resolver', () => {
     const b = hoja().getByRole('button', { name: /^Publicar/ }) as HTMLButtonElement
     expect(b.disabled).toBe(true); fireEvent.click(b)
     expect(H.publicado).toEqual([])
+    // cerrar y volver a abrir no alcanza: sigue sin resolver
+    tocar(hoja().getByRole('button', { name: 'Cerrar' })); tocar(screen.getByRole('button', { name: 'Publicar' }))
+    expect((hoja().getByRole('button', { name: /^Publicar/ }) as HTMLButtonElement).disabled).toBe(true)
     tocar(hoja().getByRole('button', { name: 'Cerrar' }))
     tocar(await screen.findByRole('button', { name: 'Dejar como está' }))
     tocar(screen.getByRole('button', { name: 'Publicar' }))

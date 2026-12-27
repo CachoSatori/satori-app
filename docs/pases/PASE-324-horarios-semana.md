@@ -13,7 +13,7 @@
 - **No siembra datos.** El primer «Armar con la plantilla» o «Plantillas y puestos» crea 5 puestos y 3 plantillas para ESE local.
 - **No toca:** caja (I5), propinas, sagrados, empleados, Edge. Sin `pg_net`, sin cron.
 
-`sha256` de `supabase/migrations/324_horarios_semana.sql`: `aaab59e55238ec888c29db9bffbc6688c3d9ca220d8b81fa77f3be255b90e1c6`
+`sha256` de `supabase/migrations/324_horarios_semana.sql`: `a2676d184d20dce91b98945225fa9aba3229ac05cb2fd924022adc6d44185cbb`
 
 ## Responsables
 
@@ -53,23 +53,23 @@ En prod el 27-dic: ledger 307, 0 tablas de horarios, 0 cuentas activas del perso
 | `_hor_turno_json` | `…be02d4109a55` |
 | `hor_ajustes` | `…b18a0e0eb85e` |
 | `hor_curva` | `…36f2744f7f46` |
-| `hor_editar` | `…340781179035` |
+| `hor_editar` | `…6bb127d643af` |
 | `hor_empleado_puestos_guardar` | `…fe1d799b00ad` |
 | `hor_plantilla_guardar` | `…7dd2609352ea` |
 | `hor_preparar` | `…a8129eda934e` |
-| `hor_publicar` | `…c612aea45459` |
+| `hor_publicar` | `…6c8517cae49e` |
 | `hor_puesto_guardar` | `…88b1c1a51ec7` |
-| `hor_semana` | `…ec3fbe6da6ce` |
-| `hor_semana_armar` | `…02e90dc9c6c8` |
+| `hor_semana` | `…95122de78a8a` |
+| `hor_semana_armar` | `…a10ebbbe087e` |
 
 ## Pruebas (27-dic)
 
-- **Postgres 16 local, base con la 307** (`python3 scripts/sql/324_pruebas.py | psql …`): «324-OK 85 casos (28 mutaciones caen)», con la vuelta atrás.
+- **Postgres 16 local, base con la 307** (`python3 scripts/sql/324_pruebas.py | psql …`): «324-OK 98 casos (34 mutaciones caen)», con la vuelta atrás.
   Incluye roles y locales sobre la respuesta de la base: salonero, cajero, otro local, sin local, inactivo y `anon`.
 - **Dos conexiones** (`scripts/sql/324_concurrencia.sh`): la misma persona en dos locales a la vez entra una sola vez; la misma celda, uno entra y el otro choca.
 - **Ida, vuelta e ida:** OK.
-- **P2** (`scripts/sql/324_medir.sql`, 2 años de semanas llenas en dos locales, ~19.000 turnos, local): copiar 27 ms · leer 10 ms · un cambio 11 ms ·
-  50 cambios 11 ms · publicar 77 ms. **Curva:** `pos_ventas_tiempos` con 56 días en prod (solo lectura), 1,5 s; se pide aparte y no frena la grilla.
+- **P2** (`scripts/sql/324_medir.sql`, 2 años de semanas llenas en dos locales, ~19.000 turnos, local): copiar 56 ms · leer 19 ms · un cambio 22 ms ·
+  50 cambios 23 ms · publicar 280 ms (equipo compartido, con carga). **Curva:** `pos_ventas_tiempos` con 56 días en prod (solo lectura), 1,5 s; se pide aparte y no frena la grilla.
 - **No se corrió en staging.** En la base local no aplican la 252, 255, 261, 263 y 278 (huellas que solo tiene prod): la 324 no las usa.
 
 ## Criterios de parada
@@ -79,8 +79,9 @@ La guarda frena (falta la 193 o la 244, o ya hay tablas `hor_*`) · alguna funci
 ## Vuelta atrás
 
 - **Solo la pantalla (la más rápida):** revert de la app; las tablas quedan sin uso y el `.sql` no se borra (regla 10).
-- **Todo:** `scripts/sql/324_rollback.sql` como migración nueva. Se para si hay semanas publicadas, salvo decisión escrita del dueño
-  (`set local satori.r324_borrar = 'si'`).
+- **Todo:** `scripts/sql/324_rollback.sql` como migración nueva. **Se para con cualquier dato cargado**, también solo borradores, puestos o
+  plantillas, y dice cuánto hay de cada cosa. Alcanza con que alguien haya entrado a «Plantillas y puestos» para que frene. Borrar igual
+  pierde todo eso y pide decisión escrita del dueño (`set local satori.r324_borrar = 'si'`).
 
 ## Firma y bitácora
 

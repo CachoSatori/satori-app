@@ -10,7 +10,7 @@ import type { Op, ResultadoOp, Turno, Vista } from './tipos'
 
 const OTRA = '2027-01-11'
 const L = '2027-01-04', PREVIA = '2026-12-28'
-const H = vi.hoisted(() => ({ rol: 'manager', red: true, base: null as unknown, motivos: [] as (string | null)[], publicado: [] as unknown[], idb: new Map<string, unknown>(), pedidos: 0, lunes: [] as string[], espera: null as Promise<void> | null }))
+const H = vi.hoisted(() => ({ rol: 'manager', red: true, base: null as unknown, motivos: [] as (string | null)[], publicado: [] as unknown[], idb: new Map<string, unknown>(), pedidos: 0, lunes: [] as string[], espera: null as Promise<void> | null, sinAcceso: false }))
 const B = () => H.base as Vista
 
 vi.mock('../../shared/hooks/useAuth', () => { const p: Record<string, object> = {}; return { useAuth: () => ({ profile: (p[H.rol] ??= { id: `u-${H.rol}`, role: H.rol }) }) } })
@@ -31,8 +31,9 @@ vi.mock('../../shared/api/horarios', () => {
       v.turnos = SEMANA(); v.turnos[1].empleado_id = null
       return { ok: true, dato: { ...(foto() as Vista), vaciados: [{ nombre: 'Beto Ficticio', por: 'baja', dia: L, puesto: 'Salón', entrada: '16:00', salida: '22:00' }] } }
     }),
-    editarSemana: async (_: string, lunes: string, ops: Op[], motivo: string | null) => { await H.espera; return con(() => {
+    editarSemana: async (_u: string, _: string, lunes: string, ops: Op[], motivo: string | null) => { await H.espera; return con(() => {
       H.lunes.push(lunes)
+      if (H.sinAcceso) return { ok: false, red: false, error: 'No tenés acceso a ese local.' }
       const v = B()
       if (v.semana!.estado === 'publicada' && !motivo) return { ok: false, red: false, error: 'Falta', detalle: 'falta_motivo' }
       H.motivos.push(motivo)
@@ -77,7 +78,7 @@ const otraPantalla = () => render(<MemoryRouter><EnvioHorarios /><HorariosSinMan
 const publicarYa = async (n: string | RegExp = 'Publicar') => { const b = await waitFor(() => { const x = hoja().getByRole('button', { name: n }) as HTMLButtonElement; expect(x.disabled).toBe(false); return x }); tocar(b) }
 const hoja = () => within(screen.getByRole('dialog'))
 
-beforeEach(() => { H.rol = 'manager'; H.red = true; H.base = nueva(); H.motivos = []; H.publicado = []; H.lunes = []; H.espera = null; H.idb.clear(); olvidarMemoria() })
+beforeEach(() => { H.rol = 'manager'; H.red = true; H.base = nueva(); H.motivos = []; H.publicado = []; H.lunes = []; H.espera = null; H.sinAcceso = false; H.idb.clear(); olvidarMemoria() })
 afterEach(cleanup)
 
 describe('armar y publicar', () => {
@@ -251,6 +252,29 @@ describe('sin señal', () => {
     abrir()
     expect(await screen.findByText(/Olga Ficticia cambió Salón 16–22 del lun 4: ahora está Ana/)).toBeTruthy()
     expect(B().turnos[1].empleado_id).toBe('ana')
+  })
+  it('lo de un local al que ya no se entra se puede descartar desde el Inicio: pregunta, dice qué se pierde y no vuelve', async () => {
+    const r = abrir(); await celda('lun 4', '16–22')
+    H.red = false
+    await elegir('lun 4', '16–22', 'Caro')
+    r.unmount()
+    const o = otraPantalla()
+    await screen.findByText(/1 cambio sin mandar/)
+    expect(screen.queryByRole('button', { name: 'Descartar' })).toBeNull()   // sin señal no se ofrece: se manda solo
+    H.red = true; H.sinAcceso = true; window.dispatchEvent(new Event('online'))
+    tocar(await screen.findByRole('button', { name: 'Descartar' }))
+    expect(await screen.findByText('Salón 16–22 del lun 4: Caro Ficticia')).toBeTruthy()
+    expect(screen.getByText(/No se puede deshacer/)).toBeTruthy()
+    tocar(screen.getByRole('button', { name: 'No, dejarlo' }))
+    expect(H.idb.has(`hor:cola:u-manager:uno:${L}`)).toBe(true)
+    tocar(await screen.findByRole('button', { name: 'Descartar' }))
+    await screen.findByText(/Se pierde esto/)
+    tocar(screen.getByRole('button', { name: 'Descartar' }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    await waitFor(() => expect(H.idb.has(`hor:cola:u-manager:uno:${L}`)).toBe(false))
+    o.unmount(); olvidarMemoria(); otraPantalla()   // se cerró y se volvió a abrir la app
+    await new Promise(x => setTimeout(x, 30))
+    expect(screen.queryByRole('status')).toBeNull()
   })
   it('un salonero en el mismo aparato ni manda ni ve lo pendiente de la gerencia', async () => {
     const r = abrir(); await celda('lun 4', '16–22')

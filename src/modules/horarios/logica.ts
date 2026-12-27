@@ -254,6 +254,14 @@ export function trasEnviar(cola: readonly Op[], enviadas: readonly Op[], res: re
   return { cola: queda, topes: [...topes.values()] }
 }
 
+/** Por qué lo propio todavía no salió, y qué hacer. */
+export type Espera = 'senal' | 'sesion' | 'candado'
+export const ESPERA: Record<Espera, { titulo: string; armando: string; publicar: string }> = {
+  senal: { titulo: 'Sin señal.', armando: 'Podés seguir armando: queda en este aparato y se manda solo cuando vuelva, con la app abierta en cualquier pantalla.', publicar: 'Para publicar hace falta señal.' },
+  sesion: { titulo: 'Tu sesión venció.', armando: 'Podés seguir armando: se manda solo cuando vuelva. Si sigue así, salí y volvé a entrar.', publicar: 'Si sigue así, salí y volvé a entrar.' },
+  candado: { titulo: 'Otra pestaña de la app está ocupada con esta semana.', armando: 'Podés seguir armando: se manda solo cuando se libere. Si sigue así, cerrá las otras pestañas de la app.', publicar: 'Si sigue así, cerrá las otras pestañas de la app.' },
+}
+
 export const FRENO: Record<NonNullable<ResultadoOp['por']>, string> = {
   se_pisa: 'ya tiene otro turno a esa hora', no_vale: 'no está activa o no es de este local', puesto: 'ese puesto ya no se usa', datos: 'el horario no es válido',
 }

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { idbGet, idbPut, STORES } from '../../shared/offline/idb'
 import { editarSemana, leerSemana, type Res } from '../../shared/api/horarios'
 import { cargar, claveVista, escucharVista, estadoDe, mandar as mandarCola, modificar, suscribir, type Donde, type EstadoCola } from './colas'
-import { aplicarOps, nuevaOp, trasEnviar, type Tope } from './logica'
+import { aplicarOps, nuevaOp, trasEnviar, type Espera, type Tope } from './logica'
 import type { Op, Turno, Vista } from './tipos'
 
 const leerCache = <T,>(k: string) => idbGet<T>(STORES.cache, k).catch(() => undefined)
@@ -106,12 +106,12 @@ export function useSemana(usuario: string, local: string, pedida: string | null)
     const v = baseRef.current!
     const ops: Op[] = []
     for (const e of eds) ops.push(nuevaOp(ops, e.turno, e.accion, crypto.randomUUID()))
-    const r = await editarSemana(local, v.lunes, ops, motivo)
-    if (!r.ok) return r.red ? { ...r, error: 'Se cortó la señal. Cuando vuelva, mirá si el cambio entró antes de repetirlo.' } : r
+    const r = await editarSemana(usuario, local, v.lunes, ops, motivo)
+    if (!r.ok) return r.red && r.detalle !== 'sesion' ? { ...r, error: 'Se cortó la señal. Cuando vuelva, mirá si el cambio entró antes de repetirlo.' } : r
     const { resultados, ...nueva } = r.dato
     poner(nueva)
     return { ok: true, dato: trasEnviar([], ops, resultados, nueva.turnos).topes }
-  }, [local, poner])
+  }, [usuario, local, poner])
 
   const quitar = useCallback((f: (t: Tope) => boolean, conOps: boolean) => {
     const v = baseRef.current
@@ -124,10 +124,11 @@ export function useSemana(usuario: string, local: string, pedida: string | null)
   const yaLoVi = useCallback(() => setAjeno(false), [])
 
   const { fallo } = cola, hay = cola.ops.length > 0
+  const espera: Espera = !sinRedLeer && (fallo?.detalle === 'sesion' || fallo?.detalle === 'candado') ? fallo.detalle : 'senal'
   return {
     vista, base, pendientes: cola.ops.length, topes: cola.topes, viejaDe, guardada: cola.guardada, ajeno, yaLoVi,
     error: errorLeer ?? (hay && fallo && !fallo.red && fallo.detalle !== 'falta_motivo' ? fallo.error : null),
-    sinRed: sinRedLeer || (hay && !!fallo?.red),
+    sinRed: sinRedLeer || (hay && !!fallo?.red), espera,                    // `espera` = por qué, si `sinRed`
     faltaMotivo: hay && fallo?.detalle === 'falta_motivo',          // otro la publicó mientras había cambios sin mandar
     revision, poner, mandar, releer, cambiar, cambiarPublicada, descartarPendientes, quitarTope,
   }

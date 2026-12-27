@@ -1,5 +1,5 @@
 // Horarios del personal (mig 324): llama a las funciones hor_*. La base decide todo (rol, local, choques, versión, motivo); acá se
-// traduce a palabras. `red` = no contestó la base: no se sabe si entró. `detalle` = el motivo que la pantalla sabe resolver.
+// traduce a palabras. `red` = no contestó la base: no se sabe si entró (salvo «sesion»: ahí seguro que no). `detalle` = el motivo que la pantalla sabe resolver.
 // Contrato: horarios.contrato324.test.ts.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
@@ -8,16 +8,32 @@ import { ordenarLocales } from '../utils/ordenLocales'
 import type { Ajustes, Curva, FilaPlantilla, Op, ResultadoOp, Temporada, Vaciado, Vista } from '../../modules/horarios/tipos'
 
 const sb = supabase as unknown as SupabaseClient
-export type Detalle = 'falta_motivo' | 'cambio' | 'ya_hay' | 'publicada' | 'sin_anterior' | 'vacia' | 'sin_semana'
+export type Detalle = 'falta_motivo' | 'cambio' | 'ya_hay' | 'publicada' | 'sin_anterior' | 'vacia' | 'sin_semana' | 'sesion'
 export type Res<T> = { ok: true; dato: T } | { ok: false; error: string; red: boolean; detalle?: Detalle }
 export const TOPE_MS = 20_000
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string): Promise<Res<T>> {
+const SIN_SENAL = { ok: false, red: true, error: 'Sin señal: probá de nuevo cuando vuelva.' } as const
+const SIN_SESION = { ok: false, red: true, detalle: 'sesion', error: 'Tu sesión venció o entró otra persona en este aparato. No cambió nada: volvé a entrar.' } as const
+
+/** Con `usuario`, el pedido sale solo si la sesión es la de esa persona, y lleva SU token puesto a mano: si otra entra en el medio,
+ *  supabase-js ya no se lo cambia. Un 401 vuelve como «sesion»: no entró, y vale repetirlo cuando la sesión esté bien. */
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, usuario?: string): Promise<Res<T>> {
   const corte = new AbortController()
   const reloj = setTimeout(() => corte.abort(), TOPE_MS)
   try {
-    const { data, error } = await sb.rpc(fn, args).abortSignal(corte.signal)
+    const pedir = async () => {
+      if (usuario === undefined) return sb.rpc(fn, args).abortSignal(corte.signal)
+      const { data: { session }, error } = await sb.auth.getSession()
+      if (error?.name === 'AuthRetryableFetchError') return SIN_SENAL   // no se pudo renovar por falta de red
+      if (session?.user.id !== usuario) return SIN_SESION
+      return sb.rpc(fn, args).abortSignal(corte.signal).setHeader('Authorization', `Bearer ${session.access_token}`)
+    }
+    // El tope vale también si lo que no contesta es la lectura de la sesión (con la señal cortada, lo atrasado ya no sale)
+    const r = await Promise.race([pedir(), new Promise<never>((_, no) => corte.signal.addEventListener('abort', () => no(new Error('tope'))))])
+    if ('ok' in r) return r
+    const { data, error, status } = r
     if (error) {
+      if (usuario !== undefined && status === 401) return SIN_SESION
       // P0001: textos de la 324 escritos para leerse
       if (error.code === 'P0001') return { ok: false, red: false, error: error.message.charAt(0).toUpperCase() + error.message.slice(1) + '.', detalle: (error.details || undefined) as Detalle | undefined }
       if (error.code === '23505') return { ok: false, red: false, error: 'Ya hay uno con ese nombre.' }
@@ -26,7 +42,7 @@ async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: str
     if (data === null || typeof data !== 'object') return { ok: false, red: false, error: porDefecto }
     return { ok: true, dato: data as T }
   } catch {
-    return { ok: false, red: true, error: 'Sin señal: probá de nuevo cuando vuelva.' }
+    return SIN_SENAL
   } finally { clearTimeout(reloj) }
 }
 
@@ -37,8 +53,9 @@ export const leerSemana = (local: string, lunes: string | null) =>
 /** `reemplazar` = la revisión que se vio, si la semana ya tenía turnos y se confirmó rehacerla. */
 export const armarSemana = (local: string, lunes: string, modo: 'plantilla' | 'copiar', temporada: Temporada, reemplazar: number | null = null) =>
   rpc<Vista & { vaciados: Vaciado[] }>('hor_semana_armar', { p_local: local, p_lunes: lunes, p_modo: modo, p_temporada: temporada, p_reemplazar_revision: reemplazar }, 'No se pudo armar la semana. Probá de nuevo.')
-export const editarSemana = (local: string, lunes: string, ops: readonly Op[], motivo: string | null) =>
-  rpc<Vista & { resultados: ResultadoOp[] }>('hor_editar', { p_local: local, p_lunes: lunes, p_ops: ops, p_motivo: motivo }, NO_GUARDO)
+/** `usuario` = quien hizo los cambios: con la sesión de otra persona no sale. */
+export const editarSemana = (usuario: string, local: string, lunes: string, ops: readonly Op[], motivo: string | null) =>
+  rpc<Vista & { resultados: ResultadoOp[] }>('hor_editar', { p_local: local, p_lunes: lunes, p_ops: ops, p_motivo: motivo }, NO_GUARDO, usuario)
 export const publicarSemana = (local: string, lunes: string, revision: number, motivo: string | null) =>
   rpc<Vista>('hor_publicar', { p_local: local, p_lunes: lunes, p_revision: revision, p_motivo: motivo }, 'No se pudo publicar. Probá de nuevo.')
 export const leerCurva = (local: string) => rpc<Curva>('hor_curva', { p_local: local }, 'No se pudo leer la venta por hora.')

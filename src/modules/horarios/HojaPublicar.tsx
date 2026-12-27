@@ -2,14 +2,14 @@
 import { useMemo, useState } from 'react'
 import { Aviso, Boton } from '../../shared/ui/estandar'
 import Hoja from './Hoja'
-import { agrupados, avisosDe, diaCorto, diasDe, rotuloSemana, sinCubrir, vaciadoEnPalabras } from './logica'
+import { agrupados, avisosDe, diaCorto, diasDe, ESPERA, rotuloSemana, sinCubrir, vaciadoEnPalabras, type Espera } from './logica'
 import type { Edicion } from './useSemana'
 import type { Vaciado, Vista } from './tipos'
 
 const MOTIVOS = ['Semana pico', 'Falta gente', 'Lo pidió la persona']
 
-export default function HojaPublicar({ v, ocupado, error, sinRed, enCamino, sinResolver, ajeno, vaciados, onQuitar, onPublicar, onCompartir, onCerrar }: {
-  v: Vista; ocupado: boolean; error: string | null; sinRed: boolean
+export default function HojaPublicar({ v, ocupado, error, sinRed, espera, enCamino, sinResolver, ajeno, vaciados, onQuitar, onPublicar, onCompartir, onCerrar }: {
+  v: Vista; ocupado: boolean; error: string | null; sinRed: boolean; espera: Espera
   /** Cambios propios todavía sin confirmar, y los que no entraron: con cualquiera de los dos no se publica. */
   enCamino: number; sinResolver: number
   /** Otra persona cambió la semana con esta hoja abierta. */
@@ -49,7 +49,7 @@ export default function HojaPublicar({ v, ocupado, error, sinRed, enCamino, sinR
           <Boton variante="peligro" detalle="Así la semana que viene se copia sin ellos." onClick={() => onQuitar(faltan.map(t => ({ turno: t, accion: 'quitar' })))}>{faltan.length === 1 ? 'Quitar el turno vacío' : `Quitar los ${faltan.length} vacíos`}</Boton>
         </div>
       )}
-      {sinRed && <Aviso tipo="atencion" titulo="Sin señal.">Para publicar hace falta señal. Lo que armaste está guardado en este aparato.</Aviso>}
+      {sinRed && <Aviso tipo="atencion" titulo={ESPERA[espera].titulo}>{ESPERA[espera].publicar} Lo que armaste está guardado en este aparato.</Aviso>}
       {error && <Aviso tipo="error" titulo={error} />}
     </Hoja>
   )

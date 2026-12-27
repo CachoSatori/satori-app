@@ -23,7 +23,7 @@ import ListaDias from './ListaDias'
 import PanelPersonas from './PanelPersonas'
 import Plantillas from './Plantillas'
 import {
-  avisosDe, cambioEnPalabras, diaCorto, filasDe, FRENO, reglaEnPalabras, vaciadoEnPalabras, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Arrastre, type Fila,
+  avisosDe, cambioEnPalabras, diaCorto, ESPERA, filasDe, FRENO, reglaEnPalabras, vaciadoEnPalabras, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Arrastre, type Fila,
 } from './logica'
 import type { Area, Curva, Temporada, Turno, Vaciado, Vista } from './tipos'
 import { useSemana, type Edicion } from './useSemana'
@@ -173,7 +173,7 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
       </div>
 
       <HorariosSinMandar menos={`${local}|${v.lunes}`} />
-      {s.sinRed && <Aviso tipo="atencion" titulo="Sin señal.">{edita && v.semana && !publicada ? 'Podés seguir armando: queda en este aparato y se manda solo cuando vuelva, con la app abierta en cualquier pantalla.' : 'Se ve lo último que se leyó.'}{s.viejaDe && ` Leído el ${diaCorto(dateCR(s.viejaDe))} a las ${horaCR(s.viejaDe)}.`}</Aviso>}
+      {s.sinRed && <Aviso tipo="atencion" titulo={ESPERA[s.espera].titulo}>{edita && v.semana && !publicada ? ESPERA[s.espera].armando : 'Se ve lo último que se leyó.'}{s.viejaDe && ` Leído el ${diaCorto(dateCR(s.viejaDe))} a las ${horaCR(s.viejaDe)}.`}</Aviso>}
       {!s.guardada && s.pendientes > 0 && <Aviso tipo="error" titulo="Este aparato no pudo guardar los cambios.">No cierres la pantalla hasta que diga «Guardado».</Aviso>}
       {s.error && <Aviso tipo="error" titulo={s.error}>{s.pendientes > 0 && <Boton variante="texto" onClick={s.descartarPendientes}>Descartar mis {s.pendientes} cambios sin guardar</Boton>}</Aviso>}
       {s.faltaMotivo && <Aviso tipo="atencion" titulo="Otra persona publicó esta semana.">Tenés {s.pendientes} cambios sin mandar.
@@ -238,7 +238,7 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
       {celda && filaDe(celda) && <HojaElegir key={celda.id} v={v} fila={filaDe(celda)!} turno={celda} onCambiar={cambiar} onCerrar={cerrar} />}
       {abierta?.que === 'agregar' && <HojaTurno v={v} diaNuevo={abierta.dia} onCambiar={cambiar} onCerrar={cerrar} />}
       {abierta?.que === 'personas' && <Hoja titulo="Personas" onCerrar={cerrar}><PanelPersonas v={v} /></Hoja>}
-      {abierta?.que === 'publicar' && <HojaPublicar v={v} ocupado={ocupado} error={error} sinRed={s.sinRed} enCamino={s.pendientes} sinResolver={s.topes.length} ajeno={s.ajeno} vaciados={vaciados} onQuitar={cambiar} onPublicar={m => void publicar(m)} onCompartir={() => void compartir()} onCerrar={cerrar} />}
+      {abierta?.que === 'publicar' && <HojaPublicar v={v} ocupado={ocupado} error={error} sinRed={s.sinRed} espera={s.espera} enCamino={s.pendientes} sinResolver={s.topes.length} ajeno={s.ajeno} vaciados={vaciados} onQuitar={cambiar} onPublicar={m => void publicar(m)} onCompartir={() => void compartir()} onCerrar={cerrar} />}
       {abierta?.que === 'motivo' && <HojaMotivo titulo="¿Por qué cambia?" nota="La semana está publicada. Queda escrito quién lo cambió, cuándo y por qué." ocupado={ocupado} error={error} onCerrar={cerrar}
         reglas={reglasDe(v, abierta.eds)} onListo={m => { if (abierta.eds.length) void conMotivo(abierta.eds, m); else { setAbierta(null); void s.mandar(m) } }} />}
       {abierta?.que === 'rehacer' && <Hoja titulo="Volver a armar desde cero" onCerrar={cerrar}>

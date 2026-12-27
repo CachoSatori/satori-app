@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
-import { Aviso } from '../../shared/ui/estandar'
+import { Aviso, Boton } from '../../shared/ui/estandar'
 import type { Pendiente } from './colas'
 
 const armaHorarios = (rol?: string) => rol === 'owner' || rol === 'manager'
@@ -41,15 +41,42 @@ export function HorariosSinMandar({ menos }: { menos?: string }) {
   if (ver.length === 0) return null
   return (
     <div className="est" style={{ background: 'transparent' }}>
-      {ver.map(p => (
-        <Aviso key={`${p.local}|${p.lunes}`} tipo="atencion" titulo={`Horarios, semana del ${+p.lunes.slice(8)} ${MES[+p.lunes.slice(5, 7) - 1]}:`}>
-          {[p.cambios > 0 && (p.motivo === 'motivo' ? `${plural(p.cambios, 'cambio espera', 'cambios esperan')} un motivo, porque otra persona la publicó`
-              : p.motivo === 'error' ? `${plural(p.cambios, 'cambio no se pudo', 'cambios no se pudieron')} guardar`
-              : `${plural(p.cambios, 'cambio sin mandar', 'cambios sin mandar')}. Se ${p.cambios === 1 ? 'manda solo' : 'mandan solos'} cuando haya señal, con la app abierta`),
-            p.topes > 0 && `${plural(p.topes, 'cambio tuyo no entró', 'cambios tuyos no entraron')}: hay que resolver${p.topes === 1 ? 'lo' : 'los'}`].filter(Boolean).join(' · ')}.{' '}
-          <Link className="est-btn texto" to={`/horarios?local=${encodeURIComponent(p.local)}&semana=${p.lunes}`}>Abrir la semana</Link>
-        </Aviso>
-      ))}
+      {ver.map(p => <SinMandar key={`${p.local}|${p.lunes}`} usuario={usuario!} p={p} />)}
     </div>
+  )
+}
+
+const CUANDO: Record<'senal' | 'sesion' | 'candado', string> = {
+  senal: 'cuando haya señal, con la app abierta', sesion: 'cuando vuelva tu sesión. Si sigue así, salí y volvé a entrar',
+  candado: 'cuando se libere otra pestaña de la app. Si sigue así, cerrá las otras pestañas',
+}
+const BOTONES = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0 var(--e-4)' } as const   // sin horarios.css: también va en el Inicio
+
+function SinMandar({ usuario, p }: { usuario: string; p: Pendiente }) {
+  const [aDescartar, setADescartar] = useState<{ textos: string[]; descartar: () => void } | null>(null)
+  const semana = `${+p.lunes.slice(8)} ${MES[+p.lunes.slice(5, 7) - 1]}`
+  // Lo rechazado puede ser de un local al que ya no se entra: «Abrir la semana» no llega y desde acá es la única forma de sacarlo
+  const sePuede = p.motivo === 'error' || p.topes > 0
+  const preguntar = () => void import('./colas').then(m => m.loPendiente({ usuario, local: p.local, lunes: p.lunes })).then(setADescartar).catch(() => undefined)
+  if (aDescartar && sePuede) return (
+    <Aviso tipo="atencion" titulo={`¿Descartar lo tuyo de la semana del ${semana}?`}>
+      Se pierde esto, que no llegó a guardarse en el horario. No se puede deshacer.
+      <ul style={{ paddingLeft: '1.2em' }}>{aDescartar.textos.map((t, i) => <li key={i}>{t}</li>)}</ul>
+      <span style={BOTONES}>
+        <Boton variante="peligro" onClick={() => { aDescartar.descartar(); setADescartar(null) }}>Descartar</Boton>
+        <Boton variante="texto" onClick={() => setADescartar(null)}>No, dejarlo</Boton>
+      </span>
+    </Aviso>
+  )
+  return (
+    <Aviso tipo="atencion" titulo={`Horarios, semana del ${semana}:`}>
+      {[p.cambios > 0 && (p.motivo === 'motivo' ? `${plural(p.cambios, 'cambio espera', 'cambios esperan')} un motivo, porque otra persona la publicó`
+          : p.motivo === 'error' ? `${plural(p.cambios, 'cambio no se pudo', 'cambios no se pudieron')} guardar`
+          : `${plural(p.cambios, 'cambio sin mandar', 'cambios sin mandar')}. Se ${p.cambios === 1 ? 'manda solo' : 'mandan solos'} ${CUANDO[p.motivo]}`),
+        p.topes > 0 && `${plural(p.topes, 'cambio tuyo no entró', 'cambios tuyos no entraron')}: hay que resolver${p.topes === 1 ? 'lo' : 'los'}`,
+        !p.guardada && 'Este aparato todavía no los pudo guardar: no cierres la app'].filter(Boolean).join(' · ')}.
+      <span style={BOTONES}><Link className="est-btn texto" to={`/horarios?local=${encodeURIComponent(p.local)}&semana=${p.lunes}`}>Abrir la semana</Link>
+      {sePuede && <Boton variante="texto" onClick={preguntar}>Descartar</Boton>}</span>
+    </Aviso>
   )
 }

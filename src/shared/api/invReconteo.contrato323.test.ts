@@ -8,7 +8,7 @@ vi.mock('./supabase', () => ({ supabase: { rpc: H.rpc } }))
 import { aparatoEnviar, conteoPedirReconteo } from './invConteo'
 import { reconteosLeer } from './invReconteo'
 const SQL = readFileSync(join(__dirname, '../../../supabase/migrations/323_reconteo_a_ciegas.sql'), 'utf8')
-const firma = (f: string) => [...new RegExp(`create (?:or replace )?function public\\.${f}\\(([^)]*)\\)`).exec(SQL)![1].matchAll(/(p_\w+) [^,]*?(default)?(?=,|$)/g)].map(m => ({ n: m[1], d: !!m[2] }))
+const firma = (f: string) => new RegExp(`create (?:or replace )?function public\\.${f}\\(([^)]*)\\)`).exec(SQL)![1].split(',').map(a => ({ n: a.trim().split(' ')[0], d: / default /.test(a) }))
 const envio = { id: 'x', lugar_id: 'L', empleado_id: 'e', tipo: 'parcial' as const, enviado_en: 'x', lineas: [] }
 beforeEach(() => H.rpc.mockReset())
 

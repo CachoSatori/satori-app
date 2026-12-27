@@ -89,7 +89,7 @@ describe('lo que no se sabe nunca es ₡ 0 ni un total firme (RC-5, RC-12)', () 
 describe('ronda 3', () => {
   it('una factura entera sin cobrar sale marcada, con su número y cuántas son; un código ligado dice que se sumó solo', async () => {
     const g = await abrir(); const t = plano(g.getByTestId('renglon-cortesia_comida'))
-    expect(t.match(/Factura F322-\d+: no se cobró entera/g)).toHaveLength(1); expect(plano(g.getByTestId('fuera-sin-cobrar'))).toMatch(/^1 factura entera no se cobró\. Lo que llevaban cuenta como cortesía, no como venta/)
+    expect(t.match(/Factura F322-\d+: no se cobró entera/g)).toHaveLength(1); expect(plano(g.getByTestId('fuera-sin-cobrar'))).toMatch(/^1 factura entera no se cobró\. Lo que se sirvió cuenta como cortesía, no como venta/)
     expect(plano(g.getByTestId('renglon-cortesia_bebida'))).toContain('el PoS la marcó «VENTA», ligada a esta ficha')
   })
   it('«N de M días anotados», y por qué dice «al menos»: los de antes de empezar, aparte de los que nadie anotó', async () => {

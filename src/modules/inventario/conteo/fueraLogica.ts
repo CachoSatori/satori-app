@@ -172,7 +172,7 @@ export function textoDias(c: Pick<CostoFuera, 'dias' | 'empezo'>): { titulo: str
   if (conVenta === 0) return null
   const dias = (x: number) => (x === 1 ? '1 día' : `${x} días`)
   const p = !c.empezo ? null : [previos > 0 && `${dias(previos)} de antes de empezar a anotar (${diaCorto(c.empezo)})`, despues > 0 && `${dias(despues)} sin anotar`].filter(Boolean)
-  return { titulo: `Comida del personal: ${anotados} de ${conVenta} ${conVenta === 1 ? 'día anotado' : 'días anotados'}.`, porQue: faltan <= 0 ? null : p ? `Por eso dice «al menos»: faltan ${p.join(' y ')}.` : 'Todavía no se anotó ninguna: está dentro de la diferencia.' }
+  return { titulo: `Comida del personal: ${anotados} de ${conVenta} ${conVenta === 1 ? 'día anotado' : 'días anotados'}.`, porQue: faltan <= 0 ? null : p ? `Por eso dice «al menos»: ${faltan === 1 ? 'falta' : 'faltan'} ${p.join(' y ')}.` : 'Todavía no se anotó ninguna: está dentro de la diferencia.' }
 }
 /** Los últimos meses, para elegir: de hoy para atrás. `hasta` no entra. */
 export function meses(hoy: string, cuantos = 6): { id: string; nombre: string; desde: string; hasta: string }[] {

@@ -7,7 +7,8 @@ D-RC-9. **Firma: pendiente.** Además, **validación física del dueño** con la
 ## 1 · Qué hace y qué no
 - **Tabla** `inv_consumo_fuera_venta`: RLS sin políticas ni grants, sin plata, con candado (se anula, no se cambia ni se borra).
 - **La tablet** (credencial + jefe vigente del área) o **gerencia** (su sesión): `inv_fuera_venta_jefe` (lee), `_anotar`, `_anular`, `_comida_nueva`. Sin plata.
-- **Solo gerencia:** `inv_fuera_venta_costo`: los tres renglones, lo que no tiene costo, lo que no dice qué fue, los días sin anotar.
+- **Solo gerencia:** `inv_fuera_venta_costo`: los tres renglones, lo que no tiene costo, lo que no dice qué fue, los días sin anotar, las facturas sin cobrar y los códigos de cortesía con su ficha.
+- **Decidido por el dueño el 27-dic** (no es la firma): los códigos genéricos se ligan cada uno a su ficha, con fecha; las facturas enteras sin cobrar son cortesía, no venta.
 - **Edita las tres de la 322** (guarda md5): lo anotado suma a «debió gastarse» y sale el costo del área sin ello. Si el #688 cambia una, **se rehace la guarda**.
 - Escribe además `inv_receta_categorias` («Comida del personal») e `inv_recetas` (una ficha vacía) cuando el jefe crea una comida nueva.
 - **No** toca Caja ni `cash_movements` (I5), sagrados, `inv_movimientos`, conteos, `inv_consumo_real`, la ingesta ni Edge. Sin `pg_net` ni cron.
@@ -17,7 +18,9 @@ D-RC-9. **Firma: pendiente.** Además, **validación física del dueño** con la
 | Fuente | Cuenta por | Hasta cuándo |
 |---|---|---|
 | PoS en ₡0 con un plato ligado | el PoS | siempre |
-| PoS con el código genérico | nada: «sin detalle», sigue en la diferencia | hasta que alguien dice qué fue |
+| Factura cerrada que no se cobró **entera** | el PoS, como cortesía y no como venta | si después se cobra y la ingesta la actualiza, vuelve a ser venta |
+| PoS con un código de cortesía **ligado** a su ficha | el vínculo, solo, desde su fecha | lo de antes no toma costo; si alguien ya dijo qué fue, vale eso |
+| PoS con el código genérico sin ligar | nada: «sin detalle», sigue en la diferencia | hasta que alguien dice qué fue |
 | … con su detalle | el PoS (unidades de hoy) y la ficha del detalle | si la factura se anula, deja de contar |
 | La app | la app: lo que no pasó por una cuenta | hasta que se anula |
 
@@ -26,18 +29,27 @@ D-RC-9. **Firma: pendiente.** Además, **validación física del dueño** con la
 - **Dos tablets** (o una tablet y gerencia) con lo mismo del mismo turno y área: «posible repetido» en gerencia y en la tablet. Cuentan las dos hasta que alguien anula una.
 - **«De anoche»:** el jefe lo dice al anotar o lo corrige después. Corregir anula la anterior y anota la nueva en la misma operación: o entran las dos cosas, o ninguna.
 
+**Factura sin cobrar, una sola definición (`_pos_sin_cobrar`):** estado `C`, total 0 y ningún medio de pago, dólares ni cuenta por cobrar. Pagada a medias, con descuento o a
+cuenta tiene total o medio de pago: es venta. Anulada (`X`): nada. Sin total: no se sabe, sigue como venta. Personas (`es_pax`), familias 6 y 20 y los códigos que no gastan, afuera. La cobertura no cambia.
+**Depende de la ingesta:** si una factura vieja se cobra y el PoS no la vuelve a mandar, sigue como cortesía.
+
+**Códigos ligados:** «Consumo» → «Códigos de cortesía del PoS» → ficha y fecha (usa `inv_receta_pos_lote`, sin función nueva). Ventas, consumo y cobertura no cambian; en «Costos» la ficha puede aparecer con 0 vendidos.
+**La migración no liga nada:** se hace después, cuando Cocina dé las fichas. Una línea ligada no se puede detallar a mano.
+
+**«Hoy no hubo comida»:** una marca en la misma tabla (`sin_comida`, cantidad 0), una por día, que solo pone Cocina o gerencia. Anotar una comida la anula. Un día se sabe con comida anotada por **Cocina** o con la marca.
+
 **La plata que no se sabe (RC-5, RC-12), una sola regla:** `_inv_monto(suma, falta)`. Si falta saber algo, el monto dice `al_menos`; si lo que se sabe suma cero, va null («—»).
 Falta saber algo con una ficha sin terminar o sin publicar, una cortesía sin detalle, un producto que cambió de unidad o sin costo, o un día con venta sin comida del
 personal anotada. El **costo del área** es firme solo si no falta nada; si no: `techo` («hasta»), `piso` («al menos», falta contar o costear un producto) o los dos («por ahora»).
+Si lo apartado pasa lo gastado, va null con `pasado`, nunca negativo. Y mientras falte saber algo, cada producto es `parcial`: un «de más» no es firme ni va a «Para mirar».
 
 ## 3 · Cómo vienen hoy las cortesías del PoS (prod, solo lectura, 27-dic, 180 días)
 - **106 líneas con la familia de cortesías**, una por factura, casi todas de una unidad; 13 en diciembre. Son **4 códigos y ninguno está ligado**.
 - **Distinto de lo que dice la spec:** los nombres de esos códigos sí nombran un postre o una entrada. Igual se tratan como genéricos: el código no tiene ficha y «Ligar» no los ofrece.
-  Por eso «Decir qué fue» muestra el nombre del PoS y propone primero lo que se contestó la última vez. **Lo decide el dueño:** ligarlos una vez.
-  **Previo al pase:** ninguno de los 4 tiene hoy una ficha de plato que elegir; sin esas fichas, «Decir qué fue» no se puede contestar.
+  Por eso «Decir qué fue» muestra el nombre del PoS y propone primero lo que se contestó la última vez. **Decidido:** se ligan una vez (§2).
+  **Previo a ligar:** ninguno de los 4 tiene hoy una ficha de plato que elegir: las da Cocina. Ligado a una ficha sin publicar, cuenta como «sin costo todavía».
 - Líneas en ₡0 con un plato de verdad: 28 en 180 días y ninguna en los últimos 30. Las otras de ₡0 son códigos que no gastan producto.
-- **6 facturas enteras sin cobrar** (14 unidades): sus líneas traen monto, así que cuentan como vendidas. Ya salen de la diferencia, pero **no van a «Cortesías»**.
-  La spec no las nombra: lo decide el dueño antes del P&L. (Hay 4 más de dueños: 2 se pagaron y 2 están en ₡0 y ya cuentan como cortesía.)
+- **6 facturas enteras sin cobrar** (14 unidades): sus líneas traen monto. **Decidido: son cortesía.** `_pos_sin_cobrar` toma esas 6 y 9 más que no tienen ninguna línea cobrada, así que no cambian. (Hay 4 más de dueños: 2 se pagaron y 2 están en ₡0 y ya cuentan como cortesía.)
 - Las fichas publicadas en prod son 26 y todas de reventa de Barra: al empezar, casi toda la comida va a salir «sin costo todavía».
 
 ## 4 · Las 10 anotaciones, a mano (ficticias: `326_pruebas.sql`, caso C01)
@@ -64,22 +76,26 @@ Costo de Barra: 215 500 − (480 ml × 24 + 2 400 + 1 000) = **200 580, «por ah
 
 **Después**
 1. Ledger: 1 fila `326`, `cortesias_y_personal`.
-2. `md5(prosrc)`: `_inv_teorico_nucleo` `9e428e231593d5b0ad501738319f9886` · `inv_consumo_teorico` `5612d324e2a8c6564f70fe02d1126816` · `inv_consumo_producto`
-   `a90a200fede778f0241d5b0469e9845d` · `_inv_fuera_venta` `7e4d1f5e60e0efdca1df0188d7547fe2` · `inv_fuera_venta_costo` `be105ba85125d65698d183cdc5cd12d8` · `_inv_monto` `daddd32830deac539583dcd65a4e3ad3`.
+2. `md5(prosrc)`: `_inv_teorico_nucleo` `08a09ba2dd9ffe9716987c67dc8a0211` · `inv_consumo_teorico` `5612d324e2a8c6564f70fe02d1126816` · `inv_consumo_producto`
+   `804f44b954802f88655b1677a6dd9e10` · `_inv_fuera_venta` `b9ed11aeeddb007288af3988dd24b4e7` · `inv_fuera_venta_costo` `66c69623d4958759c3499161500814c2` · `_inv_monto` `daddd32830deac539583dcd65a4e3ad3`.
+   `_pos_sin_cobrar` `73d52ec68106051e75f99f131eed4efa` · `inv_fuera_venta_anotar` `93e4ad07b558bee17dc2c7c686a58568`.
 3. `anon` ejecuta solo `inv_fuera_venta_jefe`, `_anotar`, `_anular` y `_comida_nueva`; la tabla, nadie.
 4. Con el JWT del dueño en `begin read only … rollback`: `inv_fuera_venta_costo` del mes contesta en menos de 3 s; con el de cocina, 42501.
-5. `inv_consumo_producto('santa-teresa', 'barra')`: antes = después, salvo los campos nuevos.
+5. `inv_consumo_producto('santa-teresa', 'barra')`: antes = después, salvo los campos nuevos, `parcial` (ahora también si falta la comida o el detalle de una cortesía) y lo de una factura sin cobrar, que pasa de vendido a cortesía.
 
 **Validación física (el dueño, tablet de Cocina):** inicio → «Comida del personal y cortesías» → una comida nueva → «Listo» → «Anular». Y una vez con el wifi apagado.
 
 ## 6 · Pruebas
-- `python3 scripts/sql/326_pruebas.py` → **326-OK: 169 de 169 · 50 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 322 puesta en la misma corrida y
-  con la 322 de antes. Corre también los casos de la 322 con la 326 puesta: sin nada anotado, «Debió gastarse» da lo mismo (salvo A14: el total de cortesías de la 322 ahora dice «incompleto» si hay una sin detalle). **En staging no se corrió** (pedido
+- `python3 scripts/sql/326_pruebas.py` → **326-OK: 193 de 193 · 68 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 322 puesta en la misma corrida y
+  con la 322 de antes. Corre también los casos de la 322 con la 326 puesta: sin nada anotado, «Debió gastarse» da lo mismo (salvo A14, y que E03, E10 y A13 esperan un dato firme: ahí se dice antes que no hubo comida). **En staging no se corrió** (pedido
   del coordinador): va ahí, descartada, antes de la firma.
 - Mutaciones de la fila 12: en la diferencia (n01, n02) · el costo del área sin restar (n03, n04) · una anulada (n05) · dos veces la misma genérica (n07) · costo a una
   sin detalle (n08) · un trago del personal a cortesías (n09) · un colón al aparato (n10). El resto: permisos, plazo, día, unidad, costo del día, porciones, doble conteo.
-- **F03 recorre toda la plata** de las dos respuestas en 11 situaciones (nada anotado, todo completo, solo agua, cambio de unidad, sin publicar, incompleta, genérica, el PoS
+- **F03 recorre toda la plata** de las dos respuestas en 15 situaciones (nada anotado, todo completo, solo agua, cambio de unidad, sin publicar, incompleta, genérica, el PoS
   incompleto o sin ligar, las 10): cada cifra dice si le falta algo y ninguna es un ₡ 0 inventado (n37 a n46). Dos tablets: G01, G02. De anoche y corregir: G03 a G05.
+- **Ronda 3:** facturas sin cobrar H01 a H03 (n51 a n56) · códigos ligados H04 a H08 (n57, n58, n60, n61) · «no hubo comida» H09, H10 (n62 a n65, n69) · costo del área H11 (n66, n67) · «de más» H12 (n68).
+- **Al azar:** 1 500 períodos contra un modelo aparte en Python (vendido, cortesía, personal, renglones, sin detalle, facturas, días): 0 distintos; con una función rota a propósito, encuentra diferencias. La cola de la tablet, 4 000 recorridos con pedidos y respuestas perdidas (`colaFuera.test.ts`).
+- A la vez, la marca y la comida del mismo día, seis conexiones, 40 vueltas: nunca quedan las dos.
 - El costo por ficha se compara con `inv_receta_costos` (309), ficha por ficha, en tres fechas, y con 300 fichas (D16, P2b): 0 distintas.
 - A la vez, seis conexiones: la misma genérica entra una sola vez; el mismo id, también.
 - **P2** (el triple de prod en facturas, más 1 460 anotaciones y 300 genéricas; meta 3 000 ms): costo de un mes **0,6 s** · de 3 meses 1,5 a 2,1 s · la pantalla de la

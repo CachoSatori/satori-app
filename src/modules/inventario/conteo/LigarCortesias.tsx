@@ -47,7 +47,7 @@ export function LigarCortesias({ local, codigos, onLigado }: { local: string; co
           {abierto !== c.codigo && <button type="button" className="cnt-accion texto" onClick={() => void abrir(c.codigo)}>{c.ficha ? 'Cambiar' : 'Ligar a su ficha'}</button>}
           {abierto === c.codigo && <div className="fue-ligar">
             <label className="cnt-local">Es la ficha <select value={ficha} disabled={!fichas} onChange={e => setFicha(e.target.value)}>
-              <option value="">{fichas ? 'Elegí…' : 'Cargando…'}</option>
+              <option value="">{fichas ? 'Elegí…' : aviso?.tipo === 'error' ? 'No se pudieron leer' : 'Cargando…'}</option>
               {(['cocina', 'barra'] as const).map(a => <optgroup key={a} label={a === 'cocina' ? 'Cocina' : 'Barra'}>{(fichas ?? []).filter(f => (f.area === 'barra') === (a === 'barra')).map(f => <option key={f.id} value={f.id}>{f.nombre}</option>)}</optgroup>)}
             </select></label>
             <label className="cnt-local">Desde el <input type="date" value={desde} onChange={e => setDesde(e.target.value)} /></label>

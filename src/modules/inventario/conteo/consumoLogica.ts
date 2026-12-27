@@ -6,13 +6,14 @@
 //     las dos fechas (un lugar aprobado a medias vale para lo que sí se contó, 301), aunque al área le falte otro lugar. Si le falta uno, la fila dice por qué (nunca un cero, RC-5).
 //   · Se gastó = había + entró − quedó. Es la misma cuenta que la columna «Consumo» de la revisión de un lugar, sumada
 //     por producto entero (revisionLogica.armarDetalle; la prueba de este archivo exige que den igual).
-//   · «Debió gastarse» llega con las recetas (PR 10): hoy siempre «—».
+//   · «Debió gastarse» y la diferencia salen de las fichas (mig 322): `debio`, en debioLogica.ts. null = la base no lo trae.
 //   · Un negativo sale marcado y no entra al total. Una compra «a confirmar» no suma y se avisa.
 //   · 304: un producto que se cuenta en Barra y en Cocina («compartido») trae UN número, el mismo en las dos listas. Sale del
 //     total del área y va una vez en «Compartidos». Lo que le falta puede ser un lugar de la otra área: se dice cuál y de cuál.
 //   · Los colones los ve solo gerencia (owner, contador y manager de su local): la base ya rechaza al resto (42501).
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { otraArea } from './compartidosLogica'
+import { parsearDebio, type Debio } from './debioLogica'
 
 const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
 const txtN = (x: unknown): string | null => (typeof x === 'string' && x ? x : null)
@@ -40,8 +41,6 @@ export interface FilaConsumo {
   entro: number | null
   quedo: number | null
   seGasto: number | null
-  /** «Debió gastarse»: no existe hasta las recetas (PR 10). Siempre null → «—». */
-  debio: null
   colones: number | null
   costo: number | null
   costoFuente: string | null
@@ -81,6 +80,8 @@ export interface Consumo {
   compradoSinLugar: { productos: number; compradoCrc: number }
   fechas: FechaConteo[]
   productos: FilaConsumo[]
+  /** 322: lo que debió gastarse y la diferencia. null = sin la 322, o primer conteo. */
+  debio: Debio | null
 }
 
 const faltas = (x: unknown): LugarFalta[] =>
@@ -113,7 +114,7 @@ export function parsearConsumo(d: unknown): Consumo {
       const motivo = txt(p.motivo) as Motivo
       return {
         producto_id: txt(p.producto_id), nombre: txt(p.nombre), unidad: txt(p.unidad),
-        habia: num(p.habia), entro: num(p.entro), quedo: num(p.quedo), seGasto: num(p.se_gasto), debio: null,
+        habia: num(p.habia), entro: num(p.entro), quedo: num(p.quedo), seGasto: num(p.se_gasto),
         colones: num(p.colones), costo: num(p.costo), costoFuente: txtN(p.costo_fuente),
         negativo: p.negativo === true, motivo: MOTIVOS.includes(motivo) ? motivo : 'falta_b',
         faltanDesde: faltas(p.faltan_desde), faltanHasta: faltas(p.faltan_hasta),
@@ -122,6 +123,7 @@ export function parsearConsumo(d: unknown): Consumo {
         otrasAreas: arr(p.otras_areas).filter((a): a is Area => a === 'barra' || a === 'cocina'), compartido: p.compartido === true,
       }
     }).filter(p => p.producto_id),
+    debio: parsearDebio(d),
   }
 }
 

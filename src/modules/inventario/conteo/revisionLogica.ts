@@ -16,7 +16,7 @@
 //     de ella, y uno del día del conteo nuevo, después del nuevo → ventana [vez pasada, conteo).
 //   · Nunca un cero inventado: sin vez pasada, sin número, con un movimiento de un tipo que no se sabe sumar, o con el
 //     producto en más de un lugar del área o en las dos áreas (304; la compra no se reparte), el consumo es «—». «Esperado»
-//     es «—» hasta que haya recetas.
+//     (322) es del producto entero: lo del conteo anterior + compras − lo que pide lo vendido (debioLogica.ts); sin ficha, «—».
 import { dateCR } from '../../../shared/utils'
 import { numeroTexto, type Area } from './conteoLogica'
 
@@ -330,8 +330,6 @@ export interface FilaDetalle {
   consumo: number | null
   /** 304: en ese período se contó en Barra y en Cocina: la compra es de las dos y el consumo de un lugar no se puede saber. */
   compartido: boolean
-  /** «Esperado» (por recetas): no existe todavía. Siempre null → «—». */
-  esperado: null
   fueraBanda: boolean
   fueraConfirmado: boolean
   gramosConfirmado: boolean
@@ -382,7 +380,7 @@ export function armarDetalle(a: {
       ? redondear(vp + compras - l.cantidad) : null
     return {
       producto_id: id, nombre: p?.nombre ?? '(producto sin nombre)', unidad,
-      contado: l ? l.cantidad : null, vezPasada: vp, compras, aConfirmar, sinRegla, lugares, consumo, compartido, esperado: null,
+      contado: l ? l.cantidad : null, vezPasada: vp, compras, aConfirmar, sinRegla, lugares, consumo, compartido,
       fueraBanda: l?.fuera_banda ?? false, fueraConfirmado: l?.fuera_confirmado ?? false, gramosConfirmado: l?.gramos_confirmado ?? false,
       pareceKilos: !!l && unidad.trim().toLowerCase() === 'g' && !l.gramos_confirmado && l.cantidad > 0 && l.cantidad < 50,
     }
@@ -394,8 +392,6 @@ export function celda(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return '—'
   return n.toLocaleString('es-CR', { maximumFractionDigits: 3 })
 }
-/** «Esperado»: sin recetas no hay. Siempre «—», nunca 0. */
-export const textoEsperado = (f: Pick<FilaDetalle, 'esperado'>): string => (f.esperado === null ? '—' : celda(f.esperado))
 
 // ── Stock (inv_stock) ───────────────────────────────────────────────────────────────────────────────────────────────
 export interface FilaStock {

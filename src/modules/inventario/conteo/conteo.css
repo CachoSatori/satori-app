@@ -319,6 +319,11 @@
 .cons-numeros dt { font-size: 0.68rem; color: var(--c-gris); }
 .cons-numeros dd { margin: 0; }
 .cons-tarjeta.rev-negativo { border-color: var(--c-laca); }
+.cons-detalle { text-align: left; font-size: 0.82rem; padding: 0.5rem 0; overflow-wrap: anywhere; }
+.cons-detalle h4 { margin: 0.5rem 0 0.15rem; font-size: 0.78rem; color: var(--c-gris); }
+.cons-detalle ul, .cons-juntos { margin: 0; padding-left: 1.1rem; }
+.cons-detalle p { margin: 0; }
+.cons-juntos { font-size: 0.82rem; }
 
 /* 307 · cierre del conteo por el jefe del área */
 .cnt-cierre-cuenta { margin: 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }

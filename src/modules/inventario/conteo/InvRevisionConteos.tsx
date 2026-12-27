@@ -6,8 +6,8 @@
 // sin número; vale lo contado y el área no se ancla. 302: «Dicen que no está acá» se ve
 // antes de aprobar; al aprobar, los marcados salen del lugar y los que se dejan quedan sin número. 254: «Pedir reconteo» por lugar, con motivo (owner o manager del local): el aparato o la sesión
 // mandan uno nuevo que reemplaza al pedido; sin pedido, lo aprobado no se pisa. 307: también lo pide el contador; y arriba de los
-// lugares se ve el cierre del jefe del área, con «Reabrir el conteo» y el correo al contador (CierreGerencia). «Esperado» es «—» hasta que haya
-// recetas: nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
+// lugares se ve el cierre del jefe del área, con «Reabrir el conteo» y el correo al contador (CierreGerencia). «Esperado» (322): lo que
+// debería haber según el conteo anterior, las compras y lo vendido; sin ficha es «—», nunca un cero inventado. Recetario PR 2 (mig 291): «Consumo», lo que se gastó de cada producto entre dos
 // conteos y cuánta plata es (ConsumoArea; ancla por producto, D-RC-5 a).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
@@ -19,6 +19,8 @@ import {
 import { compartidosLeer } from '../../../shared/api/invCompartidos'
 import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
+import { esperadosDe, marcaEsperado, type Esperados } from './debioLogica'
+import { consumoProductoLeer } from '../../../shared/api/invConsumo'
 import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
@@ -26,7 +28,7 @@ import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
   MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, dicenQueNo, puedeAprobarDejando, textoCambio, estadoStock, salenPorDefecto, textoAMedias, fechaCalendario, motivoValido,
-  marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
+  marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, type EnvioRevision, type FilaDetalle,
   type LugarRevision, type Stock,
 } from './revisionLogica'
 
@@ -247,6 +249,16 @@ function DetalleLugar(p: {
     return () => { vivo = false }
   }, [local, area, fecha, lugar.lugar_id, e])
 
+  // 322: «Esperado» se pide aparte: si no se puede leer, la revisión sigue igual y la columna dice «—».
+  const [esperados, setEsperados] = useState<{ clave: string; dato: Esperados | null } | null>(null)
+  const claveEsp = `${local}:${area}:${fecha}`
+  useEffect(() => {
+    let vivo = true
+    void Promise.resolve(consumoProductoLeer(local, area, null, fecha)).then(r => { if (vivo) setEsperados({ clave: claveEsp, dato: r?.ok ? esperadosDe(r.data) : null }) })
+    return () => { vivo = false }
+  }, [claveEsp, local, area, fecha])
+  const esp = esperados?.clave === claveEsp ? esperados.dato : null
+
   // 302: «Dicen que no está acá». Los marcados salen del lugar al aprobar; los que otra persona contó vienen sin marcar.
   const dicenNo = useMemo(() => dicenQueNo(e), [e])
   const [salen, setSalen] = useState<{ de: string; ids: string[] } | null>(null)
@@ -274,6 +286,7 @@ function DetalleLugar(p: {
       <p className="cnt-nota">{fechaLarga(fecha)} · {e ? quienYDesde(e, p.cerroJefe) : 'Nadie lo contó en esta fecha.'}</p>
       {lugar.reemplazados > 0 && <p className="cnt-nota">Se envió {lugar.reemplazados + 1} veces: vale el último.</p>}
       <p className="cnt-nota">Vez pasada (último conteo aprobado): {previa ? fechaLarga(previa) : 'no hay'} · Compras: entre las dos fechas.</p>
+      {esp && esp.porProducto.size > 0 && <p className="cnt-nota" data-testid="nota-esperado">Esperado: lo del {fechaLarga(esp.desde)}, más las compras, menos lo que pide lo vendido según las fichas. Quien cuenta no lo ve.</p>}
       {e && (e.no_esta ?? []).length > 0 && (
         <div className="cnt-bloque" role="group" aria-label="Dicen que no está acá" data-testid="dicen-no-esta">
           <p><strong>Dicen que no está acá ({(e.no_esta ?? []).length})</strong></p>
@@ -331,7 +344,7 @@ function DetalleLugar(p: {
               <th>Producto</th><th>Contado</th><th>Vez pasada</th><th>Compras</th><th>Consumo</th><th>Esperado</th><th>Marcas</th>
             </tr></thead>
             <tbody>
-              {filas.map(f => (
+              {filas.map(f => { const x = esp?.porProducto.get(f.producto_id); const alerta = marcaEsperado(f, x); return (
                 <tr key={f.producto_id} data-testid={`fila-${f.producto_id}`}>
                   <td>{f.nombre} <small>{f.unidad}</small></td>
                   <td>{f.contado === null && e?.no_esta?.some(n => n.producto_id === f.producto_id && n.estado !== 'se_queda') ? 'no está acá' : celda(f.contado)}</td>
@@ -341,8 +354,10 @@ function DetalleLugar(p: {
                     {f.compartido && <small> · compartido con {NOMBRE_AREA[otraArea(area)]}: se ve en «Consumo»</small>}
                     {f.consumo === null && !f.compartido && f.lugares > 1 && <small> · en {f.lugares} lugares</small>}
                     {f.consumo === null && f.sinRegla > 0 && <small> · movimiento sin regla</small>}</td>
-                  <td data-testid="esperado" title="Llega con las recetas">{textoEsperado(f)}</td>
+                  <td data-testid="esperado">{x?.parcial && 'hasta '}{celda(x?.cantidad)}
+                    {x && (f.lugares > 1 || f.compartido) && <small> · {f.compartido ? 'total de las dos áreas' : `total de sus ${f.lugares} lugares`}</small>}</td>
                   <td>
+                    {alerta && <span className="rev-marca" data-testid="marca-esperado">{alerta}</span>}
                     {f.fueraBanda && <span className="rev-marca">{f.fueraConfirmado ? '⚑ confirmó un valor fuera de banda' : '⚑ a confirmar: muy distinto a la vez pasada'}</span>}
                     {f.fueraBanda && !f.fueraConfirmado && e && !lector && (
                       <button type="button" className="cnt-accion" data-testid={`confirmar-${f.producto_id}`}
@@ -354,7 +369,7 @@ function DetalleLugar(p: {
                     {f.pareceKilos && <span className="rev-marca">¿son gramos?</span>}
                   </td>
                 </tr>
-              ))}
+              ) })}
             </tbody>
           </table>
         </div>

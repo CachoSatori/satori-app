@@ -1,0 +1,92 @@
+# PASE-322 · Recetario PR 10: debió gastarse y diferencia
+
+**Firma del dueño requerida** (lee costos y ventas). Rama `claude/recetario-debio-gastarse`. Spec:
+`docs/specs/SPEC-recetario-consumo-por-producto.md` §2.7, §3.2 a §3.7, §4 y §5 fila 10. **Firma: pendiente.**
+
+## Qué hace y qué no
+- **Tres funciones de solo lectura** (`stable`). No reemplaza ninguna, no crea tablas y no escribe nada.
+  - `_inv_teorico_nucleo(local, desde, hasta)`: interna. Lo vendido abierto hasta ingredientes, con la ficha, el vínculo y el producto que
+    valían cada día; la cobertura por rubro; lo que no se pudo.
+  - `inv_consumo_teorico(local, desde, hasta)`: por ingrediente, lo vendido y las cortesías; sin decidir, incompletos y cortesías sin detalle.
+  - `inv_consumo_producto(local, área, desde, hasta, producto)`: todo lo de `inv_consumo_real`, igual, más debió gastarse, diferencia, margen,
+    coberturas y «esperado». Con `producto`, de dónde sale.
+- Pantalla: «🗂 Ver conteos» → «Consumo», y «Esperado» en la revisión de un lugar. Guía 6.16, Tareas 6 y 7 bis.
+- **No** toca Caja ni `cash_movements` (I5), sagrados, `inv_movimientos`, `inv_stock`, `inv_consumo_real` ni Edge. Sin `pg_net`.
+- **Va después de la 309 (#648) y la 312 (#652)**: la guarda se para si falta alguna. Si entra otra de número mayor antes, se renumera (R16).
+
+## La semana, a mano (ficticia: la siembra de `322_pruebas.sql`)
+A es el primer conteo y B, siete días después. Entra lo del día A y no lo del día B.
+
+| Producto | Había + entró − quedó | Se gastó | Lo vendido | Cortesías | Diferencia | ₡ |
+|---|---|---|---|---|---|---|
+| X, botella 750 ml, 2 lugares | 12,5 + 6 − 11 | 7,5 | 41 × 50 + 30 × 45 + 11 × 90 = 4 390 ml = 5,8533 | 2 × 45 ml = 0,12 | **+1,5267** | × 18 000 = 27 480 |
+| V, unidad | 48 + 24 − 30 | 42 | 45 | 0 | **−3** | × 800 = −2 400 |
+| Y, botella 750 ml | 8 + 0 − 5,5 | 2,5 | 12 × 150 ml = 2,4 | 0 | **+0,1** (medible) | × 11 000 = 1 100 |
+| I3 ← P3 (76 %) y P3B (70 %) | (20 − 11) y (10 − 7) | 9 × 760 + 3 × 700 = 8 940 g | 42 × 200 = 8 400 g | 200 g | **+340 g** (medible) | × 7,71812 = 2 624 |
+| J, 1 kilo da 450 ml de IJ y 12,5 ud de IK | 20 − 10 | 10 | 3 000 ÷ 450 + 30 ÷ 12,5 = 9,0667 | 0 | **+0,9333** | × 3 000 = 2 800 |
+
+La compra de X «a confirmar» y la de V del día B no entran. **Margen de X:** 4 lecturas × un octavo = 0,5 botella.
+**Total comparado de Barra (X, V, Y):** 196 100 − (167 760 + 2 160) = **26 180**. **Cobertura de bebida:** 14 300 ÷ 15 800 = 90,5 % → parcial.
+
+## Un día, a mano: A+1 (casos D de la batería)
+Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decidir.
+
+| Ingrediente | Cuenta | Da |
+|---|---|---|
+| IX | 20 × 50 + 10 × 45 (1,5 onzas de 30 ml) + 1 × 90 | **1 540 ml** |
+| IV | 5 × 1 | **5 ud** |
+| IY | 4 × 150 | **600 ml** |
+| I3 | 12 × 200 | **2 400 g** |
+| Agua (no se compra) | 1 × 100 | **100 ml** |
+| IJ | no se vendió | **0** |
+
+**Falta el juez de la spec:** un verificador, con un día real. Hoy en prod hay fichas publicadas solo de reventa.
+
+## Reglas que conviene tener a mano
+| Regla | Caso |
+|---|---|
+| Cada venta usa la versión, el vínculo y el aprovechamiento de su día; retiros y correcciones, por `_recetario_vigente` | B03 a B08 |
+| Sin decidir no descuenta y baja la cobertura. Incompleta descuenta lo que sabe y también la baja | B02, B10, B11, B16 |
+| Un combo descuenta lo de sus platos una vez; el plato suelto, por su propio código | B09 |
+| Líneas en ₡0 con ficha: cortesía, de comida o bebida según el área de la ficha; fuera de la diferencia | A01, A14 |
+| Los totales comparan los mismos productos de los dos lados; lo que ninguna ficha lleva va aparte | A11 |
+| Un producto de un solo lugar: el mismo «se gastó» que la revisión | E01, E02 |
+| Costo a la fecha del segundo conteo. Uno a mano cargado después no se usa: sin colones, y se dice | A09 |
+| Un ingrediente que sale de productos de las dos áreas: el mismo número en las dos y fuera del total de cada una | E07 |
+
+**Limitaciones conocidas**
+- La comida del personal no se anota todavía (PR 12): queda dentro de la diferencia y la pantalla lo dice.
+- Una preparación contada no se desarma (N7 no existe).
+- «Podrían llevarlo» son todos los códigos sin ficha del rubro, no una adivinanza por producto.
+- Un producto inactivo hoy deja incompletas sus fichas también en un período pasado (la base no guarda desde cuándo).
+- Un producto con costo a mano posterior a B sigue mostrando «₡» de lo gastado (de `inv_consumo_real`), y la diferencia, sin colones.
+
+## Antes (solo lectura en PROD)
+1. Ledger con `309` y `312`; ninguna fila `322`.
+2. `to_regprocedure` de las tres funciones: nulos.
+3. `select proname, left(md5(prosrc), 8) from pg_proc where proname in ('inv_consumo_real','_inv_costos_a_fecha','_recetario_vigente','_recetario_dudas','_recetario_plato_de_baja','_inv_insumo_vinculos','_inv_vinculo_factor','pos_categoria_efectiva') order by 1;`
+   → en la base local: `_inv_costos_a_fecha` 6e90712c · `_inv_insumo_vinculos` 66e52dc6 · `_inv_vinculo_factor` c2791207 · `_recetario_dudas` 5557085e ·
+   `_recetario_plato_de_baja` 286d7967 · `_recetario_vigente` fec6bd04 · `inv_consumo_real` 2eb35252 · `pos_categoria_efectiva` 304cb843. Si
+   alguna no coincide, se corre la batería de nuevo antes de firmar.
+
+## Después (solo lectura en PROD)
+1. Ledger: 1 fila `322`, `recetario_debio_gastarse`.
+2. `md5(prosrc)`: `_inv_teorico_nucleo` `8ba13a62bfe578a267322f6bc272151a` · `inv_consumo_producto` `9543e5e14d552085bd270a841cecacc7` ·
+   `inv_consumo_teorico` `2b77bbe33fc0faad626df351f17eebbe`. `anon`: ninguna. `authenticated`: las dos públicas, la interna no.
+3. Con el JWT del dueño en `begin read only … rollback`: `inv_consumo_producto('santa-teresa', 'barra')` contesta en menos de 3 s, y sus
+   `productos` son los de `inv_consumo_real`. Con el de cocina, 42501.
+
+## Pruebas
+- `python3 scripts/sql/322_pruebas.py` → **322-OK: 90 de 90 · 34 mutaciones muerden · rollback ok**, en Postgres 16 local. **En staging no se
+  corrió** (pedido del coordinador): hay que correrla ahí, descartada, antes de pedir la firma.
+- Mutaciones de la fila 10: usar la versión de hoy (m01), ignorar el retiro (m02, m03), un total sin decir que es parcial (m07, m08, y en la
+  pantalla). Además: vínculo de hoy, juego de productos, cobertura, cortesías, ventana y día UTC, combo doble, porciones, conversión, negativo,
+  costo posterior, margen, plato de baja, «esperado», compartido y permisos.
+- **P2** (local, el triple de prod: 3 meses, 9 000 facturas, 54 000 líneas, 300 fichas, 700 códigos, 450 productos contados, 16 000 compras y
+  31 tramos por cambios con fecha). Meta: menos de 3 000 ms. Peor llamada de 12 corridas seguidas, con la máquina compartida: **2 975 ms**;
+  típico, 1 300 a 2 700; una semana, 700 a 1 500. Cerca de la mitad es `inv_consumo_real`, que se llama tal cual.
+- El núcleo lleva `enable_nestloop` y `enable_mergejoin` en `off` (precedente: la 207): sin eso, con los mismos datos, a veces tardaba 7 s.
+
+## Criterios de parada y vuelta atrás
+Si una lectura de «Antes» no coincide, no se mergea. Vuelta atrás: `scripts/sql/322_rollback.sql` (saca las tres funciones; no hay datos que
+volver) y un PR que saca el `.sql`. La app, sin la 322, muestra «Consumo» como antes y lo dice.

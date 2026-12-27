@@ -32,9 +32,8 @@ describe('parsearConsumo (lista blanca)', () => {
     const p = parsearConsumo(RESP).productos[1] as unknown as Record<string, unknown>
     expect('empleado' in p).toBe(false)
   })
-  it('«debió gastarse» es siempre null (nunca un cero): llega con las recetas', () => {
-    const c = parsearConsumo({ ...RESP, productos: [fila({ debio: 5 })] })
-    expect(c.productos[0].debio).toBeNull()
+  it('sin la 322 no hay «debió gastarse»: null, no un cero ni un total', () => {
+    expect(parsearConsumo({ ...RESP, productos: [fila({ debio: 5 })] }).debio).toBeNull()
   })
   it('vacío no es cero: sin dato queda null', () => {
     const c = parsearConsumo({ ...RESP, productos: [fila({ habia: null, se_gasto: '', colones: undefined })] })

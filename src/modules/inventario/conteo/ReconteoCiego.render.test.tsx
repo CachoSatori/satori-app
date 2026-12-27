@@ -111,6 +111,8 @@ describe('sin señal y dos tablets', () => {
     await tecla(u, '9'); await guardar(u)
     await waitFor(() => expect(screen.getByTestId('estado-L1').textContent).toBe('Recontado')); expect(screen.getByTestId('esperando-L1')).toBeTruthy()
     expect((screen.getByRole('button', { name: /Heladera/ }) as HTMLButtonElement).disabled).toBe(true); expect(s.fuente.almacen.leer()).toHaveLength(1)
+    await u.click(screen.getByRole('button', { name: 'Terminar conteo de Barra' })); await u.click(screen.getByRole('button', { name: 'Sí, terminé' }))
+    expect(s.fuente.almacen.leer().map(i => i.envio.reconteo)).toEqual([{ pedido: 'ped-1' }])      // «Terminar» no lo repite como un número suelto
     s.srv.senal(true); const antes = s.srv.recibidos.length; window.dispatchEvent(new Event('online')); await waitFor(() => expect(s.q('p1')).toBe(9))
     expect(s.srv.recibidos.slice(antes)).toHaveLength(1); expect(s.fuente.almacen.leer()).toEqual([]); expect(new Set(s.srv.recibidos.map(i => i.id)).size).toBe(1)
   })

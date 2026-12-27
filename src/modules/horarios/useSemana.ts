@@ -1,75 +1,62 @@
-// Horarios · la semana en pantalla: lo leído de la base + la cola de cambios del borrador, que vive en el aparato (IndexedDB) hasta
-// que la base la confirma. Sin señal se lee lo último y se sigue armando; armar, publicar y cambiar una publicada piden señal.
+// Horarios · la semana en pantalla: lo leído de la base + los cambios del borrador, que guarda y manda `colas.ts` (también con otra
+// pantalla abierta). Sin señal se lee lo último y se sigue armando; armar, publicar y cambiar una publicada piden señal.
 // Todo va separado por usuario: en un aparato compartido, el personal no ve el borrador que dejó guardado la gerencia.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { idbDelete, idbGet, idbPut, STORES } from '../../shared/offline/idb'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { idbGet, idbPut, STORES } from '../../shared/offline/idb'
 import { editarSemana, leerSemana, type Res } from '../../shared/api/horarios'
+import { cargar, claveVista, escucharVista, estadoDe, mandar as mandarCola, modificar, suscribir, type Donde, type EstadoCola } from './colas'
 import { aplicarOps, nuevaOp, trasEnviar, type Tope } from './logica'
 import type { Op, Turno, Vista } from './tipos'
 
-const claveVista = (u: string, local: string, lunes: string | null) => `hor:vista:${u}:${local}:${lunes ?? 'inicial'}`
-const claveCola = (u: string, local: string, lunes: string) => `hor:cola:${u}:${local}:${lunes}`
 const leerCache = <T,>(k: string) => idbGet<T>(STORES.cache, k).catch(() => undefined)
-const CADA_MS = 60_000, REINTENTO_MS = 15_000, POR_TANDA = 200
+const CADA_MS = 60_000
+const SIN_COLA: EstadoCola = { ops: [], topes: [], fallo: null, guardada: true }
 
 export interface Edicion { turno: Turno; accion: 'guardar' | 'quitar' }
 
 export function useSemana(usuario: string, local: string, pedida: string | null) {
   const [base, setBase] = useState<Vista | null>(null)
-  const [cola, setColaEstado] = useState<Op[]>([])
-  const [topes, setTopes] = useState<Tope[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [errorLeer, setErrorLeer] = useState<string | null>(null)
   const [viejaDe, setViejaDe] = useState<number | null>(null)   // leída del aparato: cuándo se guardó
-  const [sinRed, setSinRed] = useState(false)
-  const [faltaMotivo, setFaltaMotivo] = useState(false)          // otro la publicó mientras había cambios sin mandar
-  const [guardada, setGuardada] = useState(true)                 // ¿la cola quedó escrita en el aparato?
-  const colaRef = useRef<Op[]>([]), enviando = useRef<Promise<boolean> | null>(null), vivo = useRef(true), baseRef = useRef<Vista | null>(null)
+  const [sinRedLeer, setSinRedLeer] = useState(false)
+  const [ajeno, setAjeno] = useState(false)                      // llegó algo de otra persona desde que se abrió «Publicar»
+  const vivo = useRef(true), baseRef = useRef<Vista | null>(null)
+  const lunes = base?.lunes ?? null
+  const donde = useMemo<Donde | null>(() => (lunes ? { usuario, local, lunes } : null), [usuario, local, lunes])
+  const cola = useSyncExternalStore(suscribir, () => (donde ? estadoDe(donde) : SIN_COLA))
 
-  const poner = useCallback((v: Vista) => {
+  /** `propios` = cuánto pudo subir la revisión por lo que hicimos nosotros; si subió más, hay algo de otro. */
+  const recibir = useCallback((v: Vista, propios: number) => {
+    const antes = baseRef.current
+    if (antes?.lunes === v.lunes && antes.semana && v.semana) {
+      if ((v.semana.revision ?? 0) < (antes.semana.revision ?? 0)) return   // una lectura que salió antes y llegó tarde
+      if ((v.semana.revision ?? 0) > (antes.semana.revision ?? 0) + propios && vivo.current) setAjeno(true)
+    }
     baseRef.current = v
-    if (vivo.current) { setBase(v); setViejaDe(null); setError(null) }
+    if (vivo.current) { setBase(v); setViejaDe(null); setErrorLeer(null); setSinRedLeer(false) }
     void idbPut(STORES.cache, { v, ts: Date.now() }, claveVista(usuario, local, v.lunes)).catch(() => undefined)
   }, [usuario, local])
-  const setCola = useCallback((ops: Op[], lunes: string) => {
-    colaRef.current = ops
-    if (vivo.current) setColaEstado(ops)
-    const k = claveCola(usuario, local, lunes)
-    void (ops.length ? idbPut(STORES.cache, ops, k) : idbDelete(STORES.cache, k)).then(() => vivo.current && setGuardada(true), () => vivo.current && setGuardada(false))
+  /** Una semana que devolvió una acción propia (armar, publicar): reemplaza sin comparar. */
+  const poner = useCallback((v: Vista) => recibir(v, Infinity), [recibir])
+
+  useEffect(() => (donde ? escucharVista(donde, recibir) : undefined), [donde, recibir])
+
+  const mandar = useCallback((motivo: string | null = null): Promise<boolean> => {
+    const v = baseRef.current
+    return v ? mandarCola({ usuario, local, lunes: v.lunes }, motivo) : Promise.resolve(true)
   }, [usuario, local])
 
-  /** Manda lo pendiente. true = no quedó nada por mandar. Uno a la vez. */
-  const mandar = useCallback((motivo: string | null = null): Promise<boolean> => {
-    if (enviando.current) return enviando.current   // la tanda en curso sigue hasta vaciar la cola
-    const tarea = async (): Promise<boolean> => {
-      while (colaRef.current.length > 0 && baseRef.current) {
-        const lunes = baseRef.current.lunes, tanda = colaRef.current.slice(0, POR_TANDA)
-        const r = await editarSemana(local, lunes, tanda, motivo)
-        if (!r.ok) {
-          if (vivo.current) { setSinRed(r.red); setFaltaMotivo(r.detalle === 'falta_motivo'); if (!r.red && r.detalle !== 'falta_motivo') setError(r.error) }
-          return false
-        }
-        const { resultados, ...v } = r.dato
-        const q = trasEnviar(colaRef.current, tanda, resultados, v.turnos)
-        poner(v); setCola(q.cola, lunes)
-        if (vivo.current) { setSinRed(false); setFaltaMotivo(false); if (q.topes.length) setTopes(t => [...t.filter(x => !q.topes.some(y => y.turno === x.turno)), ...q.topes]) }
-      }
-      return true
-    }
-    const p = tarea().finally(() => { enviando.current = null })
-    enviando.current = p
-    return p
-  }, [local, poner, setCola])
-
   const releer = useCallback(async (): Promise<void> => {
-    if (colaRef.current.length > 0) { await mandar(); return }
-    const r = await leerSemana(local, baseRef.current?.lunes ?? pedida)
+    const d = baseRef.current && { usuario, local, lunes: baseRef.current.lunes }
+    if (d) { await cargar(d); if (estadoDe(d).ops.length > 0) { await mandar(); return } }
+    const r = await leerSemana(local, d?.lunes ?? pedida)
     if (!vivo.current) return
-    if (r.ok) { setSinRed(false); if (colaRef.current.length === 0 && !enviando.current) poner(r.dato) }
-    else if (r.red) setSinRed(true)
-    else setError(r.error)
-  }, [local, pedida, mandar, poner])
+    if (r.ok) { if (!d || estadoDe(d).ops.length === 0) recibir(r.dato, 0); else setSinRedLeer(false) }
+    else if (r.red) setSinRedLeer(true)
+    else setErrorLeer(r.error)
+  }, [usuario, local, pedida, mandar, recibir])
 
-  // Al abrir: lo del aparato al instante si no hay señal; si no, lo de la base
+  // Al abrir: lo de la base; si no hay señal, lo último que quedó en el aparato
   useEffect(() => {
     vivo.current = true
     let sigue = true
@@ -79,47 +66,46 @@ export function useSemana(usuario: string, local: string, pedida: string | null)
       let v: Vista | null = null
       if (r.ok) { v = r.dato; poner(v); if (pedida === null) void idbPut(STORES.cache, { lunes: v.lunes }, claveVista(usuario, local, null)).catch(() => undefined) }
       else if (r.red) {
-        const lunes = pedida ?? (await leerCache<{ lunes: string }>(claveVista(usuario, local, null)))?.lunes ?? null
-        const c = lunes ? await leerCache<{ v: Vista; ts: number }>(claveVista(usuario, local, lunes)) : undefined
+        const l = pedida ?? (await leerCache<{ lunes: string }>(claveVista(usuario, local, null)))?.lunes ?? null
+        const c = l ? await leerCache<{ v: Vista; ts: number }>(claveVista(usuario, local, l)) : undefined
         if (!sigue) return
-        setSinRed(true)
-        if (c) { v = c.v; baseRef.current = v; setBase(v); setViejaDe(c.ts) } else setError('Sin señal y sin esta semana guardada en el aparato.')
-      } else setError(r.error)
+        setSinRedLeer(true)
+        if (c) { v = c.v; baseRef.current = v; setBase(v); setViejaDe(c.ts) } else setErrorLeer('Sin señal y sin esta semana guardada en el aparato.')
+      } else setErrorLeer(r.error)
       if (!v || v.acceso !== 'edita') return
-      const pend = await leerCache<Op[]>(claveCola(usuario, local, v.lunes))
-      if (!sigue || !pend?.length) return
-      colaRef.current = pend; setColaEstado(pend)
-      if (r.ok) void mandar()
+      const d = { usuario, local, lunes: v.lunes }
+      await cargar(d)
+      if (r.ok && estadoDe(d).ops.length > 0) void mandarCola(d)
     })()
     return () => { sigue = false; vivo.current = false }
-  }, [usuario, local, pedida, poner, mandar])
+  }, [usuario, local, pedida, poner])
 
-  // Otro aparato puede estar tocando lo mismo: se relee al volver a la pantalla y cada minuto; con cambios sin mandar, se reintenta
+  // Otro aparato puede estar tocando lo mismo: se relee al volver a la pantalla y cada minuto
   useEffect(() => {
     const ya = () => { if (document.visibilityState !== 'hidden') void releer() }
-    const t = setInterval(ya, cola.length > 0 && sinRed ? REINTENTO_MS : CADA_MS)
+    const t = setInterval(ya, CADA_MS)
     window.addEventListener('online', ya); document.addEventListener('visibilitychange', ya)
     return () => { clearInterval(t); window.removeEventListener('online', ya); document.removeEventListener('visibilitychange', ya) }
-  }, [releer, cola.length, sinRed])
+  }, [releer])
 
-  const vista = useMemo<Vista | null>(() => (base && cola.length ? { ...base, turnos: aplicarOps(base.turnos, cola) } : base), [base, cola])
+  const vista = useMemo<Vista | null>(() => (base && cola.ops.length ? { ...base, turnos: aplicarOps(base.turnos, cola.ops) } : base), [base, cola.ops])
 
   /** Cambios del borrador: se ven ya y se mandan solos. */
   const cambiar = useCallback((eds: readonly Edicion[]) => {
     const v = baseRef.current
     if (!v || eds.length === 0) return
-    let c = colaRef.current
-    for (const e of eds) c = [...c, nuevaOp(c, e.turno, e.accion, crypto.randomUUID())]
-    setTopes(t => t.filter(x => !eds.some(e => e.turno.id === x.turno)))
-    setCola(c, v.lunes)
-    void mandar()
-  }, [mandar, setCola])
+    const d = { usuario, local, lunes: v.lunes }
+    const nuevas: Op[] = []
+    for (const e of eds) nuevas.push(nuevaOp([...estadoDe(d).ops, ...nuevas], e.turno, e.accion, crypto.randomUUID()))
+    void modificar(d, g => ({ ops: [...g.ops, ...nuevas], topes: g.topes.filter(x => !eds.some(e => e.turno.id === x.turno)) }))
+    void mandarCola(d)
+  }, [usuario, local])
 
   /** Cambios de una semana publicada: con motivo y con señal, sin cola. */
   const cambiarPublicada = useCallback(async (eds: readonly Edicion[], motivo: string): Promise<Res<Tope[]>> => {
     const v = baseRef.current!
-    let ops: Op[] = []
-    for (const e of eds) ops = [...ops, nuevaOp(ops, e.turno, e.accion, crypto.randomUUID())]
+    const ops: Op[] = []
+    for (const e of eds) ops.push(nuevaOp(ops, e.turno, e.accion, crypto.randomUUID()))
     const r = await editarSemana(local, v.lunes, ops, motivo)
     if (!r.ok) return r.red ? { ...r, error: 'Se cortó la señal. Cuando vuelva, mirá si el cambio entró antes de repetirlo.' } : r
     const { resultados, ...nueva } = r.dato
@@ -127,11 +113,23 @@ export function useSemana(usuario: string, local: string, pedida: string | null)
     return { ok: true, dato: trasEnviar([], ops, resultados, nueva.turnos).topes }
   }, [local, poner])
 
-  const descartarPendientes = useCallback(() => { const v = baseRef.current; if (v) { setCola([], v.lunes); setFaltaMotivo(false); setError(null) } }, [setCola])
+  const quitar = useCallback((f: (t: Tope) => boolean, conOps: boolean) => {
+    const v = baseRef.current
+    if (v) void modificar({ usuario, local, lunes: v.lunes }, g => ({ ops: conOps ? [] : g.ops, topes: g.topes.filter(t => !f(t)) }))
+  }, [usuario, local])
+  const descartarPendientes = useCallback(() => quitar(() => true, true), [quitar])
+  const quitarTope = useCallback((turno: string) => quitar(t => t.turno === turno, false), [quitar])
   /** La revisión de lo último que confirmó la base: con esa se publica o se rehace. */
   const revision = useCallback(() => baseRef.current?.semana?.revision ?? 0, [])
-  const quitarTope = useCallback((turno: string) => setTopes(t => t.filter(x => x.turno !== turno)), [])
+  const yaLoVi = useCallback(() => setAjeno(false), [])
 
-  return { vista, base, pendientes: cola.length, topes, error, viejaDe, sinRed, faltaMotivo, guardada, revision, poner, mandar, releer, cambiar, cambiarPublicada, descartarPendientes, quitarTope }
+  const { fallo } = cola, hay = cola.ops.length > 0
+  return {
+    vista, base, pendientes: cola.ops.length, topes: cola.topes, viejaDe, guardada: cola.guardada, ajeno, yaLoVi,
+    error: errorLeer ?? (hay && fallo && !fallo.red && fallo.detalle !== 'falta_motivo' ? fallo.error : null),
+    sinRed: sinRedLeer || (hay && !!fallo?.red),
+    faltaMotivo: hay && fallo?.detalle === 'falta_motivo',          // otro la publicó mientras había cambios sin mandar
+    revision, poner, mandar, releer, cambiar, cambiarPublicada, descartarPendientes, quitarTope,
+  }
 }
 export type SemanaViva = ReturnType<typeof useSemana>

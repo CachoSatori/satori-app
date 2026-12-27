@@ -11,6 +11,7 @@ import { horaCR, dateCR } from '../../shared/utils'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import { useAngosto } from '../inventario/useAngosto'
+import { HorariosSinMandar } from './EnvioHorarios'
 import GrillaSemana from './GrillaSemana'
 import Hoja from './Hoja'
 import HojaElegir from './HojaElegir'
@@ -22,7 +23,7 @@ import ListaDias from './ListaDias'
 import PanelPersonas from './PanelPersonas'
 import Plantillas from './Plantillas'
 import {
-  avisosDe, cambioEnPalabras, diaCorto, filasDe, FRENO, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Arrastre, type Fila,
+  avisosDe, cambioEnPalabras, diaCorto, filasDe, FRENO, reglaEnPalabras, vaciadoEnPalabras, horario, lunesDe, NOMBRE_TEMPORADA, nombresCortos, rotuloSemana, sePisan, sinCubrir, sumarDias, temporadaDe, TEMPORADAS, type Arrastre, type Fila,
 } from './logica'
 import type { Area, Curva, Temporada, Turno, Vaciado, Vista } from './tipos'
 import { useSemana, type Edicion } from './useSemana'
@@ -58,6 +59,7 @@ export default function HorariosModule() {
           ? <select aria-label="Local" value={local ?? ''} onChange={e => ir({ local: e.target.value, semana: null })}>{locales.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}</select>
           : <span className="est-nota">{nombre}</span>}
       </header>
+      {params.get('vista') === 'plantillas' && <HorariosSinMandar />}
       {fallo && <ErrorLectura titulo="No se pudieron leer los locales." onReintentar={() => void cargar()}>Revisá la señal.</ErrorLectura>}
       {locales && !local && <Aviso tipo="atencion" titulo="No tenés un local asignado.">Pedile a la gerencia que te lo asigne.</Aviso>}
       {local && (params.get('vista') === 'plantillas'
@@ -113,25 +115,24 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
   const cambiar = (eds: Edicion[]) => {
     setDicho(null)
     if (eds.length === 0) return cerrar()
-    if (publicada) { setError(null); setAbierta({ que: 'motivo', eds }) } else { s.cambiar(eds); if (abierta?.que !== 'publicar') cerrar() }
+    // publicada por otro con cambios míos esperando: van todos juntos, con un solo motivo
+    if (publicada && s.pendientes > 0) { s.cambiar(eds); setError(null); setAbierta({ que: 'motivo', eds: [] }) }
+    else if (publicada) { setError(null); setAbierta({ que: 'motivo', eds }) } else { s.cambiar(eds); if (abierta?.que !== 'publicar') cerrar() }
   }
   const armar = async (modo: 'plantilla' | 'copiar', t: Temporada, reemplazar: number | null) => {
     setOcupado(true); setError(null)
     const r = await armarSemana(local, v.lunes, modo, t, reemplazar)
     setOcupado(false)
-    if (r.ok) { const { vaciados: x, ...n } = r.dato; s.poner(n); setVaciados(x); setAbierta(null) }
+    if (r.ok) { const { vaciados: x, ...n } = r.dato; s.descartarPendientes(); s.poner(n); setVaciados(x); setAbierta(null) }
     else if (r.detalle === 'ya_hay' || r.detalle === 'cambio' || r.detalle === 'publicada') { await s.releer(); setAbierta(null); setDicho('Otra persona armó esta semana mientras tanto: esto es lo que hay.') }
     else setError(r.error)
   }
   const publicar = async (motivo: string | null) => {
     setOcupado(true); setError(null)
-    const habia = s.pendientes > 0, vista0 = s.revision()
-    if (!(await s.mandar())) { setOcupado(false); setError('Hay cambios que todavía no se guardaron. Esperá la señal y probá de nuevo.'); return }
-    // lo propio recién mandado sube la revisión en uno; si subió más, hay algo de otra persona que acá todavía no se vio
-    if (s.revision() > vista0 + (habia ? 1 : 0)) { setOcupado(false); setError('Otra persona cambió la semana mientras tanto. Miralo y volvé a tocar «Publicar».'); return }
-    const r: Res<Vista> = await publicarSemana(local, v.lunes, s.revision(), motivo)
+    // El botón no deja llegar acá con algo propio en camino o sin resolver, ni con algo ajeno sin ver (HojaPublicar)
+    const r: Res<Vista & { vaciados?: Vaciado[] }> = await publicarSemana(local, v.lunes, s.revision(), motivo)
     setOcupado(false)
-    if (r.ok) s.poner(r.dato)
+    if (r.ok) { const { vaciados: x, ...n } = r.dato; s.poner(n); setVaciados(x ?? []) }
     else { setError(r.error); if (r.detalle === 'cambio' || r.red) await s.releer() }
   }
   const conMotivo = async (eds: Edicion[], motivo: string) => {
@@ -171,7 +172,8 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
         {v.semana && <Pildora estado={publicada ? 'pagado' : 'pendiente'}>{publicada ? 'Publicada' : 'Borrador'}</Pildora>}
       </div>
 
-      {s.sinRed && <Aviso tipo="atencion" titulo="Sin señal.">{edita && v.semana && !publicada ? 'Podés seguir armando: queda en este aparato y se manda solo cuando vuelva.' : 'Se ve lo último que se leyó.'}{s.viejaDe && ` Leído el ${diaCorto(dateCR(s.viejaDe))} a las ${horaCR(s.viejaDe)}.`}</Aviso>}
+      <HorariosSinMandar menos={`${local}|${v.lunes}`} />
+      {s.sinRed && <Aviso tipo="atencion" titulo="Sin señal.">{edita && v.semana && !publicada ? 'Podés seguir armando: queda en este aparato y se manda solo cuando vuelva, con la app abierta en cualquier pantalla.' : 'Se ve lo último que se leyó.'}{s.viejaDe && ` Leído el ${diaCorto(dateCR(s.viejaDe))} a las ${horaCR(s.viejaDe)}.`}</Aviso>}
       {!s.guardada && s.pendientes > 0 && <Aviso tipo="error" titulo="Este aparato no pudo guardar los cambios.">No cierres la pantalla hasta que diga «Guardado».</Aviso>}
       {s.error && <Aviso tipo="error" titulo={s.error}>{s.pendientes > 0 && <Boton variante="texto" onClick={s.descartarPendientes}>Descartar mis {s.pendientes} cambios sin guardar</Boton>}</Aviso>}
       {s.faltaMotivo && <Aviso tipo="atencion" titulo="Otra persona publicó esta semana.">Tenés {s.pendientes} cambios sin mandar.
@@ -190,8 +192,8 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
         )
       })}
       {vaciados.length > 0 && (
-        <Aviso tipo="atencion" titulo={vaciados.length === 1 ? 'Un turno quedó sin cubrir al copiar:' : `${vaciados.length} turnos quedaron sin cubrir al copiar:`}>
-          <ul>{vaciados.map((x, i) => <li key={i}>{x.puesto} {horario(x)} del {diaCorto(x.dia)}: {x.nombre.split(' ')[0]} {x.por === 'baja' ? 'está de baja' : x.por === 'se_pisa' ? 'ya tiene otro turno a esa hora' : 'ya no es de este local'}</li>)}</ul>
+        <Aviso tipo="atencion" titulo={`${publicada ? 'Al publicar' : 'Al copiar'}, ${vaciados.length === 1 ? 'un turno no quedó como estaba:' : `${vaciados.length} turnos no quedaron como estaban:`}`}>
+          <ul>{vaciados.map((x, i) => <li key={i}>{vaciadoEnPalabras(x)}</li>)}</ul>
           <Boton variante="texto" onClick={() => setVaciados([])}>Entendido</Boton>
         </Aviso>
       )}
@@ -227,7 +229,7 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
                 {edita && <small role="status">{s.pendientes > 0 ? (s.sinRed ? `${s.pendientes} sin mandar` : 'Guardando…') : 'Guardado'}</small>}</span>
               {angosto && <Boton onClick={() => setAbierta({ que: 'personas' })}>Personas{conAviso.size > 0 && ' ⚠'}</Boton>}
               {publicada ? <Boton variante="primario" onClick={() => void compartir()}>Compartir imagen</Boton>
-                : edita && <Boton variante="primario" onClick={() => { setError(null); setAbierta({ que: 'publicar' }) }}>Publicar</Boton>}
+                : edita && <Boton variante="primario" onClick={() => { setError(null); s.yaLoVi(); setAbierta({ que: 'publicar' }) }}>Publicar</Boton>}
             </div>
           )}
         </>
@@ -236,18 +238,25 @@ function Semana({ usuario, local, nombreLocal, pedida, onSemana, onPlantillas }:
       {celda && filaDe(celda) && <HojaElegir key={celda.id} v={v} fila={filaDe(celda)!} turno={celda} onCambiar={cambiar} onCerrar={cerrar} />}
       {abierta?.que === 'agregar' && <HojaTurno v={v} diaNuevo={abierta.dia} onCambiar={cambiar} onCerrar={cerrar} />}
       {abierta?.que === 'personas' && <Hoja titulo="Personas" onCerrar={cerrar}><PanelPersonas v={v} /></Hoja>}
-      {abierta?.que === 'publicar' && <HojaPublicar v={v} ocupado={ocupado} error={error} sinRed={s.sinRed} onQuitar={cambiar} onPublicar={m => void publicar(m)} onCompartir={() => void compartir()} onCerrar={cerrar} />}
+      {abierta?.que === 'publicar' && <HojaPublicar v={v} ocupado={ocupado} error={error} sinRed={s.sinRed} enCamino={s.pendientes} sinResolver={s.topes.length} ajeno={s.ajeno} vaciados={vaciados} onQuitar={cambiar} onPublicar={m => void publicar(m)} onCompartir={() => void compartir()} onCerrar={cerrar} />}
       {abierta?.que === 'motivo' && <HojaMotivo titulo="¿Por qué cambia?" nota="La semana está publicada. Queda escrito quién lo cambió, cuándo y por qué." ocupado={ocupado} error={error} onCerrar={cerrar}
-        onListo={m => { if (abierta.eds.length) void conMotivo(abierta.eds, m); else { setAbierta(null); void s.mandar(m) } }} />}
+        reglas={reglasDe(v, abierta.eds)} onListo={m => { if (abierta.eds.length) void conMotivo(abierta.eds, m); else { setAbierta(null); void s.mandar(m) } }} />}
       {abierta?.que === 'rehacer' && <Hoja titulo="Volver a armar desde cero" onCerrar={cerrar}>
         <Aviso tipo="atencion" titulo="Se borra lo que armaste en esta semana.">No se puede deshacer.</Aviso>
         <Armar v={v} ocupado={ocupado || s.pendientes > 0} sinRed={s.sinRed} error={error} onArmar={(m, t) => void armar(m, t, s.revision())} />
       </Hoja>}
       {abierta?.que === 'cambios' && <Hoja titulo="Historial de la semana" onCerrar={cerrar}>
-        <ul className="hor-historial">{v.cambios!.map((c, i) => <li key={i}><strong>{cambioEnPalabras(c)}</strong>{c.motivo && <span>«{c.motivo}»</span>}<small>{c.por} · {diaCorto(dateCR(c.en))}, {horaCR(c.en)}</small></li>)}</ul>
+        <ul className="hor-historial">{v.cambios!.map((c, i) => <li key={i}><strong>{cambioEnPalabras(c)}</strong>{(c.avisos ?? []).map((a, k) => <span key={k} className="hor-ojo">Pasa la regla: {reglaEnPalabras(a)}</span>)}{c.motivo && <span>«{c.motivo}»</span>}<small>{c.por} · {diaCorto(dateCR(c.en))}, {horaCR(c.en)}</small></li>)}</ul>
       </Hoja>}
     </>
   )
+}
+
+/** Las reglas del dueño que pasan las personas de este cambio, con el cambio adentro (sin cambio propio: lo que ya está en pantalla). */
+function reglasDe(v: Vista, eds: readonly Edicion[]): string[] {
+  const turnos = eds.reduce<Turno[]>((ts, e) => [...ts.filter(t => t.id !== e.turno.id), ...(e.accion === 'guardar' ? [e.turno] : [])], v.turnos)
+  const puestas = new Set(eds.filter(e => e.accion === 'guardar').map(e => e.turno.empleado_id))
+  return avisosDe({ ...v, turnos }).filter(a => a.pideMotivo && (eds.length === 0 || puestas.has(a.empleado_id))).map(a => a.texto)
 }
 
 /** Copiar la última semana (lo de siempre) o arrancar de la plantilla de la temporada. */

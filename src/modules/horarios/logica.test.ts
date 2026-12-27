@@ -2,7 +2,7 @@
 // las dos cambia sola, la pantalla diría una cosa y la base otra.
 import { describe, expect, it } from 'vitest'
 import {
-  aplicarOps, avisosDe, cambioEnPalabras, candidatos, cuentas, filasDe, horario, indiceDia, lunesDe, nombresCortos, nuevaOp, picoDe, rotuloSemana, sePisan, sumarDias, temporadaDe, trasEnviar,
+  aplicarOps, avisosDe, cambioEnPalabras, candidatos, cuentas, filasDe, horario, indiceDia, lunesDe, nombresCortos, nuevaOp, picoDe, rotuloSemana, sePisan, sumarDias, temporadaDe, trasEnviar, vaciadoEnPalabras,
 } from './logica'
 import type { Op, Puesto, Turno, TurnoFuera, Vista } from './tipos'
 
@@ -141,6 +141,14 @@ describe('la cola del borrador', () => {
     expect(trasEnviar([o1], [o1], [choque], [a])).toMatchObject({ cola: [], topes: [{ turno: 'a', estado: 'choque' }] })
     expect(trasEnviar([o1, o2], [o1, o2], [{ ...choque, estado: 'frena', por: 'se_pisa' }, { op: 'o2', turno: 'a', estado: 'ok', por: null }], [a]).topes).toEqual([])
   })
+})
+
+it('lo que no quedó como estaba, en palabras', () => {
+  const x = { nombre: 'Ana Ficticia', dia: L, puesto: 'Salón', entrada: '16:00', salida: '22:00' }
+  expect((['baja', 'otro_local', 'se_pisa', 'puesto'] as const).map(por => vaciadoEnPalabras({ ...x, por }))).toEqual([
+    'Salón 16–22 del lun 4, sin cubrir: Ana está de baja', 'Salón 16–22 del lun 4, sin cubrir: Ana ya no es de este local',
+    'Salón 16–22 del lun 4, sin cubrir: Ana ya tiene otro turno a esa hora', 'Salón 16–22 del lun 4 (Ana): no se copió, ese puesto ya no se usa'])
+  expect(vaciadoEnPalabras({ ...x, nombre: null, por: 'puesto' })).toBe('Salón 16–22 del lun 4: no se copió, ese puesto ya no se usa')
 })
 
 it('el rastro en palabras', () => {

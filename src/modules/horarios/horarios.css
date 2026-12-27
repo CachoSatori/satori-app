@@ -25,7 +25,7 @@
 
 .hor-chips, .hor-filtros > div { display: flex; flex-wrap: wrap; gap: var(--e-2); }
 .hor-filtros { padding: var(--e-1) 0 var(--e-2); }
-.hor-chip { min-height: 40px; padding: 0 14px; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-papel); color: var(--c-tinta); font-size: 14px; }
+.hor-chip { min-height: 44px; min-width: 44px; padding: 0 14px; border: 1px solid var(--c-linea); border-radius: 999px; background: var(--c-papel); color: var(--c-tinta); font-size: 14px; }
 .hor-chip[aria-pressed='true'] { background: var(--c-tinta); border-color: var(--c-tinta); color: var(--c-crema); }
 
 /* Tira de días y lista (teléfono) */
@@ -108,9 +108,9 @@
 .hor-hoja-pie .est-btn { padding: 0 12px; font-size: 14px; }
 .hor-hoja-pie .est-btn.peligro { margin-left: auto; }
 @media (min-width: 761px) { .hor-fondo { align-items: stretch; justify-content: flex-end; } .hor-hoja { max-width: 420px; max-height: none; border-top: 0; border-left: 1px solid var(--c-oro); } .hor-hoja-cuerpo { flex: 1; } }
-.hor-tambien { display: flex; align-items: center; gap: 4px; padding: var(--e-1) 0 var(--e-2); }
-.hor-tambien .est-etq { margin-right: var(--e-1); }
-.hor-dia-chip { flex: 1; max-width: 44px; height: 42px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); color: var(--c-gris); font-size: 15px; }
+.hor-tambien { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: var(--e-1) 0 var(--e-2); }
+.hor-tambien .est-etq { flex-basis: 100%; }
+.hor-dia-chip { flex: 1; min-width: 44px; max-width: 64px; height: 44px; border: 1px solid var(--c-linea); border-radius: var(--radio); background: var(--c-papel); color: var(--c-gris); font-size: 15px; }
 .hor-dia-chip[aria-pressed='true'] { background: var(--c-tinta); border-color: var(--c-tinta); color: var(--c-crema); }
 .hor-persona { width: 100%; min-height: 46px; display: flex; align-items: center; gap: var(--e-2); padding: 0; border: 0; border-bottom: 1px solid var(--c-linea); background: none; color: var(--c-tinta); font-size: 16px; text-align: left; }
 .hor-persona-n { font-weight: 600; }
@@ -144,14 +144,14 @@
 .hor-topes .hor-mas-menos { flex-direction: row-reverse; }
 .hor-topes .hor-mas-menos button { width: 44px; }
 .hor-pt { border: 0; border-bottom: 1px solid var(--c-linea); padding: var(--e-3) 0; margin: 0; min-width: 0; }
-.hor-pt-cab { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.hor-pt-cab { display: grid; grid-template-columns: 1fr 1fr 44px; gap: 6px; }
 .hor-pt-cab > * { min-width: 0; width: 100%; padding: 0 var(--e-2); }
-@media (min-width: 600px) { .hor-pt-cab { grid-template-columns: 1.2fr 1fr 1fr 1.1fr; } }
+@media (min-width: 600px) { .hor-pt-cab { grid-template-columns: 1.2fr 1fr 1fr 1.1fr 44px; } }
 .hor-pt-dias { display: flex; align-items: center; gap: 2px; margin-top: var(--e-2); }
 .hor-pt-dias > span { flex: 1; text-align: center; }
 .hor-pt-dias em { display: block; font: 500 12px var(--font-sans); color: var(--c-gris); }
 .hor-mas-menos { display: inline-flex; flex-direction: column; align-items: center; }
-.hor-mas-menos button { width: 100%; min-width: 40px; height: 40px; border: 1px solid var(--c-linea); background: var(--c-papel); color: var(--c-tinta); font-size: 18px; border-radius: var(--radio); }
+.hor-mas-menos button { width: 100%; min-width: 44px; height: 44px; border: 1px solid var(--c-linea); background: var(--c-papel); color: var(--c-tinta); font-size: 18px; border-radius: var(--radio); }
 .hor-mas-menos button:disabled { opacity: .35; }
 .hor-num { min-width: 28px; text-align: center; font: 600 16px/30px var(--font-sans); font-variant-numeric: tabular-nums; }
 .hor-cubre li { padding: var(--e-3) 0; border-bottom: 1px solid var(--c-linea); display: grid; gap: var(--e-2); }
@@ -161,4 +161,5 @@
 .hor-puestos small { color: var(--c-gris); font-size: 13px; }
 .hor-puestos li[data-baja] input { text-decoration: line-through; }
 .hor-junto { white-space: nowrap; }
-@media (max-width: 599px) { .hor-pt-cab > :first-child { order: -2; } .hor-pt-cab > :last-child { order: -1; } }
+@media (max-width: 599px) { .hor-pt-cab > :nth-child(1) { grid-area: 1 / 1; } .hor-pt-cab > :nth-child(4) { grid-area: 1 / 2; } .hor-pt-cab > :nth-child(5) { grid-area: 1 / 3; } .hor-pt-cab > :nth-child(2) { grid-area: 2 / 1; } .hor-pt-cab > :nth-child(3) { grid-area: 2 / 2; } }
+@media (pointer: coarse) { .hor-celda { min-height: 44px; line-height: 44px !important; } }

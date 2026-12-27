@@ -3,7 +3,7 @@
 // on call y prueba no cuentan; se miran los demás locales.
 import { sumarDias } from '../ventas/periodos'
 import { tramoDe } from '../ventas/temporadas'
-import type { Area, Cambio, Limites, Op, Persona, Puesto, ResultadoOp, Temporada, TipoTurno, Turno, TurnoFuera, Vista } from './tipos'
+import type { Vaciado, Area, Cambio, Limites, Op, Persona, Puesto, ResultadoOp, Temporada, TipoTurno, Turno, TurnoFuera, Vista } from './tipos'
 
 export { sumarDias }
 export const LIMITES_BASE: Limites = { max_turnos: 6, max_dobles: 1 }
@@ -268,6 +268,15 @@ export function cambioEnPalabras(c: Cambio): string {
   const a = c.antes!, antes = `${a.puesto} ${horario(a)} del ${diaCorto(a.dia)}`
   const quien = a.empleado === f.empleado ? (f.empleado ?? 'sin cubrir') : `${a.empleado ?? 'sin cubrir'} → ${f.empleado ?? 'sin cubrir'}`
   return antes === donde ? `${donde}: ${quien}` : `${antes} pasó a ${donde}: ${quien}`
+}
+
+export const reglaEnPalabras = (a: NonNullable<Cambio['avisos']>[number]) => `${a.nombre}, ${a.valor} ${a.regla} (máximo ${a.max})`
+
+/** Un turno que no quedó como estaba al copiar o al publicar, y por qué. */
+export function vaciadoEnPalabras(x: Vaciado): string {
+  const donde = `${x.puesto} ${horario(x)} del ${diaCorto(x.dia)}`, n = x.nombre?.split(' ')[0]
+  if (x.por === 'puesto') return `${donde}${n ? ` (${n})` : ''}: no se copió, ese puesto ya no se usa`
+  return `${donde}, sin cubrir: ${n} ${x.por === 'baja' ? 'está de baja' : x.por === 'se_pisa' ? 'ya tiene otro turno a esa hora' : 'ya no es de este local'}`
 }
 
 /** El pico de venta del día: «18–21 h: 64 %» (tres horas seguidas). null sin datos. */

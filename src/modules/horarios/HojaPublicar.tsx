@@ -2,14 +2,18 @@
 import { useMemo, useState } from 'react'
 import { Aviso, Boton } from '../../shared/ui/estandar'
 import Hoja from './Hoja'
-import { agrupados, avisosDe, diaCorto, diasDe, rotuloSemana, sinCubrir } from './logica'
+import { agrupados, avisosDe, diaCorto, diasDe, rotuloSemana, sinCubrir, vaciadoEnPalabras } from './logica'
 import type { Edicion } from './useSemana'
-import type { Vista } from './tipos'
+import type { Vaciado, Vista } from './tipos'
 
 const MOTIVOS = ['Semana pico', 'Falta gente', 'Lo pidió la persona']
 
-export default function HojaPublicar({ v, ocupado, error, sinRed, onQuitar, onPublicar, onCompartir, onCerrar }: {
+export default function HojaPublicar({ v, ocupado, error, sinRed, enCamino, sinResolver, ajeno, vaciados, onQuitar, onPublicar, onCompartir, onCerrar }: {
   v: Vista; ocupado: boolean; error: string | null; sinRed: boolean
+  /** Cambios propios todavía sin confirmar, y los que no entraron: con cualquiera de los dos no se publica. */
+  enCamino: number; sinResolver: number
+  /** Otra persona cambió la semana con esta hoja abierta. */
+  ajeno: boolean; vaciados: Vaciado[]
   onQuitar: (e: Edicion[]) => void; onPublicar: (motivo: string | null) => void; onCompartir: () => void; onCerrar: () => void
 }) {
   const [motivo, setMotivo] = useState('')
@@ -20,12 +24,15 @@ export default function HojaPublicar({ v, ocupado, error, sinRed, onQuitar, onPu
   if (v.semana?.estado === 'publicada') return (
     <Hoja titulo="Publicada" onCerrar={onCerrar} pie={<Boton variante="primario" ancho onClick={onCompartir}>Compartir imagen</Boton>}>
       <Aviso tipo="hecho" titulo={`La semana ${rotuloSemana(v.lunes)} ya la ve el equipo.`}>Mandá la imagen al grupo. Si después cambia algo, la app te pide el motivo.</Aviso>
+      {vaciados.length > 0 && <Aviso tipo="atencion" titulo="No quedó como estaba:"><ul>{vaciados.map((x, i) => <li key={i}>{vaciadoEnPalabras(x)}</li>)}</ul></Aviso>}
     </Hoja>
   )
-  const puede = !ocupado && !sinRed && cubiertos > 0 && (piden.length === 0 || motivo.trim().length >= 3)
+  const puede = !ocupado && !sinRed && enCamino === 0 && sinResolver === 0 && !ajeno && cubiertos > 0 && (piden.length === 0 || motivo.trim().length >= 3)
   return (
     <Hoja titulo={`Publicar · ${rotuloSemana(v.lunes)}`} onCerrar={onCerrar}
-      pie={<Boton variante="primario" ancho disabled={!puede} onClick={() => onPublicar(piden.length ? motivo.trim() : null)}>{ocupado ? 'Publicando…' : piden.length || faltan.length ? 'Publicar igual' : 'Publicar'}</Boton>}>
+      pie={<Boton variante="primario" ancho disabled={!puede} onClick={() => onPublicar(piden.length ? motivo.trim() : null)}>{ocupado ? 'Publicando…' : enCamino > 0 && !sinRed ? 'Guardando tus cambios…' : piden.length || faltan.length ? 'Publicar igual' : 'Publicar'}</Boton>}>
+      {sinResolver > 0 && <Aviso tipo="error" titulo={sinResolver === 1 ? 'Un cambio tuyo no entró.' : `${sinResolver} cambios tuyos no entraron.`}>Cerrá esta hoja, resolvelo arriba y después publicá.</Aviso>}
+      {ajeno && <Aviso tipo="atencion" titulo="Otra persona cambió la semana recién.">Cerrá esta hoja, miralo y volvé a tocar «Publicar».</Aviso>}
       <p className="hor-resumen"><strong>{cubiertos}</strong> turnos cubiertos{faltan.length === 0 && ' · no falta nadie'}</p>
       {piden.length > 0 && (
         <div className="hor-piden">

@@ -15,6 +15,7 @@ import { debeCambiarPassword } from './shared/api/altaEmpleado'
 import HomePage from './pages/HomePage'
 import AppShell from './shared/layout/AppShell'
 import { SIN_BOTON_INICIO, useMenuVisible } from './shared/layout/useMenuVisible'
+import EnvioHorarios from './modules/horarios/EnvioHorarios'
 import { ROLES_PULSO } from './modules/pulso/rolesPulso'
 
 // ── Lazy-loaded modules — each chunk only loads when navigated ─
@@ -261,6 +262,7 @@ export default function App() {
             <FloatingHomeBtn />
             <OfflineBannerSobreMenu />
             <AvisoVersionNueva />
+            <EnvioHorarios />
           </BrowserRouter>
         </DeletionNoteProvider>
       </ManagerOverrideProvider>

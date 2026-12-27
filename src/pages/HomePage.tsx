@@ -28,6 +28,7 @@ import { LugarInicio } from './LugarInicio'
 import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
 import { veSueltas } from '../shared/fe/sueltas'
 import { vePublicar } from './recetasParaPublicar'
+import { HorariosSinMandar } from '../modules/horarios/EnvioHorarios'
 import { cierresPendientes, type CierrePendiente } from '../shared/api/invCierre'
 import { NOMBRE_AREA, fechaLarga } from '../modules/inventario/conteo/conteoLogica'
 import type { AlertaInicio } from '../shared/api/club'
@@ -468,6 +469,7 @@ function Inicio() {
 
       <main className="home-main">
         <div className="inicio">
+          <HorariosSinMandar />
           {isManager && (
             <ResumenDelDia
               status={status}

@@ -32,7 +32,7 @@ export default function GrillaSemana({ v, filas, nombres, curva, conAviso, onCel
                     return (
                       <td key={dias[i]} data-sobre={sobre === t.id || undefined} {...soltar(t)}>
                         {onCelda
-                          ? <button type="button" className="hor-celda" data-vacia={!n || undefined} aria-label={`${rotuloFila(f)} ${horario(f)}, ${diaCorto(t.dia)}: ${n ?? 'sin cubrir'}`} title={t.era ? `Era ${t.era}, que ya no está activa` : undefined}
+                          ? <button type="button" className="hor-celda" data-vacia={!n || undefined} aria-label={`${rotuloFila(f)} ${horario(f)}, ${diaCorto(t.dia)}: ${n ?? 'sin cubrir'}`} title={t.era ? `Era ${t.era}, que ya no está en este local` : undefined}
                               draggable={!!t.empleado_id && !!onSoltar} onDragStart={e => { if (t.empleado_id) e.dataTransfer.setData(MIME, JSON.stringify({ persona: t.empleado_id, desde: t.id } satisfies Arrastre)) }} onClick={() => onCelda(f, t)}>{dentro}</button>
                           : <span className="hor-celda">{dentro}</span>}
                       </td>

@@ -73,10 +73,10 @@ export default function Plantillas({ local }: { local: string }) {
                 <input type="time" aria-label="Entra" value={t.entrada} onChange={e => fila(i, { entrada: e.target.value })} />
                 <input type="time" aria-label="Sale" value={t.salida} onChange={e => fila(i, { salida: e.target.value })} />
                 <select aria-label="Tipo" value={t.tipo} onChange={e => fila(i, { tipo: e.target.value as TipoTurno })}>{(Object.keys(NOMBRE_TIPO) as TipoTurno[]).map(x => <option key={x} value={x}>{NOMBRE_TIPO[x]}</option>)}</select>
+                {edita && <button type="button" className="hor-x" aria-label={`Quitar ${rot}`} onClick={() => cambio({ turnos: p.turnos.filter((_, k) => k !== i) })}>✕</button>}
               </div>
               <div className="hor-pt-dias">
                 {t.cantidades.map((c, d) => <span key={d}><em>{LETRAS[d]}</em><Mas valor={c} max={9} rotulo={`${rot} ${LETRAS[d]}`} fijo={!edita} onCambio={n => fila(i, { cantidades: t.cantidades.map((x, k) => (k === d ? n : x)) })} /></span>)}
-                {edita && <button type="button" className="hor-x" aria-label={`Quitar ${rot}`} onClick={() => cambio({ turnos: p.turnos.filter((_, k) => k !== i) })}>✕</button>}
               </div>
             </fieldset>
           )

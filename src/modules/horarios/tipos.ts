@@ -36,7 +36,7 @@ export interface TurnoFuera { empleado_id: string; dia: string; entrada: string;
 export interface FotoTurno { dia: string; puesto: string; entrada: string; salida: string; tipo: TipoTurno; empleado: string | null }
 export interface Cambio {
   accion: 'publicar' | 'cambiar' | 'agregar' | 'quitar'
-  antes: FotoTurno | null; despues: FotoTurno | null; avisos: unknown[] | null
+  antes: FotoTurno | null; despues: FotoTurno | null; avisos: { nombre: string; regla: 'turnos' | 'dobles'; valor: number; max: number }[] | null
   motivo: string | null; por: string | null; en: string
 }
 
@@ -54,7 +54,7 @@ export interface Vista {
 }
 export interface Limites { max_turnos: number; max_dobles: number }
 
-export interface Vaciado { nombre: string; por: 'baja' | 'otro_local' | 'se_pisa'; dia: string; puesto: string; entrada: string; salida: string }
+export interface Vaciado { nombre: string | null; por: 'baja' | 'otro_local' | 'se_pisa' | 'puesto'; dia: string; puesto: string; entrada: string; salida: string }
 
 /** Un cambio sobre una celda, como viaja a `hor_editar`. */
 export interface Op {

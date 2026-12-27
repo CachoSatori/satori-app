@@ -85,4 +85,5 @@ export const idbGet    = <T>(store: string, key: IDBValidKey) => tx<T | undefine
 export const idbPut    = (store: string, value: unknown, key?: IDBValidKey) => tx(store, 'readwrite', s => key !== undefined ? s.put(value, key) : s.put(value))
 export const idbDelete = (store: string, key: IDBValidKey) => tx(store, 'readwrite', s => s.delete(key))
 export const idbGetAll = <T>(store: string) => tx<T[]>(store, 'readonly', s => s.getAll() as IDBRequest<T[]>)
+export const idbKeys   = (store: string) => tx<IDBValidKey[]>(store, 'readonly', s => s.getAllKeys())
 export const idbCount  = (store: string) => tx<number>(store, 'readonly', s => s.count())

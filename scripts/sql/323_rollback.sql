@@ -1,6 +1,7 @@
 -- 323 · Vuelta atrás: el reconteo vuelve a ser como en la 307 (todo el lugar, con los números a la vista). Un pedido abierto sigue pedido,
 -- pero lo ya recontado de un pedido a medias no entra: hay que contarlo de nuevo. No borra lo que hicieron personas (regla de la 229): con
--- algún reconteo, la tabla se queda, sin acceso, como rastro; si no, se va. Con la 323 en el ledger de prod va como migración nueva (regla 10).
+-- algún reconteo, la tabla se queda, sin acceso, como rastro; si no, se va. Con la tabla ahí, la 323 se puede volver a aplicar: sigue sobre ella.
+-- Con la 323 en el ledger de prod va como migración nueva (regla 10).
 begin;
 do $guarda323r$
 begin
@@ -211,8 +212,30 @@ begin
       left join public._inv_conteo_empleados(d.location_id) e on e.id = q.contesto_empleado
      where q.id = any (v_ids)), '[]'::jsonb));
 end $$;
+create or replace function public.inv_aparato_lugares(p_credencial text, p_area text, p_empleado uuid)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare d public.inv_dispositivos := public._inv_lugares_aparato(p_credencial, p_area, p_empleado);
+begin
+  return jsonb_build_object(
+    'local', d.location_id, 'area', p_area,
+    'lugares', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', lg.id, 'nombre', lg.nombre, 'orden', lg.orden,
+               'conteo_abierto', ab.id is not null,
+               'productos', coalesce((
+                 select jsonb_agg(jsonb_build_object('id', p.id, 'nombre', p.nombre, 'unidad', p.unidad, 'orden', pl.orden,
+                                                     'contado', exists (select 1 from public.inv_conteo_lineas l
+                                                                         where l.envio_id = ab.id and l.producto_id = p.id))
+                                  order by pl.orden, p.nombre, p.id)
+                   from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
+                  where pl.lugar_id = lg.id and pl.activo and p.activo), '[]'::jsonb))
+             order by lg.orden, lg.nombre, lg.id)
+        from public.inv_lugares lg
+        left join lateral (select public._inv_lugar_envio_abierto(lg.id) as id) ab on true
+       where lg.location_id = d.location_id and lg.area = p_area and lg.baja_en is null), '[]'::jsonb));
+end $$;
 drop function public._inv_conteo_recibir(text, text[], uuid, uuid, jsonb), public._inv_reconteo_ajustar(text, text), public._inv_reconteo_resolver(uuid, uuid),
-  public._inv_reconteo_tapar(jsonb, date), public._inv_reconteo_abierto(uuid, date), public._inv_en_lugar(uuid, uuid);
+  public._inv_reconteo_tapar(jsonb, date), public._inv_reconteo_abierto(uuid, date), public._inv_lo_pedido(uuid, date), public._inv_en_lugar(uuid, uuid);
 do $rastro323$
 begin
   if not exists (select 1 from public.inv_conteo_reconteos) then drop table public.inv_conteo_reconteos; end if;

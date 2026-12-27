@@ -12,8 +12,9 @@
 --     en la cola, otra tablet) entra como siempre, pero no lo cumple: la marca pasa al envío nuevo.
 --   · Las respuestas esperan en el pedido hasta que está contado TODO lo pedido. Recién ahí entra un envío nuevo: lo recontado más
 --     lo que ya había, tal cual. Hasta entonces vale lo mismo que hoy (307): lo aprobado sigue valiendo, lo no aprobado no.
---   · Nada de lo que la base contesta al aparato trae el número anterior de lo pedido: ni la lista para contar, ni «la vez pasada»
---     (en un lugar aprobado, ese número es justo el de hoy), ni el resumen del cierre, ni las dudas, ni la respuesta del envío.
+--   · Nada de lo que la base contesta al aparato trae el número ni la respuesta anterior de lo pedido (`_inv_lo_pedido`, una sola lista): ni la
+--     lista para contar, ni «la vez pasada» (en un lugar aprobado, ese número es justo el de hoy), ni el resumen del cierre, ni las dudas, ni
+--     «Lugares y orden», ni la respuesta del envío.
 --   · Un producto que se dio de baja o salió del lugar no traba el pedido: queda «anulado» y se sigue con los demás.
 --   · «Contarlo de nuevo» desde una duda (314): el mismo envío, con `reconteo.propio`. Pedido y cumplido en el acto.
 -- NO cambia cómo cierra el jefe: _inv_cierre_resumen, inv_aparato_cierre_cerrar, _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas,
@@ -39,6 +40,7 @@ begin
       ('public.inv_conteo_vez_pasada(text,uuid,uuid,numeric)', '67c0236f640b7c8d4f18c0b37370e9f4'),
       ('public.inv_aparato_cierre_ver(text,text,date)', 'ea8f073b769846e252b62aa8cc953f76'),
       ('public.inv_aparato_dudas(text,text,uuid,date)', '611c2b0a25eae2d010bc9cb29097c6f7'),
+      ('public.inv_aparato_lugares(text,text,uuid)', 'ed0b7237323104fbdb6fbe2283d49489'),
       ('public._inv_cierre_resumen(text,text,date)', '86d98804fd8ca2774e64b04e55450327'),
       ('public.inv_aparato_cierre_cerrar(text,text,uuid,uuid,text,boolean,jsonb,date)', 'a736eef2d1f2c264a29cd96706b94716')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
@@ -46,14 +48,17 @@ begin
   if v is not null then
     raise exception '323: no son las esperadas: %. Se para sin tocar nada', v;
   end if;
-  if to_regclass('public.inv_conteo_reconteos') is not null then
-    raise exception '323: inv_conteo_reconteos ya existe: se para sin tocar nada';
+  -- después de una vuelta atrás con reconteos hechos, la tabla queda como rastro: se sigue sobre ella, si es la misma
+  if to_regclass('public.inv_conteo_reconteos') is not null and (
+       select md5(string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || case when a.attnotnull then ' not null' else '' end, ', ' order by a.attnum))
+         from pg_attribute a where a.attrelid = to_regclass('public.inv_conteo_reconteos') and a.attnum > 0 and not a.attisdropped) is distinct from '966724069e062a5415dc231ddcbf9717' then
+    raise exception '323: inv_conteo_reconteos ya existe y no es la de esta migración: se para sin tocar nada';
   end if;
 end $guarda323$;
 
 -- ── 1. Tabla: un producto pedido a recontar ──
 -- pendiente (falta contarlo) · contado (contestado, espera a los demás) · cumplido (ya entró en un conteo) · anulado (salió del lugar)
-create table public.inv_conteo_reconteos (
+create table if not exists public.inv_conteo_reconteos (
   pedido             uuid        not null,
   producto_id        uuid        not null references public.inv_productos (id),
   location_id        text        not null references public.locations (id),
@@ -88,8 +93,8 @@ create table public.inv_conteo_reconteos (
   constraint inv_conteo_reconteos_estado_ck check ((estado <> 'pendiente' or contado_en is null) and (estado not in ('contado', 'cumplido') or contado_en is not null)
     and (estado = 'cumplido') = (envio_id is not null) and (estado in ('cumplido', 'anulado')) = (resuelto_en is not null))
 );
-create unique index inv_conteo_reconteos_abierto_uq on public.inv_conteo_reconteos (lugar_id, fecha_conteo, producto_id) where estado in ('pendiente', 'contado');
-create index inv_conteo_reconteos_fecha_idx on public.inv_conteo_reconteos (location_id, area, fecha_conteo);
+create unique index if not exists inv_conteo_reconteos_abierto_uq on public.inv_conteo_reconteos (lugar_id, fecha_conteo, producto_id) where estado in ('pendiente', 'contado');
+create index if not exists inv_conteo_reconteos_fecha_idx on public.inv_conteo_reconteos (location_id, area, fecha_conteo);
 comment on table public.inv_conteo_reconteos is
   '323: cada producto que se pidió volver a contar: el número de antes, quién lo pidió, el de después y quién lo contó. Sin políticas ni grants: solo por funciones.';
 alter table public.inv_conteo_reconteos enable row level security;
@@ -102,24 +107,44 @@ returns boolean language sql stable security definer set search_path = public, p
                   where pl.lugar_id = p_lugar and pl.producto_id = p_producto and pl.activo and p.activo)
 $$;
 
--- El pedido abierto de un lugar y fecha (siempre una fila; sin pedido, todo vacío). productos: lo que falta contar · tapados: de lo que no se
--- le dice el número al aparato (también lo ya contestado que espera a los demás).
+-- LO PEDIDO: la única lista de lo que se mandó a recontar y todavía no entró en un conteo. De esto la base no le dice al aparato ni el número
+-- ni la respuesta anterior; todo lo que tapa pregunta acá. Sin fecha: los pedidos que hoy se pueden contar.
+create function public._inv_lo_pedido(p_lugar uuid, p_fecha date default null)
+returns setof public.inv_conteo_reconteos language sql stable security definer set search_path = public, pg_temp as $$
+  select r.* from public.inv_conteo_reconteos r where r.lugar_id = p_lugar and r.estado in ('pendiente', 'contado')
+     and case when p_fecha is null then public._inv_hoy_cr() <= r.fecha_conteo + 1 else r.fecha_conteo = p_fecha end
+$$;
+
+-- El pedido abierto de un lugar y fecha (siempre una fila; sin pedido, todo vacío). productos: lo que falta contar · tapados: todo lo
+-- pedido (también lo ya contestado que espera a los demás).
 create function public._inv_reconteo_abierto(p_lugar uuid, p_fecha date, out pedido uuid, out productos jsonb, out contados bigint, out tapados uuid[])
 language sql stable security definer set search_path = public, pg_temp as $$
   select (array_agg(r.pedido))[1],
          coalesce(jsonb_agg(r.producto_id order by r.producto_id) filter (where r.estado = 'pendiente' and public._inv_en_lugar(p_lugar, r.producto_id)), '[]'::jsonb),
-         count(*) filter (where r.estado = 'contado'), coalesce(array_agg(r.producto_id), '{}')
-    from public.inv_conteo_reconteos r where r.lugar_id = p_lugar and r.fecha_conteo = p_fecha and r.estado in ('pendiente', 'contado')
+         count(*) filter (where r.estado = 'contado'), coalesce(array_agg(r.producto_id order by r.producto_id), '{}')
+    from public._inv_lo_pedido(p_lugar, p_fecha) r
 $$;
 
--- El resumen del cierre como lo ve la tablet: sin los números de lo que se mandó a recontar. La huella se calcula sobre el entero.
+-- El resumen del cierre como lo ve la tablet: lo pedido sale solo en `recontar` (el nombre), sea cual sea la respuesta que tenía: ni en lo que
+-- falta, ni en lo que sale o se queda, ni en los distintos, ni en la cuenta. La huella se calcula sobre el entero.
 create function public._inv_reconteo_tapar(p_resumen jsonb, p_fecha date)
 returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select case when bool_or(rp.pedido is not null) is not true then p_resumen else jsonb_set(p_resumen, '{lugares}', jsonb_agg(
-           case when rp.pedido is null then l.x else l.x || jsonb_build_object(
-             'distintos', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.x->'distintos') with ordinality d(y, o) where (y->>'producto_id')::uuid <> all (rp.tapados)),
-             'quedan', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.x->'quedan') with ordinality d(y, o) where (y->>'id')::uuid <> all (rp.tapados))) end order by l.o)) end
-    from jsonb_array_elements(p_resumen->'lugares') with ordinality l(x, o) cross join lateral public._inv_reconteo_abierto((l.x->>'id')::uuid, p_fecha) rp
+  with l as (
+    select x.o, x.l, rp.pedido, rp.tapados, n.nombres,
+           (select count(*) from public.inv_conteo_lineas c where c.envio_id = (x.l->>'envio_id')::uuid and c.producto_id = any (rp.tapados) and public._inv_en_lugar((x.l->>'id')::uuid, c.producto_id)) as con
+      from jsonb_array_elements(p_resumen->'lugares') with ordinality x(l, o) cross join lateral public._inv_reconteo_abierto((x.l->>'id')::uuid, p_fecha) rp
+      cross join lateral (select coalesce(jsonb_agg(p.nombre order by p.nombre), '[]') as nombres from public.inv_productos p
+                           where p.id = any (rp.tapados) and public._inv_en_lugar((x.l->>'id')::uuid, p.id)) n),
+  t as (
+    select l.o, case when l.pedido is null then l.l else l.l || jsonb_build_object('recontar', l.nombres, 'contados', (l.l->>'contados')::int - l.con,
+             'faltan', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.l->'faltan') with ordinality d(y, o) where not l.nombres @> y),
+             'salen', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.l->'salen') with ordinality d(y, o) where (y->>'id')::uuid <> all (l.tapados)),
+             'quedan', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.l->'quedan') with ordinality d(y, o) where (y->>'id')::uuid <> all (l.tapados)),
+             'distintos', (select coalesce(jsonb_agg(y order by o), '[]') from jsonb_array_elements(l.l->'distintos') with ordinality d(y, o) where (y->>'producto_id')::uuid <> all (l.tapados))) end as l,
+           l.pedido
+      from l)
+  select case when bool_or(t.pedido is not null) is not true then p_resumen else p_resumen || jsonb_build_object('lugares', jsonb_agg(t.l order by t.o), 'contados', sum((t.l->>'contados')::int),
+           'lugares_contados', count(*) filter (where (t.l->>'contados')::int > 0 or t.l->>'estado' in ('listo', 'vale') and (t.l->>'total')::int = 0)) end from t
 $$;
 
 -- ¿Ya está todo lo pedido? Entonces entra el conteo nuevo (id p_id) y el pedido queda cumplido. Quien llama ya tiene tomado el lugar.
@@ -213,6 +238,12 @@ begin
     if v_propio and exists (select 1 from public.inv_conteo_reconteos q where q.pedido = v_id) then   -- reintento de «Contarlo de nuevo»
       return jsonb_build_object('id', v_id, 'repetido', true, 'tipo', 'parcial', 'estado', 'vigente', 'descartadas', '[]'::jsonb, 'cambiadas', '[]'::jsonb, 'a_confirmar', '[]'::jsonb);
     end if;
+    -- «Sí, está bien» desde una pantalla que todavía no sabe del pedido no confirma el número que se mandó a recontar
+    v_tapar := array(select q.producto_id from public._inv_lo_pedido(v_lugar.id) q);
+    if cardinality(v_tapar) > 0 and jsonb_typeof(p_envio->'lineas') = 'array' then
+      p_envio := jsonb_set(p_envio, '{lineas}', (select coalesce(jsonb_agg(case when lower(z->>'producto_id') = any (v_tapar::text[]) then z || '{"fuera_confirmado": false}' else z end order by o), '[]')
+                                                   from jsonb_array_elements(p_envio->'lineas') with ordinality y(z, o)));
+    end if;
     v_res := public._inv_conteo_guardar(p_local, p_areas, p_dispositivo, p_perfil, p_envio - 'reconteo');
     select e.* into v_prev from public.inv_conteo_envios e where e.id = (v_res->>'reemplazo_a')::uuid;
     if v_prev.reconteo_en is not null and exists (select 1 from public.inv_conteo_reconteos q where q.lugar_id = v_prev.lugar_id and q.fecha_conteo = v_prev.fecha_conteo and q.estado in ('pendiente', 'contado')) then
@@ -239,8 +270,8 @@ begin
        where y.producto_id <> all (v_tapar) and not exists (select 1 from jsonb_array_elements(v_res->'descartadas') k where (k->>'producto_id')::uuid = y.producto_id);
       v_tapar := v_tapar || array(select q.producto_id from public.inv_conteo_reconteos q where q.pedido = v_id);
     end if;
-    -- de lo que se recuenta, ni «la vez pasada» ni el número que se cambió
-    return case when cardinality(v_tapar) = 0 then v_res else v_res || jsonb_build_object(
+    -- de lo que se recuenta, ni «la vez pasada», ni el número que se cambió, ni cuántos números había
+    return case when cardinality(v_tapar) = 0 then v_res else v_res - 'fusionadas' || jsonb_build_object(
       'a_confirmar', (select coalesce(jsonb_agg(k), '[]') from jsonb_array_elements(v_res->'a_confirmar') k where (k->>'producto_id')::uuid <> all (v_tapar)),
       'cambiadas', (select coalesce(jsonb_agg(k), '[]') from jsonb_array_elements(v_res->'cambiadas') k where (k->>'producto_id')::uuid <> all (v_tapar))) end;
   end if;
@@ -355,7 +386,7 @@ begin
                                                    'reconteo', e.reconteo_en is not null, 'reconteo_motivo', e.reconteo_motivo
                                                      || case when rp.pedido is not null then ' · Para recontar, actualizá la app' else '' end, -- 254 · 323: la app nueva lee `pedido`; esto lo ve solo la vieja
                                                    'pedido', case when rp.pedido is not null then jsonb_build_object('id', rp.pedido, 'motivo', e.reconteo_motivo, 'contados', rp.contados,   -- 323: qué se recuenta
-                                                     'productos', rp.productos) end,
+                                                     'productos', rp.productos, 'tapados', to_jsonb(rp.tapados)) end,
                                                    -- 267: lo ya contado hoy (sin aprobar), para que la pantalla lo muestre al reabrir
                                                    'lineas', case when e.aprobado_en is null or e.tipo = 'parcial' then coalesce((
                                                      select jsonb_agg(jsonb_build_object('producto_id', l.producto_id,
@@ -414,7 +445,7 @@ begin
     raise exception 'el lugar no es de este aparato' using errcode = '42501';
   end if;
   -- 323: de lo pedido a recontar no se dice nada: en un lugar aprobado, «la vez pasada» es justo el número que se manda a recontar
-  if exists (select 1 from public.inv_conteo_reconteos r where r.lugar_id = p_lugar and r.producto_id = p_producto and r.estado in ('pendiente', 'contado')) then
+  if exists (select 1 from public._inv_lo_pedido(p_lugar) r where r.producto_id = p_producto) then
     return jsonb_build_object('fuera', false);
   end if;
   select * into b from public._inv_banda(p_lugar, p_producto);
@@ -438,7 +469,7 @@ begin
     raise exception 'no ves la vez pasada de % en este local', lg.area using errcode = '42501';
   end if;
   -- 323: de lo pedido a recontar no se dice nada: en un lugar aprobado, «la vez pasada» es justo el número que se manda a recontar
-  if exists (select 1 from public.inv_conteo_reconteos r where r.lugar_id = p_lugar and r.producto_id = p_producto and r.estado in ('pendiente', 'contado')) then
+  if exists (select 1 from public._inv_lo_pedido(p_lugar) r where r.producto_id = p_producto) then
     return jsonb_build_object('fuera', false);
   end if;
   select * into b from public._inv_banda(p_lugar, p_producto);
@@ -469,7 +500,7 @@ end $$;
 -- Dudas del conteo (cuerpo de la 314 + «323»)
 create or replace function public.inv_aparato_dudas(p_credencial text, p_area text, p_empleado uuid, p_fecha date default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare d public.inv_dispositivos; v_local text; v_fecha date; v jsonb; v_ids uuid[];
+declare d public.inv_dispositivos; v_local text; v_fecha date; v jsonb; v_ids uuid[]; v_pedidos uuid[];
 begin
   -- La cuenta va ANTES de la llave: _inv_aparato deja tomada la fila del aparato hasta terminar, y «Cerrar» desde la misma tablet
   -- esperaría a que esto acabe. Esta primera mirada no decide nada: sin la llave de abajo no se guarda ni sale nada.
@@ -480,11 +511,11 @@ begin
   d := public._inv_dudas_jefe(p_credencial, p_area, p_empleado);
   if v is null then return jsonb_build_object('disponible', false); end if;
   perform public._inv_dudas_guardar(d.location_id, p_area, v_fecha, v);
+  v_pedidos := array(select r.producto_id from public.inv_lugares lg cross join lateral public._inv_lo_pedido(lg.id, v_fecha) r where lg.location_id = d.location_id);   -- 323
   v_ids := array(select q.id from public.inv_conteo_dudas q where q.location_id = d.location_id and q.area = p_area and q.fecha_b = v_fecha
                     and q.para = 'jefe' and q.estado in ('abierta', 'contestada')
                     -- 323: de lo que gerencia mandó a recontar no se pregunta (la pregunta dice el número): vuelve a salir cuando llegue el nuevo
-                    and not exists (select 1 from public.inv_conteo_reconteos r where r.location_id = d.location_id and r.fecha_conteo = v_fecha
-                                       and r.producto_id = q.producto_id and r.estado in ('pendiente', 'contado')) order by q.puesto, q.id limit 5);
+                    and q.producto_id <> all (v_pedidos) order by q.puesto, q.id limit 5);
   update public.inv_conteo_dudas set vista_en = now() where id = any (v_ids) and vista_en is null;
   return jsonb_build_object('disponible', true, 'fecha', v_fecha, 'anterior', v->'anterior', 'ceros', v->'ceros',
     'dudas', coalesce((select jsonb_agg(jsonb_build_object(
@@ -498,6 +529,32 @@ begin
       left join public.inv_lugares lg on lg.id = q.lugar_id left join public.inv_productos o on o.id = q.otro_producto_id
       left join public._inv_conteo_empleados(d.location_id) e on e.id = q.contesto_empleado
      where q.id = any (v_ids)), '[]'::jsonb));
+end $$;
+
+-- «Lugares y orden» (cuerpo de la 270 + «323»): decía si lo pedido tenía número o no
+create or replace function public.inv_aparato_lugares(p_credencial text, p_area text, p_empleado uuid)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare d public.inv_dispositivos := public._inv_lugares_aparato(p_credencial, p_area, p_empleado);
+begin
+  return jsonb_build_object(
+    'local', d.location_id, 'area', p_area,
+    'lugares', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', lg.id, 'nombre', lg.nombre, 'orden', lg.orden,
+               'conteo_abierto', ab.id is not null,
+               'productos', coalesce((
+                 select jsonb_agg(jsonb_build_object('id', p.id, 'nombre', p.nombre, 'unidad', p.unidad, 'orden', pl.orden,
+                                                     'contado', exists (select 1 from public.inv_conteo_lineas l
+                                                                         where l.envio_id = ab.id and l.producto_id = p.id)
+                                                                or ab.id is not null and p.id = any (tp.ids))   -- 323: lo pedido figura igual, tenga número o no
+                                  order by pl.orden, p.nombre, p.id)
+                   from public.inv_producto_lugar pl join public.inv_productos p on p.id = pl.producto_id
+                  where pl.lugar_id = lg.id and pl.activo and p.activo), '[]'::jsonb))
+             order by lg.orden, lg.nombre, lg.id)
+        from public.inv_lugares lg
+        left join lateral (select public._inv_lugar_envio_abierto(lg.id) as id) ab on true
+        left join lateral (select coalesce(array_agg(r.producto_id), '{}') as ids from public._inv_lo_pedido(lg.id) r) tp on true   -- 323
+       where lg.location_id = d.location_id and lg.area = p_area and lg.baja_en is null), '[]'::jsonb));
 end $$;
 
 -- ── 5. Gerencia: pedir (qué productos, o todo el lugar) y ver antes → después ──
@@ -572,10 +629,17 @@ begin
 end $$;
 
 -- ── 6. Los pedidos de antes de la 323 que todavía se pueden contar: todo el lugar, como se pidieron ──
+-- Si hubo una vuelta atrás: un pedido que quedó abierto sigue, con lo ya contestado, si en el lugar sigue ESE pedido; si mientras tanto lo contaron
+-- entero o lo pidieron de nuevo, el de antes queda sin efecto (no se borra).
+update public.inv_conteo_reconteos r set estado = 'anulado', resuelto_en = now()
+ where r.estado in ('pendiente', 'contado')
+   and not exists (select 1 from public.inv_conteo_envios e where e.lugar_id = r.lugar_id and e.fecha_conteo = r.fecha_conteo and e.estado = 'vigente' and e.tipo <> 'prueba'
+                      and e.reconteo_en <= (select min(q.pedido_en) from public.inv_conteo_reconteos q where q.pedido = r.pedido));
 insert into public.inv_conteo_reconteos (pedido, producto_id, location_id, area, lugar_id, fecha_conteo, origen, motivo, antes, antes_no_esta, pedido_por, pedido_en)
 select e.nuevo, pl.producto_id, e.location_id, e.area, e.lugar_id, e.fecha_conteo, 'gerencia', e.reconteo_motivo, l.cantidad, n.producto_id is not null, e.reconteo_por, e.reconteo_en
   from (select x.*, gen_random_uuid() as nuevo from public.inv_conteo_envios x
-         where x.estado = 'vigente' and x.tipo <> 'prueba' and x.reconteo_en is not null and public._inv_hoy_cr() <= x.fecha_conteo + 1 offset 0) e
+         where x.estado = 'vigente' and x.tipo <> 'prueba' and x.reconteo_en is not null and public._inv_hoy_cr() <= x.fecha_conteo + 1
+           and not exists (select 1 from public._inv_lo_pedido(x.lugar_id, x.fecha_conteo)) offset 0) e
   join public.inv_producto_lugar pl on pl.lugar_id = e.lugar_id and pl.activo join public.inv_productos p on p.id = pl.producto_id and p.activo
   left join public.inv_conteo_lineas l on l.envio_id = e.id and l.producto_id = pl.producto_id
   left join public.inv_conteo_no_esta n on n.envio_id = e.id and n.producto_id = pl.producto_id and n.estado = 'propuesto';
@@ -584,7 +648,7 @@ select e.nuevo, pl.producto_id, e.location_id, e.area, e.lugar_id, e.fecha_conte
 do $acl323$
 declare f text;
 begin
-  foreach f in array array['_inv_en_lugar(uuid,uuid)', '_inv_reconteo_abierto(uuid,date)', '_inv_reconteo_tapar(jsonb,date)', '_inv_reconteo_resolver(uuid,uuid)', '_inv_reconteo_ajustar(text,text)',
+  foreach f in array array['_inv_en_lugar(uuid,uuid)', '_inv_lo_pedido(uuid,date)', '_inv_reconteo_abierto(uuid,date)', '_inv_reconteo_tapar(jsonb,date)', '_inv_reconteo_resolver(uuid,uuid)', '_inv_reconteo_ajustar(text,text)',
       '_inv_conteo_recibir(text,text[],uuid,uuid,jsonb)', 'inv_conteo_pedir_reconteo(uuid,text,uuid[])', 'inv_conteo_reconteos(text,text,date)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
   end loop;

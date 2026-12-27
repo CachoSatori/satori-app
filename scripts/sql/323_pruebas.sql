@@ -293,6 +293,84 @@ create function pg_temp.s17() returns void language plpgsql as $f$ declare v jso
   perform pg_temp.base('z'); perform pg_temp.pedir('MA', 'z', 'A', array['P', 'Q']); update public.inv_productos set activo = false where id = pg_temp.k('zP'); perform pg_temp.cat('z'); perform pg_temp.a((pg_temp.fila('z', 'P')).estado = 'anulado', 'anulado');
   update public.inv_productos set activo = true where id = pg_temp.k('zP'); v := pg_temp.pedir('OW', 'z', 'A', array['P']); perform pg_temp.a((v->>'agregados')::int = 1 and (pg_temp.fila('z', 'P')).estado = 'pendiente' and (pg_temp.fila('z', 'P')).pedido_por = pg_temp.k('OW'), 'se puede volver a pedir');
 end $f$;
+-- ── Lo pedido no se dice por NINGÚN lado: se recorren TODAS las funciones que una tablet puede llamar (salen del catálogo de la base: una nueva entra
+-- sola) en locales iguales en todo salvo la respuesta anterior del producto pedido. Si una sola respuesta cambia, esa respuesta lo está contando.
+create function pg_temp.probar(p_sql text) returns jsonb language plpgsql as $f$ declare v jsonb; begin   -- contesta y descarta lo que hizo
+  begin v := pg_temp.como(null, p_sql); raise exception 'FIN'; exception when others then if sqlerrm <> 'FIN' then raise; end if; end; return v; end $f$;
+create function pg_temp.recorrer(p text) returns jsonb language plpgsql as $f$
+declare f record; i int; nom text; a text; v jsonb; r jsonb; sal jsonb := '{}'; x record; vals jsonb := jsonb_build_object('p_credencial', pg_temp.cred(p), 'p_area', 'cocina', 'p_empleado', pg_temp.k(p || 'JE'), 'p_lugar', pg_temp.k(p || 'A'), 'p_producto', pg_temp.k(p || 'P'),
+  'p_fecha', pg_temp.hoy(), 'p_valor', 1, 'p_huella', md5(public._inv_cierre_resumen(p, 'cocina', pg_temp.hoy())::text), 'p_id', pg_temp.k(p || 'rec'), 'p_a_medias', true, 'p_nombre', 'Otro nombre', 'p_lugares', format('{%s,%s}', pg_temp.k(p || 'A'), pg_temp.k(p || 'B')),
+  'p_productos', format('{%s,%s,%s}', pg_temp.k(p || 'P'), pg_temp.k(p || 'Q'), pg_temp.k(p || 'R')), 'p_destino', pg_temp.k(p || 'B'), 'p_area_elegida', 'cocina', 'p_no_se_usa', false, 'p_no_se', true, 'p_presentacion', null, 'p_presentacion_otra', false,
+  'p_causa', 'no_se', 'p_merma', '{}', 'p_motivo', 'motivo', 'p_pregunta', pg_temp.k('x'), 'p_id_cliente', pg_temp.k('x'), 'p_tipo', 'no_se', 'p_cantidad', null, 'p_unidad', null, 'p_insumo', null, 'p_opcion', null, 'p_receta', pg_temp.k('x'), 'p_accion', 'borrador', 'p_contenido', '{}', 'p_cierre', pg_temp.k('x'));
+begin
+  for f in select q.oid, q.proname, q.proargnames, q.pronargs, q.pronargdefaults, q.proargtypes from pg_proc q where q.pronamespace = 'public'::regnamespace and 'p_credencial' = any (q.proargnames) and q.proname <> 'inv_aparato_enviar' and has_function_privilege('anon', q.oid, 'execute') order by q.proname loop
+    a := '';
+    for i in 1..f.pronargs loop nom := f.proargnames[i];
+      if vals ? nom then a := a || format('%s%I => %L::%s', case when a = '' then '' else ', ' end, nom, vals->>nom, format_type(f.proargtypes[i - 1], null));
+      elsif i <= f.pronargs - f.pronargdefaults then raise exception 'NO: % pide % y la recorrida no sabe qué mandarle: agregalo', f.proname, nom; end if; end loop;
+    r := pg_temp.probar(format('public.%I(%s)', f.proname, a));
+    -- con estos datos genéricos, estas contestan un error de datos (no leen el conteo); cualquier otra tiene que contestar de verdad
+    if r ? 'error' and f.proname !~ '^recetario_|^inv_insumo_|^inv_encuesta_(responder|enviar)$|^inv_aparato_(lugar_baja|lugar_sacar|agregar|duda_responder|merma_anotar|merma_anular)$|^inv_cierre_correo_permiso$' then
+      raise exception 'NO: % no contestó en la recorrida: %', f.proname, r->>'error'; end if;
+    sal := sal || jsonb_build_object(f.proname, r);
+  end loop;
+  for x in select n from unnest(array[0, 47.25, 1000]) n loop sal := sal || jsonb_build_object('inv_aparato_vez_pasada ' || x.n, pg_temp.vez(p, 'A', 'P', x.n)); end loop;
+  for x in select * from (values ('viejo', '{"P": 5}'::jsonb, null::text[], 'parcial', null::jsonb, '0'::interval), ('mismo', '{"P": 47.25}', null, 'parcial', null, '0'), ('otro', '{"Q": 90}', null, 'parcial', null, '0'), ('todo', '{"P": 5, "Q": 6, "R": 7}', null, 'completo', null, '0'), ('terminar', '{}', null, 'completo', null, '0'),
+      ('no', '{}', '{P}', 'parcial', null, '0'), ('tarde', '{"P": 5}', null, 'parcial', null, '3 hours'), ('rec', '{"P": 12}', null, 'parcial', pg_temp.ped(p, 'A'), '0'), ('rec no', '{}', '{P}', 'parcial', pg_temp.ped(p, 'A'), '0'), ('propio', '{"P": 12}', null, 'parcial', '{"propio": true}', '0'), ('e2', '{"P": 47.25}', null, 'parcial', null, '0')) y(id, lin, no, tipo, rec, hace) loop
+    begin r := pg_temp.env(p, x.id, 'A', x.lin, x.no, x.rec, 'NO', x.tipo, x.hace);
+      sal := sal || jsonb_build_object('enviar ' || x.id, r);
+      -- cumplido, ya no hay nada que tapar: si dijeron «no está», el jefe ve al cerrar cuánto habían contado (302)
+      if r->>'cumplido' is distinct from 'true' then sal := sal || jsonb_build_object('después de enviar ' || x.id, jsonb_build_array(pg_temp.cat(p), pg_temp.verc(p) - 'huella')); end if; raise exception 'FIN';
+    exception when others then if sqlerrm <> 'FIN' then raise; end if; end;
+  end loop;
+  return sal #- '{inv_aparato_cierre_ver,huella}';
+end $f$;
+-- un local entero: hoy P se contestó dos veces (null = «No está en este lugar»), lo mandan a recontar y se recorre todo
+create function pg_temp.mundo(p1 numeric, p2 numeric, p_fase text) returns jsonb language plpgsql as $f$ declare v jsonb; u text; begin
+  begin
+    perform pg_temp.arma('z'); foreach u in array array['P', 'Q', 'R'] loop perform pg_temp.prod('z', u, 'botella', 'A'); end loop; perform pg_temp.prod('z', 'S', 'botella', 'B'); perform pg_temp.antes('z', 7, 'A', '{"P": 200, "Q": 20, "R": 60}'); perform pg_temp.env('z', 'b1', 'B', '{"S": 4}', null, null, 'NO', 'completo');
+    perform pg_temp.a(pg_temp.err(pg_temp.env('z', 'e1', 'A', case when p1 is null then '{}' else jsonb_build_object('P', p1) end || '{"Q": 83.5, "R": 61.75}', case when p1 is null then array['P'] end, null, 'NO', 'completo', '2 hours')) = 'paso', 'e1');
+    perform pg_temp.a(pg_temp.err(pg_temp.env('z', 'e2', 'A', case when p2 is null then '{}' else jsonb_build_object('P', p2) end, case when p2 is null then array['P'] end, null, 'JE', 'parcial', '1 hour')) = 'paso' and (pg_temp.vig('z', 'A')).tipo = 'completo', 'e2');
+    if p_fase = 'aprobado' then update public.inv_conteo_lineas set fuera_confirmado = true where envio_id = pg_temp.k('ze2'); perform pg_temp.a(pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_aprobar(%L)', pg_temp.k('ze2')))->>'aprobado' = 'true', 'se aprueba'); end if;
+    if p_fase <> 'sin pedido' then
+      perform pg_temp.a((pg_temp.pedir('MA', 'z', 'A', case when p_fase = 'a medias' then array['P', 'Q'] else array['P'] end)->>'agregados')::int > 0, 'se pide');
+      update public.inv_conteo_reconteos set pedido = pg_temp.k('ped') where location_id = 'z';   -- el id del pedido es al azar: el mismo en todos
+      if p_fase = 'a medias' then perform pg_temp.a(pg_temp.env('z', 'r0', 'A', '{"P": 12}', null, pg_temp.ped('z', 'A'), 'JE')->>'cumplido' = 'false', 'falta Q'); end if;
+    end if;
+    v := pg_temp.recorrer('z'); raise exception 'FIN';
+  exception when others then if sqlerrm <> 'FIN' then raise; end if; end;
+  return v;
+end $f$;
+-- qué funciones contestan distinto entre dos locales. Dos diferencias se aceptan, a propósito: sacar del lugar algo ya contado (la base lo frena, 270: no dice
+-- ningún número) y cuántos productos del área se contaron en un cierre ya hecho (el cierre no se toca).
+create function pg_temp.sin_cuenta(v jsonb) returns jsonb language sql as $f$ select case when jsonb_typeof(v) = 'object' then v #- '{cierre,contados}' else v end $f$;
+create function pg_temp.distintas(a jsonb, b jsonb) returns text language sql as $f$
+  select string_agg(k, ', ' order by k) from jsonb_object_keys(a || b) k where k <> 'inv_aparato_lugar_sacar' and pg_temp.sin_cuenta(a->k) is distinct from pg_temp.sin_cuenta(b->k) $f$;
+create function pg_temp.s19() returns void language plpgsql as $f$ declare a jsonb; b jsonb; n text; x record; begin
+  a := pg_temp.mundo(20.5, 47.25, 'sin pedido'); n := pg_temp.distintas(a, pg_temp.mundo(20.5, null, 'sin pedido'));
+  perform pg_temp.a(n like '%catalogo%cierre_ver%dudas%lugares%', 'sin pedido, la recorrida ve la diferencia: ' || coalesce(n, 'nada'));
+  a := pg_temp.mundo(20.5, 47.25, 'pedido');
+  perform pg_temp.a((select count(*) from jsonb_object_keys(a)) >= 45 and not exists (select 1 from jsonb_each(a) e where pg_temp.trae(e.value, '47.25') or pg_temp.trae(e.value, '20.5')), 'ninguna respuesta trae el número de lo pedido');
+  perform pg_temp.a(a->'inv_aparato_cierre_ver'->'resumen'->'lugares'->0->'recontar' = '["Prod P"]' and a->'inv_aparato_cierre_ver'->'resumen'->'lugares'->0->'distintos'->0->>'cantidad' = '83.5', 'el cierre dice cuál falta recontar, y de lo demás todo');
+  for x in select * from (values ('otro número', 20.5, 33.5), ('cero', 20.5, 0), ('no está, y antes tenía número', 20.5, null), ('no está', null, null), ('número, y antes no está', null, 47.25)) y(que, p1, p2) loop
+    n := pg_temp.distintas(a, pg_temp.mundo(x.p1, x.p2, 'pedido')); perform pg_temp.a(n is null, 'se nota que la respuesta anterior era «' || x.que || '» en: ' || n);
+  end loop;
+end $f$;
+create function pg_temp.s20() returns void language plpgsql as $f$ declare a jsonb; n text; begin   -- lo mismo en un lugar aprobado, y con lo pedido a medio contar
+  a := pg_temp.mundo(20.5, 47.25, 'aprobado'); n := pg_temp.distintas(a, pg_temp.mundo(20.5, 11, 'aprobado')); perform pg_temp.a(n is null, 'aprobado, se nota en: ' || n);
+  a := pg_temp.mundo(20.5, 47.25, 'a medias'); n := pg_temp.distintas(a, pg_temp.mundo(20.5, null, 'a medias')); perform pg_temp.a(n is null, 'a medio contar, se nota en: ' || n);
+end $f$;
+create function pg_temp.s21() returns void language plpgsql as $f$ declare v jsonb; b jsonb; begin   -- «Sí, están bien» desde una pantalla que no sabe del pedido
+  perform pg_temp.arma('z'); perform pg_temp.prod('z', 'P', 'botella', 'A'), pg_temp.prod('z', 'Q', 'botella', 'A'); perform pg_temp.antes('z', 7, 'A', '{"P": 10, "Q": 10}'); perform pg_temp.env('z', 'e1', 'A', '{"P": 47.25, "Q": 80}', null, null, 'NO', 'completo'); perform pg_temp.pedir('MA', 'z', 'A', array['P']);
+  b := jsonb_build_object('id', pg_temp.k('ze1'), 'empleado_id', pg_temp.k('zNO'), 'lugar_id', pg_temp.k('zA'), 'tipo', 'completo', 'enviado_en', now(), 'reloj_aparato', now(), 'lineas', (select jsonb_agg(z || '{"fuera_confirmado": true}') from jsonb_array_elements(pg_temp.lineas('z', '{"P": 47.25, "Q": 80}')) z));
+  v := pg_temp.como(null, format('public.inv_aparato_enviar(%L, %L::jsonb)', pg_temp.cred('z'), b)); perform pg_temp.a(v->>'repetido' = 'true' and v->'a_confirmar' = '[]', 'el reenvío entra');
+  perform pg_temp.a((select bool_and(l.fuera_confirmado = (l.producto_id = pg_temp.k('zQ'))) from public.inv_conteo_lineas l where l.envio_id = pg_temp.k('ze1')), 'confirma lo demás, no el número que se mandó a recontar');
+end $f$;
+create function pg_temp.s22() returns void language plpgsql as $f$ begin   -- un pedido que venció no deja muda «la vez pasada» para siempre
+  perform pg_temp.base('z', true); perform pg_temp.pedir('OW', 'z', 'A', array['P']); perform pg_temp.a(pg_temp.vez('z', 'A', 'P', 1)->>'fuera' = 'false', 'abierto, no lo dice');
+  update public.inv_conteo_envios set fecha_conteo = pg_temp.hoy() - 7 where location_id = 'z'; update public.inv_conteo_reconteos set fecha_conteo = pg_temp.hoy() - 7 where location_id = 'z';
+  perform pg_temp.a(pg_temp.vez('z', 'A', 'P', 1)->>'fuera' = 'true', 'en el conteo siguiente vuelve a avisar');
+end $f$;
 create function pg_temp.quieto() returns text language sql as $f$ select md5(concat((select count(*) from public.inv_movimientos), (select count(*) from public.cash_movements),
   (select string_agg(e.id::text || e.estado || coalesce(e.aprobado_en::text, ''), '' order by e.id) from public.inv_conteo_envios e where e.location_id = 'y'), public.inv_stock('y', 'cocina', pg_temp.hoy())::text, public.inv_consumo_real('y', 'cocina')::text)) $f$;
 create function pg_temp.s18() returns void language plpgsql as $f$ declare a text; begin   -- lo de los demás locales, stock, consumo, compras y caja
@@ -309,8 +387,8 @@ do $c$ declare s text; e text; begin for s in select p.proname from pg_proc p wh
 
 -- ── Catálogo ──
 select pg_temp.r('F01 solo cambiaron las funciones de la lista', (select array_agg(split_part(a.f, '(', 1) order by a.f) from _antes323 a left join pg_proc p on p.oid = to_regprocedure(a.f) where a.f !~ '_inv_conteo_fecha' and (md5(p.prosrc), p.proacl::text) is distinct from (a.h, a.acl))
-  = array['_inv_conteo_catalogo', 'inv_aparato_catalogo', 'inv_aparato_cierre_ver', 'inv_aparato_dudas', 'inv_aparato_enviar', 'inv_aparato_vez_pasada', 'inv_conteo_catalogo', 'inv_conteo_enviar', 'inv_conteo_pedir_reconteo', 'inv_conteo_vez_pasada']);
-select pg_temp.r('F02 lo nuevo no se abre de más', (select count(*) = 8 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')
+  = array['_inv_conteo_catalogo', 'inv_aparato_catalogo', 'inv_aparato_cierre_ver', 'inv_aparato_dudas', 'inv_aparato_enviar', 'inv_aparato_lugares', 'inv_aparato_vez_pasada', 'inv_conteo_catalogo', 'inv_conteo_enviar', 'inv_conteo_pedir_reconteo', 'inv_conteo_vez_pasada']);
+select pg_temp.r('F02 lo nuevo no se abre de más', (select count(*) = 9 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')
     and has_function_privilege('authenticated', p.oid, 'execute') = (p.proname !~ '^_') and p.prosecdef and p.proconfig::text like '%search_path=public, pg_temp%')
   from pg_proc p where p.pronamespace = 'public'::regnamespace and not exists (select 1 from _antes323 a where a.f = p.oid::regprocedure::text)));
 select pg_temp.r('F03 la tabla no se lee ni se escribe directo', (select relrowsecurity from pg_class where oid = 'public.inv_conteo_reconteos'::regclass) and not exists (select 1 from pg_policies where tablename = 'inv_conteo_reconteos')
@@ -331,10 +409,10 @@ declare v_def text; v_e text; begin
   insert into _m323 values (p_nombre || case when v_e = 'MUT:cae' then '' else ' (' || left(v_e, 160) || ')' end, v_e = 'MUT:cae');
 end $f$;
 select pg_temp.mutar('M01 la lista trae el número de lo pedido', '_inv_conteo_catalogo', 'l.envio_id = e.id and l.producto_id <> all (rp.tapados)', 'l.envio_id = e.id', 's01');
-select pg_temp.mutar('M02 «la vez pasada» lo dice (aparato)', 'inv_aparato_vez_pasada', $$r.estado in ('pendiente', 'contado')$$, 'false', 's03');
-select pg_temp.mutar('M03 «la vez pasada» lo dice (sesión)', 'inv_conteo_vez_pasada', $$r.estado in ('pendiente', 'contado')$$, 'false', 's16');
+select pg_temp.mutar('M02 «la vez pasada» lo dice (aparato)', 'inv_aparato_vez_pasada', 'where r.producto_id = p_producto', 'where false', 's03');
+select pg_temp.mutar('M03 «la vez pasada» lo dice (sesión)', 'inv_conteo_vez_pasada', 'where r.producto_id = p_producto', 'where false', 's16');
 select pg_temp.mutar('M04 el resumen del cierre lo trae', 'inv_aparato_cierre_ver', 'public._inv_reconteo_tapar(v_res, v_fecha)', 'v_res', 's12');
-select pg_temp.mutar('M05 la duda lo dice', 'inv_aparato_dudas', $$and r.estado in ('pendiente', 'contado')$$, 'and false', 's11');
+select pg_temp.mutar('M05 la duda lo dice', 'inv_aparato_dudas', 'and q.producto_id <> all (v_pedidos)', '', 's11');
 select pg_temp.mutar('M06 la respuesta a la app vieja lo dice', '_inv_conteo_recibir', 'case when cardinality(v_tapar) = 0 then v_res else', 'case when true then v_res else', 's12');
 select pg_temp.mutar('M07 cualquier envío cumple el pedido', '_inv_conteo_recibir', 'if v_prev.reconteo_en is not null and exists', 'if false and exists', 's02');
 select pg_temp.mutar('M08 la app vieja pisa un aprobado', '_inv_conteo_recibir', 'if v_prev.aprobado_en is not null then', 'if false then', 's03');
@@ -361,7 +439,7 @@ select pg_temp.mutar('M28 «Contarlo de nuevo» cumple lo de gerencia', '_inv_co
 select pg_temp.mutar('M29 un número muy distinto entra sin marca', '_inv_reconteo_resolver', 'coalesce(b.minimo is not null and (r.cantidad < b.minimo or r.cantidad > b.maximo), false)', 'false', 's12');
 select pg_temp.mutar('M30 la huella cambia', 'inv_aparato_cierre_ver', $$md5(v_res::text)$$, $$md5(public._inv_reconteo_tapar(v_res, v_fecha)::text)$$, 's12');
 select pg_temp.mutar('M31 pedir reconteo no reabre el cierre', 'inv_conteo_pedir_reconteo', 'and c.reabierto_en is null;', 'and false;', 's13');
-select pg_temp.mutar('M32 contarlo en la otra área lo cumple', '_inv_reconteo_abierto', 'r.lugar_id = p_lugar and', 'true and', 's14');
+select pg_temp.mutar('M32 contarlo en la otra área lo cumple', '_inv_lo_pedido', 'r.lugar_id = p_lugar and', 'true and', 's14');
 select pg_temp.mutar('M33 un completo pasa a medias', '_inv_reconteo_resolver', $$when v.tipo = 'completo' or not exists$$, $$when not exists$$, 's15');
 select pg_temp.mutar('M34 siempre completo', '_inv_reconteo_resolver', $$then 'completo' else 'parcial' end into$$, $$then 'completo' else 'completo' end into$$, 's15');
 select pg_temp.mutar('M35 pide cualquiera', 'inv_conteo_pedir_reconteo', 'if public._inv_conteo_gerencia(e.location_id) is not true then', 'if false then', 's16');
@@ -369,6 +447,15 @@ select pg_temp.mutar('M36 lo lee cualquiera', 'inv_conteo_reconteos', 'if public
 select pg_temp.mutar('M37 el reconteo no dice quién contó', 'inv_conteo_reconteos', 'where x.id = r.empleado_id), ''conto_en''', 'where false), ''conto_en''', 's01');
 select pg_temp.mutar('M38 «no está» pierde el número de antes', '_inv_reconteo_resolver', 'select l.cantidad from public.inv_conteo_lineas l where l.envio_id = v.id and l.producto_id = r.producto_id', 'select null::numeric', 's03');
 select pg_temp.mutar('M39 vale el reloj de la tablet', '_inv_conteo_recibir', 'now() - greatest(v_reloj - v_enviado, interval ''0'') end;', 'now() end;', 's08');
+select pg_temp.mutar('M40 cerrar dice «dijeron que no está acá» (salen)', '_inv_reconteo_tapar', $$jsonb_array_elements(l.l->'salen') with ordinality d(y, o) where (y->>'id')::uuid <> all (l.tapados)$$, $$jsonb_array_elements(l.l->'salen') with ordinality d(y, o)$$, 's19');
+select pg_temp.mutar('M41 cerrar dice cuánto habían contado (quedan)', '_inv_reconteo_tapar', $$jsonb_array_elements(l.l->'quedan') with ordinality d(y, o) where (y->>'id')::uuid <> all (l.tapados)$$, $$jsonb_array_elements(l.l->'quedan') with ordinality d(y, o)$$, 's19');
+select pg_temp.mutar('M42 la cuenta delata si tenía número', '_inv_reconteo_tapar', $$(l.l->>'contados')::int - l.con$$, $$(l.l->>'contados')::int$$, 's19');
+select pg_temp.mutar('M43 «Lugares y orden» delata si tenía número', 'inv_aparato_lugares', 'or ab.id is not null and p.id = any (tp.ids)', '', 's19');
+select pg_temp.mutar('M44 la lista dice «no está»', '_inv_conteo_catalogo', $$x.estado = 'propuesto' and x.producto_id <> all (rp.tapados)$$, $$x.estado = 'propuesto'$$, 's19');
+select pg_temp.mutar('M45 una función nueva o vieja que mañana traiga el número', 'inv_aparato_productos', $$'unidad', p.unidad,$$, $$'unidad', p.unidad, 'ultimo', (select l.cantidad from public.inv_conteo_lineas l join public.inv_conteo_envios e on e.id = l.envio_id where l.producto_id = p.id and e.estado = 'vigente' order by e.fecha_conteo desc limit 1),$$, 's19');
+select pg_temp.mutar('M46 lo ya contestado deja de estar tapado', '_inv_lo_pedido', $$r.estado in ('pendiente', 'contado')$$, $$r.estado = 'pendiente'$$, 's20');
+select pg_temp.mutar('M47 «Sí, están bien» confirma lo pedido', '_inv_conteo_recibir', $$then z || '{"fuera_confirmado": false}' else z end$$, 'then z else z end', 's21');
+select pg_temp.mutar('M48 un pedido vencido calla «la vez pasada»', '_inv_lo_pedido', 'public._inv_hoy_cr() <= r.fecha_conteo + 1', 'true', 's22');
 insert into _r323 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m323;
 
 -- ── vuelta atrás: con un pedido a medio contar ──
@@ -379,6 +466,24 @@ select pg_temp.r('V01 las funciones vuelven a ser las de antes', not exists (
   union all (select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text, p.provolatile from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname <> '_inv_conteo_fecha' except select f, h, acl, v from _antes323)));
 select pg_temp.r('V02 lo hecho queda como rastro, sin acceso', (select count(*) > 0 from public.inv_conteo_reconteos) and not has_table_privilege('authenticated', 'public.inv_conteo_reconteos', 'select'));
 select pg_temp.r('V03 el pedido abierto sigue pedido y se puede cumplir como antes', (pg_temp.vig('u', 'A')).reconteo_en is not null and pg_temp.err(pg_temp.env('u', 'v1', 'A', '{"P": 1, "Q": 2, "R": 3}', null, null, 'NO', 'completo')) = 'paso' and (pg_temp.vig('u', 'A')).reconteo_en is null);
+
+-- ── y otra vez para adelante, con los reconteos de antes en la tabla ──
+-- u: el pedido de antes sigue abierto · x: mientras tanto lo contaron entero · y: lo pidieron de nuevo
+do $otra$ declare l text; begin foreach l in array array['u2', 'x2', 'y2'] loop perform pg_temp.arma(l); perform pg_temp.prod(l, 'P', 'botella', 'A'), pg_temp.prod(l, 'Q', 'botella', 'A'), pg_temp.prod(l, 'R', 'botella', 'A'); perform pg_temp.antes(l, 0, 'A', '{"P": 47.25, "Q": 83.5, "R": 61.75}');
+  if l <> 'x2' then update public.inv_conteo_envios set reconteo_motivo = 'de antes', reconteo_por = pg_temp.k('OW'), reconteo_en = now() - case l when 'u2' then interval '1 hour' else '0' end where location_id = l; end if;
+  insert into public.inv_conteo_reconteos (pedido, producto_id, location_id, area, lugar_id, fecha_conteo, origen, motivo, antes, pedido_por, pedido_en, estado, cantidad, contado_en, empleado_id, envio_aparato, dispositivo_id)
+    select pg_temp.k(l || 'ped'), pg_temp.k(l || q), l, 'cocina', pg_temp.k(l || 'A'), pg_temp.hoy(), 'gerencia', 'de antes', 47.25, pg_temp.k('OW'), now() - interval '1 hour', case q when 'P' then 'contado' else 'pendiente' end, case q when 'P' then 50 end, case q when 'P' then now() end, case q when 'P' then pg_temp.k(l || 'NO') end, case q when 'P' then pg_temp.k(l || 'r1') end, case q when 'P' then pg_temp.k(l || 'D') end from unnest(array['P', 'Q']) q; end loop; end $otra$;
+create function pg_temp.guarda() returns text language plpgsql as $f$ begin
+  alter table public.inv_conteo_reconteos add column otra int; execute $g$ -- @@323G@@
+ $g$; return 'pasa'; exception when others then return sqlerrm; end $f$;
+select pg_temp.r('V09 si la tabla que quedó no es la de esta migración, se para', pg_temp.guarda() like '%no es la de esta migración%', pg_temp.guarda());
+create temp table _filas323 on commit drop as select * from public.inv_conteo_reconteos;
+-- @@323B@@
+select pg_temp.r('V04 la 323 se vuelve a aplicar con reconteos hechos y no pierde ninguno', not exists (select 1 from _filas323 f where not exists (select 1 from public.inv_conteo_reconteos r where (r.pedido, r.producto_id) = (f.pedido, f.producto_id) and r.antes is not distinct from f.antes and r.cantidad is not distinct from f.cantidad)));
+select pg_temp.r('V05 el pedido que seguía abierto sigue, con lo contestado, y se cumple', (select count(*) = 1 and bool_and(rp.pedido = pg_temp.k('u2ped') and rp.contados = 1) from public._inv_reconteo_abierto(pg_temp.k('u2A'), pg_temp.hoy()) rp) and pg_temp.env('u2', 'r2', 'A', '{"Q": 80}', null, pg_temp.ped('u2', 'A'))->>'cumplido' = 'true' and pg_temp.num('u2', 'A', 'P') = 50);
+select pg_temp.r('V06 lo que mientras tanto se contó entero no vuelve a quedar pedido', pg_temp.ped('x2', 'A') is null and (select bool_and(estado = 'anulado') from public.inv_conteo_reconteos where location_id = 'x2'));
+select pg_temp.r('V07 lo que se pidió de nuevo es un pedido nuevo de todo el lugar', (select rp.pedido <> pg_temp.k('y2ped') and jsonb_array_length(rp.productos) = 3 from public._inv_reconteo_abierto(pg_temp.k('y2A'), pg_temp.hoy()) rp));
+select pg_temp.r('V08 vuelve a andar: ' || s || coalesce(' (' || pg_temp.corre(s) || ')', ''), pg_temp.corre(s) is null) from unnest(array['s01', 's07']) s;
 
 do $fin$
 declare v_mal text; v_n int; v_m int; v_c int;

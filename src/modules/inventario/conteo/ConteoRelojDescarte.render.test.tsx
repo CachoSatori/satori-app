@@ -50,7 +50,7 @@ const u = () => userEvent.setup()
 async function entrar(us: ReturnType<typeof userEvent.setup>, lugar = /Heladera ficticia/) {
   const ana = screen.queryByRole('button', { name: 'Ana P.' }) ?? await screen.findByRole('button', { name: 'Ana P.' }).catch(() => null)
   if (ana) await us.click(ana)
-  await us.click(await screen.findByRole('button', { name: lugar }))
+  await us.click(await screen.findByRole('button', { name: lugar })); await screen.findByTestId('pantalla-lugar')
 }
 async function contar(us: ReturnType<typeof userEvent.setup>, prod: string, t: string) {
   await us.click(screen.getByTestId(`prod-${prod}`))

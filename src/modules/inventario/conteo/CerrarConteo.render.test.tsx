@@ -265,11 +265,11 @@ describe('ronda 2 del verificador', () => {
     const s = armar()
     const u = await abrir(s, 'Jefa F.')
     for (const [lugar, n] of [[/Heladera/, 1], [/Estante/, 2]] as const) {
-      await u.click(await screen.findByRole('button', { name: lugar }))
+      await u.click(await screen.findByRole('button', { name: lugar })); await screen.findByTestId('pantalla-lugar')
       for (let i = 0; i < n; i++) { await u.click(screen.getByRole('button', { name: '5' })); await u.click(screen.getByRole('button', { name: /^Listo/ })) }
       await u.click(screen.getByTestId('guardar-seguir'))
       await waitFor(() => expect(s.srv.recibidos.length).toBeGreaterThanOrEqual(n))
-      if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+      if (n === 1) { await screen.findByText('Estante', { selector: '.cnt-area' }); await u.click(screen.getByRole('button', { name: '‹ Lugares' })) }      // siguió solo con el otro
     }
     expect(s.srv.recibidos.every(i => i.envio.tipo === 'parcial')).toBe(true)
     await u.click(await boton())
@@ -456,7 +456,7 @@ describe('menores del cierre (#635)', () => {
       const s = armar(); contar(s, false)
       const u = await abrir(s)
       await boton()
-      await u.click(screen.getByRole('button', { name: /Estante/ }))
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar')
       await u.click(screen.getByRole('button', { name: '7' }))
       cerrarDesdeOtra(s)
       await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
@@ -470,7 +470,7 @@ describe('menores del cierre (#635)', () => {
       await u.click(screen.getByRole('button', { name: 'Actualizar' }))
       await screen.findByTestId('cierre-reabierto')
       expect(screen.queryByTestId('no-entraron')).toBeNull()
-      await u.click(screen.getByRole('button', { name: /Estante/ }))
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar')
       expect((await screen.findByTestId('valor-p2')).textContent).toMatch(/^9/)
     })
     it('borrarlos pide confirmar; antes de confirmar siguen', async () => {
@@ -513,7 +513,7 @@ describe('menores del cierre (#635)', () => {
     it('la otra tablet contó y cerró mientras tanto: la lista se vuelve a pedir y el texto dice que puede ser el mismo número', async () => {
       const s = armar(); contar(s, false)
       const u = await abrir(s); await boton()
-      await u.click(screen.getByRole('button', { name: /Estante/ })); await u.click(screen.getByRole('button', { name: '9' }))
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar'); await u.click(screen.getByRole('button', { name: '9' }))
       contar(s); cerrarDesdeOtra(s)
       await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
       await waitFor(() => expect(screen.getByTestId('no-entraron').textContent).toMatch(/Puede que alguno ya esté contado igual/))
@@ -540,7 +540,7 @@ describe('menores del cierre (#635)', () => {
       expect(screen.queryByTestId('no-entraron')).toBeNull()
       soltar(); await boton()
       expect(screen.queryByTestId('no-entraron')).toBeNull()
-      await u.click(screen.getByRole('button', { name: /Heladera/ }))
+      await u.click(screen.getByRole('button', { name: /Heladera/ })); await screen.findByTestId('pantalla-lugar')
       expect(screen.getByTestId('valor-p1').textContent).toMatch(/^8/)
     })
     it.each([['no contesta nunca', () => new Promise<never>(() => {})], ['da error', async () => ({ ok: false as const, error: 'x' })], ['no hay señal ni nada guardado', async () => ({ ok: false as const, red: true, error: 'x' })]])(

@@ -48,7 +48,7 @@ const u = () => userEvent.setup()
 async function entrar(us: ReturnType<typeof userEvent.setup>, lugar = /Heladera ficticia/) {
   const ana = screen.queryByRole('button', { name: 'Ana P.' }) ?? await screen.findByRole('button', { name: 'Ana P.' }).catch(() => null)
   if (ana) await us.click(ana)
-  await us.click(await screen.findByRole('button', { name: lugar }))
+  await us.click(await screen.findByRole('button', { name: lugar })); await screen.findByTestId('pantalla-lugar')
 }
 async function teclear(us: ReturnType<typeof userEvent.setup>, t: string) {
   for (const d of t) await us.click(screen.getByRole('button', { name: d }))
@@ -221,7 +221,7 @@ describe('B2 · dentro del lugar un solo botón: «Guardar y seguir → <siguien
     await guardar(us)
     expect(await screen.findByRole('button', { name: 'Terminar conteo de Barra' })).toBeTruthy()
     // se puede volver a entrar a cualquier lugar
-    await us.click(screen.getByRole('button', { name: /Heladera ficticia/ }))
+    await us.click(screen.getByRole('button', { name: /Heladera ficticia/ })); await screen.findByTestId('pantalla-lugar')
     expect(valor('p1')).toMatch(/^2/)
   })
 

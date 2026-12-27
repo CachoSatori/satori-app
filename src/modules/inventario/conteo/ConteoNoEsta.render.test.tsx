@@ -37,7 +37,7 @@ type U = ReturnType<typeof userEvent.setup>
 async function entrar(u: U, lugar = /Heladera ficticia/) {
   const ana = await screen.findByRole('button', { name: 'Ana P.' }).catch(() => null)
   if (ana) await u.click(ana)
-  await u.click(await screen.findByRole('button', { name: lugar }))
+  await u.click(await screen.findByRole('button', { name: lugar })); await screen.findByTestId('pantalla-lugar')
 }
 async function numero(u: U, d: string) {
   await u.click(screen.getByRole('button', { name: d }))

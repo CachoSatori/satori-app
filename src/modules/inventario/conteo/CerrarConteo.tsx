@@ -1,6 +1,6 @@
 // Cierre del conteo por el jefe del área, en la tablet (mig 307). El jefe ve qué falta, lugar por lugar, elige su nombre y
 // confirma: completo o a medias. Sin señal no se cierra (la base tiene que tener todo): lo contado sigue guardado y sale solo.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, listaCorta, type Area, type CatalogoConteo } from './conteoLogica'
 import { loPedido, verSinLoPedido } from './loPedido'
@@ -132,9 +132,9 @@ export function CerrarConteo({ area, fecha, fuente, catalogo, empleado, nuevoId,
     setAviso(dudoso ? `No quedó cerrado. ${r.error}` : r.error)
     if (r.cambio) await cargar()
   }
-  // volvió la señal: se comprueba solo
+  // volvió la señal: se comprueba solo. Queda armado junto con el aviso (layout): la señal puede volver en ese mismo instante
   const comprobarRef = useRef(() => {})
-  useEffect(() => { comprobarRef.current = () => { if (enDuda) void mandarCierre(enDuda) } })
+  useLayoutEffect(() => { comprobarRef.current = () => { if (enDuda) void mandarCierre(enDuda) } })
   useEffect(() => {
     const ir = () => comprobarRef.current()
     window.addEventListener('online', ir)

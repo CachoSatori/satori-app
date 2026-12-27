@@ -1,4 +1,4 @@
-// Historial → «✏ Editar»: el puesto de ese turno no quedó guardado y, con esta corrección, decide cuánto le toca a cada persona.
+// Historial → «✏ Editar»: el puesto de ese turno no quedó guardado (o la persona no estaba, o dejó de cubrir otro) y, con esta corrección, decide cuánto le toca a cada persona.
 // Ninguna opción viene marcada: la sugerida (casi siempre, el puesto de hoy) va primero, pero la confirma quien corrige.
 import { ROL_LABELS } from '../../shared/utils/tipCalculations'
 import type { UserRole } from '../../shared/types/database'

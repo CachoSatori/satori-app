@@ -74,6 +74,10 @@ describe('corregir', () => {
     await editar()
     fireEvent.click(cuadro('Ivo Prueba').getByRole('checkbox'))
     fireEvent.change(cuadro('Ivo Prueba').getAllByRole('spinbutton')[0], { target: { value: '8' } })
+    // El de hoy se sugiere, pero no entra callado.
+    expect(guardar().disabled).toBe(true)
+    expect(cuadro('Ivo Prueba').getByText(/Puesto por confirmar · hoy Cocina/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Cocina (su puesto de hoy)' }))
     expect(screen.getByTestId('aviso-puntos-hoy').textContent).toContain('Ivo Prueba: no quedó guardado que alguien estuviera como Cocina')
     expect(fila('i')).toContain('No estaba')
     expect(guardar().disabled).toBe(false)
@@ -105,8 +109,26 @@ describe('corregir', () => {
     fireEvent.click(radios[1]); expect(guardar().disabled).toBe(true)
     fireEvent.click(caja.getAllByRole('radio')[3])
     expect(guardar().disabled).toBe(false)
+    // La fila dice lo que se confirmó, no el puesto de hoy.
+    expect(cuadro('Ivo Prueba').getByText(/^Cocina · hoy Barman/)).toBeTruthy()
+    expect(cuadro('Ivo Prueba').getByRole('option', { name: 'Ese día (Cocina)' })).toBeTruthy()
     fireEvent.click(guardar()); await waitFor(() => expect(H.corregir).toHaveBeenCalled())
     expect(Object.fromEntries(pedido().personas.map(p => [p.employee_id, [p.payout_crc, p.covered_role]]))).toEqual({ a: [30000, null], c: [23000, null], i: [15000, null] })
+  })
+  it('quitar la cobertura de quien hoy tiene otro puesto: no guarda hasta decir el suyo de ese día', async () => {
+    // Ivo es de Cocina y cubrió Runner; hoy es Barman. 72.000 + 8.000 de barra.
+    H.ses = { ...SES, pool_efectivo_crc: 72000, pool_barra_crc: 8000, pool_total_crc: 80000 }
+    H.entradas = [ent('a', 80, 40000), ent('c', 40, 28000), { ...ent('i', 24, 12000), covered_role: 'runner' }]
+    await editar([emp('a', 'Ana Prueba', 'salonero'), emp('c', 'Caro Prueba', 'barman'), emp('i', 'Ivo Prueba', 'barman')],
+      [['salonero', 10], ['barman', 5], ['cocina', 5], ['runner', 3]].map(([role, points]) => ({ role, points })) as unknown as RoleTipPoints[])
+    expect(cuadro('Ivo Prueba').getByText(/Cubrió otro puesto · hoy Barman/)).toBeTruthy()
+    fireEvent.change(cuadro('Ivo Prueba').getByRole('combobox'), { target: { value: '' } })
+    expect(screen.getByTestId('falta-reparto').textContent).toContain('Falta confirmar el puesto de Ivo Prueba')
+    expect(guardar().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Cocina' }))
+    expect(cuadro('Ivo Prueba').getByText(/^Cocina · hoy Barman/)).toBeTruthy()
+    fireEvent.click(guardar()); await waitFor(() => expect(H.corregir).toHaveBeenCalled())
+    expect(Object.fromEntries(pedido().personas.map(p => [p.employee_id, [p.points, p.payout_crc, p.covered_role]]))).toEqual({ a: [80, 36000, null], c: [40, 26000, null], i: [40, 18000, null] })
   })
   it('Ana pasó de salón a barra y ese día tuvo propina propia: explica por qué todavía no se puede guardar', async () => {
     await editar(EMPS.map(e => e.id === 'a' ? emp('a', 'Ana Prueba', 'barman') : e))

@@ -4,7 +4,7 @@
 //   · Nunca un total sin su cobertura (RC-12). Con las fichas cubriendo menos del 95 % de la venta del rubro, «debió» es un piso («al
 //     menos») y la diferencia un techo («hasta»): lo que falta ligar aparece como diferencia y no es de nadie.
 //   · Un día del período sin ventas cargadas es lo mismo: falta venta, así que todo es parcial, y se dice cuántos días.
-//   · Con algo parcial, «de más» no prueba nada: va a «Todavía no se sabe», nunca a «Para mirar». «De menos» sí: aun con lo poco que se
+//   · Con algo parcial, «de más» no prueba nada: va a «Todavía no se sabe», nunca a «Para mirar»; ni se acusa ni se descarta una falta. «De menos» sí: aun con lo poco que se
 //     sabe, lo vendido ya pide más de lo que se gastó.
 //   · Los totales comparan lo mismo de los dos lados. Lo que queda afuera se dice al lado, con su plata (`reparto`: suma justo el total).
 //   · Lo que no se sabe es «—» con su motivo, nunca un cero (RC-5).
@@ -42,6 +42,8 @@ export interface Teorico {
   cortesias: { comida: Costeado; bebida: Costeado }
   cortesiasSinDetalle: number
   personalEnPos: number
+  /** Ingredientes de borradores sin producto ligado: no se sabe a cuál corresponden. */
+  borradoresSinLigar: number
 }
 export type EstadoGrupo = 'mirar' | 'medible' | 'sin_dato' | 'negativo' | 'falta_dato'
 const ESTADOS: readonly EstadoGrupo[] = ['mirar', 'medible', 'sin_dato', 'negativo', 'falta_dato']
@@ -65,6 +67,8 @@ export interface Grupo {
   margen: number | null
   diferenciaCrc: number | null
   costoPosterior: boolean
+  /** ¿Algún borrador de ficha lleva un producto del grupo? null = la base no lo dice. */
+  enBorrador: boolean | null
   sinNumero: string[]
   esperado: number | null
 }
@@ -93,7 +97,7 @@ export function parsearDebio(d: unknown): Debio | null {
       comparados: { grupos: cero(k.grupos), productos: cero(k.productos), mirar: cero(k.mirar), seGasto: num(k.se_gasto_crc), vendido: num(k.vendido_crc), cortesia: num(k.cortesia_crc), debio: num(k.debio_crc), diferencia: num(k.diferencia_crc), deMas: num(k.de_mas_crc), deMenos: num(k.de_menos_crc), parcial: k.parcial !== false },
       compartidos: { grupos: cero(s.grupos), diferencia: num(s.diferencia_crc), parcial: s.parcial !== false },
       reparto: Object.fromEntries(CLASES.map(x => { const y = obj(re[x]); return [x, { productos: cero(y.productos), crc: cero(y.crc), sinCosto: cero(y.sin_costo) }] })) as Record<Clase, Parte>,
-      cortesias: { comida: costeado(co.comida), bebida: costeado(co.bebida) }, cortesiasSinDetalle: cero(t.cortesias_sin_detalle), personalEnPos: cero(t.personal_en_pos),
+      cortesias: { comida: costeado(co.comida), bebida: costeado(co.bebida) }, cortesiasSinDetalle: cero(t.cortesias_sin_detalle), personalEnPos: cero(t.personal_en_pos), borradoresSinLigar: cero(t.borradores_sin_ligar),
     },
     grupos: arr(o.grupos).map((x): Grupo => {
       const g = obj(x)
@@ -101,7 +105,7 @@ export function parsearDebio(d: unknown): Debio | null {
         id: txt(g.id), tipo: g.tipo === 'ingrediente' || g.tipo === 'colones' ? g.tipo : 'producto', productos: lista(g.productos), ingredientes: lista(g.ingredientes), unidad: txt(g.unidad) || null,
         estado: ESTADOS.includes(g.estado as EstadoGrupo) ? g.estado as EstadoGrupo : 'sin_dato', parte: g.parte === true, compartido: g.compartido === true, parcial: g.parcial !== false,
         seGasto: num(g.se_gasto), vendido: num(g.vendido), cortesia: num(g.cortesia), debio: num(g.debio), diferencia: num(g.diferencia), margen: num(g.margen), diferenciaCrc: num(g.diferencia_crc),
-        costoPosterior: g.costo_posterior === true, sinNumero: arr(g.sin_numero).map(y => txt(obj(y).nombre)).filter(Boolean), esperado: num(g.esperado),
+        costoPosterior: g.costo_posterior === true, enBorrador: typeof g.en_borrador === 'boolean' ? g.en_borrador : null, sinNumero: arr(g.sin_numero).map(y => txt(obj(y).nombre)).filter(Boolean), esperado: num(g.esperado),
       }
     }).filter(g => g.id && g.productos.length > 0),
     noVan: lista(o.no_van_en_recetas),
@@ -150,6 +154,17 @@ export function secciones(filas: readonly FilaConsumo[], d: Debio): Record<Secci
   for (const k of SECCIONES) res[k].sort((a, b) => plata(b) - plata(a) || gasto(b) - gasto(a))      // sort es estable: a igual plata, el orden de la base
   return res
 }
+/** Cuántos de «Todavía no se sabe» se ven sin desplegar. */
+export const A_LA_VISTA = 3
+/** Primero los que ningún borrador lleva (cargar esas fichas no los explica); adentro de cada parte, el orden que traen: más plata arriba. */
+export function repartirFaltan(xs: readonly Renglon[]): { vista: Renglon[]; resto: Renglon[] } {
+  const sinBorrador = (x: Renglon) => x.grupo?.enBorrador === false
+  const orden = [...xs.filter(sinBorrador), ...xs.filter(x => !sinBorrador(x))]
+  return { vista: orden.slice(0, A_LA_VISTA), resto: orden.slice(A_LA_VISTA) }
+}
+/** Qué se sabe de las fichas de un renglón de «Todavía no se sabe», en pocas palabras. */
+export const marcaBorrador = (g: Grupo | null): string | null =>
+  !g || g.enBorrador === null ? null : g.enBorrador ? 'un borrador de ficha lo lleva' : 'ningún borrador de ficha lo lleva'
 /** La plata que va al lado del título de una sección plegada. Lo compartido entre las áreas no suma (no está en los totales). */
 export function montoSeccion(k: Seccion, xs: readonly Renglon[], t: Teorico, colones: (n: number | null) => string): string | null {
   if (k === 'faltan') return `hasta ${colonesConSigno(xs.reduce((a, x) => a + (x.grupo?.compartido ? 0 : x.grupo?.diferenciaCrc ?? 0), 0))}`
@@ -198,6 +213,12 @@ export function queFalta(t: Teorico): string {
   return `faltan ${p.length > 0 ? p.join(' y ') : 'fichas'}`
 }
 const TOPE_PARCIAL = 0.95
+/** Lo que puede haber detrás de «Todavía no se sabe»: ni se acusa ni se descarta una falta. */
+export function textoFaltan(t: Teorico): string {
+  const fichas = t.pct === null || t.pct < TOPE_PARCIAL
+  const p = !t.parcial ? 'una ficha de la otra área sin cargar, un dato que falta' : [fichas || t.diasSinVenta === 0 ? 'una ficha sin cargar' : null, t.diasSinVenta > 0 ? 'ventas sin cargar' : null].filter(Boolean).join(', ')
+  return `Se gastó más de lo que piden las fichas. Puede ser ${p} o una falta real: todavía no se puede afirmar.`
+}
 /** La única franja de arriba. null = está todo: no hay nada que avisar. */
 export function franja(t: Teorico): { titulo: string; texto: string; ligar: boolean } | null {
   if (!t.parcial) return null

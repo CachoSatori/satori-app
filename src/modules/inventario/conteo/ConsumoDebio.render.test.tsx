@@ -26,19 +26,40 @@ describe('Consumo · debió gastarse', () => {
     expect(screen.getByTestId('consumo-totales').textContent).toMatch(/1 de 9 productos sin los dos conteos/)
     expect((screen.getByTestId('consumo-como') as HTMLDetailsElement).open).toBe(false)
   })
-  it('abierto solo lo seguro; a lo que le faltan fichas no se le dice «para mirar»; lo demás, plegado con su plata', async () => {
+  it('abierto solo lo seguro; lo que «todavía no se sabe» se ve sin confirmar, sin acusar ni descartar una falta; lo demás, plegado con su plata', async () => {
     render(<ConsumoArea local="l" area="barra" />)
     const m = within(await screen.findByTestId('seccion-mirar'))
     expect(m.getAllByTestId(/^consumo-id\d+$/).map(x => x.dataset.testid)).toEqual(['consumo-id15'])
-    const f = screen.getByTestId('seccion-faltan') as HTMLDetailsElement
-    expect(f.open).toBe(false)
-    expect(plano(f)).toMatch(/^Todavía no se sabe: faltan fichas \(1\)hasta \+₡ 27 480.*No es un faltante/)
+    const f = screen.getByTestId('seccion-faltan')
+    expect(f.closest('details')).toBeNull()
+    expect(plano(f)).toMatch(/^Todavía no se sabe: faltan fichas \(1\) hasta \+₡ 27 480Se gastó más de lo que piden las fichas\. Puede ser una ficha sin cargar o una falta real: todavía no se puede afirmar\./)
+    expect(plano(f)).toMatch(/ningún borrador de ficha lo lleva/)
+    expect(plano(f)).toMatch(/De más, sin confirmar, hasta/)
+    expect(plano(f)).not.toMatch(/no es un faltante|puede no faltar nada|sin ligar a un producto/i)
+    expect(screen.queryByTestId('seccion-faltan-resto')).toBeNull()
     const x = within(within(f).getByTestId('consumo-id14'))
     expect([x.getByTestId('consumo-se-gasto').textContent, x.getByTestId('consumo-debio').textContent, plano(x.getByTestId('consumo-diferencia')), plano(x.getByTestId('consumo-diferencia-crc'))]).toEqual(['7,5', '5,973', '+1,53 botella', '+₡ 27 480'])
     const s = screen.getByTestId('seccion-sin_ficha') as HTMLDetailsElement
     expect(s.open).toBe(false)
     expect(plano(s)).toMatch(/^Sin ficha \(1\)₡ 3 000/)
     expect(within(s).queryByTestId('consumo-diferencia')).toBeNull()
+  })
+  it.each([false, true])('a la vista, tres: primero los que ningún borrador lleva; el resto, plegado con su plata (celular: %s)', async angosto => {
+    A.angosto = angosto
+    // cinco como X: a, b, c, d y e, con cada vez menos plata; a, b y d están en un borrador
+    const p = BARRA_322.productos[0]; const g = BARRA_322.grupos[0]
+    const xs = ['a', 'b', 'c', 'd', 'e'].map((id, i) => ({ id, crc: 5000 - i * 1000, en: 'abd'.includes(id) }))
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_322, teorico: { ...BARRA_322.teorico, borradores_sin_ligar: 2 },
+      productos: xs.map(x => ({ ...p, producto_id: x.id, nombre: x.id })), grupos: xs.map(x => ({ ...g, id: x.id, productos: [x.id], diferencia_crc: x.crc, en_borrador: x.en })) }) })
+    render(<ConsumoArea local="l" area="barra" />)
+    const s = await screen.findByTestId('seccion-faltan'); const resto = screen.getByTestId('seccion-faltan-resto') as HTMLDetailsElement
+    const ids = (e: HTMLElement) => within(e).getAllByTestId(/^consumo-[a-e]$/).map(x => x.dataset.testid)
+    expect(ids(s)).toEqual(['c', 'e', 'a', 'b', 'd'].map(x => `consumo-${x}`))
+    expect(ids(resto)).toEqual(['consumo-b', 'consumo-d'])
+    expect(resto.open).toBe(false)
+    expect(plano(resto)).toMatch(/^Los otros 2, sin confirmarhasta \+₡ 6 000/)
+    expect(plano(s)).toMatch(/\(5\) hasta \+₡ 15 000.*En los borradores hay 2 ingredientes sin ligar a un producto: alguno podría ser de estos\./)
+    expect(within(s).getAllByTestId('consumo-borrador').map(x => x.textContent)).toEqual([...Array(2).fill('ningún borrador de ficha lo lleva'), ...Array(3).fill('un borrador de ficha lo lleva')])
   })
   it('con todo ligado no hay franja ni «hasta»; los que salen de varios productos, en un renglón', async () => {
     H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo(COCINA_322) })
@@ -55,7 +76,7 @@ describe('Consumo · debió gastarse', () => {
     expect((await screen.findByTestId('consumo-franja')).textContent).toMatch(/^Parcial: faltan las ventas de 3 de los 7 días\./)
     expect(plano(screen.getByTestId('consumo-comparacion'))).toMatch(/De más sin confirmar, hasta/)
     expect(screen.getByTestId('seccion-mirar').textContent).toMatch(/Para mirar \(0\)Nada seguro para mirar: faltan ventas de 3 días/)
-    expect(within(screen.getByTestId('seccion-faltan')).getByTestId('consumo-id19').textContent).toMatch(/Se gastó de más, hasta/)
+    expect(within(screen.getByTestId('seccion-faltan')).getByTestId('consumo-id19').textContent).toMatch(/De más, sin confirmar, hasta/)
   })
   it('un toque en el producto abre los cuatro bloques', async () => {
     render(<ConsumoArea local="l" area="barra" />)

@@ -17,7 +17,7 @@ import {
 import { otraArea } from './compartidosLogica'
 import { DetalleConsumo, LIGAR } from './DetalleConsumo'
 import {
-  SIN_COMPARADOS, colonesConSigno, conSigno, franja, marcaGrupo, montoSeccion, queFalta, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoReparto,
+  SIN_COMPARADOS, colonesConSigno, conSigno, franja, marcaBorrador, marcaGrupo, montoSeccion, queFalta, repartirFaltan, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoFaltan, textoReparto,
   type Debio, type Renglon, type Seccion,
 } from './debioLogica'
 
@@ -178,12 +178,13 @@ const TITULO: Readonly<Record<Seccion, string>> = {
   mirar: 'Para mirar', negativo: '⚠ Dan negativo: falta una compra o un conteo', faltan: 'Todavía no se sabe', bien: 'Bien: lo que puede errar el conteo',
   sin_comparar: 'Con ficha y sin poder comparar', sin_ficha: 'Sin ficha', no_van: 'No van en recetas',
 }
-// «Para mirar» abierta; el resto, juntos y plegados, con su plata a la vista.
+// «Para mirar» abierta; de «Todavía no se sabe», los primeros a la vista; el resto, juntos y plegados, con su plata a la vista.
 function Secciones({ d, consumo, lista }: { d: Debio; consumo: Consumo; lista: (x: Renglon[]) => React.ReactNode }) {
   const s = secciones(consumo.productos, d)
   const falta = queFalta(d.teorico)
+  const { vista, resto } = repartirFaltan(s.faltan)
+  const sinLigar = d.teorico.borradoresSinLigar
   const nota: Partial<Record<Seccion, React.ReactNode>> = {
-    faltan: <>Se gastó más de lo que piden las fichas, pero {d.teorico.parcial ? falta : 'faltan fichas de la otra área o un dato'}: puede no faltar nada. No es un faltante.</>,
     sin_comparar: 'Cada uno dice qué le falta: un conteo, el costo o un dato para convertir.',
     sin_ficha: <>Ninguna ficha dice cuánto llevan, o no van en recetas (se marca en «Productos»). No es una diferencia. <a href={LIGAR}>Ligar ›</a></>,
   }
@@ -194,9 +195,23 @@ function Secciones({ d, consumo, lista }: { d: Debio; consumo: Consumo; lista: (
         {s.mirar.length > 0 ? lista(s.mirar)
           : <p className="cnt-nota">{s.faltan.length > 0 ? `Nada seguro para mirar: ${d.teorico.parcial ? falta : 'faltan datos'}.` : d.teorico.comparados.grupos > 0 ? 'Nada: todo lo que se compara da dentro de lo que puede errar el conteo.' : 'Nada todavía.'}</p>}
       </section>
-      {(['negativo', 'faltan', 'bien', 'sin_comparar', 'sin_ficha', 'no_van'] as const).map(k => s[k].length > 0 && (
+      {vista.length > 0 && (
+        <section data-testid="seccion-faltan" className="cons-seccion">
+          <h3>{TITULO.faltan}{d.teorico.parcial && `: ${falta}`} ({s.faltan.length}) <small>{montoSeccion('faltan', s.faltan, d.teorico, colonesTexto)}</small></h3>
+          <p className="cnt-nota">{textoFaltan(d.teorico)}{sinLigar > 0 && vista.some(x => x.grupo?.enBorrador === false) &&
+            ` En los borradores hay ${sinLigar === 1 ? '1 ingrediente' : `${sinLigar} ingredientes`} sin ligar a un producto: alguno podría ser de estos.`}</p>
+          {lista(vista)}
+          {resto.length > 0 && (
+            <details className="cons-plegado" data-testid="seccion-faltan-resto">
+              <summary><span>{resto.length === 1 ? 'El otro, sin confirmar' : `Los otros ${resto.length}, sin confirmar`}</span><strong>{montoSeccion('faltan', resto, d.teorico, colonesTexto)}</strong></summary>
+              {lista(resto)}
+            </details>
+          )}
+        </section>
+      )}
+      {(['negativo', 'bien', 'sin_comparar', 'sin_ficha', 'no_van'] as const).map(k => s[k].length > 0 && (
         <details key={k} className={`cons-plegado${k === 'negativo' ? ' rev-rojo' : ''}`} data-testid={`seccion-${k}`}>
-          <summary><span>{TITULO[k]}{k === 'faltan' && d.teorico.parcial && `: ${falta}`} ({s[k].length})</span><strong>{montoSeccion(k, s[k], d.teorico, colonesTexto)}</strong></summary>
+          <summary><span>{TITULO[k]} ({s[k].length})</span><strong>{montoSeccion(k, s[k], d.teorico, colonesTexto)}</strong></summary>
           {nota[k] && <p className="cnt-nota">{nota[k]}</p>}
           {lista(s[k])}
         </details>
@@ -256,6 +271,7 @@ function Nombre({ r, p }: { r: Renglon; p: PropsLista }) {
 }
 function Marcas({ r, p }: { r: Renglon; p: PropsLista }) {
   const marca = r.grupo && marcaGrupo(r.grupo)
+  const ficha = r.seccion === 'faltan' ? marcaBorrador(r.grupo) : null
   return (
     <>
       {r.filas.map(f => {
@@ -268,6 +284,7 @@ function Marcas({ r, p }: { r: Renglon; p: PropsLista }) {
         )
       })}
       {marca && <span className="rev-marca cons-marca" data-testid="consumo-marca">{marca}</span>}
+      {ficha && <span className="rev-marca cons-marca" data-testid="consumo-borrador">{ficha}</span>}
     </>
   )
 }
@@ -279,7 +296,7 @@ function Diferencia({ r }: { r: Renglon }) {
   const cant = g.tipo === 'colones' ? null : <span data-testid="consumo-diferencia">{conSigno(g.diferencia)} {g.unidad}</span>
   return (
     <div className={`cons-dif${r.seccion === 'mirar' ? '' : ' apagado'}`}>
-      <small>{rotuloDiferencia(g)}</small>
+      <small>{r.seccion === 'faltan' ? 'De más, sin confirmar, hasta' : rotuloDiferencia(g)}</small>
       <strong>{enCrc ? <span data-testid="consumo-diferencia-crc">{colonesConSigno(g.diferenciaCrc)}</span> : cant}</strong>
       {enCrc && cant}
     </div>

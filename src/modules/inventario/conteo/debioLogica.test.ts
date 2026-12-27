@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { colonesTexto, parsearConsumo } from './consumoLogica'
-import { SECCIONES, conSigno, esperadosDe, franja, marcaEsperado, marcaGrupo, montoSeccion, parsearDebio, porciento, queFalta, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoReparto, type Grupo, type Teorico } from './debioLogica'
+import { SECCIONES, conSigno, esperadosDe, franja, marcaEsperado, marcaGrupo, montoSeccion, parsearDebio, porciento, marcaBorrador, queFalta, repartirFaltan, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoFaltan, textoReparto, type Grupo, type Teorico } from './debioLogica'
 import { BARRA_322, COCINA_322 } from './respuesta322.testutil'
 
 const B = parsearConsumo(BARRA_322); const C = parsearConsumo(COCINA_322)
@@ -38,6 +38,23 @@ describe('debió gastarse (respuesta real de la 322, datos ficticios)', () => {
     expect(rotuloDiferencia({ ...grupo(X), parcial: false })).toBe('Se gastó de más')
     expect(marcaGrupo(grupo(MP))).toBe('sin colones: el costo a mano se cargó después de ese conteo')
     expect(marcaGrupo(grupo(SC))).toBe('sin colones: falta el costo')
+  })
+})
+
+describe('«Todavía no se sabe»', () => {
+  it('si la base no dice nada de los borradores, no se afirma nada y queda el orden por plata', () => {
+    expect([null, false, true].map(enBorrador => marcaBorrador({ ...grupo(X), enBorrador }))).toEqual([null, 'ningún borrador de ficha lo lleva', 'un borrador de ficha lo lleva'])
+    const g = parsearDebio({ teorico: {}, grupos: [{ id: 'g', productos: ['p'] }] })!.grupos[0]
+    expect(g.enBorrador).toBeNull()
+    const xs = [1, 2, 3, 4].map(i => ({ ...sb.faltan[0], id: `${i}`, grupo: { ...g, id: `${i}` } }))
+    const r = repartirFaltan(xs)
+    expect([r.vista.map(x => x.id), r.resto.map(x => x.id)]).toEqual([['1', '2', '3'], ['4']])
+  })
+  it('dice qué puede ser según lo que falte, y siempre que puede ser una falta real', () => {
+    const t = (x: Partial<Teorico>) => textoFaltan({ ...b.teorico, ...x })
+    const con = (x: string) => `Se gastó más de lo que piden las fichas. Puede ser ${x} o una falta real: todavía no se puede afirmar.`
+    expect([t({}), t({ pct: 1, diasSinVenta: 2 }), t({ diasSinVenta: 2 }), t({ pct: 1, parcial: false })]).toEqual(
+      [con('una ficha sin cargar'), con('ventas sin cargar'), con('una ficha sin cargar, ventas sin cargar'), con('una ficha de la otra área sin cargar, un dato que falta')])
   })
 })
 

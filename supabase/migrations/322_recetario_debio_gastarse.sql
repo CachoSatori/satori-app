@@ -37,6 +37,9 @@
 --   · Margen = lo mayor entre medio paso de conteo por lectura (lugares en A + lugares en B) y el 3 % de «debió». Paso: un cuarto en
 --     lo que puede quedar abierto (la regla de `admiteFraccion` de la tablet); si no, 1.
 --   · Esperado = había + entró − debió, del producto entero. Sirve ANTES de aprobar: no pide el conteo de B.
+--   · `en_borrador`: si algún borrador de ficha (de la marca o de este local), solo o por una ficha que lleva adentro, usa un ingrediente
+--     ligado a un producto del grupo. Es para ordenar lo que «todavía no se sabe»: no cambia ninguna cuenta. Un ingrediente de borrador
+--     sin ligar no se puede atribuir a ningún producto: `borradores_sin_ligar` dice cuántos hay.
 --   · Los totales comparan LO MISMO de los dos lados: solo los grupos con conteo, ficha y costo. Lo que se gastó y ninguna ficha
 --     lleva va aparte, sin diferencia. Lo compartido entre las dos áreas (304), también aparte. `reparto` dice a dónde va cada colón de
 --     lo gastado (comparado · con ficha y sin poder comparar · sin ficha · no va en recetas · entre las dos áreas) y suma justo el total.
@@ -331,7 +334,7 @@ begin
      where w.g = (select z.g from jsonb_to_recordset(n->'vinculos') z(g text, p uuid) where z.p = p_producto limit 1);
   end if;
 
-  with fr as materialized (       -- lo real, de esta área y, si hizo falta, de la otra
+  with recursive fr as materialized (       -- lo real, de esta área y, si hizo falta, de la otra
     select distinct on (x.producto_id) x.* from (
       select 1 as orden, x.* from jsonb_to_recordset(r->'productos') x(producto_id uuid, habia numeric, entro numeric, se_gasto numeric, colones numeric, sin_regla int, compartido boolean, lugares_desde int, lugares_hasta int, motivo text)
       union all
@@ -386,6 +389,14 @@ begin
     select distinct gn.g from public.inv_receta_lineas l join gn on gn.nodo = l.insumo_id join public.inv_receta_versiones rv on rv.id = l.version_id join public.inv_recetas rr on rr.id = rv.receta_id
      where (rr.area = 'barra') <> (p_area = 'barra') and (rv.location_id is null or rv.location_id = p_local)
        and (rv.estado = 'borrador' or (rv.estado = 'publicada' and not exists (select 1 from public.inv_receta_versiones z where z.receta_id = rv.receta_id and z.location_id is not distinct from rv.location_id and z.estado = 'publicada' and z.numero > rv.numero)))),
+  bv (ver) as (              -- los borradores de hoy y las fichas publicadas que llevan adentro (UNION: un ciclo no la cuelga)
+    select b.id from public.inv_receta_versiones b where b.estado = 'borrador' and (b.location_id is null or b.location_id = p_local)
+    union
+    select public._recetario_vigente(l.subreceta_id, p_local, public._recetario_hoy()) from bv join public.inv_receta_lineas l on l.version_id = bv.ver where l.subreceta_id is not null),
+  bi as materialized (       -- sus ingredientes, con lo que tienen ligado hoy: también los que ninguna ficha vendida usa (no están en `w`)
+    select q.insumo_id, x.destino, x.producto_id from (select distinct l.insumo_id from bv join public.inv_receta_lineas l on l.version_id = bv.ver where l.insumo_id is not null) q
+      left join public.inv_insumo_producto x on x.location_id = p_local and x.insumo_id = q.insumo_id and x.vigente),
+  gb as materialized (select distinct pr.g from bi join pr on pr.id = bi.producto_id where pr.g is not null),
   gr as materialized (
     select gt.*, v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95 or ((re.compartido or ot.g is not null) and coalesce(v_otra, 0) < 0.95) as parcial, re.gasto, re.productos, re.compartido, re.sin_numero, re.posterior, te.v as vendido, te.k as cortesia, te.v + te.k as debio, coalesce(te.parte, false) as parte,
            greatest(re.lectura, 0.03 * (te.v + te.k)) as margen, re.gasto - te.v - te.k as dif,
@@ -406,6 +417,7 @@ begin
     'teorico', jsonb_build_object(
       'rubro', v_rubro, 'cobertura', n->'coberturas'->v_rubro, 'parcial', v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95, 'tope_parcial', 0.95,
       'dias_con_venta', n->'dias_con_venta', 'dias_sin_venta', v_sin_dias, 'cortesias_sin_detalle', n->'cortesias_sin_detalle', 'personal_en_pos', n->'personal_en_pos', 'personal_anotado', null,
+      'borradores_sin_ligar', (select count(distinct bi.insumo_id) from bi where bi.destino is null),
       -- lo mismo de los dos lados: grupos de esta área con conteo, ficha y costo
       'comparados', (select jsonb_build_object('grupos', count(*), 'productos', coalesce(sum(cmp.np), 0), 'mirar', count(*) filter (where cmp.estado = 'mirar'),
                               'se_gasto_crc', round(sum(cmp.gasto * cmp.costo), 2), 'vendido_crc', round(sum(cmp.vendido * cmp.costo), 2), 'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),
@@ -423,7 +435,7 @@ begin
     'grupos', coalesce((select jsonb_agg(jsonb_build_object(
         'id', gr.g, 'tipo', gr.tipo, 'productos', gr.productos, 'ingredientes', (select nom.j from nom where nom.g = gr.g),
         'unidad', case gr.tipo when 'producto' then (select pr.unidad from pr where pr.id = gr.p1) when 'ingrediente' then (select i.unidad_base from public.inv_receta_insumos i where i.id = gr.i1) end,
-        'estado', gr.estado, 'parte', gr.parte, 'compartido', gr.compartido, 'parcial', gr.parcial,
+        'estado', gr.estado, 'parte', gr.parte, 'compartido', gr.compartido, 'parcial', gr.parcial, 'en_borrador', exists (select 1 from gb where gb.g = gr.g),
         'se_gasto', round(gr.gasto, 4), 'vendido', round(gr.vendido, 4), 'cortesia', round(gr.cortesia, 4), 'debio', round(gr.debio, 4), 'diferencia', round(gr.dif, 4), 'margen', round(gr.margen, 4),
         'se_gasto_crc', round(gr.gasto * gr.costo, 2), 'debio_crc', round(gr.debio * gr.costo, 2), 'diferencia_crc', round(gr.dif * gr.costo, 2),
         'costo_posterior', gr.costo is null and gr.posterior, 'sin_numero', coalesce(gr.sin_numero, '[]'::jsonb),

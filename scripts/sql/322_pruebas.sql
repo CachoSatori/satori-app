@@ -340,6 +340,25 @@ create function pg_temp.e10() returns boolean language plpgsql as $f$ begin     
   return pg_temp.g(pg_temp.cp('cocina'), 'J')->>'parcial' = 'true' and pg_temp.g(pg_temp.cp('cocina'), 'P3')->>'parcial' = 'false' and pg_temp.cp('cocina')->'teorico'->>'parcial' = 'false' and pg_temp.cp('cocina')->'teorico'->'comparados'->>'parcial' = 'true'; end $f$;
 select pg_temp.r('E10 un producto que también usa una ficha de la otra área mira las dos coberturas; los demás, la suya', pg_temp.sin_rastro('pg_temp.e10()'));
 
+create function pg_temp.borr(p_k text, p_lin text, p_local text default null) returns void language sql as $f$      -- un borrador, sin publicar
+  with v as (insert into public.inv_receta_versiones (id, receta_id, location_id, creado_por, rinde_cantidad, rinde_unidad) values (gen_random_uuid(), pg_temp.k(p_k), p_local, pg_temp.k('OW'), 1, 'porcion') returning id)
+  insert into public.inv_receta_lineas (version_id, orden, insumo_id, subreceta_id, cantidad, unidad)
+  select v.id, n, (x->>'insumo_id')::uuid, (x->>'subreceta_id')::uuid, (x->>'cantidad')::numeric, x->>'unidad' from v, jsonb_array_elements(pg_temp.lineas(p_lin)) with ordinality e(x, n) $f$;
+create function pg_temp.eb(p_area text) returns text language sql as $f$      -- los grupos que algún borrador lleva, y cuántos ingredientes de borrador no tienen producto
+  select coalesce((select string_agg(k.k, ',' order by k.k) from _k322 k where pg_temp.g(c, k.k)->>'en_borrador' = 'true'), '-') || ' ' || (c->'teorico'->>'borradores_sin_ligar') from (select pg_temp.cp(p_area) as c) z $f$;
+create function pg_temp.e11() returns boolean language plpgsql as $f$      -- IXB: otro ingrediente que también sale de X y que ninguna ficha vendida usa. ISP sin ligar; IAG no se compra
+declare a jsonb := pg_temp.cp(); b jsonb; begin
+  if pg_temp.eb('barra') || pg_temp.eb('cocina') is distinct from '- 0- 0' then return false; end if;
+  insert into _k322 values ('IXB', gen_random_uuid()); insert into public.inv_receta_insumos (id, nombre, unidad_base) values (pg_temp.k('IXB'), 'Ingrediente Ficticio IXB 322', 'ml');
+  perform pg_temp.li(jsonb_build_array(pg_temp.ip('IXB', 'X'))); perform pg_temp.borr('BOR', 'IXB 30 ml, ISP 5 g, IAG 10 ml'); b := pg_temp.cp();
+  return pg_temp.eb('barra') = 'X 1' and pg_temp.eb('cocina') = '- 1' and a->'teorico'->'comparados' = b->'teorico'->'comparados'
+     and (select bool_and(pg_temp.g(b, k) - 'en_borrador' = pg_temp.g(a, k) - 'en_borrador') from unnest(array['X', 'V', 'Y']) k); end $f$;
+select pg_temp.r('E11 un borrador que usa otro ingrediente del mismo producto lo lleva; lo sin ligar se cuenta; ninguna cuenta cambia', pg_temp.sin_rastro('pg_temp.e11()'), pg_temp.eb('barra'));
+create function pg_temp.e12() returns boolean language plpgsql as $f$ begin perform pg_temp.borr('BOR', '@PRE 45 g'); return pg_temp.eb('cocina') = 'P3,P3B 0' and pg_temp.eb('barra') = '- 0'; end $f$;
+select pg_temp.r('E12 un borrador que lleva una preparación publicada lleva también lo de adentro', pg_temp.sin_rastro('pg_temp.e12()'));
+create function pg_temp.e13() returns boolean language plpgsql as $f$ begin perform pg_temp.borr('BOR', 'IV 1 ud, ISP 5 g', 'p322b'); return pg_temp.eb('barra') = '- 0'; end $f$;
+select pg_temp.r('E13 el borrador de otro local no cuenta', pg_temp.sin_rastro('pg_temp.e13()'));
+
 -- ── F. El detalle ──
 create function pg_temp.det(p_k text, p_area text default 'barra') returns jsonb language sql as $f$ select pg_temp.cp(p_area, 'CO', p_k)->'detalle' $f$;
 select pg_temp.r('F01 conteos por lugar y fecha, compras (también la que está a confirmar) y lo vendido por código', jsonb_array_length(d->'conteos') = 4 and jsonb_array_length(d->'compras') = 2 and (select count(*) = 1 from jsonb_array_elements(d->'compras') x where x->>'a_confirmar' = 'true')
@@ -411,7 +430,11 @@ insert into _x322 values
  ('m38 las unidades del código, con cada ficha', 'N', '''uds'', x.uds, ''uds_cero''', '''uds'', (select sum(z.uds) from cs z where z.codigo = x.codigo), ''uds_cero''', 'pg_temp.f05()'),
  ('m39 lo que no se puede comparar no aparece en el reparto', 'C', 'when cmp.g is not null then ''comparado'' else ''sin_comparar'' end', 'when cmp.g is not null then ''comparado'' end', 'pg_temp.a15()'),
  ('m40 de más y de menos se tapan', 'C', 'filter (where cmp.dif > 0)', '', 'pg_temp.a11()'),
- ('m41 la otra área no importa', 'C', '(re.compartido or ot.g is not null)', 're.compartido', 'pg_temp.e10()');
+ ('m41 la otra área no importa', 'C', '(re.compartido or ot.g is not null)', 're.compartido', 'pg_temp.e10()'),
+ ('m42 una ficha publicada pasa por borrador', 'C', 'where b.estado = ''borrador''', 'where b.estado in (''borrador'', ''publicada'')', 'pg_temp.e11()'),
+ ('m43 no mira lo que lleva adentro', 'C', 'on l.version_id = bv.ver where l.subreceta_id is not null', 'on l.version_id = bv.ver where false', 'pg_temp.e12()'),
+ ('m44 cuenta el borrador de otro local', 'C', '(b.location_id is null or b.location_id = p_local)', 'true', 'pg_temp.e13()'),
+ ('m45 lo que no se compra cuenta como sin ligar', 'C', 'where bi.destino is null', 'where bi.producto_id is null', 'pg_temp.e11()');
 create function pg_temp.fn(p text) returns regprocedure language sql as $f$ select (case p when 'N' then 'public._inv_teorico_nucleo(text,date,date)' when 'T' then 'public.inv_consumo_teorico(text,date,date)' when 'C' then 'public.inv_consumo_producto(text,text,date,date,uuid)' else p end)::regprocedure $f$;
 -- el chequeo escribe a veces: va siempre en una subtransacción que se deshace
 create function pg_temp.mutar(p_mut text, p_fn text, p_de text, p_a text, p_ch text) returns void language plpgsql as $f$
@@ -510,7 +533,7 @@ declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_n int;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 700) || ']', ''), ' | ') filter (where not ok) into v_ok, v_esp, v_mal from _r322;
   select string_agg(mut || case when cae is null then ' ERROR' else ' NO muerde' end, ', ') filter (where cae is not true), count(*) filter (where cae is not true), count(*) into v_mut, v_mut_mal, v_n from _m322;
-  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 41 or v_esp < 80 then
+  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 45 or v_esp < 80 then
     raise exception '322-FALLAN: pasaron % de % · fallan: % · mutaciones (%): % · P2: %', v_ok, v_esp, v_mal, v_n, v_mut, current_setting('t322.p2', true);
   end if;
   raise exception '322-OK: pasaron % de % · % mutaciones, todas muerden · P2: % · rollback ok', v_ok, v_esp, v_n, current_setting('t322.p2', true);

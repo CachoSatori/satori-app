@@ -86,7 +86,7 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
    `productos` son los de `inv_consumo_real`. Con el de cocina, 42501.
 
 ## Pruebas
-- `python3 scripts/sql/322_pruebas.py` → **322-OK: 103 de 103 · 41 mutaciones muerden · rollback ok**, en Postgres 16 local, con la 321 (`26926ef2`) antes. **En staging no se
+- `python3 scripts/sql/322_pruebas.py` → **322-OK: 103 de 103 · 41 mutaciones muerden · rollback ok**, en Postgres 16 local, sin la 321 y con la 321 (`26926ef2`) antes. **En staging no se
   corrió** (pedido del coordinador): hay que correrla ahí, descartada, antes de pedir la firma.
 - Mutaciones de la fila 10: usar la versión de hoy (m01), ignorar el retiro (m02, m03), un total sin decir que es parcial (m07, m08, y en la
   pantalla). Además: vínculo de hoy, juego de productos, cobertura, cortesías, ventana y día UTC, combo doble, porciones, conversión, negativo,

@@ -4,7 +4,7 @@
 // diferencia, siempre con su cobertura (debioLogica); un toque en el producto abre de dónde sale (DetalleConsumo).
 // Nunca un cero inventado: lo que no se puede calcular es «—» con su motivo. En el celular (≤ 760 px, useAngosto), una
 // tarjeta por producto en vez de la tabla (§2.8): se dibuja UNA sola vista.
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { consumoLeer, consumoProductoLeer } from '../../../shared/api/invConsumo'
 import { useAngosto } from '../useAngosto'
@@ -16,12 +16,21 @@ import {
 } from './consumoLogica'
 import { otraArea } from './compartidosLogica'
 import { DetalleConsumo, LIGAR } from './DetalleConsumo'
+import { FueraGerencia } from './FueraGerencia'
+import { cuanto } from './fueraLogica'
 import {
-  SIN_COMPARADOS, colonesConSigno, conSigno, franja, marcaBorrador, marcaGrupo, montoSeccion, queFalta, repartirFaltan, rotuloDiferencia, secciones, textoCortesias, textoDebio, textoFaltan, textoReparto,
+  SIN_COMPARADOS, colonesConSigno, conSigno, franja, marcaBorrador, marcaGrupo, montoSeccion, queFalta, repartirFaltan, rotuloDiferencia, secciones, textoCortesias, textoCostoArea, textoDebio, textoFaltan, textoReparto,
   type Debio, type Renglon, type Seccion,
 } from './debioLogica'
 
+/** 326: al pie, las cortesías y la comida del personal de todo el local. Anotar o anular algo cambia la diferencia: se vuelve a leer. */
 export function ConsumoArea({ local, area }: { local: string; area: Area }) {
+  const [vuelta, setVuelta] = useState(0)
+  const cambio = useCallback(() => setVuelta(v => v + 1), [])
+  return <><Consumido local={local} area={area} vuelta={vuelta} /><FueraGerencia local={local} area={area} onCambio={cambio} /></>
+}
+
+function Consumido({ local, area, vuelta }: { local: string; area: Area; vuelta: number }) {
   const angosto = useAngosto()
   // null = el período por defecto (del conteo anterior al último). Elegir «hasta» deja «desde» en su anterior.
   const [desde, setDesde] = useState<string | null>(null)
@@ -39,7 +48,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
       setLeido(r.ok ? { clave, consumo: r.data, error: null } : { clave, consumo: null, error: r.error })
     })
     return () => { vivo = false }
-  }, [local, area, desde, hasta, clave])
+  }, [local, area, desde, hasta, clave, vuelta])
 
   // 304: solo si a un compartido le falta un lugar de la otra área, se miran las fechas en que esa área contó.
   const mirarOtra = !!consumo && faltaLaOtra(consumo, area)
@@ -73,7 +82,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const aviso = d && franja(d.teorico)
   const { desde: del, hasta: al } = consumo
   const lista = (renglones: Renglon[]) => (
-    <Lista renglones={renglones} angosto={angosto} debio={!!d} abierto={abierto} onAbrir={id => setAbierto(x => (x === id ? null : id))}
+    <Lista renglones={renglones} angosto={angosto} debio={!!d} sueltos={d?.teorico.anotado?.sueltos} abierto={abierto} onAbrir={id => setAbierto(x => (x === id ? null : id))}
       motivo={f => textoMotivo(f, fechaLarga, del, al)}
       detalle={x => del && al ? <DetalleConsumo local={local} area={area} desde={del} hasta={al} producto={x.id} grupo={x.grupo} /> : null} />
   )
@@ -110,6 +119,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
         {c.parcial && d && <> · {c.productos - c.conConsumo} de {c.productos} productos sin los dos conteos</>}
         {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
         {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
+        {d && textoCostoArea(d.teorico, NOMBRE_AREA[area], colonesTexto) && <><br /><strong data-testid="consumo-costo-area">{textoCostoArea(d.teorico, NOMBRE_AREA[area], colonesTexto)}</strong></>}
       </p>
 
       {d ? <Secciones d={d} consumo={consumo} lista={lista} /> : lista(consumo.productos.map(f => ({ id: f.producto_id, seccion: 'sin_ficha', filas: [f], grupo: null, junto: false })))}
@@ -145,8 +155,8 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
           <li><strong>Se gastó</strong> = había + entró − quedó.</li>
           {d && (
             <>
-              <li><strong>Debió gastarse</strong> = lo vendido × lo que lleva cada ficha ese día, más las cortesías. {textoDebio(d.teorico, colonesTexto)}</li>
-              <li><strong>De más:</strong> se fue producto que ninguna venta explica. <strong>De menos:</strong> porciones chicas, una ficha que pide de más o una compra sin cargar.</li>
+              <li><strong>Debió gastarse</strong> = lo vendido × lo que lleva cada ficha ese día, más las cortesías{d.teorico.anotado && ' y la comida del personal'}. {textoDebio(d.teorico, colonesTexto)}</li>
+              <li><strong>De más:</strong> se fue producto que ninguna venta{d.teorico.anotado && ' ni anotación'} explica. <strong>De menos:</strong> porciones chicas, una ficha que pide de más o una compra sin cargar.</li>
               <li><strong>Parcial:</strong> si falta venta o le faltan fichas, «debió gastarse» es lo mínimo que se sabe. Por eso lo que sale de más va en «Todavía no se sabe», y lo que sale de menos sí se puede mirar.</li>
               {textoCortesias(d.teorico, colonesTexto) && <li>{textoCortesias(d.teorico, colonesTexto)}</li>}
             </>
@@ -221,7 +231,7 @@ function Secciones({ d, consumo, lista }: { d: Debio; consumo: Consumo; lista: (
 }
 
 interface PropsLista {
-  renglones: Renglon[]; angosto: boolean; debio: boolean; abierto: string | null; onAbrir: (id: string) => void
+  renglones: Renglon[]; angosto: boolean; debio: boolean; /** 326: cuánto se anotó, tal cual, de un producto que ninguna ficha lleva. */ sueltos?: ReadonlyMap<string, number>; abierto: string | null; onAbrir: (id: string) => void
   motivo: (f: FilaConsumo) => string | null; detalle: (x: Renglon) => React.ReactNode
 }
 // En el celular, una tarjeta por renglón; en la compu, la tabla. Los mismos números, con el mismo rótulo.
@@ -279,6 +289,7 @@ function Marcas({ r, p }: { r: Renglon; p: PropsLista }) {
         return (
           <Fragment key={f.producto_id}>
             {m && <span className={`rev-marca cons-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{de}{m}</span>}
+            {p.sueltos?.has(f.producto_id) && <span className="rev-marca cons-marca">{de}de eso, anotado aparte (cortesía o comida del personal): {cuanto(p.sueltos.get(f.producto_id) ?? 0, f.unidad)}</span>}
             {marcasFila(f).map(y => <span key={y} className="rev-marca cons-marca">{de}{y}</span>)}
           </Fragment>
         )

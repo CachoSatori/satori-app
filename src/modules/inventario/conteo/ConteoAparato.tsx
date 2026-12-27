@@ -23,6 +23,10 @@ import { jefeEnviar, jefeFichas, jefeGuardar } from '../../../shared/api/recetar
 import RecetasRevisar, { type FuenteJefe } from '../../recetario/jefe/RecetasRevisar'
 import { borrarAparato as borrarRecetasGuardadas, leerLista, revsGuardadas, type Donde } from '../../recetario/jefe/almacenJefe'
 import { cuantasQuedan } from '../../recetario/jefe/revisionLocal'
+import { fueraAparato } from '../../../shared/api/invFuera'
+import { almacenFuera, reactivarFuera } from './colaFuera'
+import { BotonesFuera, FueraPantalla } from './FueraPantalla'
+import { useFuera } from './useFuera'
 import './conteo.css'
 
 const RUTA_MANIFIESTO = 'conteo.webmanifest'
@@ -159,12 +163,17 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
       return x.data.fichas ? { ok: true, data: cuantasQuedan(x.data.fichas, revsGuardadas(donde)) } : { ok: false }
     },
   }), [cred])
+  // 326: «Comida del personal y cortesías». La cola vive acá: lo anotado sin señal sale solo aunque se esté en otra pantalla.
+  const fuenteFuera = useMemo(() => fueraAparato(cred.credencial, cred.local, cred.areas), [cred])
+  const fuera = useFuera(fuenteFuera)
+  const [anotar, setAnotar] = useState<Area | null>(null)
   const [revisar, setRevisar] = useState<Area | null>(null)
   const salirRevisar = () => { setRevisar(null); setVuelta(v => v + 1) }
   // «Pendientes del jefe» (18-dic): una sola entrada; primero recetas, después ubicación. Al salir de cada lista se vuelve
   // a esta pantalla (con los números al día); «Volver al inicio» vuelve al conteo.
   const [pendientes, setPendientes] = useState<Area | null>(null)
   const salirPendientes = () => { setPendientes(null); setVuelta(v => v + 1) }
+  if (anotar) return <FueraPantalla area={anotar} fuera={fuera} onSalir={() => { setAnotar(null); setVuelta(v => v + 1) }} />
   if (revisar) return <RecetasRevisar fuente={fuenteJefe} area={revisar} onSalir={salirRevisar} />
   if (recetas) return <EncuestaRecetas fuente={fuenteRecetas} area={recetas} onSalir={salirRecetas} />
   if (encuesta) return <EncuestaUbicacion fuente={fuenteEncuesta} area={encuesta} onSalir={salirEncuesta} />
@@ -175,6 +184,7 @@ function ConAparato({ cred, propia, onRehabilitar }: { cred: CredencialAparato; 
   )
   return (
     <>
+      <BotonesFuera areas={cred.areas} fuera={fuera} onAbrir={setAnotar} />
       <BotonesPendientes key={vuelta} fuenteRecetas={fuenteRecetas} fuenteEncuesta={fuenteEncuesta} fuenteRevisar={fuenteRevisar} areas={cred.areas} onAbrir={setPendientes} />
       {propia && (
         <div className="cnt-mensaje lug-inicio">
@@ -220,6 +230,7 @@ function Activar({ onListo, onCancelar }: { onListo: (c: CredencialAparato) => v
     }
     // lo que quedó trabado porque el aparato no estaba habilitado vuelve a la cola y sale solo (mismo id)
     reactivarPorCredencial(almacenLocal(CLAVE_COLA))
+    reactivarFuera(almacenFuera(cred.local))
     onListo(cred)
   }
 

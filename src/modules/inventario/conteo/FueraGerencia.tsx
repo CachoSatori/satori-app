@@ -1,0 +1,96 @@
+// Recetario PR 12 (mig 326) · Dentro de «Consumo»: los tres renglones que van aparte del costo de cada área (D-RC-7), por mes y por local, con su
+// costo por receta. Dueño, contador y manager de su local. Nunca un monto sin decir qué le falta: «al menos», «sin costo todavía», «sin detalle».
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Aviso } from '../../../shared/ui/estandar'
+import { fueraCosto, fueraGerencia } from '../../../shared/api/invFuera'
+import { todayCR } from '../../../shared/utils'
+import type { Area } from './conteoLogica'
+import { colonesTexto } from './consumoLogica'
+import { FueraPantalla, TITULO_FUERA } from './FueraPantalla'
+import { cuanto, deDonde, diaCorto, meses, queEs, RENGLONES, TEXTO_TURNO, textoFalta, type CostoFuera, type FilaCosto, type Motivo } from './fueraLogica'
+import { useFuera } from './useFuera'
+import './fuera.css'
+
+export function FueraGerencia({ local, area, onCambio }: { local: string; area: Area; /** Se anotó o se anuló algo: el consumo de arriba cambió. */ onCambio?: () => void }) {
+  const opciones = useMemo(() => meses(todayCR()), [])
+  const [mes, setMes] = useState(opciones[0].id)
+  const { desde, hasta } = opciones.find(m => m.id === mes) ?? opciones[0]
+  const clave = `${local}:${desde}:${hasta}`
+  const [vuelta, setVuelta] = useState(0)
+  const [leido, setLeido] = useState<{ clave: string; costo: CostoFuera | null; error: string | null; falta: boolean } | null>(null)
+  const [anotar, setAnotar] = useState<{ area: Area; inicio: Motivo } | null>(null)
+  const [anulando, setAnulando] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let vivo = true
+    void fueraCosto(local, desde, hasta).then(r => { if (vivo) setLeido({ clave, costo: r.ok ? r.data : null, error: r.ok ? null : r.error, falta: !r.ok && r.falta === true }) })
+    return () => { vivo = false }
+  }, [local, desde, hasta, clave, vuelta])
+  const releer = useCallback(() => { setVuelta(v => v + 1); onCambio?.() }, [onCambio])
+  const anular = async (f: FilaCosto) => {
+    if (!f.id || !f.area) return
+    const r = await fueraGerencia(local, [f.area]).anular(f.area, null, f.id)
+    setAnulando(null); setError(r.tipo === 'ok' ? null : r.tipo === 'red' ? 'No hubo respuesta: probá de nuevo.' : r.motivo)
+    releer()
+  }
+
+  if (anotar) return <Anotar local={local} area={anotar.area} inicio={anotar.inicio} onSalir={() => { setAnotar(null); releer() }} />
+  const este = leido?.clave === clave ? leido : null
+  if (este?.falta) return null                    // la app salió antes que la base: no se ofrece nada
+  const c = este?.costo
+  const lista = (xs: readonly FilaCosto[]) => (
+    <ul className="fue-filas">{xs.map((f, i) => (
+      <li key={f.id ?? `${f.momento}${i}`}>
+        <span>{diaCorto(f.dia)}{f.turno && `, ${TEXTO_TURNO[f.turno]}`} · «{f.nombre}» · {cuanto(f.cantidad, f.unidad)} · <strong>{f.estado === 'al_menos' && 'al menos '}{colonesTexto(f.crc)}</strong>
+          <small>{f.renglon !== 'personal' && f.fuente === 'app' && `${queEs('cortesia', f.porQue, f.nota)} · `}{deDonde(f)}</small>
+          {(f.estado === 'al_menos' || f.estado === 'sin_costo') && <small>Sin costo completo: {textoFalta(f)}.</small>}
+          {f.repetido && <span className="rev-marca cons-marca">Posible repetido: el mismo plato, el mismo día, por el PoS y por la app</span>}
+          {f.tarde && <span className="rev-marca cons-marca">Se anotó cuando ese mes ya había terminado</span>}</span>
+        {f.id && f.area && (anulando === f.id
+          ? <span className="cnt-pie"><button type="button" className="cnt-accion peligro" onClick={() => void anular(f)}>Sí, anular</button><button type="button" className="cnt-accion" onClick={() => setAnulando(null)}>No</button></span>
+          : <button type="button" className="cnt-accion texto" onClick={() => setAnulando(f.id)}>Anular</button>)}
+      </li>))}</ul>
+  )
+  const incompletas = c?.filas.filter(f => f.estado === 'al_menos' || f.estado === 'sin_costo') ?? []
+  const genericas = c?.filas.filter(f => f.fuente === 'generica') ?? []
+  return (
+    <section className="fue-ger" data-testid="fuera-gerencia">
+      <div className="fue-ger-cab">
+        <h3>{TITULO_FUERA}</h3>
+        <label className="cnt-local">Mes <select value={mes} onChange={e => setMes(e.target.value)}>{opciones.map(m => <option key={m.id} value={m.id}>{m.nombre}</option>)}</select></label>
+        <button type="button" className="cnt-accion" onClick={() => setAnotar({ area, inicio: 'personal' })}>Anotar</button>
+      </div>
+      <p className="cnt-nota">De todo el local, Barra y Cocina. Van aparte: no están en la diferencia ni en el costo de ninguna de las dos.</p>
+      {error && <Aviso tipo="error" titulo={error} />}
+      {!este ? <p className="cnt-nota" role="status">Cargando…</p> : !c ? <Aviso tipo="error" titulo={este.error ?? 'No se pudo leer.'} /> : <>
+        {RENGLONES.map(({ id, nombre }) => { const r = c.renglones[id]
+          return (
+            <details key={id} className="cons-plegado" data-testid={`renglon-${id}`}>
+              <summary><span>{nombre} <small>{r.anotaciones} {r.anotaciones === 1 ? 'anotación' : 'anotaciones'}</small></span><strong>{r.alMenos && r.crc !== null && 'al menos '}{colonesTexto(r.crc)}</strong></summary>
+              {r.anotaciones === 0 ? <p className="cnt-nota">Nada en este mes.</p> : lista(c.filas.filter(f => f.renglon === id))}
+            </details>)
+        })}
+        {incompletas.length > 0 && <details className="cons-plegado" data-testid="fuera-sin-costo"><summary><span>Sin costo todavía: {incompletas.length} <small>se completan solas cuando se completa su ficha</small></span></summary>{lista(incompletas)}</details>}
+        {genericas.length > 0 && <details className="cons-plegado" data-testid="fuera-genericas"><summary><span>Cortesías sin detalle: {c.sinDetalle} <small>no dicen qué se regaló: siguen dentro de la diferencia</small></span></summary>
+          <ul className="fue-filas">{genericas.map((f, i) => <li key={i}><span>{diaCorto(f.dia)} · el PoS marcó «{f.nombre}» × {f.cantidad}{!f.sePuede && <small>Pasaron más de 14 días: queda así.</small>}</span></li>)}</ul>
+          {genericas.some(f => f.sePuede) && <div className="cnt-pie">{(['cocina', 'barra'] as const).map(a => <button key={a} type="button" className="cnt-accion" onClick={() => setAnotar({ area: a, inicio: 'cortesia' })}>Decir qué fue: {a === 'cocina' ? 'un plato' : 'un trago'}</button>)}</div>}</details>}
+        {!c.empezo ? <p className="cnt-nota" data-testid="fuera-dias">Todavía no se anotó ninguna comida del personal: está dentro de la diferencia.</p>
+          : c.diasSinPersonal.length > 0 && <details className="cons-plegado" data-testid="fuera-dias"><summary><span>Días sin comida del personal anotada: {c.diasSinPersonal.length} <small>con venta, desde que se empezó a anotar</small></span></summary><p className="cnt-nota">{c.diasSinPersonal.map(diaCorto).join(' · ')}. Con «Anotar» podés elegir el día.</p></details>}
+        {c.anuladas.length > 0 && <details className="cons-plegado" data-testid="fuera-anuladas"><summary><span>Anuladas: {c.anuladas.length}</span></summary>
+          <ul className="fue-filas">{c.anuladas.map(x => <li key={x.id} className="anulada"><span><s>{diaCorto(x.dia)} · «{x.nombre}» · {cuanto(x.cantidad, x.unidad)}</s><small>Anotó {x.quien ?? '?'} · anuló {x.anulo ?? '?'}</small></span></li>)}</ul></details>}
+      </>}
+    </section>
+  )
+}
+
+function Anotar({ local, area: primera, inicio, onSalir }: { local: string; area: Area; inicio: Motivo; onSalir: () => void }) {
+  const [area, setArea] = useState(primera)
+  const fuente = useMemo(() => fueraGerencia(local, ['cocina', 'barra']), [local])
+  const fuera = useFuera(fuente)
+  return (
+    <div data-testid="fuera-anotar">
+      <div className="fue-tabs" role="group" aria-label="Área">{(['cocina', 'barra'] as const).map(a => <button key={a} type="button" aria-pressed={area === a} className={`cnt-opcion${area === a ? ' activa' : ''}`} onClick={() => setArea(a)}>{a === 'cocina' ? 'De Cocina' : 'De Barra'}</button>)}</div>
+      <FueraPantalla key={area} area={area} fuera={fuera} inicio={inicio} onSalir={onSalir} />
+    </div>
+  )
+}

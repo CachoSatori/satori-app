@@ -31,6 +31,13 @@ const FALTA: Record<string, string> = {
   cambio_de_medida: 'cambió la medida desde que se ligó: hay que ligarlo de nuevo',
   producto_sin_costo: 'nunca se compró: espera la factura o un costo a mano (Inventario → Líneas y costos)',
   plato_de_baja: 'está dado de baja o sacado de uso, y otro plato lo lleva: volver a usarlo o sacarlo del combo',
+  // 321: lo mismo que «Costos» no da por confiable
+  ciclo: 'se lleva a sí misma: hay que corregir la ficha',
+  muchos_niveles: 'queda a más de 4 fichas de distancia: hay que corregir la ficha',
+  duda_del_jefe: 'quedó una duda del jefe sin cerrar: se cierra en «💰 Costos»',
+  linea_sin_cargar: 'una línea de Drive no entró a la ficha: se cierra en «💰 Costos»',
+  nada_se_costea: 'nada de lo que lleva tiene una cantidad que se pueda costear',
+  sin_porciones: 'no dice cuántas porciones salen',
   preparacion_sin_rinde: 'no dice cuánto rinde (un plato, en porciones): se corrige en su ficha',
 }
 const AREA: Record<string, string> = { cocina: 'Cocina', sushi: 'Sushi', barra: 'Barra' }

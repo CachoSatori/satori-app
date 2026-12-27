@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **Recetario sin círculos** (mig 321; PR en borrador con firma): los textos al publicar y al deshacer cuando un plato terminaría adentro de sí mismo, y «Salud» con el mismo «confiable» que «Costos». Verificada contra la rama `claude/recetario-sin-ciclos` sobre `45b25035` (27/12/2026), sin recorrido en staging. Guía 6.17.
 > **Recetario PR 9 «💰 Costos»** (mig 309 `inv_receta_costos`; PR en borrador con firma): cuánto cuesta cada plato, de dónde sale, qué subió y qué falta (owner, contador y manager de su local). Pestaña nueva en `/recetario`. Guía 6.17, Tarea 12. Verificada contra la rama `claude/recetario-pr9-costos` (23/12/2026, ronda 2 con los arreglos del verificador); `verificado_en_commit` = `5e7fb3c8` + ese PR.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.
 > **«Se compra y no se cuenta»** (solo lectura, sin migración; PR en borrador): en «🗂 Ver conteos» → «Consumo», arriba (6.16, Tarea 7 ter). Verificada contra la rama `claude/se-compra-y-no-se-cuenta` (22/12/2026); `verificado_en_commit` = `c0a0d401`.

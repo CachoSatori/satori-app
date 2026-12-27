@@ -79,7 +79,8 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
   const propias = fuera.propias(area)
   const enCola = new Set(propias.map(x => x.id))
   const corregidas = new Set(fuera.cola.flatMap(x => (x.corrige && !x.rechazo ? [x.corrige] : [])))      // las reemplaza una que está saliendo
-  const todas = [...propias, ...(l?.anotado ?? []).filter(x => !enCola.has(x.id))].filter(x => !corregidas.has(x.id))
+  const porAnular = new Set(fuera.cola.flatMap(x => (x.anular && !x.rechazo ? [x.id] : [])))                  // ya están en la base y la anulación todavía no salió
+  const todas = [...propias, ...(l?.anotado ?? []).filter(x => !enCola.has(x.id)).map(x => (porAnular.has(x.id) ? { ...x, anulada: true } : x))].filter(x => !corregidas.has(x.id))
   const forma = !d ? 'cargando' : !l ? 'quien' : pregunta ? `pregunta:${pregunta.que}` : `${motivo}:${detalle?.factura ?? ''}:${elegido?.id ?? lista}:${porQue ?? ''}:${anulando ?? ''}`
   const { toques } = useFrenoToques({ revisando: false, producto: elegido ? claveCosa(elegido.cosa) : null, forma })
 
@@ -107,12 +108,12 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
     setAviso({ tipo: 'hecho', id, texto: det ? `Anotado: la cortesía del ${diaCorto(det.dia)} fue «${cosa.nombre}».` : `Anotado: ${cuanto(cuantos, cosa.unidad)} de «${cosa.nombre}» · ${queEs(motivo, x.porQue, x.nota)}${otroDia ? ` · ${diaCorto(otroDia)}` : anoche ? ' · de anoche' : ''}.` })
   }
   const listo = (contestadas = ya) => { if (elegido && cantidad > 0) guardar(elegido.cosa, cantidad, elegido.id, null, contestadas) }
-  const anular = async (id: string) => {
+  const anular = async (id: string, listo = 'Anulado. Queda a la vista, tachado.') => {
     if (ocupado) return
     setOcupado(true)
     const r = await fuera.anular(area, id)
     setOcupado(false); setAnulando(null)
-    setAviso(r.tipo === 'ok' ? { tipo: 'hecho', texto: 'Anulado. Queda a la vista, tachado.' } : { tipo: 'error', texto: r.tipo === 'red' ? 'No hubo respuesta. Fijate si hay señal y probá de nuevo: anular dos veces no hace nada.' : r.motivo })
+    setAviso(r.tipo === 'ok' ? { tipo: 'hecho', texto: listo } : { tipo: 'error', texto: r.tipo === 'red' ? 'No hubo respuesta. Fijate si hay señal y probá de nuevo: anular dos veces no hace nada.' : r.motivo })
   }
   const corregir = (x: Anotada, deAnoche: boolean) => {
     const quedo = fuera.corregir(area, x, deAnoche, uuid())
@@ -148,10 +149,12 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
     </section>
   )
 
+  const noHubo = area === 'cocina' && motivo === 'personal' && !todas.some(x => x.motivo === 'personal' && !x.anulada && x.dia === ahora.dia) ? { marca: fuera.sinComida(area, ahora.dia) } : null
+  const decirNoHubo = () => { const quedo = fuera.noHubo(area, uuid()); setAviso(quedo ? null : { tipo: 'error', texto: 'Esta tablet no lo pudo guardar. Probá de nuevo.' }) }
   const ultima = motivo === 'personal' ? ultimaDe(d, propias, ahora) : null
   const hoy = todas.filter(x => x.dia === ahora.dia); const ayer = todas.filter(x => x.dia === menosDias(ahora.dia, 1))
   const sinDetalle = l.sinDetalle.filter(x => !propias.some(p => !p.anulada && fuera.cola.some(c => c.id === p.id && c.factura === x.factura && c.codigo === x.codigo)))
-  const fila = (x: Anotada) => <Fila key={x.id} x={x} sinEnviar={enCola.has(x.id)} abierta={anulando === x.id} ocupado={ocupado} onAbrir={setAnulando} onAnular={anular}
+  const fila = (x: Anotada) => <Fila key={x.id} x={x} sinEnviar={enCola.has(x.id) || porAnular.has(x.id)} abierta={anulando === x.id} ocupado={ocupado} onAbrir={setAnulando} onAnular={id => void anular(id)}
     turno={gerencia || x.delPos || x.anulada ? null : x.dia === ahora.dia && x.turno === 'mediodia' ? 'anoche' : x.dia === menosDias(ahora.dia, 1) && x.turno === 'noche' && diaYTurno(Date.parse(x.momento)).dia === ahora.dia ? 'hoy' : null} onTurno={corregir} />
   const pestanas: [Lista, string][] = motivo === 'personal' ? [['comidas', 'Una comida del día'], ['platos', 'Un plato de la carta'], ['productos', 'Un producto']] : [['platos', area === 'barra' ? 'Un trago' : 'Un plato'], ['productos', 'Un producto']]
   return (
@@ -203,6 +206,9 @@ export function FueraPantalla({ area, fuera, onSalir, inicio = 'personal' }: { a
               {detalle ? <p className="fue-que"><strong>¿Qué fue «{detalle.nombre}»{detalle.cantidad !== 1 && ` × ${numeroTexto(detalle.cantidad)}`}, del {diaCorto(detalle.dia)}?</strong> <button type="button" className="cnt-link" onClick={limpiar}>volver</button></p> : <>
                 {motivo === 'personal' && <h3 className="cnt-subtitulo">¿Qué comió el personal en este turno?</h3>}
                 {ultima && <button type="button" className="cnt-opcion fue-igual" data-testid="fuera-igual" onClick={() => elegir(ultima, ultima.cantidad)}><strong>{textoIgual(ultima, ahora)}</strong><span>«{ultima.nombre}» · {cuanto(ultima.cantidad, ultima.unidad)}</span></button>}
+                {noHubo && (noHubo.marca
+                  ? <div className="fue-hecho" data-testid="fuera-no-hubo"><Aviso tipo="hecho" titulo="Hoy no hubo comida del personal.">{noHubo.marca.sinEnviar && fuera.sinSenal ? sinSenal : 'Si al final hubo, anotala: esto se borra solo.'}</Aviso><button type="button" className="cnt-accion" disabled={ocupado} onClick={() => void anular(noHubo.marca!.id, 'Bien: hoy quedó sin decir.')}>Deshacer</button></div>
+                  : <button type="button" className="cnt-opcion" onClick={decirNoHubo}>Hoy no hubo comida</button>)}
                 {motivo === 'cortesia' && sinDetalle.length > 0 && <div data-testid="fuera-sin-detalle">
                   <h3 className="cnt-subtitulo">El PoS las marcó y no dicen qué se regaló</h3>
                   <ul className="fue-filas">{sinDetalle.map(x => <li key={`${x.factura}|${x.codigo}`}><button type="button" className="cnt-opcion fue-generica" onClick={() => { limpiar(); setAviso(null); setDetalle(x) }}><span>«{x.nombre}» × {numeroTexto(x.cantidad)} · {diaCorto(x.dia)}</span><strong>Decir qué fue</strong></button></li>)}</ul>
@@ -263,7 +269,7 @@ function Fila({ x, sinEnviar, abierta, ocupado, turno, onAbrir, onAnular, onTurn
 /** Una que la base no aceptó. Descartar borra lo único que hay de ella: se confirma. */
 function Rechazada({ x, onReintentar, onDescartar }: { x: ItemFuera; onReintentar: () => void; onDescartar: () => void }) {
   const [seguro, setSeguro] = useState(false)
-  const que = `${cuanto(x.cantidad, x.unidad)} de «${x.nombre}»`
+  const que = x.motivo === 'sin_comida' ? '«Hoy no hubo comida»' : `${cuanto(x.cantidad, x.unidad)} de «${x.nombre}»`
   if (x.porCredencial) return <Aviso tipo="atencion" titulo={`Sin enviar: ${que}.`}>Esta tablet no está habilitada: sale solo cuando el gerente la habilite de nuevo.</Aviso>
   return (
     <div className="cnt-rechazado" data-testid={`fuera-rechazada-${x.id}`}>

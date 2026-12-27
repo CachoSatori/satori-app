@@ -120,7 +120,7 @@ function Consumido({ local, area, vuelta }: { local: string; area: Area; vuelta:
         {c.parcial && d && <> · {c.productos - c.conConsumo} de {c.productos} productos sin los dos conteos</>}
         {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
         {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
-        {costo && <><br /><span data-testid="consumo-costo-area"><strong>{costo.monto}</strong>{costo.falta && <> · {costo.falta}</>}</span></>}
+        {costo && <><br /><span data-testid="consumo-costo-area"><strong>{costo.monto}</strong>{costo.falta && <> · {costo.falta}</>}{costo.sabidos && <> · {costo.sabidos}</>} {c.conConsumo} de {c.productos} productos con número.</span></>}
       </p>
 
       {d ? <Secciones d={d} consumo={consumo} lista={lista} /> : lista(consumo.productos.map(f => ({ id: f.producto_id, seccion: 'sin_ficha', filas: [f], grupo: null, junto: false })))}

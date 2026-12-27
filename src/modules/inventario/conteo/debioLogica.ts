@@ -45,7 +45,7 @@ export interface Teorico {
   /** 326: lo anotado en la app. `sueltos`: productos anotados que ninguna ficha lleva. null = base sin la 326. */
   anotado: { personal: number; cortesias: number; porSaber: PorSaber; sueltos: ReadonlyMap<string, number> } | null
   /** 326: lo gastado en el área menos lo que se fue aparte. `techo`: falta saber algo de lo aparte, puede ser menos. `piso`: falta contar o costear un producto, puede ser más. */
-  costoArea: { crc: number | null; aparte: Monto; techo: boolean; piso: boolean; sinRestar: boolean } | null
+  costoArea: { crc: number | null; aparte: Monto; techo: boolean; piso: boolean; sinRestar: boolean; /** Se anotó más de lo que se gastó: no hay un costo que mostrar. */ pasado: boolean } | null
   personalEnPos: number
   /** Ingredientes de borradores sin producto ligado: no se sabe a cuál corresponden. */
   borradoresSinLigar: number
@@ -102,14 +102,14 @@ export function parsearDebio(d: unknown): Debio | null {
   return {
     teorico: {
       rubro: t.rubro === 'bebida' ? 'bebida' : 'comida', pct: num(c.pct), sinDecidir: cero(c.sin_decidir),
-      parcial: t.parcial !== false,      // si no lo dice, es parcial: nunca se da por completo sin saberlo
+      parcial: t.parcial !== false || cero(ps.dias) + cero(ps.genericas) + cero(ps.personal) + cero(ps.cortesia) > 0,      // si no lo dice, es parcial: nunca se da por completo sin saberlo. 326: lo que falta saber también puede explicar un «de más»
       diasConVenta: cero(t.dias_con_venta), diasSinVenta: cero(t.dias_sin_venta),
       comparados: { grupos: cero(k.grupos), productos: cero(k.productos), mirar: cero(k.mirar), seGasto: num(k.se_gasto_crc), vendido: num(k.vendido_crc), cortesia: num(k.cortesia_crc), aparte: k.personal ? { cortesia: parsearMonto(k.cortesia), personal: parsearMonto(k.personal) } : null, debio: num(k.debio_crc), diferencia: num(k.diferencia_crc), deMas: num(k.de_mas_crc), deMenos: num(k.de_menos_crc), parcial: k.parcial !== false },
       compartidos: { grupos: cero(s.grupos), diferencia: num(s.diferencia_crc), parcial: s.parcial !== false },
       reparto: Object.fromEntries(CLASES.map(x => { const y = obj(re[x]); return [x, { productos: cero(y.productos), crc: cero(y.crc), sinCosto: cero(y.sin_costo) }] })) as Record<Clase, Parte>,
       cortesias: { comida: costeado(co.comida), bebida: costeado(co.bebida) }, cortesiasSinDetalle: cero(t.cortesias_sin_detalle),
       anotado: t.anotado ? { personal: cero(an.personal), cortesias: cero(an.cortesias), porSaber: { fichas: cero(ps.personal) + cero(ps.cortesia), genericas: cero(ps.genericas), dias: cero(ps.dias) }, sueltos: new Map(arr(an.sueltos).map(x => [txt(obj(x).p), cero(obj(x).q)])) } : null,
-      costoArea: t.costo_area ? { crc: num(ca.crc), aparte: parsearMonto(ca.aparte), techo: ca.techo !== false, piso: ca.piso !== false, sinRestar: ca.sin_restar === true } : null,
+      costoArea: t.costo_area ? { crc: num(ca.crc), aparte: parsearMonto(ca.aparte), techo: ca.techo !== false, piso: ca.piso !== false, sinRestar: ca.sin_restar === true, pasado: ca.pasado === true } : null,
       personalEnPos: cero(t.personal_en_pos), borradoresSinLigar: cero(t.borradores_sin_ligar),
     },
     grupos: arr(o.grupos).map((x): Grupo => {
@@ -220,27 +220,32 @@ export const colonesConSigno = (n: number | null): string =>
   n === null ? '—' : `${Math.round(n) > 0 ? '+' : Math.round(n) < 0 ? '−' : ''}₡ ${Math.abs(Math.round(n)).toLocaleString('es-CR', { maximumFractionDigits: 0 })}`
 
 const dias = (n: number) => (n === 1 ? '1 día' : `${n} días`)
-/** Por qué es parcial, en pocas palabras: «faltan fichas», «faltan ventas de 2 días». */
-export function queFalta(t: Teorico): string {
-  const fichas = t.pct === null || t.pct < TOPE_PARCIAL
-  const p = [fichas ? 'fichas' : null, t.diasSinVenta > 0 ? `ventas de ${dias(t.diasSinVenta)}` : null].filter(Boolean)
-  return `faltan ${p.length > 0 ? p.join(' y ') : 'fichas'}`
-}
 const TOPE_PARCIAL = 0.95
+/** Qué hace parcial al período: fichas sin ligar, días sin venta cargada, y (326) la comida o las cortesías que no se saben. */
+const causas = (t: Teorico) => ({ fichas: t.pct === null || t.pct < TOPE_PARCIAL, ventas: t.diasSinVenta, saber: t.anotado && textoPorSaber(t.anotado.porSaber) })
+const juntar = (p: readonly string[]) => (p.length < 2 ? p.join('') : `${p.slice(0, -1).join(', ')} y ${p[p.length - 1]}`)
+/** Por qué es parcial, en pocas palabras: «faltan fichas», «faltan ventas de 2 días», «falta la comida del personal de 2 días». */
+export function queFalta(t: Teorico): string {
+  const c = causas(t)
+  const p = [c.fichas ? 'fichas' : null, c.ventas > 0 ? `ventas de ${dias(c.ventas)}` : null].filter((x): x is string => !!x)
+  if (p.length === 0 && c.saber) return `falta ${c.saber}`
+  return `faltan ${p.length > 0 ? p.join(' y ') : 'fichas'}${c.saber ? `, y ${c.saber}` : ''}`
+}
 /** Lo que puede haber detrás de «Todavía no se sabe»: ni se acusa ni se descarta una falta. */
 export function textoFaltan(t: Teorico): string {
-  const fichas = t.pct === null || t.pct < TOPE_PARCIAL
-  const p = !t.parcial ? 'una ficha de la otra área sin cargar, un dato que falta' : [fichas || t.diasSinVenta === 0 ? 'una ficha sin cargar' : null, t.diasSinVenta > 0 ? 'ventas sin cargar' : null].filter(Boolean).join(', ')
+  const c = causas(t)
+  const p = !t.parcial ? 'una ficha de la otra área sin cargar, un dato que falta' : [c.fichas || (c.ventas === 0 && !c.saber) ? 'una ficha sin cargar' : null, c.ventas > 0 ? 'ventas sin cargar' : null, c.saber && 'comida del personal o cortesías que nadie anotó'].filter(Boolean).join(', ')
   return `Se gastó más de lo que piden las fichas. Puede ser ${p} o una falta real: todavía no se puede afirmar.`
 }
 /** La única franja de arriba. null = está todo: no hay nada que avisar. */
 export function franja(t: Teorico): { titulo: string; texto: string; ligar: boolean } | null {
   if (!t.parcial) return null
+  const c = causas(t)
   const total = t.diasConVenta + t.diasSinVenta
-  const faltanDias = t.diasSinVenta > 0 ? `faltan las ventas de ${t.diasSinVenta} de los ${total} días` : null
+  const faltanDias = c.ventas > 0 ? `faltan las ventas de ${c.ventas} de los ${total} días` : null
   if (t.pct === null) return { titulo: `Parcial: ${faltanDias ?? `no hay venta de ${t.rubro} cargada`}.`, texto: 'Sin ventas no se sabe cuánto debió gastarse.', ligar: false }
-  const conFicha = t.pct < TOPE_PARCIAL || !faltanDias ? `las fichas cubren el ${porciento(t.pct)} de la ${t.rubro} vendida` : null
-  return { titulo: `Parcial: ${[conFicha, faltanDias].filter(Boolean).join(' y ')}.`, texto: 'Lo que sale «de más» puede ser solo eso.', ligar: !!conFicha }
+  const conFicha = t.pct < TOPE_PARCIAL || (!faltanDias && !c.saber) ? `las fichas cubren el ${porciento(t.pct)} de la ${t.rubro} vendida` : null
+  return { titulo: `Parcial: ${juntar([conFicha, faltanDias, c.saber && `falta ${c.saber}`].filter((x): x is string => !!x))}.`, texto: 'Lo que sale «de más» puede ser solo eso.', ligar: !!conFicha }
 }
 /** Qué parte de lo gastado se está comparando y cuánta plata queda en cada grupo de afuera. `total`: lo gastado en el área. */
 export function textoReparto(t: Teorico, total: number, colones: (n: number | null) => string): { comparado: string; afuera: string | null } {
@@ -269,12 +274,15 @@ export function textoDebio(t: Teorico, colones: (n: number | null) => string): s
   return falta ? `${cuenta} Falta ${falta}: sigue dentro de la diferencia.` : cuenta
 }
 /** El costo del área limpio (RC-14): el único que sirve para compararla. Firme solo si no falta nada; si no, dice para dónde puede errar. null = la base no lo trae. */
-export function textoCostoArea(t: Teorico, area: string, colones: (n: number | null) => string): { monto: string; falta: string | null } | null {
+export function textoCostoArea(t: Teorico, area: string, colones: (n: number | null) => string): { monto: string; falta: string | null; sabidos: string | null } | null {
   const c = t.costoArea
   if (!c) return null
   const x = [t.anotado && textoPorSaber(t.anotado.porSaber), c.sinRestar ? 'restar algo anotado que no tiene conteo o costo' : null, c.piso ? 'contar o costear algún producto' : null].filter(Boolean)
+  // cuánto de esto se sabe: los días con venta en que Cocina anotó la comida (o dijo que no hubo)
+  const sabidos = t.anotado && t.diasConVenta > 0 ? `Comida del personal anotada: ${Math.max(t.diasConVenta - t.anotado.porSaber.dias, 0)} de ${dias(t.diasConVenta)}.` : null
+  if (c.pasado) return { monto: `Costo de ${area}, sin cortesías ni comida del personal: —`, falta: `Lo anotado aparte (${textoMonto(c.aparte, colones)}) pasa lo que se gastó: hay una anotación, un conteo o una compra mal.`, sabidos }
   const como = c.crc === null ? '' : c.techo && c.piso ? 'por ahora ' : c.techo ? 'hasta ' : c.piso ? 'al menos ' : ''
-  return { monto: `Costo de ${area}, sin cortesías ni comida del personal: ${como}${colones(c.crc)}`, falta: x.length > 0 ? `Falta ${x.join('; ')}.` : null }
+  return { monto: `Costo de ${area}, sin cortesías ni comida del personal: ${como}${colones(c.crc)}`, falta: x.length > 0 ? `Falta ${x.join('; ')}.` : null, sabidos }
 }
 /** Sin la 326 en la base. Con ella, lo dice «Comida del personal y cortesías», al pie, con el costo de cada día. */
 export function textoCortesias(t: Teorico, colones: (n: number | null) => string): string | null {

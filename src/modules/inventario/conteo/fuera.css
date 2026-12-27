@@ -45,3 +45,7 @@ ul.fue-filas .cnt-accion.texto { border-color: var(--c-linea); color: var(--c-ti
 .fue-ger-cab h3 { margin: 0; font-size: 1.05rem; }
 .fue-ger .cons-plegado > summary > span small { display: block; padding-left: 0.8rem; color: var(--c-gris); }
 .fue-ger .rev-marca { display: inline-block; }
+.fue-ligar { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; }
+.fue-ligar select { max-width: 100%; min-height: 44px; }
+.fue-ger input[type='date'] { min-height: 44px; font-size: 16px; padding: 0 0.4rem; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-fondo); color: var(--c-tinta); }
+.fue-ligar > p, .fue-ligar > .cnt-pie { flex: 1 1 100%; }

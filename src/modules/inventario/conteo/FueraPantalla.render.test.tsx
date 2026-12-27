@@ -23,9 +23,9 @@ vi.mock('../../../shared/api/invFuera', () => {
       if (BD.falta) return { ok: false, falta: true, error: 'x' }
       if (!BD.senal) return { ok: false, red: true, error: 'x' }
       const jefe = emp ?? (BD.jefes.length === 1 ? BD.jefes[0].id : null)
-      const base = { area, hoy: 'x', turno: 'x', ahora: new Date().toISOString(), jefes: BD.jefes, jefe }
+      const base = { area, hoy: diaYTurno(Date.now()).dia, turno: 'x', ahora: new Date().toISOString(), jefes: BD.jefes, jefe }
       return { ok: true, data: !jefe ? base : { ...base, comidas: [{ id: 'c1', nombre: 'Comida del día A' }], platos: [{ id: 'r1', nombre: 'Plato A' }, { id: 'r2', nombre: 'Plato B' }], productos: [{ id: 'p1', nombre: 'Fruta A', unidad: 'ud' }], ultima: BD.ultima,
-        anotado: [...BD.filas.values()], pos: BD.pos, sin_detalle: BD.sinDetalle.filter(x => ![...BD.filas.values()].some(f => f.factura === x.factura && !f.anulada)) } }
+        anotado: [...BD.filas.values()].filter(f => f.motivo !== 'sin_comida'), sin_comida: [...BD.filas.values()].find(f => f.motivo === 'sin_comida' && !f.anulada && f.dia === diaYTurno(Date.now()).dia)?.id ?? null, pos: BD.pos, sin_detalle: BD.sinDetalle.filter(x => ![...BD.filas.values()].some(f => f.factura === x.factura && !f.anulada)) } }
     },
     anotar: async (x: ItemFuera) => {
       if (!BD.senal) return { tipo: 'red' }
@@ -33,6 +33,7 @@ vi.mock('../../../shared/api/invFuera', () => {
       if (BD.rechazo) return { tipo: 'rechazo', ...BD.rechazo }
       if (!BD.filas.has(x.id) && x.corrige) { const v = BD.filas.get(x.corrige); if (!v || v.anulada) return { tipo: 'rechazo', motivo: 'Esa anotación ya estaba anulada.' }; BD.filas.set(x.corrige, { ...v, anulada: true }) }
       const t = diaYTurno(Date.parse(x.anotada_en))
+      if (x.motivo === 'personal') for (const [k, f] of BD.filas) if (f.motivo === 'sin_comida' && f.dia === t.dia) BD.filas.set(k, { ...f, anulada: true })
       if (!BD.filas.has(x.id)) BD.filas.set(x.id, { id: x.id, motivo: x.motivo, receta_id: x.receta, producto_id: x.producto, nombre: x.nombre, cantidad: x.cantidad, unidad: x.unidad, por_que: x.porQue, nota: x.nota, factura: x.factura, del_pos: !!x.factura, dia_pedido: x.dia, empleado: x.empleado,
         ...(x.anoche ? { dia: menosDias(t.dia, 1), turno: 'noche' } : t), momento: x.anotada_en, anulada: false })
       return { tipo: 'ok' }
@@ -166,6 +167,27 @@ describe('es de anoche', () => {
     expect(within(screen.getByTestId('fuera-hoy')).getAllByText(/14 porciones/)).toHaveLength(1); await senal(true); await pasar(100); expect(filas().map(f => [f.dia, f.anulada])).toEqual([['2026-12-08', true], ['2026-12-09', false]]); expect(cola()).toEqual([])
   })
   it('a la noche no se ofrece al anotar', async () => { vi.setSystemTime(new Date('2026-12-10T02:00:00Z')); await entrar(); await tocar(/^Igual que ayer/); expect(screen.queryByRole('button', { name: 'De anoche' })).toBeNull() })
+})
+
+describe('ronda 3', () => {
+  it('sin señal, «Es de anoche» y después «Anular»: sale tachado y «sin enviar», y con señal la original queda anulada', async () => {
+    await entrar(); await tocar(/^Igual que ayer/); await tocar('Listo'); const id = String(filas()[0].id); await senal(false)
+    await tocar('Es de anoche'); await tocar('Anular'); await tocar('Sí, anular')
+    expect(cola()).toMatchObject([{ id, soloAnular: true }]); const f = screen.getByTestId(`fuera-${id}`); expect(f.className).toBe('anulada'); expect(f.textContent).toContain('sin enviar')
+    await senal(true); expect(filas()).toMatchObject([{ id, anulada: true }]); expect(cola()).toEqual([]); expect(screen.getByTestId(`fuera-${id}`).textContent).not.toContain('sin enviar')
+  })
+  it('«Hoy no hubo comida»: un toque; se deshace; y anotar una comida la reemplaza', async () => {
+    await entrar(); toques = 0; await tocar('Hoy no hubo comida'); expect(toques).toBe(1); expect(filas()).toMatchObject([{ motivo: 'sin_comida', anulada: false }])
+    expect(screen.queryByRole('button', { name: 'Hoy no hubo comida' })).toBeNull(); expect(screen.getByTestId('fuera-hoy').textContent).toContain('Nada todavía.')
+    await tocar('Deshacer'); expect(filas()).toMatchObject([{ anulada: true }]); await tocar('Hoy no hubo comida'); expect(filas().filter(f => !f.anulada)).toHaveLength(1)
+    await tocar(/^Igual que ayer/); await tocar('Listo'); expect(filas().filter(f => !f.anulada)).toMatchObject([{ motivo: 'personal' }]); expect(screen.queryByTestId('fuera-no-hubo')).toBeNull(); expect(screen.queryByRole('button', { name: 'Hoy no hubo comida' })).toBeNull()
+  })
+  it('sin señal queda guardado y se dice; no va a «Cortesía»', async () => {
+    const x = await abrir(); x.unmount(); await senal(false); await entrar(); await tocar('Hoy no hubo comida')
+    expect(cola()).toMatchObject([{ motivo: 'sin_comida', receta: null, producto: null, cantidad: 0 }]); expect(screen.getByTestId('fuera-no-hubo').textContent).toContain('sale solo cuando vuelva'); expect(screen.getByTestId('fuera-hoy').textContent).toContain('Nada todavía.')
+    await senal(true); expect(filas()).toMatchObject([{ motivo: 'sin_comida' }]); await tocar(/^Cortesía/); expect(screen.queryByTestId('fuera-no-hubo')).toBeNull()
+  })
+  it('Barra no lo dice', async () => { cred(['barra']); await entrar(); expect(screen.queryByRole('button', { name: 'Hoy no hubo comida' })).toBeNull() })
 })
 
 describe('no estorba al que cuenta', () => {

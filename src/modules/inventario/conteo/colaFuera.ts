@@ -4,10 +4,11 @@
 // Anular algo que todavía no salió: si nunca se intentó mandar, se saca y listo. Si ya se intentó, la respuesta pudo perderse y no se sabe si llegó:
 // se manda de nuevo (el mismo id es la misma fila) y enseguida se anula. Así siempre termina en una sola fila, anulada.
 import type { Area } from './conteoLogica'
+// Anular una corrección («Es de anoche») que no salió: la original puede estar en la base. Se saca la corrección y se pide anular la original.
 import type { Cosa, DatosFuera, Motivo, PorQue } from './fueraLogica'
 
 export interface ItemFuera extends Cosa {
-  id: string; area: Area; empleado: string | null; motivo: Motivo; cantidad: number; porQue: PorQue | null; nota: string | null
+  id: string; area: Area; empleado: string | null; motivo: Motivo | 'sin_comida'; cantidad: number; porQue: PorQue | null; nota: string | null
   /** La cortesía genérica del PoS que detalla. */
   factura: string | null; codigo: string | null
   /** Solo gerencia. */
@@ -23,6 +24,8 @@ export interface ItemFuera extends Cosa {
   /** Rechazada porque la tablet no estaba habilitada: sale sola al habilitarla. */
   porCredencial?: true
   anular?: true
+  /** No es una anotación: solo pide anular la `id`, que ya está en la base. */
+  soloAnular?: true
 }
 export interface AlmacenFuera { leer(): ItemFuera[]; guardar(x: ItemFuera[]): void }
 export type ResultadoFuera = { tipo: 'ok' } | { tipo: 'red' } | { tipo: 'rechazo'; motivo: string; credencial?: boolean }
@@ -44,11 +47,18 @@ export function encolar(alm: AlmacenFuera, x: ItemFuera): boolean {
   return alm.leer().some(y => y.id === x.id)
 }
 const cambiar = (alm: AlmacenFuera, id: string, f: (x: ItemFuera) => ItemFuera | null) => alm.guardar(alm.leer().flatMap(x => { if (x.id !== id) return [x]; const y = f(x); return y ? [y] : [] }))
+/** Sacar una corrección no alcanza: lo que se quiere anulado es también la original. Si sigue en la cola, se anula ahí; si no, se le pide a la base. */
+function sacar(alm: AlmacenFuera, x: ItemFuera): void {
+  if (!x.corrige) { cambiar(alm, x.id, () => null); return }
+  const original: ItemFuera = { ...x, id: x.corrige, corrige: undefined, anoche: false, anular: true, soloAnular: true, intentos: 0, rechazo: undefined, porCredencial: undefined }
+  if (alm.leer().some(y => y.id === x.corrige)) { cambiar(alm, x.id, () => null); anularEnCola(alm, x.corrige) } else cambiar(alm, x.id, () => original)
+}
 /** true: estaba en la cola (se sacó, o queda para anular apenas haya señal). false: ya salió; hay que anularla en la base. */
 export function anularEnCola(alm: AlmacenFuera, id: string): boolean {
   const x = alm.leer().find(y => y.id === id)
   if (!x) return false
-  cambiar(alm, id, y => (y.intentos === 0 ? null : { ...y, anular: true, rechazo: undefined, porCredencial: undefined }))
+  if (x.intentos === 0 && !x.soloAnular) sacar(alm, x)
+  else cambiar(alm, id, y => ({ ...y, anular: true, rechazo: undefined, porCredencial: undefined }))
   return true
 }
 /** Cambiar el turno de algo que nunca se intentó mandar: es la misma anotación. false: ya salió, o no se sabe; se corrige con otra que la reemplaza. */
@@ -65,16 +75,21 @@ export function reactivarFuera(alm: AlmacenFuera): void { if (alm.leer().some(x 
 /** Manda lo pendiente, en orden. Sin señal se frena y queda todo. Quien llama cuida que no haya dos corridas a la vez. */
 export async function mandarFuera(alm: AlmacenFuera, m: MandarFuera, reloj: () => Date = () => new Date()): Promise<{ salieron: ItemFuera[]; sinSenal: boolean }> {
   const salieron: ItemFuera[] = []
-  for (const { id } of alm.leer().filter(x => !x.rechazo)) {
-    if (!alm.leer().some(y => y.id === id && !y.rechazo)) continue          // la anularon o la descartaron mientras salían las de antes
+  const vistas = new Set<string>()
+  for (;;) {                                                                // se mira de nuevo cada vez: pudieron anularla, descartarla o agregar otra mientras salían las de antes
+    const id = alm.leer().find(y => !y.rechazo && !vistas.has(y.id))?.id
+    if (id === undefined) return { salieron, sinSenal: false }
+    vistas.add(id)
     cambiar(alm, id, y => ({ ...y, intentos: y.intentos + 1 }))             // antes de mandar: si la app se cierra en el medio, ya no se sabe si llegó
     const x = alm.leer().find(y => y.id === id)!
-    let r: ResultadoFuera
-    try { r = await m.anotar(x, reloj()) } catch { r = { tipo: 'red' } }
+    let r: ResultadoFuera = { tipo: 'ok' }
+    if (!x.soloAnular) try { r = await m.anotar(x, reloj()) } catch { r = { tipo: 'red' } }
     if (r.tipo === 'red') return { salieron, sinSenal: true }
     if (r.tipo === 'rechazo') {
       const { motivo, credencial } = r
-      cambiar(alm, id, y => (y.anular && !credencial ? null : { ...y, rechazo: motivo, porCredencial: credencial || undefined }))      // no entró y no la querían: no queda nada
+      const y = alm.leer().find(z => z.id === id)
+      if (y?.anular && !credencial) sacar(alm, y)                           // no entró y no la querían: no queda nada; si corregía a otra, falta anular esa
+      else cambiar(alm, id, z => ({ ...z, rechazo: motivo, porCredencial: credencial || undefined }))
       continue
     }
     if (alm.leer().find(y => y.id === id)?.anular) {                        // también si la anularon mientras salía
@@ -86,7 +101,6 @@ export async function mandarFuera(alm: AlmacenFuera, m: MandarFuera, reloj: () =
     cambiar(alm, id, () => null)
     salieron.push(x)
   }
-  return { salieron, sinSenal: false }
 }
 
 // ── Lo último que se leyó, para anotar sin señal: nombres de fichas y productos del área, nunca plata ──

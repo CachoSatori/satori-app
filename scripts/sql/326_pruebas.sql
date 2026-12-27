@@ -438,8 +438,8 @@ declare f text := pg_temp.cort(2, pg_temp.a() + 4); g text; z jsonb; begin
   return (select count(*) = 1 from public.inv_consumo_fuera_venta) and (select x->>'cantidad' = '1' from jsonb_array_elements(pg_temp.je()->'pos') x); end $f$;
 select pg_temp.r('H06 lo que alguien ya dijo vale y no se cuenta dos veces; una línea ligada no se detalla a mano, y la tablet la muestra como contada', pg_temp.sin_rastro('pg_temp.h06()'));
 create function pg_temp.h07() returns boolean language plpgsql as $f$      -- sin ninguna cortesía en el período, ligar no mueve NADA de lo vendido, ni de Costos
-declare a jsonb := pg_temp.ct('CO', pg_temp.a() + 4, pg_temp.b()); c jsonb := pg_temp.cp('cocina', 'CO', null, pg_temp.a() + 4, pg_temp.b()); k jsonb := pg_temp.c('OW', format('public.inv_receta_costos(%L, %L::date)', 'p322a', pg_temp.h())); x text; begin
-  foreach x in array array['BOR', 'INC', 'SINP', 'T3'] loop perform pg_temp.liga(x, pg_temp.a() - 20);
+declare a jsonb := pg_temp.ct('CO', pg_temp.a() + 4, pg_temp.b()); c jsonb := pg_temp.cp('cocina', 'CO', null, pg_temp.a() + 4, pg_temp.b()); k jsonb := pg_temp.c('OW', format('public.inv_receta_costos(%L, %L::date)', 'p322a', pg_temp.h())); fi text; begin
+  foreach fi in array array['BOR', 'INC', 'SINP', 'T3'] loop perform pg_temp.liga(fi, pg_temp.a() - 20);
   if (a = pg_temp.ct('CO', pg_temp.a() + 4, pg_temp.b()) and c = pg_temp.cp('cocina', 'CO', null, pg_temp.a() + 4, pg_temp.b()) and pg_temp.igual('p322a', pg_temp.h()) like '% fichas, 0 distintas'
      and (select sum(coalesce((x->>'vendidos')::numeric, 0)) from jsonb_array_elements(k->'filas') x) is not distinct from (select sum(coalesce((x->>'vendidos')::numeric, 0)) from jsonb_array_elements(pg_temp.c('OW', format('public.inv_receta_costos(%L, %L::date)', 'p322a', pg_temp.h()))->'filas') x)) is not true then return false; end if; end loop; return true; end $f$;
 select pg_temp.r('H07 ligar un código de cortesía no cambia el consumo, la venta, la cobertura ni Costos', pg_temp.sin_rastro('pg_temp.h07()'));

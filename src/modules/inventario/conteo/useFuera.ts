@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Area } from './conteoLogica'
 import { almacenFuera, almacenMemoria, anularEnCola, cambiarTurno, borrarLeido, descartar, encolar, guardarLeido, leerLeido, mandarFuera, reintentar, type ItemFuera, type MandarFuera, type ResultadoFuera } from './colaFuera'
-import { diaYTurno, menosDias, parsearFuera, type Anotada, type DatosFuera } from './fueraLogica'
+import { diaYTurno, menosDias, NO_HUBO, parsearFuera, type Anotada, type DatosFuera, type Motivo } from './fueraLogica'
 
 export type LecturaFuera = { ok: true; data: unknown } | { ok: false; error: string; red?: boolean; falta?: boolean; credencial?: boolean }
 export type ComidaNueva = { ok: true; id: string; nombre: string } | { ok: false; error: string }
@@ -17,6 +17,9 @@ export interface Fuera {
   /** Lo de la cola, como una anotación más. */
   propias(area: Area): Anotada[]
   anotar(x: ItemFuera): boolean
+  /** «Hoy no hubo comida»: la marca de ese día, si está. */
+  sinComida(area: Area, dia: string): { id: string; sinEnviar: boolean } | null
+  noHubo(area: Area, id: string): boolean
   anular(area: Area, id: string): Promise<ResultadoFuera>
   /** «Es de anoche» / «Es de hoy» en algo ya anotado. `id`: el de la que la reemplaza, si hace falta. */
   corregir(area: Area, x: Anotada, anoche: boolean, id: string): boolean
@@ -87,8 +90,20 @@ export function useFuera(f: FuenteFuera, cadaMs = 30_000): Fuera {
   return {
     modo: f.modo, cola, leido, sinSenal, refrescar,
     propias: area => { const enBase = new Set(leido.get(area)?.datos?.listas?.anotado.map(x => x.id)); const d = leido.get(area)?.datos?.desfase ?? 0
-      return cola.filter(x => x.area === area && !x.rechazo && !enBase.has(x.id)).map(x => ({ ...x, delPos: !!x.factura, momento: x.anotada_en, anulada: !!x.anular, ...turnoDe(x, d) })).reverse() },
+      return cola.filter((x): x is ItemFuera & { motivo: Motivo } => x.area === area && x.motivo !== 'sin_comida' && !x.rechazo && !x.soloAnular && !enBase.has(x.id)).map(x => ({ ...x, delPos: !!x.factura, momento: x.anotada_en, anulada: !!x.anular, ...turnoDe(x, d) })).reverse() },
     anotar: x => { const quedo = encolar(alm, x); setCola(alm.leer()); if (quedo) vaciar(); return quedo },
+    sinComida: (area, dia) => {
+      const d = leido.get(area)?.datos
+      const enCola = cola.find(x => x.area === area && x.motivo === 'sin_comida' && !x.rechazo && !x.anular && turnoDe(x, d?.desfase ?? 0).dia === dia)
+      if (enCola) return { id: enCola.id, sinEnviar: true }
+      const id = d?.hoy === dia ? d.listas?.sinComida : null
+      return id && !cola.some(x => x.id === id && x.anular) ? { id, sinEnviar: false } : null
+    },
+    noHubo: (area, id) => {
+      const quedo = encolar(alm, { ...NO_HUBO, id, area, empleado: jefe.current.get(area) ?? leido.get(area)?.datos?.jefe ?? null, motivo: 'sin_comida', cantidad: 0, porQue: null, nota: null, factura: null, codigo: null, dia: null, anotada_en: new Date().toISOString(), intentos: 0 })
+      setCola(alm.leer()); if (quedo) vaciar()
+      return quedo
+    },
     corregir: (area, x, anoche, id) => {
       if (cambiarTurno(alm, x.id, anoche)) { setCola(alm.leer()); vaciar(); return true }
       const quedo = encolar(alm, { id, area, empleado: jefe.current.get(area) ?? leido.get(area)?.datos?.jefe ?? null, receta: x.receta, producto: x.producto, nombre: x.nombre, unidad: x.unidad, motivo: x.motivo, cantidad: x.cantidad, porQue: x.porQue, nota: x.nota,

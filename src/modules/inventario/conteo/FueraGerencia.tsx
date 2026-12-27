@@ -7,7 +7,8 @@ import { todayCR } from '../../../shared/utils'
 import type { Area } from './conteoLogica'
 import { colonesTexto } from './consumoLogica'
 import { FueraPantalla, TITULO_FUERA } from './FueraPantalla'
-import { cuanto, deDonde, diaCorto, meses, queEs, RENGLONES, TEXTO_TURNO, textoFalta, textoMonto, type CostoFuera, type FilaCosto, type Motivo } from './fueraLogica'
+import { LigarCortesias } from './LigarCortesias'
+import { cuanto, deDonde, diaCorto, meses, NO_HUBO, queEs, RENGLONES, TEXTO_TURNO, textoDias, textoFalta, textoMonto, type CostoFuera, type FilaCosto, type Motivo } from './fueraLogica'
 import { useFuera } from './useFuera'
 import './fuera.css'
 
@@ -33,6 +34,17 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
     setAnulando(null); setError(r.tipo === 'ok' ? null : r.tipo === 'red' ? 'No hubo respuesta: probá de nuevo.' : r.motivo)
     releer()
   }
+  const [noHubo, setNoHubo] = useState<{ dia: string; seguro: boolean } | null>(null)      // `seguro`: ya dijo que sí y está saliendo
+  const decirNoHubo = async (dia: string) => {
+    setNoHubo({ dia, seguro: true })
+    const r = await fueraGerencia(local, ['cocina']).anotar({ ...NO_HUBO, id: globalThis.crypto.randomUUID(), area: 'cocina', empleado: null, motivo: 'sin_comida', cantidad: 0, porQue: null, nota: null, factura: null, codigo: null, dia, anotada_en: new Date().toISOString(), intentos: 0 }, new Date())
+    setNoHubo(null); setError(r.tipo === 'ok' ? null : r.tipo === 'red' ? 'No hubo respuesta: probá de nuevo. Decirlo dos veces no hace nada.' : r.motivo)
+    releer()
+  }
+  const anularNoHubo = async (id: string) => {
+    const r = await fueraGerencia(local, ['cocina']).anular('cocina', null, id)
+    setError(r.tipo === 'ok' ? null : r.tipo === 'red' ? 'No hubo respuesta: probá de nuevo.' : r.motivo); releer()
+  }
 
   if (anotar) return <Anotar local={local} area={anotar.area} inicio={anotar.inicio} onSalir={() => { setAnotar(null); releer() }} />
   const este = leido?.clave === clave ? leido : null
@@ -43,6 +55,7 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
       <li key={f.id ?? `${f.momento}${i}`}>
         <span>{diaCorto(f.dia)}{f.turno && `, ${TEXTO_TURNO[f.turno]}`} · «{f.nombre}» · {cuanto(f.cantidad, f.unidad)} · <strong>{textoMonto(f, colonesTexto)}</strong>
           <small>{f.renglon !== 'personal' && f.fuente === 'app' && `${queEs('cortesia', f.porQue, f.nota)} · `}{deDonde(f)}</small>
+          {f.sinCobro && <span className="rev-marca cons-marca">Factura {f.sinCobro}: no se cobró entera</span>}
           {(f.estado === 'al_menos' || f.estado === 'sin_costo') && <small>Sin costo completo: {textoFalta(f)}.</small>}
           {f.repetido && <span className="rev-marca cons-marca">Posible repetido: el mismo plato, el mismo día, por el PoS y por la app</span>}
           {f.repetidoApp && <span className="rev-marca cons-marca">Posible repetido: lo mismo, en el mismo turno, anotado desde dos aparatos</span>}
@@ -54,6 +67,8 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
   )
   const incompletas = c?.filas.filter(f => f.estado === 'al_menos' || f.estado === 'sin_costo') ?? []
   const genericas = c?.filas.filter(f => f.fuente === 'generica') ?? []
+  const dias = c && textoDias(c)
+  const antes = (d: string) => !!c?.empezo && d < c.empezo
   return (
     <section className="fue-ger" data-testid="fuera-gerencia">
       <div className="fue-ger-cab">
@@ -63,6 +78,7 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
       </div>
       <p className="cnt-nota">De todo el local, Barra y Cocina. Lo anotado con su ficha completa va aparte: no está en la diferencia ni en el costo de ninguna de las dos. Lo que falta saber sigue adentro, y se dice.</p>
       {error && <Aviso tipo="error" titulo={error} />}
+      {dias && <p className="cnt-nota" data-testid="fuera-dias-anotados"><strong>{dias.titulo}</strong>{dias.porQue && <> {dias.porQue}</>}</p>}
       {!este ? <p className="cnt-nota" role="status">Cargando…</p> : !c ? <Aviso tipo="error" titulo={este.error ?? 'No se pudo leer.'} /> : <>
         {RENGLONES.map(({ id, nombre }) => { const r = c.renglones[id]
           return (
@@ -71,12 +87,18 @@ export function FueraGerencia({ local, area, onCambio }: { local: string; area: 
               {r.anotaciones === 0 ? <p className="cnt-nota">{r.alMenos ? id === 'personal' ? 'Nadie anotó nada en este mes: no se sabe cuánto fue.' : 'Nada con su plato en este mes: falta decir qué fueron las cortesías sin detalle.' : 'Nada en este mes.'}</p> : lista(c.filas.filter(f => f.renglon === id))}
             </details>)
         })}
+        {c.facturasSinCobrar > 0 && <p className="cnt-nota" data-testid="fuera-sin-cobrar"><strong>{c.facturasSinCobrar === 1 ? '1 factura entera no se cobró' : `${c.facturasSinCobrar} facturas enteras no se cobraron`}.</strong> Lo que llevaban cuenta como cortesía, no como venta; está marcado arriba. Si después se cobra y el PoS la manda de nuevo, vuelve sola a ser venta.</p>}
         {incompletas.length > 0 && <details className="cons-plegado" data-testid="fuera-sin-costo"><summary><span>Sin costo todavía: {incompletas.length} <small>se completan solas cuando se completa su ficha</small></span></summary>{lista(incompletas)}</details>}
         {genericas.length > 0 && <details className="cons-plegado" data-testid="fuera-genericas"><summary><span>Cortesías sin detalle: {c.sinDetalle} <small>no dicen qué se regaló: siguen dentro de la diferencia</small></span></summary>
           <ul className="fue-filas">{genericas.map((f, i) => <li key={i}><span>{diaCorto(f.dia)} · el PoS marcó «{f.nombre}» × {f.cantidad}{!f.sePuede && <small>Pasaron más de 14 días: queda así.</small>}</span></li>)}</ul>
           {genericas.some(f => f.sePuede) && <div className="cnt-pie">{(['cocina', 'barra'] as const).map(a => <button key={a} type="button" className="cnt-accion" onClick={() => setAnotar({ area: a, inicio: 'cortesia' })}>Decir qué fue: {a === 'cocina' ? 'un plato' : 'un trago'}</button>)}</div>}</details>}
-        {!c.empezo ? <p className="cnt-nota" data-testid="fuera-dias">Todavía no se anotó ninguna comida del personal: está dentro de la diferencia.</p>
-          : c.diasSinPersonal.length > 0 && <details className="cons-plegado" data-testid="fuera-dias"><summary><span>Días sin comida del personal anotada: {c.diasSinPersonal.length} <small>con venta, desde que se empezó a anotar</small></span></summary><p className="cnt-nota">{c.diasSinPersonal.map(diaCorto).join(' · ')}. Con «Anotar» podés elegir el día.</p></details>}
+        {c.codigos.length > 0 && <LigarCortesias local={local} codigos={c.codigos} onLigado={releer} />}
+        {c.diasSinPersonal.length > 0 && <details className="cons-plegado" data-testid="fuera-dias"><summary><span>Días sin comida del personal anotada: {c.diasSinPersonal.length} <small>con «Anotar» podés elegir el día; si no hubo, decilo acá</small></span></summary>
+          <ul className="fue-filas">{c.diasSinPersonal.map(d => <li key={d}><span>{diaCorto(d)}{antes(d) && <small>De antes de empezar a anotar.</small>}</span>
+            {noHubo?.dia === d ? <span className="cnt-pie"><button type="button" className="cnt-accion primaria" disabled={noHubo.seguro} onClick={() => void decirNoHubo(d)}>Sí, no hubo comida</button><button type="button" className="cnt-accion" disabled={noHubo.seguro} onClick={() => setNoHubo(null)}>No</button></span>
+              : <button type="button" className="cnt-accion texto" onClick={() => setNoHubo({ dia: d, seguro: false })}>No hubo</button>}</li>)}</ul></details>}
+        {c.sinComida.length > 0 && <details className="cons-plegado" data-testid="fuera-no-hubo"><summary><span>Días en que no hubo comida: {c.sinComida.length} <small>lo dijo Cocina o gerencia; cuentan como anotados</small></span></summary>
+          <ul className="fue-filas">{c.sinComida.map(x => <li key={x.id}><span>{diaCorto(x.dia)}</span><button type="button" className="cnt-accion texto" onClick={() => void anularNoHubo(x.id)}>Sacar</button></li>)}</ul></details>}
         {c.anuladas.length > 0 && <details className="cons-plegado" data-testid="fuera-anuladas"><summary><span>Anuladas: {c.anuladas.length}</span></summary>
           <ul className="fue-filas">{c.anuladas.map(x => <li key={x.id} className="anulada"><span><s>{diaCorto(x.dia)} · «{x.nombre}» · {cuanto(x.cantidad, x.unidad)}</s><small>Anotó {x.quien ?? '?'} · anuló {x.anulo ?? '?'}</small></span></li>)}</ul></details>}
       </>}

@@ -7,7 +7,7 @@ import { useState, useMemo, useEffect } from 'react'
 import type { TipSession, Employee, RoleTipPoints } from '../../shared/types/database'
 import type { HistoryCalc } from '../../shared/utils/tipCalculations'
 import { formatCRC } from '../../shared/utils/tipCalculations'
-import { avisosPagado, repartoPagado, sumarFaltantes } from './repartoPagado'
+import { avisosPagado, clavePuesto, repartoPagado, sumarFaltantes } from './repartoPagado'
 import { getTipEntriesBySession, getAttendanceHistory } from '../../shared/api/tips'
 import type { AttendanceRow } from '../../shared/api/tips'
 import { ROLE_LABELS } from '../../shared/constants'
@@ -188,7 +188,9 @@ export default function TipStats({ sessions, calcCache, employees, rolePoints }:
   const totalGenerated = useMemo(() => earners.reduce((s, e) => s + e.generated, 0), [earners])
 
   // Distribución del take-home por PUESTO (incluye cocina) — % que se lleva cada rol.
-  const byRole = useMemo(() => distribucionPorPuesto(earners), [earners])
+  // Con el puesto de CADA turno (el que cubrió, o el deducido de lo guardado), no el que la persona tiene hoy.
+  const byRole = useMemo(() => distribucionPorPuesto(monthSessions.flatMap(s => cache[s.id]?.rows ?? [])
+    .map(r => ({ role: clavePuesto(r), total: r.payout_crc }))), [monthSessions, cache])
 
   // Weekly trend within month
   const weeklyData = useMemo(() => {

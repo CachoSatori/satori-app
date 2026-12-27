@@ -12,7 +12,7 @@ import { shiftLabel } from '../../shared/utils'
 import { copiaDe } from '../../shared/offline/cache'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { sinRepartirHistoria, textoSinRepartirTurnoCerrado } from './sinRepartir'
-import { avisosPagado, esRepartoPagado, repartoPagado, sumarFaltantes } from './repartoPagado'
+import { avisosPagado, clavePuesto, esRepartoPagado, repartoPagado, sumarFaltantes } from './repartoPagado'
 
 interface Props {
   sessions:   TipSession[]
@@ -79,7 +79,7 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
   // Aggregate per employee
   const empData = useMemo(() => {
     const acc: Record<string, {
-      id: string; name: string; role: string
+      id: string; name: string; role: string; horasPuesto: Record<string, number>
       q1Days:0; q1Hours:0; q1Earn:0
       q2Days:0; q2Hours:0; q2Earn:0
       total:0; promDia:0; sinDato:0
@@ -92,7 +92,7 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
         const emp = empMap.get(row.employeeId)
         if (!emp) continue
         if (!acc[emp.id]) acc[emp.id] = {
-          id: emp.id, name: emp.full_name, role: emp.role,
+          id: emp.id, name: emp.full_name, role: emp.role, horasPuesto: {},
           q1Days:0, q1Hours:0, q1Earn:0, q2Days:0, q2Hours:0, q2Earn:0, total:0, promDia:0, sinDato:0,
         } as typeof acc[string]
         const e = acc[emp.id]
@@ -101,6 +101,8 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
         if (isQ1) { e.q1Days++; e.q1Hours += row.hours; e.q1Earn += row.payout_crc }
         else      { e.q2Days++; e.q2Hours += row.hours; e.q2Earn += row.payout_crc }
         e.total += row.payout_crc
+        // Su puesto propio en esos turnos (una cobertura no lo cambia).
+        if (!row.coveredRole) e.horasPuesto[clavePuesto(row)] = (e.horasPuesto[clavePuesto(row)] ?? 0) + row.hours
       }
     }
 
@@ -108,7 +110,7 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
     q2Sessions.forEach(s => processSession(s, false))
 
     return Object.values(acc)
-      .map(e => ({ ...e, promDia: (e.q1Days + e.q2Days) > 0 ? e.total / (e.q1Days + e.q2Days) : 0 }))
+      .map(e => ({ ...e, role: Object.entries(e.horasPuesto).sort((a, b) => b[1] - a[1]).map(([r]) => r).join(' / ') || e.role, promDia: (e.q1Days + e.q2Days) > 0 ? e.total / (e.q1Days + e.q2Days) : 0 }))
       .sort((a, b) => b.total - a.total)
   }, [q1Sessions, q2Sessions, mergedCache, empMap])
 

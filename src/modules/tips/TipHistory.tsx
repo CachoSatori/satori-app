@@ -5,12 +5,14 @@ import { corregirTurno, ErrorCorreccion, leerPrevia, type Eleccion, type Previa 
 import CorreccionCerrada from './CorreccionCerrada'
 import { electronicoDe, revisar, textoGuardado } from './correccionTurno'
 import { fechaCorta } from '../cash/fechaPendiente'
-import { calcTurno, formatCRC, formatNum, ROL_LABELS, ROL_ORDER, NO_PROPINA_ROLES, type HistoryCalc, type HistoryRow, type DraftLine } from '../../shared/utils/tipCalculations'
+import { formatCRC, formatNum, ROL_LABELS, ROL_ORDER, NO_PROPINA_ROLES, type HistoryCalc, type HistoryRow } from '../../shared/utils/tipCalculations'
 import { copiaDe } from '../../shared/offline/cache'
 import { ErrorLectura } from '../../shared/ui/estandar'
 import { avisosCierrePropinas } from './guardasCierre'
 import { sinRepartirTurno } from './sinRepartir'
-import { avisosPagado, esRepartoPagado, personasDelTurno, repartoPagado, sumarFaltantes, TEXTO_SIN_DATO } from './repartoPagado'
+import CambiosPorPersona from './CambiosPorPersona'
+import { repartirEdicion, textoPuesto, TEXTO_BLOQUEO, type FilaEdicion, type RepartoCongelado } from './repartoCongelado'
+import { avisosPagado, esRepartoPagado, personasDelTurno, puestoDe, repartoPagado, sumarFaltantes, TEXTO_SIN_DATO, type RepartoPagado } from './repartoPagado'
 import { alEscribir, esIlegible, sinIlegibles, validarHorasEdicion, validarTurno, valorInput } from './validarTurno'
 import { shiftLabel } from '../../shared/utils'
 
@@ -24,15 +26,10 @@ interface Props {
   isManager?:      boolean
 }
 
-interface EditRow {
-  employeeId:   string
-  employeeName: string
-  role:         UserRole          // rol natural del empleado
-  coveredRole:  UserRole | ''     // rol cubierto este turno ('' = trabajó en su rol)
-  active:       boolean
-  hours:        number | ''
-  propina_crc:  number | ''
-  propina_usd:  number | ''
+interface EditRow extends FilaEdicion {
+  puesto:  string            // etiqueta de `role`: el puesto de ese turno; si no trabajó, el de hoy
+  hoy:     UserRole | null   // el puesto de hoy, si es otro
+  dudoso:  boolean           // dos puestos valían lo mismo: se ofrecen todos en «Cubrió como»
 }
 
 const MSHORT = ['','Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
@@ -64,6 +61,10 @@ const montoFila = (r: HistoryRow) => (filaSinDato(r) ? TEXTO_SIN_DATO : formatCR
 const incompleto = (c: HistoryCalc | null | undefined) => esRepartoPagado(c) && c.incompleto
 // ₡/pto, Pts y barra/serv solo si salen de lo guardado y cuadran con lo pagado; si no, solo lo pagado.
 const sinDesglose = (c: HistoryCalc | null | undefined) => esRepartoPagado(c) && !c.desgloseCoherente
+// Un turno que no se puede volver a repartir con lo guardado no se edita (repartoCongelado.ts).
+const bloqueoDe = (c: HistoryCalc | null | undefined) => (esRepartoPagado(c) && c.congelado.bloqueo ? TEXTO_BLOQUEO[c.congelado.bloqueo] : null)
+const TEXTO_PUESTO_HOY = 'De este turno no quedó guardado el puesto de cada persona: donde no se pudo saber, se muestra el de hoy.'
+const conPuestoDeHoy = (c: HistoryCalc) => c.rows.some(r => 'puestoDeHoy' in r && r.puestoDeHoy === true)
 const avisosDe = (c: HistoryCalc | null | undefined) => (esRepartoPagado(c) ? avisosPagado(sumarFaltantes([c]), formatCRC) : [])
 
 export default function TipHistory({ sessions, employees, rolePoints, onCalcReady, onDeleteSession, onSaved, isManager }: Props) {
@@ -86,6 +87,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   // Corrección (mig 318): lo que la base tenía al tocar «✏ Editar» (`previa`) y un id por edición: reintentar no duplica.
   const [abriendo,  setAbriendo]  = useState(false)
   const [previa,    setPrevia]    = useState<Previa | null>(null)
+  const [congelado, setCongelado] = useState<RepartoCongelado | null>(null)   // puntos y puestos con que se cerró
   const [pedidoId,  setPedidoId]  = useState('')
   const [motivo,    setMotivo]    = useState('')
   const [eleccion,  setEleccion]  = useState<Eleccion | null>(null)
@@ -96,7 +98,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const enDuda = useRef<string | null>(null)
   const releer = useRef<string | null>(null)
 
-  const ptsMap = useMemo(() => new Map(rolePoints.map(r => [r.role, r.points])), [rolePoints])
+  const rolHoy = useMemo(() => new Map(employees.map(e => [e.id, e.role])), [employees])
 
   useLayoutEffect(() => { modalActual.current = modalId }, [modalId])
   const closeModal = useCallback(() => {
@@ -180,7 +182,9 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
       const calc = repartoPagado(p.turno, p.entradas as Parameters<typeof repartoPagado>[1], employees, rolePoints)
       setCalcCache(prev => ({ ...prev, [session.id]: calc }))
       if (incompleto(calc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
-      setPrevia(p); setPedidoId(crypto.randomUUID()); setMotivo(''); setEleccion(null); setMontoOk(null)
+      const bloqueo = bloqueoDe(calc)
+      if (bloqueo) { setEditErr(bloqueo); return }
+      setPrevia(p); setCongelado(calc.congelado); setPedidoId(crypto.randomUUID()); setMotivo(''); setEleccion(null); setMontoOk(null)
       startEdit(p.turno, calc)
     } catch (e) {
       if (modalActual.current === session.id) setEditErr(e instanceof Error ? e.message : 'No se pudo leer: volvé a intentar.')
@@ -189,22 +193,27 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     }
   }
 
-  const startEdit = (session: Previa['turno'], calc: HistoryCalc | null) => {
-    const existing = new Map((calc?.rows ?? []).map(r => [r.employeeId, r]))
+  const startEdit = (session: Previa['turno'], calc: RepartoPagado) => {
+    const existing = new Map(calc.rows.map(r => [r.employeeId, r]))
+    const deTurno  = new Map(calc.congelado.lineas.map(l => [l.entrada.employee_id, l]))
     const empById  = new Map(employees.map(e => [e.id, e]))
     const ids = new Set<string>([
       ...employees.filter(e => e.is_active).map(e => e.id),
-      ...(calc?.rows.map(r => r.employeeId) ?? []),
+      ...calc.rows.map(r => r.employeeId),
     ])
     const rows: EditRow[] = [...ids].map((id): EditRow => {
       const emp = empById.get(id)
       const r   = existing.get(id)
-      // rol natural: el del empleado; si no está en la lista, caer al efectivo guardado
-      const naturalRole = (emp?.role ?? r?.coveredRole ?? r?.role) as UserRole
+      // Puesto propio: el de ese turno si trabajó en él. Si cubrió otro, o no estaba, el de hoy (el propio de ese día no quedó guardado).
+      const l = r?.coveredRole ? undefined : deTurno.get(id)
+      const naturalRole = (l?.rol ?? emp?.role ?? r?.coveredRole ?? r?.role) as UserRole
       return {
         employeeId:   id,
         employeeName: emp?.full_name ?? r?.employeeName ?? '—',
         role:         naturalRole,
+        puesto:       l ? textoPuesto(l) : ROL_LABELS[naturalRole],
+        hoy:          l && emp && emp.role !== l.rol ? emp.role : null,
+        dudoso:       l?.origen === 'varios',
         coveredRole:  (r?.coveredRole ?? '') as UserRole | '',
         active:       !!r,
         hours:        r ? r.hours : '',
@@ -227,23 +236,19 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
   const setRow = (id: string, patch: Partial<EditRow>) =>
     setERows(rows => rows.map(r => r.employeeId === id ? { ...r, ...patch } : r))
 
+  // El reparto de lo que hay en el formulario: lo que se ve es lo que se manda.
+  const reparto = useMemo(() => editMode && previa && congelado
+    ? repartirEdicion(congelado, eRows, { efectivoCRC: ePoolCRC, efectivoUSD: ePoolUSD, barraCRC: ePoolBarra, barraElecCRC: ePoolBarraElec }, previa.turno.exchange_rate, rolHoy)
+    : null, [editMode, previa, congelado, eRows, ePoolCRC, ePoolUSD, ePoolBarra, ePoolBarraElec, rolHoy])
+
   // ── Guardar cambios: UNA operación en la base (mig 318): propinas, Caja y rastro, todo o nada ──
   const handleSaveEdit = async (session: TipSession, prevCalc: HistoryCalc | null) => {
     // Defensa: con personas ocultas el recálculo las dejaría afuera y pisaría lo pagado («✏ Editar» ya está gris).
-    if (!previa || incompleto(prevCalc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
+    if (!previa || !reparto || incompleto(prevCalc)) { setEditErr('No se puede editar desde esta vista: faltan personas inactivas.'); return }
     const rate  = previa.turno.exchange_rate
-    const draft = eRows.map(r => {
-      const eff = (r.coveredRole || r.role) as UserRole  // rol efectivo: puntos + pool barra
-      return {
-        employeeId: r.employeeId, employeeName: r.employeeName, role: eff,
-        active: r.active, hours: r.hours, propina_crc: r.propina_crc, propina_usd: r.propina_usd,
-        pts_rol: ptsMap.get(eff) ?? 0, pts_val: 0, take_home: 0,
-      }
-    }) as DraftLine[]
-    // Barra = efectivo + electrónico (la firma de calcTurno NO cambia); el reparto es idéntico.
-    // `totals.totalPool` es el TOTAL REAL del pool (SAGRADO) con la cobertura ya aplicada en el
-    // draft (rol efectivo) → se persiste abajo como fuente de verdad (mig 051).
-    const { totals, updatedLines } = calcTurno(draft, Number(ePoolCRC) || 0, Number(ePoolUSD) || 0, (Number(ePoolBarra) || 0) + (Number(ePoolBarraElec) || 0), rate)
+    // El mismo reparto que se ve en pantalla: con los puntos y puestos del turno, nunca los de hoy (repartoCongelado.ts).
+    // `totals.totalPool` es el total real del pozo (SAGRADO, calcTurno) → se persiste abajo (mig 051).
+    const { draft, totals, updatedLines } = reparto
     if (!updatedLines.some(l => l.active)) { setEditErr('Marcá al menos un empleado que trabajó'); return }
     // Nada negativo (decisión del dueño 20-nov): defensa; el botón ya está deshabilitado con el aviso.
     const problema = validarTurno({
@@ -257,6 +262,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
     // 0 horas: la base lo rechaza (CHECK hours_worked > 0); mejor un mensaje claro que el error crudo.
     const sinHoras = validarHorasEdicion(eRows.map(r => ({ nombre: r.employeeName, activa: r.active, hours: r.hours })))
     if (sinHoras) { setEditErr(sinHoras); return }
+
+    if (reparto.falta) { setEditErr(reparto.falta); return }
 
     const electronico = electronicoDe(eRows, rate, ePoolBarraElec)
     const rev = revisar(previa, electronico, { motivo, eleccion, montoConfirmado: montoOk }, formatCRC, fechaCorta)
@@ -319,7 +326,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
 
   function copySession(s: TipSession, calc: HistoryCalc) {
     const L = [`Propinas ${s.session_date} · ${shiftLabel(s.shift_type)}`, `Pool total: ${formatCRC(calc.totalPool)}`, '']
-    calc.rows.forEach(r => L.push(`• ${r.employeeName} (${ROL_LABELS[r.role]}, ${r.hours}h): ${montoFila(r)}`))
+    calc.rows.forEach(r => L.push(`• ${r.employeeName} (${puestoDe(r)}, ${r.hours}h): ${montoFila(r)}`))
     if (esRepartoPagado(calc) && calc.ocultos.entradas > 0) {
       L.push(`• Personas inactivas sin nombre en esta vista (${calc.ocultos.entradas}): ${formatCRC(calc.ocultos.pagado)}`)
     }
@@ -415,7 +422,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                               <div>
                                 <div className="hist-emp-name" style={{ color: filterEmp === row.employeeId ? GOLD : undefined }}>{row.employeeName}</div>
                                 <div className="hist-emp-meta">
-                                  {ROL_LABELS[row.role]} · {row.hours}h{!sinDesglose(calc) && <> · {formatNum(row.pts_val)} pts</>}
+                                  {puestoDe(row)} · {row.hours}h{!sinDesglose(calc) && <> · {formatNum(row.pts_val)} pts</>}
                                   {split && <span style={{ color: MUTED }}> · 🍸 barra {formatCRC(split.barra)} · serv {formatCRC(split.serv)}</span>}
                                 </div>
                               </div>
@@ -424,6 +431,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                           )
                         })}
                       </div>
+                      {conPuestoDeHoy(calc) && <div role="note" data-testid="hist-puesto-hoy" style={{ marginTop: '0.35rem', fontSize: '0.74rem', color: MUTED }}>{TEXTO_PUESTO_HOY}</div>}
                       {s.notes && (
                         <div style={{ marginTop: '0.5rem', padding: '0.5rem 0.75rem', background: 'var(--c-panel)', borderRadius: 2, fontSize: '0.78rem', color: MUTED, borderLeft: `2px solid ${GOLD}` }}>📝 {s.notes}</div>
                       )}
@@ -439,19 +447,11 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
       {/* ── MODAL ── */}
       {modalSession && (() => {
         // Preview en vivo del reparto mientras se edita
-        const previewDraft = editMode ? eRows.map(r => {
-          const eff = (r.coveredRole || r.role) as UserRole  // rol efectivo: puntos + pool barra
-          return {
-            employeeId: r.employeeId, employeeName: r.employeeName, role: eff,
-            active: r.active, hours: r.hours, propina_crc: r.propina_crc, propina_usd: r.propina_usd,
-            pts_rol: ptsMap.get(eff) ?? 0, pts_val: 0, take_home: 0,
-          }
-        }) as DraftLine[] : null
         const rateEdit = previa?.turno.exchange_rate ?? modalSession.exchange_rate
         const previewArgs = [Number(ePoolCRC) || 0, Number(ePoolUSD) || 0, (Number(ePoolBarra) || 0) + (Number(ePoolBarraElec) || 0), rateEdit] as const
-        const preview = previewDraft ? calcTurno(previewDraft, ...previewArgs) : null
+        const preview = reparto
         // Guardas H1/H2: con pozo que nadie cobra, «Guardar cambios» queda deshabilitado con aviso.
-        const avisosEdit = previewDraft ? avisosCierrePropinas(previewDraft, ...previewArgs) : []
+        const avisosEdit = reparto ? avisosCierrePropinas(reparto.draft, ...previewArgs) : []
         // Nada negativo (decisión del dueño 20-nov): con un problema, solo se muestra ese aviso y no se guarda.
         const problemaEdit = editMode ? validarTurno({
           lineas: eRows.map(r => ({ nombre: r.employeeName, activa: r.active, hours: r.hours, propina_crc: r.propina_crc, propina_usd: r.propina_usd })),
@@ -460,7 +460,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
         // Con los montos bien escritos: qué pasa en Caja y, si el día ya cerró, motivo y elección (mig 318).
         const rev = editMode && previa && !problemaEdit
           ? revisar(previa, electronicoDe(eRows, rateEdit, ePoolBarraElec), { motivo, eleccion, montoConfirmado: montoOk }, formatCRC, fechaCorta) : null
-        const bloqueaEdit = !!problemaEdit || avisosEdit.length > 0 || !!rev?.falta
+        const bloqueaEdit = !!problemaEdit || avisosEdit.length > 0 || !!reparto?.falta || !!rev?.falta
+        const bloqueo = editMode ? null : bloqueoDe(modalCalc)
         // Aviso de plata sin repartir (decisión del dueño 20-nov): sobre la salida del reparto. Solo avisa.
         const sinRepartir = preview ? sinRepartirTurno(preview) : null
         const payoutMap = new Map(preview?.updatedLines.map(l => [l.employeeId, Math.round(l.take_home)]) ?? [])
@@ -519,7 +520,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                             <td style={{ padding: '0.4rem 0.3rem' }}>
                               <div style={{ fontWeight: 600 }}>{row.employeeName}</div>
                               <div style={{ fontSize: '0.66rem', color: MUTED }}>
-                                {ROL_LABELS[row.role]}
+                                {puestoDe(row)}
                                 {row.coveredRole && <span style={{ color: TEAL }}> · 👥 cobertura</span>}
                                 {split && <span> · 🍸 barra <strong style={{ color: GOLD }}>{formatCRC(split.barra)}</strong> · serv <strong style={{ color: TEAL }}>{formatCRC(split.serv)}</strong></span>}
                               </div>
@@ -532,11 +533,13 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       })}
                     </tbody>
                   </table>
+                  {conPuestoDeHoy(modalCalc) && <div role="note" data-testid="modal-puesto-hoy" style={{ marginTop: '0.5rem', fontSize: '0.74rem', color: MUTED }}>{TEXTO_PUESTO_HOY}</div>}
                   </>
                 )
               ) : (
                 /* ── EDICIÓN — mini formulario tipo creación ── */
                 <>
+                  <p data-testid="puntos-del-cierre" style={{ margin: '0 0 0.75rem', fontSize: '0.8rem', color: MUTED }}>Se reparte con los puntos y puestos de ese turno, no con los de hoy.</p>
                   {/* Pools */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px,1fr))', gap: '0.6rem', marginBottom: '0.9rem' }}>
                     <div className="tips-field">
@@ -577,7 +580,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontSize: '0.82rem', fontWeight: 700, letterSpacing: '0.02em' }}>{r.employeeName}</div>
                               <div style={{ fontSize: '0.62rem', color: MUTED }}>
-                                {ROL_LABELS[r.role]}
+                                {r.puesto}{r.hoy && !r.dudoso && <> · hoy {ROL_LABELS[r.hoy]}</>}
                                 {r.coveredRole && <span style={{ color: TEAL, fontWeight: 700 }}> → 👥 {ROL_LABELS[r.coveredRole]}</span>}
                               </div>
                             </div>
@@ -603,8 +606,8 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                                       ? { coveredRole: nv, propina_crc: '', propina_usd: '' }
                                       : { coveredRole: nv })
                                   }}>
-                                  <option value="">Su rol ({ROL_LABELS[r.role]})</option>
-                                  {ROL_ORDER.filter(role => role !== r.role).map(role => (
+                                  <option value="">{r.hoy ? 'Ese día' : 'Su rol'} ({r.puesto})</option>
+                                  {ROL_ORDER.filter(role => r.dudoso || role !== r.role).map(role => (
                                     <option key={role} value={role}>{ROL_LABELS[role]}</option>
                                   ))}
                                 </select>
@@ -629,6 +632,7 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       )
                     })}
                   </div>
+                  {reparto && !problemaEdit && <CambiosPorPersona cambios={reparto.cambios} avisos={reparto.avisos} />}
                   {rev && (
                     <CorreccionCerrada r={rev} motivo={motivo} onMotivo={setMotivo} onElegir={setEleccion} deshabilitado={saving}
                       confirmado={montoOk === rev.corresponde} onConfirmar={si => setMontoOk(si ? rev.corresponde : null)} />
@@ -655,7 +659,10 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                       {avisosEdit.map(a => <div key={a.tipo}>⚠ {sinRepartir ? a.detalle : a.texto}</div>)}
                     </div>
                   )}
-                  {rev?.falta && !avisosEdit.length && !sinRepartir && (
+                  {reparto?.falta && !problemaEdit && !avisosEdit.length && (
+                    <div role="alert" data-testid="falta-reparto" style={{ flexBasis: '100%', padding: '0.5rem 0.75rem', borderLeft: `3px solid ${RED}`, background: 'var(--c-fondo)', fontSize: '0.8rem', lineHeight: 1.4 }}>⚠ {reparto.falta}</div>
+                  )}
+                  {rev?.falta && !reparto?.falta && !avisosEdit.length && !sinRepartir && (
                     <div data-testid="falta-correccion" style={{ flexBasis: '100%', fontSize: '0.8rem', color: MUTED }}>{rev.falta}</div>
                   )}
                   <button onClick={() => handleSaveEdit(modalSession, modalCalc)} disabled={saving || bloqueaEdit}
@@ -669,10 +676,13 @@ export default function TipHistory({ sessions, employees, rolePoints, onCalcRead
                 </>
               ) : (
                 <>
+                  {isManager && bloqueo && !incompleto(modalCalc) && (
+                    <div role="note" data-testid="turno-solo-lectura" style={{ flexBasis: '100%', fontSize: '0.8rem', lineHeight: 1.4, color: MUTED }}>{bloqueo}</div>
+                  )}
                   {isManager && (
-                    <button onClick={() => { void abrirEdicion(modalSession) }} disabled={!modalCalc || incompleto(modalCalc) || abriendo}
-                      title={incompleto(modalCalc) ? 'No se puede editar desde esta vista: faltan personas inactivas y el recálculo pisaría lo que se les pagó.' : undefined}
-                      style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${TEAL}`, background: 'var(--c-teal-fondo)', color: TEAL, fontWeight: 700, fontSize: '0.8rem', cursor: modalCalc && !incompleto(modalCalc) ? 'pointer' : 'default', opacity: modalCalc && !incompleto(modalCalc) ? 1 : 0.5 }}>
+                    <button onClick={() => { void abrirEdicion(modalSession) }} disabled={!modalCalc || incompleto(modalCalc) || !!bloqueo || abriendo}
+                      title={incompleto(modalCalc) ? 'No se puede editar desde esta vista: faltan personas inactivas y el recálculo pisaría lo que se les pagó.' : bloqueo ?? undefined}
+                      style={{ padding: '7px 14px', borderRadius: 4, border: `1px solid ${TEAL}`, background: 'var(--c-teal-fondo)', color: TEAL, fontWeight: 700, fontSize: '0.8rem', cursor: modalCalc && !incompleto(modalCalc) && !bloqueo ? 'pointer' : 'default', opacity: modalCalc && !incompleto(modalCalc) && !bloqueo ? 1 : 0.5 }}>
                       {abriendo ? 'Leyendo…' : '✏ Editar'}
                     </button>
                   )}

@@ -7,6 +7,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 // 307: una base sin el cierre del jefe (nada cambia en estas pruebas)
 vi.mock('../shared/api/invCierre', () => ({ aparatoCierreVer: async () => ({ ok: false, falta: true, error: '' }), aparatoCierreCerrar: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../shared/api/invConteo', () => ({
+vi.mock('../shared/api/invFuera', () => { const no = async () => ({ ok: false, falta: true, error: '' }); return { fueraAparato: (_c: string, local: string, areas: string[]) => ({ modo: 'aparato', local, areas, leer: no, anotar: no, anular: no, comidaNueva: no }) } })   // base sin la 326: no se ofrece nada
   aparatoActivar: vi.fn(), aparatoCatalogo: vi.fn(), aparatoEnviar: vi.fn(), aparatoVezPasada: vi.fn(),
 }))
 vi.mock('../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))

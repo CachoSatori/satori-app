@@ -98,6 +98,7 @@ create function public._propina_foto_cierre() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $f$
 begin
   begin
+    perform 1 from public.tip_entries where session_id = new.id order by id for update;   -- si alguien está guardando una fila, se espera y se mira cómo quedó
     with f as (
       select e.id, e.points as pt, e.payout_crc as pago, nullif(e.covered_role, '') as cubre, coalesce(nullif(e.covered_role, ''), m.role::text) as rol, r.points as pts,
              e.points = round(e.hours_worked * r.points, 4) as calza, m.updated_at >= new.created_at as tocada, e.tip_amount_crc > 0 or e.tip_amount_usd > 0 as propia,
@@ -499,7 +500,10 @@ begin
   -- Nadie sella el día ni registra el pago de este turno mientras se decide (mismo candado que el trigger de la 319).
   lock table public.cash_cierres_dia in share mode;
   select * into t from public.tip_sessions where id = p_session for update;
-  if not found then raise exception 'Ese turno ya no existe.' using errcode = 'PC001'; end if;
+  if not found then   -- lo eliminaron mientras se esperaba: ¿este mismo pedido?
+    if exists (select 1 from public.propina_turnos_eliminados x where x.id = p_id and x.tip_session_id = p_session and x.hecho_por = auth.uid()) then return jsonb_build_object('estado', 'listo', 'repetido', true); end if;
+    raise exception 'Ese turno ya no existe.' using errcode = 'PC001';
+  end if;
   perform pg_advisory_xact_lock(319, hashtext(t.location_id || '|' || 'Propinas turno ' || to_char(t.session_date, 'YYYY-MM-DD') || ' '
     || case when t.shift_type in ('AM', 'Mediodía', 'Mañana') then 'Mediodía' when t.shift_type in ('PM', 'Noche') then 'Noche' else t.shift_type end));
   if t.status::text <> 'closed' then

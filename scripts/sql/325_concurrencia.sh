@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 325 · dos conexiones a la vez: escribir a una persona, o agregarla, mientras otro aparato cierra; eliminar mientras se paga o se sella el día;
+# 325 · dos conexiones a la vez: escribir a una persona, o agregarla, mientras otro aparato cierra; eliminar mientras se paga o se sella el día; pagar mientras se elimina;
 # eliminar dos veces. Solo base local descartable; nunca staging ni prod.
 #   PGHOST=/socket bash scripts/sql/325_concurrencia.sh <base con la 318, la 319 y la 325>
 set -euo pipefail
@@ -44,4 +44,10 @@ arma 1998-02-06 closed; q "alter table public.propina_turnos_eliminados disable 
 ( psql -XqAt -d "$B" -c "$(YO "$A"); begin; $(ELIM "$I"); select pg_sleep(1); commit" >"$D/a" 2>&1 ) & sleep 0.3
 q "$(YO "$A"); $(ELIM "$I")" >"$D/b" 2>&1 || true; wait
 [ "$(q "select count(*) from public.propina_turnos_eliminados where location_id = 'p325k'")" = 1 ] && grep -q '"repetido": true' "$D/b" && ok '6: doble toque, un solo registro' || mal 6
+# 7) eliminan y, antes de que termine, otro aparato registra el pago: espera y no entra
+q "alter table public.propina_turnos_eliminados disable trigger user; delete from public.propina_turnos_eliminados where location_id = 'p325k'; alter table public.propina_turnos_eliminados enable trigger user"
+arma 1998-02-07 closed; PAGO="insert into public.cash_movements (created_by, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id) values ('$C', 'egreso_personal', 0, 'Propinas turno 1998-02-07 Noche', 'Propinas por turno', 'Efectivo', 'Registradora', 'aprobado', 'p325k')"
+( psql -XqAt -d "$B" -c "$(YO "$A"); begin; $(ELIM "$(q 'select gen_random_uuid()')"); select pg_sleep(1); commit" >"$D/a" 2>&1 ) & sleep 0.3
+q "$(YO "$C"); $PAGO" >"$D/b" 2>&1 || true; wait
+[ "$(q "select count(*) from public.cash_movements where location_id = 'p325k'")" = 0 ] && grep -q 'se eliminó' "$D/b" && ok '7: pagan mientras se elimina, el pago no entra' || mal 7
 rm -rf "$D"

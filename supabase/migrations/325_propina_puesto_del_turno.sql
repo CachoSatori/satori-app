@@ -3,16 +3,16 @@
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
 -- ⛔ PLATA del personal: lleva la firma del dueño antes del merge, y la excepción I5 (vuelve a definir propina_turno_corregir, de
--- la 318, con sus mismas dos escrituras a cash_movements; ninguna nueva).
+-- la 318, con sus mismas dos escrituras a cash_movements; ninguna nueva). El disparador nuevo sobre cash_movements no escribe: solo rechaza.
 --
 -- 1. tip_entries guarda con qué puesto y con cuántos puntos por hora entró cada persona al reparto. Lo escribe la BASE al pasar el
 --    turno a cerrado: el cierre de la app no cambia, y una app vieja también deja el puesto. Si algo no cuadra, el dato queda
 --    vacío y el turno cierra igual.
 -- 2. Los turnos ya cerrados: se cargan solo los que se reproducen al colón con lo guardado. Si el puesto es ambiguo (dos valían lo
 --    mismo, aunque uno sea el de hoy), quedan los puntos y el puesto vacío. No cambia puntos, pagos, pozos ni updated_at.
--- 3. propina_turno_corregir suma el pozo y revisa los puntos con el puesto de ESE turno, no con el de hoy.
+-- 3. propina_turno_corregir suma el pozo y revisa los puntos con el puesto de ESE turno, no con el de hoy; y no acepta plata que nadie cobraría.
 -- 4. Un turno cerrado no se escribe por la API: ni el cajero ni nadie. Se corrige con propina_turno_corregir (318) y se elimina con
---    propina_turno_eliminar: con motivo y registro, y nunca si está pagado, si tiene ajustes en Caja o si la caja de ese día cerró.
+--    propina_turno_eliminar: con motivo y registro, y nunca si está pagado, si tiene ajustes en Caja o si la caja de ese día cerró. Un pago que llega después no entra.
 --    Dos excepciones: repetir lo mismo que ya está (reintento de un cierre sin respuesta) y lo que faltaba subir de la cola del
 --    mismo aparato que cerró, solo si completa ese cierre (_propina_completa_cierre).
 -- 5. tip_entries respeta el local, como tip_sessions desde la 091.
@@ -26,9 +26,15 @@ set local lock_timeout = '5s';
 do $guarda325$
 declare r record;
 begin
-  if to_regclass('public.propina_turnos_eliminados') is not null
+  if exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'propina_turno_eliminar')
      or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'tip_entries' and column_name in ('rol_cierre', 'rol_cierre_origen', 'pts_rol_cierre')) then
     raise exception '325: ya está aplicada (o a medias): se para sin tocar nada';
+  end if;
+  -- Tras una vuelta atrás con turnos eliminados, el registro sigue: se reusa, si es el mismo.
+  if to_regclass('public.propina_turnos_eliminados') is not null and (select string_agg(column_name || ' ' || data_type, ', ' order by ordinal_position) from information_schema.columns
+       where table_schema = 'public' and table_name = 'propina_turnos_eliminados') is distinct from
+     'id uuid, tip_session_id uuid, location_id text, turno_fecha date, turno text, motivo text, antes jsonb, hecho_por uuid, hecho_rol text, hecho_en timestamp with time zone' then
+    raise exception '325: ya hay un propina_turnos_eliminados y no es el de esta migración: se para sin tocar nada';
   end if;
   -- R13: las dos funciones que se reemplazan tienen que ser las de la 318
   for r in select * from (values ('public._propina_correccion_estado(uuid)', 'a07b-03499f404f9f8104982fd3a4adde'),
@@ -328,13 +334,22 @@ begin
   if jsonb_array_length(v_q) <> v_n then
     raise exception 'Hay una persona que ya no existe. No se guardó nada: volvé a abrir el turno.' using errcode = '22023';
   end if;
+  -- Lo que se carga es lo que paga Caja: si no lo cobra nadie, no se guarda (el mismo freno que la pantalla, repartoCongelado.ts).
+  select string_agg(e.full_name, ' y ' order by e.full_name) into v_quien from jsonb_to_recordset(v_q) as t(employee_id uuid, crc numeric, usd numeric, rol text) join public.employees e on e.id = t.employee_id
+   where t.rol in ('barman', 'barback') and (t.crc <> 0 or t.usd <> 0);
+  if v_quien is not null then
+    raise exception 'La propina de barra va en «Barra electrónico ₡», no en la persona (%). Así Caja la pagaría y no la cobraría nadie. No se guardó nada: pasala ahí y borrá la suya.', v_quien using errcode = '22023';
+  end if;
+  if (p_pozos->>'pool_barra_crc')::numeric + (p_pozos->>'pool_barra_electronico_crc')::numeric > 0 and not exists (select 1 from jsonb_to_recordset(v_q) as t(rol text) where t.rol in ('barman', 'barback')) then
+    raise exception 'Hay propina de barra y nadie estaba en barra: no la cobraría nadie. No se guardó nada.' using errcode = '22023';
+  end if;
   -- El reparto lo hace la app (tipCalculations.ts); acá se comprueba que cierre: el total es el de sus partes y se reparte entero.
   v_total := (p_pozos->>'pool_efectivo_crc')::numeric + (p_pozos->>'pool_efectivo_usd')::numeric * v_tc
            + (p_pozos->>'pool_barra_crc')::numeric + (p_pozos->>'pool_barra_electronico_crc')::numeric
            + coalesce((select sum(t.crc + t.usd * v_tc) from jsonb_to_recordset(v_q) as t(crc numeric, usd numeric, rol text)
                         where t.rol not in ('barman', 'barback')), 0);
   select sum(pago) into v_pagado from jsonb_to_recordset(v_p) as x(employee_id uuid, horas numeric, crc numeric, usd numeric, cubre text, puntos numeric, pago numeric);
-  if abs(v_total - (p_pozos->>'pool_total_crc')::numeric) > 1 or abs(v_total - v_pagado) > v_n + 1 then
+  if abs(v_total - (p_pozos->>'pool_total_crc')::numeric) > 1 or abs(v_total - v_pagado) > v_n * 0.5 + 0.05 then   -- cada pago es entero: medio colón por persona
     raise exception 'El reparto no suma el total del pozo. No se guardó nada: volvé a abrir el turno.' using errcode = '22023';
   end if;
 
@@ -442,7 +457,7 @@ begin
 end $f$;
 
 -- ── 5. Eliminar: qué lo frena, con qué queda, quién ─────────────────────────────────────────────────
-create table public.propina_turnos_eliminados (
+create table if not exists public.propina_turnos_eliminados (
   id             uuid        primary key,            -- el id del pedido: repetirlo no duplica
   tip_session_id uuid        not null unique,        -- sin FK: el turno ya no está
   location_id    text        not null references public.locations(id),
@@ -459,12 +474,20 @@ comment on table public.propina_turnos_eliminados is
 alter table public.propina_turnos_eliminados enable row level security;
 revoke all on table public.propina_turnos_eliminados from public, anon, authenticated;
 grant select on table public.propina_turnos_eliminados to authenticated;
+drop policy if exists propina_turnos_eliminados_lee on public.propina_turnos_eliminados;
 create policy propina_turnos_eliminados_lee on public.propina_turnos_eliminados for select to authenticated
   using ((select public.get_my_role())::text in ('owner', 'manager', 'contador') and location_id = any ((select public.mis_locales())::text[]));
+create or replace function public._propina_eliminados_inmutable() returns trigger   -- propia: así la vuelta atrás de la 318 no depende de este registro
+language plpgsql set search_path = public, pg_temp as $f$
+begin
+  raise exception 'BITACORA_INMUTABLE: el registro de turnos de propinas eliminados no se edita ni se borra' using errcode = '42501';
+end $f$;
+drop trigger if exists trg_propina_turnos_eliminados_inmutable on public.propina_turnos_eliminados;
 create trigger trg_propina_turnos_eliminados_inmutable before update or delete on public.propina_turnos_eliminados
-  for each row execute function public._propina_correcciones_inmutable();
+  for each row execute function public._propina_eliminados_inmutable();
+drop trigger if exists trg_propina_turnos_eliminados_sin_truncate on public.propina_turnos_eliminados;
 create trigger trg_propina_turnos_eliminados_sin_truncate before truncate on public.propina_turnos_eliminados
-  for each statement execute function public._propina_correcciones_inmutable();
+  for each statement execute function public._propina_eliminados_inmutable();
 
 -- Por qué un turno ya no se elimina (null = se puede). El pago, los ajustes y el día se miran como en la 318.
 create function public._propina_eliminar_freno(p_session uuid) returns text
@@ -533,32 +556,65 @@ begin
   return jsonb_build_object('estado', 'listo', 'repetido', false);
 end $f$;
 
+-- El pago que llega después (la señal se cortó, o esperaba en la cola de un aparato): si ese turno se eliminó, no entra. Si se volvió a
+-- cargar, entra solo por lo que vale el nuevo. NO escribe en cash_movements: solo rechaza. Con un código propio y no 23505, que la cola toma por
+-- «ya aplicada»: así queda en «rechazadas», con su motivo, y lo que sigue en la cola pasa. Mismo candado que la 319 y que «Eliminar».
+create function public._propina_pago_turno_eliminado() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $f$
+declare x public.propina_turnos_eliminados%rowtype;
+begin
+  -- ya era el pago vivo de esa propina: aprobarlo o cambiarle el medio no es un pago nuevo
+  if tg_op = 'UPDATE' and old.subcategory = 'Propinas por turno' and old.status <> 'rechazado' and old.description = new.description and old.location_id = new.location_id then return new; end if;
+  perform pg_advisory_xact_lock(319, hashtext(new.location_id || '|' || new.description));
+  -- el mismo movimiento otra vez: lo resuelve la clave única, como siempre
+  if tg_op = 'INSERT' and exists (select 1 from public.cash_movements m where m.id = new.id or m.client_op_id = new.client_op_id) then return new; end if;
+  select * into x from public.propina_turnos_eliminados e
+   where e.location_id = new.location_id and new.description = 'Propinas turno ' || to_char(e.turno_fecha, 'YYYY-MM-DD') || ' '
+     || case when e.turno in ('AM', 'Mediodía', 'Mañana') then 'Mediodía' when e.turno in ('PM', 'Noche') then 'Noche' else e.turno end limit 1;
+  if not found then return new; end if;
+  if exists (select 1 from public.tip_sessions s cross join lateral public._propina_correccion_estado(s.id) v
+              where s.location_id = x.location_id and s.session_date = x.turno_fecha and s.status::text = 'closed'
+                and new.description = 'Propinas turno ' || to_char(s.session_date, 'YYYY-MM-DD') || ' '
+                  || case when s.shift_type in ('AM', 'Mediodía', 'Mañana') then 'Mediodía' when s.shift_type in ('PM', 'Noche') then 'Noche' else s.shift_type end
+                and abs((v->>'electronico')::numeric - (v->>'ajustes')::numeric - new.amount_crc) < 0.02) then return new; end if;
+  raise exception 'Ese turno de propinas se eliminó, o se volvió a cargar con otro monto. No se registró el pago. Volvé a abrir Caja y mirá «Propinas por pagar»; si ya entregaste la plata, avisale al encargado.'
+    using errcode = 'PC014';
+end $f$;
+create trigger trg_cash_movements_propina_turno_eliminado before insert or update of subcategory, status, description, location_id on public.cash_movements
+  for each row when (new.subcategory = 'Propinas por turno' and new.status <> 'rechazado') execute function public._propina_pago_turno_eliminado();
+
 -- ── 6. Un turno cerrado no se escribe por la API ──────────────────────────────────────────────────────
 -- Solo miran lo que llega directo de la app (rol authenticated o anon): las funciones de arriba, la cascada y los scripts con firma
 -- corren como el dueño de la base y pasan. Contesta con error y no en silencio: la cola de un aparato viejo lo deja en «rechazadas», a la vista.
 
--- ¿Esto es lo que faltaba subir del MISMO cierre? Una app vieja reparte con lo que se ve y cierra aunque una fila siga en la cola. Pasa
--- solo si quien cerró completa su cierre: la fila no daba los puntos repartidos, o el pozo no daba su total, y con esto da (o se acerca). Un
--- turno que ya cuadra no admite ningún cambio. Nunca con el turno pagado, ajustado o de un día cerrado.
+-- ¿Esto es lo que faltaba subir del MISMO cierre? Una app vieja reparte con lo que se ve y cierra aunque una fila siga en la cola.
+-- Lo repartido (puntos y pago de cada uno, pozo) no se toca nunca. Lo electrónico, que es lo que paga Caja, solo puede ACERCARSE a lo que se
+-- repartió (total del pozo − efectivo − barra en efectivo), sume o no en el pozo la propina de esa persona. Las horas y la cobertura cambian solo en una
+-- fila sin puntos guardados al cerrar (no daba lo repartido) y si con esto da. Un turno que cuadra no admite nada. Solo quien cerró, y
+-- nunca pagado, ajustado o de un día cerrado. `n` vacío = sacar a alguien que no entró al reparto.
 create function public._propina_completa_cierre(t public.tip_sessions, o public.tip_entries, n public.tip_entries) returns boolean
 language plpgsql stable security definer set search_path = public, pg_temp as $f$
 declare
-  v_rol  text; v_o text; v_n text; v_rota boolean; v_ok boolean; v_partes numeric; v_antes numeric; v_despues numeric;
+  v_ficha text; v_o text; v_n text; v_rota boolean; v_meta numeric; v_otros numeric; v_antes numeric; v_despues numeric;
   c_mueve constant text[] := array['hours_worked', 'tip_amount_crc', 'tip_amount_usd', 'covered_role', 'updated_at', 'client_op_id'];
 begin
   if t.closed_by is distinct from auth.uid() or t.pool_total_crc is null or public._propina_eliminar_freno(t.id) is not null then return false; end if;
+  v_meta := t.pool_total_crc - t.pool_efectivo_crc - t.pool_efectivo_usd * t.exchange_rate - t.pool_barra_crc;
+  select t.pool_barra_electronico_crc + coalesce(sum(e.tip_amount_crc + e.tip_amount_usd * t.exchange_rate), 0) into v_otros from public.tip_entries e where e.session_id = t.id and e.id <> o.id;
+  v_antes := abs(v_otros + o.tip_amount_crc + o.tip_amount_usd * t.exchange_rate - v_meta);
+  if n.id is null then
+    return o.points is null and o.payout_crc is null and abs(v_otros - v_meta) <= greatest(v_antes, 1);
+  end if;
   if (to_jsonb(n) - c_mueve) is distinct from (to_jsonb(o) - c_mueve) then return false; end if;
-  select role::text into v_rol from public.employees where id = o.employee_id;
-  v_o := coalesce(nullif(o.covered_role, ''), v_rol); v_n := coalesce(nullif(n.covered_role, ''), v_rol);
-  v_rota := o.points is distinct from round(o.hours_worked * (select points from public.role_tip_points where role::text = v_o), 4);
-  v_ok   := n.points = round(n.hours_worked * (select points from public.role_tip_points where role::text = v_n), 4);
-  if v_ok is not true or (not v_rota and (n.hours_worked, v_n) is distinct from (o.hours_worked, v_o)) then return false; end if;
-  -- lo que suma el pozo sin esta persona
-  select t.pool_efectivo_crc + t.pool_efectivo_usd * t.exchange_rate + t.pool_barra_crc + t.pool_barra_electronico_crc
-       + coalesce(sum(e.tip_amount_crc + e.tip_amount_usd * t.exchange_rate) filter (where e.id <> o.id and coalesce(nullif(e.covered_role, ''), m.role::text) not in ('barman', 'barback')), 0)
-    into v_partes from public.tip_entries e join public.employees m on m.id = e.employee_id where e.session_id = t.id;
-  v_antes   := abs(v_partes + case when v_o in ('barman', 'barback') then 0 else o.tip_amount_crc + o.tip_amount_usd * t.exchange_rate end - t.pool_total_crc);
-  v_despues := abs(v_partes + case when v_n in ('barman', 'barback') then 0 else n.tip_amount_crc + n.tip_amount_usd * t.exchange_rate end - t.pool_total_crc);
+  select role::text into v_ficha from public.employees where id = o.employee_id;
+  v_o := coalesce(nullif(o.covered_role, ''), o.rol_cierre::text, v_ficha);
+  v_n := coalesce(nullif(n.covered_role, ''), case when nullif(o.covered_role, '') is null then o.rol_cierre::text end, v_ficha);
+  v_rota := o.pts_rol_cierre is null and o.points is distinct from round(o.hours_worked * (select points from public.role_tip_points where role::text = v_o), 4);
+  if not v_rota and (n.hours_worked, v_n) is distinct from (o.hours_worked, v_o) then return false; end if;
+  if (n.points = round(n.hours_worked * coalesce(o.pts_rol_cierre, (select points from public.role_tip_points where role::text = v_n)), 4)) is not true then return false; end if;
+  -- la propina propia de alguien de barra no entra al reparto: queda como estaba, o en 0
+  if v_n in ('barman', 'barback') and (n.tip_amount_crc, n.tip_amount_usd) <> (0, 0) and (n.tip_amount_crc, n.tip_amount_usd) <> (o.tip_amount_crc, o.tip_amount_usd) then return false; end if;
+  v_despues := abs(v_otros + n.tip_amount_crc + n.tip_amount_usd * t.exchange_rate - v_meta);
   return (v_antes > 1 and v_despues < v_antes) or (v_rota and v_despues <= greatest(v_antes, 1));
 end $f$;
 
@@ -592,7 +648,7 @@ begin
     select * into t from public.tip_sessions where id = old.session_id;
     if t.status::text is distinct from 'closed' then return old; end if;
     -- alguien que se desmarcó antes de cerrar y seguía en la cola: no entró al reparto (no tiene pago guardado)
-    if old.payout_crc is null and old.points is null and t.closed_by = auth.uid() and public._propina_eliminar_freno(t.id) is null then return old; end if;
+    if public._propina_completa_cierre(t, old, null) then return old; end if;
   else
     select * into t from public.tip_sessions where id = old.session_id;
     if t.status::text is distinct from 'closed' then
@@ -617,7 +673,7 @@ create policy tip_entries_por_local on public.tip_entries as restrictive for all
 
 -- ── 8. Permisos ───────────────────────────────────────────────────────────────────────────────────
 revoke all on function public._propina_foto_cierre(), public._propina_eliminar_freno(uuid), public._propina_completa_cierre(public.tip_sessions, public.tip_entries, public.tip_entries),
-  public._propina_turno_cerrado_guarda(), public._propina_fila_cerrada_guarda() from public, anon, authenticated;
+  public._propina_turno_cerrado_guarda(), public._propina_fila_cerrada_guarda(), public._propina_eliminados_inmutable(), public._propina_pago_turno_eliminado() from public, anon, authenticated;
 revoke all on function public.propina_eliminar_previa(uuid), public.propina_turno_eliminar(uuid, uuid, text) from public, anon;
 grant execute on function public.propina_eliminar_previa(uuid), public.propina_turno_eliminar(uuid, uuid, text) to authenticated;
 comment on function public.propina_turno_eliminar(uuid, uuid, text) is

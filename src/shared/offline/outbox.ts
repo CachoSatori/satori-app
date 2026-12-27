@@ -246,6 +246,7 @@ export function motivoRechazo(code?: string, status?: number): string {
     case '23514': return 'un dato no cumple una regla de la base'
     case '23502': return 'falta un dato obligatorio'
     case 'PC011': return 'ese turno de propinas ya está cerrado: lo corrige el encargado en Propinas → Historial'
+    case 'PC014': return 'ese turno de propinas se eliminó, o se volvió a cargar con otro monto. Si ya entregaste la plata, avisale al encargado'   // 325: no es 23505 a propósito, para que se vea
     case 'P0001': return 'una regla del sistema la rechazó'
     case '22P02': case '22003': case '22007': case '22008': return 'un dato tiene formato inválido'
   }

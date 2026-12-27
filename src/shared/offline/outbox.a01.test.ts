@@ -118,6 +118,22 @@ describe('A01 — classifyServerError: cada clase de error', () => {
   })
 })
 
+describe('325 — turnos de propinas cerrados o eliminados', () => {
+  it.each([['PC011', 'ya está cerrado'], ['PC014', 'se eliminó']])('%s: un rechazo que se ve, con su motivo; nunca «ya aplicada» ni reintento', (code, dice) => {
+    const r = classifyServerError({ code, status: 400, message: 'x' }, false)
+    expect(r).toMatchObject({ result: 'fatal', code }); expect(r.reason).toContain(dice)
+  })
+  it('el pago atrasado va a rechazadas y lo que sigue en la cola pasa', async () => {
+    const pago = (n: number): OutboxOp => ({ seq: n, client_op_id: `op-${n}`, table: 'cash_movements', op: 'insert', payload: { id: `op-${n}`, amount_crc: 20000 }, created_at: '2026-12-27T10:00:00Z' })
+    const cola = [pago(1), pago(2)], rechazadas: unknown[] = []
+    const store = { add: async () => {}, all: async () => [...cola], remove: async (s: number) => { cola.splice(cola.findIndex(o => o.seq === s), 1) }, count: async () => cola.length }
+    const rej = { add: async (r: unknown) => { rechazadas.push(r) }, all: async () => rechazadas as never, remove: async () => {} }
+    const r = await flushOutbox(store, async o => (o.seq === 1 ? classifyServerError({ code: 'PC014', status: 400, message: 'x' }, false) : 'ok'), noAudit, rej as never)
+    expect(r).toMatchObject({ fatals: 1, applied: 1, stopped: false }); expect(cola).toEqual([])
+    expect(rechazadas).toEqual([expect.objectContaining({ client_op_id: 'op-1', reason: expect.stringContaining('se eliminó') })])
+  })
+})
+
 describe('A01 — executor real: sesión vencida, 5xx y rechazos', () => {
   it('401 → refresca la sesión y reintenta la MISMA op → ok', async () => {
     const calls = wire([err(401, 'PGRST301', 'JWT expired'), { error: null, status: 201 }])

@@ -183,6 +183,65 @@ select pg_temp.r('Q05 ya pagado: tampoco', pg_temp.sube('q4', 'A', 'CA', 8, 2000
 select pg_temp.r('Q06 con el turno cuadrado, cambiar a K de Cocina a Barman (valen lo mismo) no pasa', pg_temp.turno('q6') is not null and pg_temp.sube('q6', 'K', 'CA', 8, 0, 'barman') = 'PC011');
 select pg_temp.r('Q07 una persona nueva en un turno cerrado no entra por la cola', pg_temp.con_cola('q7') is not null and pg_temp.sube('q7', 'C', 'CA', 8, 20000) = 'PC011');
 
+-- la ventana no cambia lo que paga Caja: `caja` = lo electrónico del turno
+create function pg_temp.caja(p text) returns numeric language sql set work_mem = '4MB' as $f$ select (public._propina_correccion_estado(pg_temp.k(p))->>'electronico')::numeric $f$;
+create function pg_temp.puntos(p_rol text, p_v numeric) returns boolean language plpgsql as $f$ begin update public.role_tip_points set points = p_v where role::text = p_rol; return true; end $f$;
+create function pg_temp.ficha(p_e text, p_rol text) returns boolean language plpgsql as $f$ begin update public.employees set role = p_rol::public.user_role where id = pg_temp.k(p_e); return true; end $f$;
+select pg_temp.r('Q08 cambian los puntos de Barman: el cajero no le carga plata ni horas a B', pg_temp.turno('q8') is not null and pg_temp.puntos('barman', 6) and pg_temp.sube('q8', 'B', 'CA', 6.67, 500000) = 'PC011' and pg_temp.sube('q8', 'B', 'CA', 8, 500000) = 'PC011'
+  and pg_temp.sube('q8', 'B', 'CA', 6.67, 0) = 'PC011' and pg_temp.puntos('barman', 5) and pg_temp.caja('q8') = 20000);
+select pg_temp.r('Q09 cambian la ficha de B o de A: tampoco', pg_temp.turno('q9') is not null and pg_temp.ficha('B', 'salonero') and pg_temp.sube('q9', 'B', 'CA', 8, 500000) = 'PC011' and pg_temp.sube('q9', 'B', 'CA', 4, 500000) = 'PC011' and pg_temp.ficha('B', 'barman')
+  and pg_temp.ficha('A', 'barman') and pg_temp.sube('q9', 'A', 'CA', 8, 500000) = 'PC011' and pg_temp.sube('q9', 'A', 'CA', 8, 0) = 'PC011' and pg_temp.ficha('A', 'salonero') and pg_temp.caja('q9') = 20000);
+create function pg_temp.b_corta(p text) returns text language sql as $f$ select pg_temp.abre(p, 'CA', 'A:8:0: B:6:0:', 60000) || pg_temp.cierra(p, 'CA', 'A:80:40000 B:40:20000', 60000) $f$;   -- B: 6 h guardadas, repartido con 8
+select pg_temp.r('Q10 las horas de B no dan sus puntos: entran las 8, sin plata propia', pg_temp.b_corta('q10') is not null and pg_temp.sube('q10', 'B', 'CA', 8, 300000) = 'PC011' and pg_temp.sube('q10', 'B', 'CA', 8, 0) = '1' and pg_temp.caja('q10') = 0);
+create function pg_temp.falta_plata(p text) returns text language sql as $f$   -- a A le falta subir 20.000; todas las filas dan sus puntos
+  select pg_temp.abre(p, 'CA', 'A:8:0: B:8:0:', 40000) || pg_temp.cierra(p, 'CA', 'A:80:40000 B:40:20000', 60000) $f$;
+select pg_temp.r('Q11 falta la propina de A y mientras tanto cambian los puntos de Salonero: entra igual, y Caja queda en lo repartido', pg_temp.falta_plata('q11') is not null and pg_temp.puntos('salonero', 12) and pg_temp.sube('q11', 'A', 'CA', 8, 20000) = '1' and pg_temp.puntos('salonero', 10) and pg_temp.caja('q11') = 20000);
+select pg_temp.r('Q12 esa propina no se le carga a alguien de barra, ni pasa de lo repartido', pg_temp.falta_plata('q12') is not null and pg_temp.sube('q12', 'B', 'CA', 8, 20000) = 'PC011' and pg_temp.sube('q12', 'A', 'CA', 8, 41000) = 'PC011' and pg_temp.caja('q12') = 0);
+create function pg_temp.sin_pago_a(p text) returns text language sql as $f$   -- cerró sin guardarle el reparto a A, que tenía propina
+  select pg_temp.abre(p, 'CA', 'A:8:20000: K:8:0:', 40000) || pg_temp.cierra(p, 'CA', 'K:40:20000', 60000) || pg_temp.api('CA', format('delete from public.tip_entries where session_id = %L and employee_id = %L', pg_temp.k(p), pg_temp.k('A'))) $f$;
+select pg_temp.r('Q13 sacar a alguien no le baja a Caja lo que se repartió', pg_temp.sin_pago_a('q13') like '%PC011' and pg_temp.caja('q13') = 20000);
+
+-- al azar: cierres con una o dos personas a medio subir. Lo que falta entra; después, escrituras cualquiera (con los puntos y las fichas cambiados o no):
+-- lo electrónico nunca se aleja de lo repartido, y lo repartido no cambia
+create function pg_temp.azar(p_n int) returns text language plpgsql as $f$
+declare i int; j int; p text; x record; v_d numeric; v_a numeric; v_md5 text; v_r text; entro int := 0; no_entro int := 0; lejos int := 0; toco int := 0; pasaron int := 0; v_puso boolean; v_total numeric; v_ef numeric; v_pts numeric; v_barra numeric;
+begin
+  perform setseed(0.325);
+  for i in 1..p_n loop
+    p := 'az' || i; v_ef := 40000 + floor(random() * 9) * 5000; v_barra := case when random() < 0.4 then 6000 else 0 end;
+    create temp table _az on commit drop as select e, pts, (array[4, 5, 6.5, 8])[1 + floor(random() * 4)::int]::numeric as h, case when sala and random() < 0.6 then 1000 * floor(1 + random() * 30)::numeric else 0 end as crc, false as falta, barra
+      from (values ('A', 10, true, false), ('C', 10, true, false), ('K', 5, false, false), ('B', 5, false, true), ('R', 3, true, false)) q(e, pts, sala, barra);
+    update _az set falta = true where e in (select e from _az order by random() limit 1 + (random() < 0.4)::int);
+    v_puso := random() < 0.5;   -- ¿lo que falta es solo la propina, o también las horas?
+    select v_ef + sum(crc), sum(h * pts) into v_total, v_pts from _az;
+    perform pg_temp.abre(p, 'CA', (select string_agg(e || ':' || case when falta and v_puso then 3 else h end || ':' || case when falta then 0 else crc end || ':', ' ') from _az), v_ef, v_barra),
+            pg_temp.cierra(p, 'CA', (select string_agg(e || ':' || h * pts || ':' || round(h * pts * v_total / v_pts + case when barra then v_barra else 0 end), ' ') from _az), v_total + v_barra);
+    for x in select * from _az where falta order by random() loop
+      if pg_temp.sube(p, x.e, 'CA', x.h, x.crc) = '1' then entro := entro + 1; else no_entro := no_entro + 1; end if; end loop;
+    v_d := abs(pg_temp.caja(p) - (v_total - v_ef + v_barra)); if v_d > 0 then lejos := lejos + 1000; end if;
+    -- y ahora, un turno a medias con cualquiera escribiendo cualquier cosa
+    p := 'ay' || i;
+    perform pg_temp.abre(p, 'CA', (select string_agg(e || ':' || case when falta and v_puso then 3 else h end || ':' || case when falta then 0 else crc end || ':', ' ') from _az), v_ef, v_barra),
+            pg_temp.cierra(p, 'CA', (select string_agg(e || ':' || h * pts || ':' || round(h * pts * v_total / v_pts + case when barra then v_barra else 0 end), ' ') from _az), v_total + v_barra);
+    select md5(string_agg(employee_id || ':' || points || ':' || payout_crc, ',' order by employee_id)) into v_md5 from public.tip_entries where session_id = pg_temp.k(p);
+    if random() < 0.5 then update public.role_tip_points set points = 1 + floor(random() * 11) where role::text = (array['salonero', 'barman', 'cocina', 'runner'])[1 + floor(random() * 4)::int]; end if;
+    if random() < 0.5 then update public.employees set role = (array['salonero', 'barman', 'cocina', 'runner'])[1 + floor(random() * 4)::int]::public.user_role where id = pg_temp.k((array['A', 'C', 'K', 'B', 'R'])[1 + floor(random() * 5)::int]); end if;
+    for j in 1..6 loop
+      v_a := abs(pg_temp.caja(p) - (v_total - v_ef + v_barra));
+      select * into x from _az order by random() limit 1;
+      v_r := pg_temp.sube(p, x.e, 'CA', case when random() < 0.6 then x.h else 1 + floor(random() * 9)::numeric end, case when random() < 0.4 then x.crc else 1000 * floor(random() * 40)::numeric end, (array[null, null, 'barman', 'cocina', 'runner'])[1 + floor(random() * 5)::int]);
+      if v_r = '1' then pasaron := pasaron + 1; end if;
+      if abs(pg_temp.caja(p) - (v_total - v_ef + v_barra)) > greatest(v_a, 1) then lejos := lejos + 1; end if;
+    end loop;
+    if v_md5 is distinct from (select md5(string_agg(employee_id || ':' || points || ':' || payout_crc, ',' order by employee_id)) from public.tip_entries where session_id = pg_temp.k(p)) then toco := toco + 1; end if;
+    update public.role_tip_points r set points = q.v from (values ('salonero', 10), ('barman', 5), ('cocina', 5), ('runner', 3)) q(k, v) where r.role::text = q.k;
+    update public.employees m set role = q.v::public.user_role from (values ('A', 'salonero'), ('C', 'salonero'), ('K', 'cocina'), ('B', 'barman'), ('R', 'runner')) q(k, v) where m.id = pg_temp.k(q.k);
+    drop table _az;
+  end loop;
+  return format('faltaba y entró %s, no entró %s · escrituras cualquiera que pasaron %s de %s · se alejaron %s · tocaron lo repartido %s', entro, no_entro, pasaron, p_n * 6, lejos, toco);
+end $f$;
+select pg_temp.r('Q14 al azar: todo lo que faltaba entra, y nada aleja lo que paga Caja de lo repartido', x like '%, no entró 0 · %' and x like '%se alejaron 0 · tocaron lo repartido 0', x) from pg_temp.azar(80) x;
+
 -- ── L · por local ──
 create function pg_temp.ve(p_quien text, p text) returns text language sql as $f$ select pg_temp.como(p_quien, format('select to_jsonb(count(*)) from public.tip_entries where session_id = %L', pg_temp.k(p))) #>> '{}' $f$;
 select pg_temp.r('L01 leen: dueño, contador, encargado y cajero del local, 3; los del otro local, 0; A, solo la suya', x = '3,3,3,3,0,0,1,0', x)
@@ -229,6 +288,17 @@ select pg_temp.r('K12 la app anterior (sin «rol») corrige igual un turno viejo
 select pg_temp.r('K13 agregar a alguien: su puesto de ese día no consta si nadie lo dice', pg_temp.err(pg_temp.corr('c1m', 'a', jsonb_build_array(pg_temp.pj('A', 8, 20000, 80, 34783), pg_temp.pj('K', 8, 0, 40, 17391), pg_temp.pj('B', 8, 0, 40, 17391), pg_temp.pj('R', 8, 0, 24, 10435, '{"rol": "runner"}')), 60000, 0, 80000)) = 'ACEPTÓ');
 select pg_temp.r('K13b (leído después)', x like '%R:?:3:?', x) from pg_temp.foto('c1m') x;
 
+-- plata que Caja pagaría y nadie cobraría: B (barman) con 9.000 propios, o barra sin nadie de barra. El pago está pendiente
+select pg_temp.turno('n1'), pg_temp.paga('n1', 'pendiente');
+create function pg_temp.n(p_id text, p_b numeric, p_barra numeric, p_con_b boolean default true) returns jsonb language sql as $f$
+  select pg_temp.corr('n1', p_id, jsonb_build_array(pg_temp.pj('A', 8, 20000, 80, case when p_con_b then 40000 else 53333 end), pg_temp.pj('K', 8, 0, 40, case when p_con_b then 20000 else 26667 end))
+    || case when p_con_b then jsonb_build_array(pg_temp.pj('B', 8, p_b, 40, 20000 + p_barra)) else '[]' end, 60000, p_barra, 80000 + p_barra, case when not p_con_b then array[pg_temp.k('B')] end) $f$;
+create function pg_temp.pago(p text) returns numeric language sql set work_mem = '4MB' as $f$ select amount_crc from public.cash_movements where id = pg_temp.k(p || '/p') $f$;
+select pg_temp.r('K14 propina propia de alguien de barra: no, dice de quién, y el pago sigue igual', (pg_temp.n('a', 9000, 0))->>'error' like '22023:%Barra electrónico%B Ficticio%' and pg_temp.err(pg_temp.n('a2', 1, 0)) = '22023' and pg_temp.pago('n1') = 20000);
+select pg_temp.r('K15 barra sin nadie de barra: no, aunque sean 2 colones', (pg_temp.n('b', 0, 2, false))->>'error' like '22023:%nadie estaba en barra%' and pg_temp.err(pg_temp.n('b2', 0, 9000, false)) = '22023' and pg_temp.pago('n1') = 20000);
+select pg_temp.r('K16 un reparto al que le faltan 3 colones: no', pg_temp.err(pg_temp.corr('n1', 'c', jsonb_build_array(pg_temp.pj('A', 8, 20000, 80, 39997), pg_temp.pj('K', 8, 0, 40, 20000), pg_temp.pj('B', 8, 0, 40, 20000)), 60000, 0, 80000)) = '22023');
+select pg_temp.r('K17 pasada a la barra, sí, y Caja paga lo mismo que se reparte', pg_temp.err(pg_temp.n('d', 0, 9000)) = 'ACEPTÓ' and pg_temp.pago('n1') = 29000);
+
 -- ── E · eliminar ──
 create function pg_temp.elim(p text, p_quien text default 'MA', p_motivo text default 'cargado dos veces', p_id text default 'del') returns jsonb language sql as $f$ select pg_temp.como(p_quien, format('select public.propina_turno_eliminar(%L, %L, %L)', pg_temp.k(p || p_id), pg_temp.k(p), p_motivo)) $f$;
 create function pg_temp.freno(p text, p_quien text default 'MA') returns text language sql as $f$ select pg_temp.como(p_quien, format('select public.propina_eliminar_previa(%L)', pg_temp.k(p)))->>'freno' $f$;
@@ -265,13 +335,32 @@ select pg_temp.r('E14 el ajuste se rechazó: ya no hay plata que perder', pg_tem
 select pg_temp.r('E15 un turno abierto no va por acá', pg_temp.err(pg_temp.elim('g2')) = '22023' and pg_temp.err(pg_temp.elim('nada')) = '42501');
 select pg_temp.r('E16 el registro lo leen dueño, contador y encargado del local; nadie lo escribe', x = '4,4,4,0,0,0', x) from (select string_agg(pg_temp.como(q, 'select to_jsonb(count(*)) from public.propina_turnos_eliminados where location_id = ''p325z''') #>> '{}', ',' order by o) x from unnest(array['OW', 'CO', 'MA', 'MB', 'CA', 'SA']) with ordinality u(q, o)) z;
 select pg_temp.r('E17 el registro no se edita ni se borra', (select bool_and(not has_table_privilege(r, 'public.propina_turnos_eliminados', a)) from unnest(array['anon', 'authenticated']) r, unnest(array['insert', 'update', 'delete', 'truncate']) a) and not has_table_privilege('anon', 'public.propina_turnos_eliminados', 'select'));
+create function pg_temp.no_edita() returns boolean language plpgsql as $f$ declare v text := ''; s text; begin
+  foreach s in array array['update public.propina_turnos_eliminados set motivo = ''x''', 'delete from public.propina_turnos_eliminados', 'truncate public.propina_turnos_eliminados'] loop
+    begin execute s; v := v || 'ACEPTÓ'; exception when others then v := v || sqlstate; end; end loop; return v = '425014250142501'; end $f$;
 do $e18$ declare v text := ''; s text; begin
   foreach s in array array['update public.propina_turnos_eliminados set motivo = ''x''', 'delete from public.propina_turnos_eliminados', 'truncate public.propina_turnos_eliminados'] loop
     begin execute s; v := v || 'ACEPTÓ'; exception when others then v := v || sqlstate; end; end loop;
   perform pg_temp.r('E18 ni la base lo edita', v = '425014250142501', v); end $e18$;
 
+-- el pago que llega después de eliminar
+create function pg_temp.pagar(p text, p_id text, p_monto numeric default 20000, p_estado text default 'aprobado', p_local text default 'p325z', p_quien text default 'CA') returns text language sql as $f$
+  select pg_temp.api(p_quien, format('insert into public.cash_movements (id, client_op_id, created_by, movement_type, amount_crc, description, subcategory, method, caja_origen, status, location_id) values (%1$L, %1$L, %2$L, ''egreso_personal'', %3$s, %4$L, ''Propinas por turno'', ''Efectivo'', ''Registradora'', %5$L, %6$L)',
+    pg_temp.k(p_id), pg_temp.k(p_quien), p_monto, 'Propinas turno ' || pg_temp.dia(p) || ' Noche', p_estado, p_local)) $f$;
+create function pg_temp.pagos(p text) returns bigint language sql set work_mem = '4MB' as $f$ select count(*) from public.cash_movements where location_id = 'p325z' and status <> 'rechazado' and description = 'Propinas turno ' || pg_temp.dia(p) || ' Noche' $f$;
+select pg_temp.r('T01 el turno se eliminó: el pago, pagado o pendiente, no entra', pg_temp.pagar('e1', 't1') = 'PC014' and pg_temp.pagar('e1', 't1b', 20000, 'pendiente') = 'PC014' and pg_temp.pagos('e1') = 0);
+select pg_temp.r('T02 un pago rechazado de ese turno no revive', pg_temp.api('MA', format('update public.cash_movements set status = ''aprobado'' where id = %L', pg_temp.k('e4/p'))) = 'PC014' and pg_temp.pagos('e4') = 0);
+select pg_temp.r('T03 el de otro turno, y el del mismo día en otro local, entran', pg_temp.pagar('e10', 't3') = '1' and pg_temp.pagar('e1', 't3b', 20000, 'aprobado', 'p325y', 'CB') = '1');
+insert into public.tip_sessions (id, session_date, shift_type, exchange_rate, status, opened_by, pool_total_crc, location_id) values (pg_temp.k('re'), pg_temp.dia('e1'), 'PM', 500, 'open', pg_temp.k('MA'), 25000, 'p325z');
+insert into public.tip_entries (session_id, employee_id, hours_worked, tip_amount_crc, points, payout_crc) values (pg_temp.k('re'), pg_temp.k('A'), 8, 25000, 80, 25000);
+select pg_temp.r('T04 se vuelve a cargar pero sigue abierto: todavía no', pg_temp.pagar('e1', 't4', 25000) = 'PC014');
+update public.tip_sessions set status = 'closed' where id = pg_temp.k('re');
+select pg_temp.r('T05 vuelto a cargar y cerrado: el atrasado con el monto viejo no; el nuevo sí', pg_temp.pagar('e1', 't1') = 'PC014' and pg_temp.pagar('e1', 't5', 25000) = '1' and pg_temp.pagos('e1') = 1);
+select pg_temp.r('T06 la cola lo manda otra vez: 23505, como siempre (para ella, «ya aplicada»)', pg_temp.pagar('e1', 't5', 25000) = '23505' and pg_temp.pagos('e1') = 1);
+select pg_temp.r('T07 pagar pendiente y después aprobarlo, sin turnos eliminados: igual que siempre', pg_temp.pagar('e11', 't7', 20000, 'pendiente') = '1' and pg_temp.api('MA', format('update public.cash_movements set status = ''aprobado'' where id = %L', pg_temp.k('t7'))) = '1');
+
 -- ── P · permisos ──
-select pg_temp.r('P01 las internas no se abren a la API; las dos públicas, solo a quien entró', (select bool_and(not has_function_privilege(r, p.oid, 'execute')) and count(*) = 20 from pg_proc p, unnest(array['anon', 'authenticated']) r where p.pronamespace = 'public'::regnamespace and p.proname like '\_propina\_%')
+select pg_temp.r('P01 las internas no se abren a la API; las dos públicas, solo a quien entró', (select bool_and(not has_function_privilege(r, p.oid, 'execute')) and count(*) = 24 from pg_proc p, unnest(array['anon', 'authenticated']) r where p.pronamespace = 'public'::regnamespace and p.proname like '\_propina\_%')
   and (select bool_and(has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')) and count(*) = 3 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('propina_eliminar_previa', 'propina_turno_eliminar', 'propina_turno_corregir')));
 select pg_temp.r('P02 search_path fijo', (select bool_and(coalesce(array_to_string(proconfig, ',') like '%search_path=public, pg_temp%', false)) from pg_proc where pronamespace = 'public'::regnamespace and proname ~ '^_?propina_(foto|elim|completa|turno|fila)'));
 
@@ -307,7 +396,7 @@ select pg_temp.mutar('X06 cualquiera completa el cierre ajeno', pg_temp.f('_prop
 create function pg_temp.pagado(p text) returns boolean language plpgsql as $f$ begin perform pg_temp.paga(p); return true; end $f$;
 select pg_temp.mutar('X07 la cola entra con el turno pagado', pg_temp.f('_propina_completa_cierre'), ' or public._propina_eliminar_freno(t.id) is not null', '', $$pg_temp.con_cola('x7') is not null and pg_temp.pagado('x7') and pg_temp.sube('x7', 'A', 'CA', 8, 20000) = 'PC011'$$);
 select pg_temp.mutar('X08 la cola cambia el pago', pg_temp.f('_propina_completa_cierre'), $$array['hours_worked', 'tip_amount_crc',$$, $$array['payout_crc', 'hours_worked', 'tip_amount_crc',$$, $$pg_temp.con_cola('x8') is not null and pg_temp.cambia('x8', 'A', 'CA', 'hours_worked = 8, tip_amount_crc = 20000, payout_crc = 41000') = 'PC011'$$);
-select pg_temp.mutar('X09 la cola le cambia el puesto a una fila que ya cuadraba', pg_temp.f('_propina_completa_cierre'), '(not v_rota and (n.hours_worked, v_n) is distinct from (o.hours_worked, v_o))', 'false',
+select pg_temp.mutar('X09 la cola le cambia el puesto a una fila que ya cuadraba', pg_temp.f('_propina_completa_cierre'), 'if not v_rota and (n.hours_worked, v_n) is distinct from (o.hours_worked, v_o) then', 'if false then',
   $$pg_temp.abre('x9', 'CA', 'A:8:0: R:8:0:', 40000) is not null and pg_temp.cierra('x9', 'CA', 'A:80:46154 R:24:13846', 60000) is not null and pg_temp.sube('x9', 'R', 'CA', 8, 20000, 'cajero') = 'PC011'$$);
 select pg_temp.mutar('X10 la cola aleja el pozo', pg_temp.f('_propina_completa_cierre'), 'v_despues < v_antes)', 'true)', $$pg_temp.con_cola('x10') is not null and pg_temp.sube('x10', 'A', 'CA', 8, 50000) = 'PC011'$$);
 select pg_temp.mutar('X11 sin la excepción de la cola, un cierre viejo queda a medias', pg_temp.f('_propina_fila_cerrada_guarda'), 'or public._propina_completa_cierre(t, old, new)', '', $$pg_temp.con_cola('x11') is not null and pg_temp.sube('x11', 'A', 'CA', 8, 20000) = '1'$$);
@@ -317,7 +406,7 @@ select pg_temp.mutar('X14 deja reabrir', pg_temp.f('_propina_turno_cerrado_guard
 select pg_temp.mutar('X15 el reintento del mismo cierre da error', pg_temp.f('_propina_turno_cerrado_guarda'), $$or to_jsonb(new) - 'updated_at' = to_jsonb(old) - 'updated_at' then$$, 'then', $$pg_temp.cierra('g1', 'CA', 'A:80:40000', 80000) = '111'$$);
 select pg_temp.mutar('X16 pasar a alguien a un turno cerrado', pg_temp.f('_propina_fila_cerrada_guarda'), $$new.session_id = old.session_id or not exists (select 1 from public.tip_sessions s where s.id = new.session_id and s.status::text = 'closed')$$, 'true', $$pg_temp.api('CA', format('update public.tip_entries set session_id = %L where session_id = %L', pg_temp.k('g1'), pg_temp.k('g2'))) = 'PC011'$$);
 select pg_temp.mutar('X17 agregar a alguien en un turno cerrado', pg_temp.f('_propina_fila_cerrada_guarda'), 'e.session_id = new.session_id and e.employee_id = new.employee_id', 'true', $$pg_temp.sube('g1', 'R', 'CA', 5, 0) = 'PC011'$$);
-select pg_temp.mutar('X18 saca a quien sí cobró', pg_temp.f('_propina_fila_cerrada_guarda'), 'old.payout_crc is null and old.points is null and ', '', $$pg_temp.api('CA', format('delete from public.tip_entries where session_id = %L and employee_id = %L', pg_temp.k('g1'), pg_temp.k('K'))) = 'PC011'$$);
+select pg_temp.mutar('X18 saca a quien sí cobró', pg_temp.f('_propina_completa_cierre'), 'o.points is null and o.payout_crc is null and ', '', $$pg_temp.api('CA', format('delete from public.tip_entries where session_id = %L and employee_id = %L', pg_temp.k('g1'), pg_temp.k('K'))) = 'PC011'$$);
 select pg_temp.mutar('X19 crear un turno ya cerrado', pg_temp.f('_propina_turno_cerrado_guarda'), $$if new.status::text = 'open' then$$, 'if true then', $$pg_temp.api('CA', format('insert into public.tip_sessions (session_date, opened_by, status, location_id) values (''2027-12-01'', %L, ''closed'', ''p325z'')', pg_temp.k('CA'))) = 'PC011'$$);
 select pg_temp.mutar('X20 sin el filtro por local', null, 'drop policy tip_entries_por_local on public.tip_entries', null, $$pg_temp.ve('CB', 'g1') = '0'$$);
 create function pg_temp.seco(p_quien text, p_sql text) returns text language plpgsql as $f$ begin   -- sin `returning`: solo cuenta lo que cuida la escritura
@@ -344,23 +433,48 @@ select pg_temp.mutar('X34 la base no frena, solo la pantalla', pg_temp.f('propin
 create function pg_temp.registro(p text) returns jsonb language sql set work_mem = '4MB' as $f$ select antes->'entradas' from public.propina_turnos_eliminados where tip_session_id = pg_temp.k(p) $f$;
 select pg_temp.mutar('X35 el registro sin las personas', pg_temp.f('propina_turno_eliminar'), $$jsonb_agg(to_jsonb(e) order by e.employee_id)$$, $$'[]'::jsonb$$, $$pg_temp.err(pg_temp.elim('e12')) = 'ACEPTÓ' and jsonb_array_length(pg_temp.registro('e12')) = 3$$);
 select pg_temp.mutar('X36 el pedido repetido no se reconoce', pg_temp.f('propina_turno_eliminar'), 'if found and v_ya', 'if false and v_ya', $$pg_temp.elim('e1') @> '{"repetido": true}'$$);
+create function pg_temp.vuelto(p text, p_monto numeric) returns text language plpgsql as $f$ begin
+  perform pg_temp.turno(p), pg_temp.elim(p);
+  insert into public.tip_sessions (id, session_date, shift_type, exchange_rate, status, opened_by, pool_total_crc, location_id) values (pg_temp.k(p || 're'), pg_temp.dia(p), 'PM', 500, 'closed', pg_temp.k('MA'), 25000, 'p325z');
+  insert into public.tip_entries (session_id, employee_id, hours_worked, tip_amount_crc, points, payout_crc) values (pg_temp.k(p || 're'), pg_temp.k('A'), 8, 25000, 80, 25000);
+  return pg_temp.pagar(p, p || 'pg', p_monto); end $f$;
+select pg_temp.mutar('X37 una fila con sus puntos guardados cuenta como rota', pg_temp.f('_propina_completa_cierre'), 'o.pts_rol_cierre is null and ', '', $$pg_temp.turno('x37') is not null and pg_temp.puntos('cocina', 6) and pg_temp.sube('x37', 'K', 'CA', 8, 0, 'barman') = 'PC011'$$);
+select pg_temp.mutar('X38 la plata que falta se le carga a barra', pg_temp.f('_propina_completa_cierre'), $$if v_n in ('barman', 'barback') and$$, 'if false and', $$pg_temp.falta_plata('x38') is not null and pg_temp.sube('x38', 'B', 'CA', 8, 20000) = 'PC011'$$);
+select pg_temp.mutar('X40 sacar a alguien le baja el pago a Caja', pg_temp.f('_propina_completa_cierre'), 'abs(v_otros - v_meta) <= greatest(v_antes, 1)', 'true', $$pg_temp.sin_pago_a('x40') like '%PC011'$$);
+select pg_temp.mutar('X41 los puntos de hoy y no los guardados frenan lo que faltaba', pg_temp.f('_propina_completa_cierre'), 'coalesce(o.pts_rol_cierre, (select points from public.role_tip_points where role::text = v_n))', '(select points from public.role_tip_points where role::text = v_n)',
+  $$pg_temp.falta_plata('x41') is not null and pg_temp.puntos('salonero', 12) and pg_temp.sube('x41', 'A', 'CA', 8, 20000) = '1'$$);
+select pg_temp.mutar('X42 acepta propina propia en barra', pg_temp.f('propina_turno_corregir'), $$and (t.crc <> 0 or t.usd <> 0)$$, 'and false', $$pg_temp.err(pg_temp.n('x42', 7000, 9000)) = '22023'$$);
+select pg_temp.mutar('X43 acepta barra sin nadie de barra', pg_temp.f('propina_turno_corregir'), $$and not exists (select 1 from jsonb_to_recordset(v_q) as t(rol text) where t.rol in ('barman', 'barback')) then$$, 'and false then', $$pg_temp.err(pg_temp.n('x43', 0, 1, false)) = '22023'$$);
+select pg_temp.mutar('X44 el pago atrasado entra', null, 'drop trigger trg_cash_movements_propina_turno_eliminado on public.cash_movements', null, $$pg_temp.pagar('e8', 'x44') = 'PC014'$$);
+select pg_temp.mutar('X45 frena también el turno vuelto a cargar', pg_temp.f('_propina_pago_turno_eliminado'), 'if not found then return new; end if;
+  if exists (select', 'if not found then return new; end if;
+  if false and exists (select', $$pg_temp.vuelto('x45', 25000) = '1'$$);
+select pg_temp.mutar('X46 el atrasado entra con el monto viejo', pg_temp.f('_propina_pago_turno_eliminado'), 'new.amount_crc) < 0.02', 'new.amount_crc) < 1e9', $$pg_temp.vuelto('x46', 20000) = 'PC014'$$);
+select pg_temp.mutar('X47 el pago rechazado revive', pg_temp.f('_propina_pago_turno_eliminado'), $$and old.status <> 'rechazado' and$$, 'and', $$pg_temp.api('MA', format('update public.cash_movements set status = ''aprobado'' where id = %L', pg_temp.k('e4/p'))) = 'PC014'$$);
 insert into _r325 (caso, ok, detalle) select 'MUT ' || mut || ' → cae', cae, det from _m325;
 
 -- ── vuelta atrás ──
 -- @@325R@@
 select pg_temp.r('R01 las funciones, sus permisos y las políticas quedan como antes', not exists (
   (select f, h, acl from _antes325 except select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace)
-  union all (select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace except select f, h, acl from _antes325))
+  union all (select p.oid::regprocedure::text, md5(p.prosrc), p.proacl::text from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname <> '_propina_eliminados_inmutable' except select f, h, acl from _antes325))
   and not exists ((select * from _pol325 except select tablename, policyname, qual, with_check from pg_policies where schemaname = 'public') union all (select tablename, policyname, qual, with_check from pg_policies where schemaname = 'public' except select * from _pol325)));
 select pg_temp.r('R02 sin columnas nuevas ni disparadores; el registro con filas queda, sin acceso', not exists (select 1 from information_schema.columns where table_name = 'tip_entries' and column_name ~ 'rol_cierre')
-  and not exists (select 1 from pg_trigger where tgname ~ 'cerrado_guarda|foto_cierre') and (select count(*) = 4 from public.propina_turnos_eliminados) and not has_table_privilege('authenticated', 'public.propina_turnos_eliminados', 'select'));
+  and not exists (select 1 from pg_trigger where tgname ~ 'cerrado_guarda|foto_cierre|turno_eliminado') and (select count(*) = 4 from public.propina_turnos_eliminados) and not has_table_privilege('authenticated', 'public.propina_turnos_eliminados', 'select'));
 select pg_temp.r('R03 las correcciones hechas quedan', (pg_temp.fila('v7', 'K')).payout_crc = 45000);
+select pg_temp.r('R04 aun así el registro no se edita ni se borra', pg_temp.no_edita());
+-- con el registro puesto, la 325 se vuelve a aplicar
+-- @@325B@@
+select pg_temp.r('R05 se vuelve a aplicar: conserva el registro, su lectura y su candado, y todo anda', (select count(*) = 4 from public.propina_turnos_eliminados) and pg_temp.como('MA', 'select to_jsonb(count(*)) from public.propina_turnos_eliminados') = '4'
+  and pg_temp.pagar('e8', 'r5') = 'PC014' and pg_temp.foto('q11') like 'A:salonero:10:deducido%' and pg_temp.turno('r5t') = '1111·11111' and pg_temp.err(pg_temp.elim('r5t')) = 'ACEPTÓ');
+
+select pg_temp.r('R06 y su candado', pg_temp.no_edita());
 
 do $fin$
 declare v_mal text; v_n int; v_m int;
 begin
   select count(*), count(*) filter (where caso like 'MUT %'), string_agg(caso || coalesce(' [' || left(detalle, 500) || ']', ''), E'\n') filter (where ok is not true) into v_n, v_m, v_mal from _r325;
-  if v_mal is null then raise exception '325-OK % casos (% mutaciones caen)', v_n, v_m;
+  if v_mal is null then raise exception '325-OK % casos (% mutaciones caen) · %', v_n, v_m, (select detalle from _r325 where caso like 'Q14%');
   else raise exception E'325-FALLAN de %:\n%', v_n, v_mal; end if;
 end $fin$;
 rollback;

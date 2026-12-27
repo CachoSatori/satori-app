@@ -30,7 +30,8 @@ const LISTA_BLANCA: Record<string, string> = {
     'no tiene cierre completo; (2) con el día cerrado y solo si la plata se movió, UN movimiento nuevo «Ajuste de propinas». El pago de un día cerrado nunca se toca. No borra nada.',
   '325_propina_puesto_del_turno.sql':
     'PENDIENTE de la Firma del dueño (PR #692): vuelve a definir propina_turno_corregir de la 318 para revisar el puesto y los puntos de ESE turno, con las mismas dos ' +
-    'escrituras a cash_movements y en las mismas ramas (la prueba de la 318 corre también sobre la 325). Ninguna escritura nueva.',
+    'escrituras a cash_movements y en las mismas ramas (la prueba de la 318 corre también sobre la 325). Ninguna escritura nueva. ' +
+    'Su disparador sobre cash_movements (_propina_pago_turno_eliminado) no escribe: solo rechaza el pago de un turno de propinas eliminado.',
 }
 /** Lo que está firmado hoy. Sumar una excepción exige tocar esta lista también (y la firma en el PR). */
 const FIRMADAS = ['238_caja_pago_foto_y_saldo_favor.sql', '272_fe_servicio_genera_pendiente.sql', '289_cc_revisar_pendientes.sql', '318_propina_corregir_dia_cerrado.sql', '325_propina_puesto_del_turno.sql']

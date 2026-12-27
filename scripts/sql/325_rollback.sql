@@ -1,11 +1,14 @@
 -- Vuelta atrás de la 325. No hay plata que restaurar: la 325 no cambió puntos, pagos, pozos ni Caja. Se pierden los puestos guardados
--- (la app los vuelve a deducir). Las correcciones ya hechas quedan. El registro de turnos eliminados queda si tiene filas, sin acceso desde la app.
+-- (la app los vuelve a deducir). Las correcciones ya hechas quedan. El registro de turnos eliminados queda si tiene filas, sin acceso desde la app;
+-- con él puesto, la 325 se puede volver a aplicar (en prod, como migración nueva) y lo reusa.
 -- OJO: vuelve a quedar abierto escribir y borrar turnos cerrados por la API.
 -- En prod va como migración NUEVA (regla 10), y en el mismo momento el PR que vuelve la app al commit anterior: la pantalla nueva llama a estas funciones.
 begin;
 drop trigger if exists trg_tip_sessions_cerrado_guarda on public.tip_sessions;
 drop trigger if exists trg_tip_entries_cerrado_guarda on public.tip_entries;
 drop trigger if exists trg_tip_sessions_foto_cierre on public.tip_sessions;
+drop trigger if exists trg_cash_movements_propina_turno_eliminado on public.cash_movements;
+drop function if exists public._propina_pago_turno_eliminado();
 drop policy if exists tip_entries_por_local on public.tip_entries;
 drop function if exists public.propina_turno_eliminar(uuid, uuid, text);
 drop function if exists public.propina_eliminar_previa(uuid);
@@ -290,6 +293,7 @@ begin
     raise notice '325: hay turnos eliminados registrados: el registro queda guardado, sin acceso desde la app';
   else
     drop table public.propina_turnos_eliminados;
+    drop function if exists public._propina_eliminados_inmutable();
   end if;
 end $r325$;
 commit;

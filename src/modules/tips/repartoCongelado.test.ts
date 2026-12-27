@@ -276,6 +276,26 @@ describe('lo que no se puede reproducir no se edita', () => {
   })
 })
 
+describe('lo que se manda tiene que ser lo que se reparte', () => {
+  const t = cerrar([{ id: 's', rol: 'salonero', h: 8, crc: 4000 }, { id: 'z', rol: 'barman', h: 8 }, { id: 'x', rol: 'cocina', h: 8 }], { ef: 60000, barra: 8000 })
+  const c = congelar(t.turno, t.entradas, t.rolHoy, tabla(DE_ENTONCES))
+  const falta = (f: FilaEdicion[], p: PozosEdicion = pozos(t.turno), k = c) => repartirEdicion(k, f, p, 500, t.rolHoy).falta
+  it.each<[string, Partial<FilaEdicion>]>([['colones', { propina_crc: 9000 }], ['dólares', { propina_usd: 18 }]])('propina propia de alguien de barra, en %s: no guarda y dice de quién', (_, monto) => {
+    const f = falta(cambiar(abrir(c), 'z', monto))
+    expect(f).toMatch(/^No se puede guardar: lo cargado suma ₡81.000 y se reparte ₡72.000\./)
+    expect(f).toContain('z (Barman) tiene propina propia')
+  })
+  it('un solo colón también frena; pasado a la barra, o de otro puesto, guarda', () => {
+    expect(falta(cambiar(abrir(c), 'z', { propina_crc: 1 }))).toMatch(/^No se puede guardar/)
+    expect(falta(abrir(c), { ...pozos(t.turno), barraElecCRC: 9000 })).toBeNull()
+    expect(falta(cambiar(abrir(c), 's', { propina_crc: 13000 }))).toBeNull()
+    expect(falta(abrir(c))).toBeNull()
+  })
+  it('no depende de quién la tenga: barra cargada sin nadie de barra tampoco guarda', () => {
+    expect(falta(cambiar(abrir(c), 'z', { active: false }))).toMatch(/^No se puede guardar: .*Revisá los montos/)
+  })
+})
+
 describe('el puesto del turno que guarda la base (mig 325)', () => {
   const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8, crc: 10000 }, { id: 'beto', rol: 'barman', h: 8 }, { id: 'fer', rol: 'cocina', h: 8 }], { ef: 40000 })
   const guardadas = t.entradas.map((e, i) => ({ ...e, rol_cierre: ['salonero', 'barman', 'cocina'][i], pts_rol_cierre: [10, 5, 5][i] }))

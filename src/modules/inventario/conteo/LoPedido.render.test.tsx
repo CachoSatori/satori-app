@@ -177,7 +177,7 @@ describe('la tablet ya estaba abierta cuando pidieron el reconteo', () => {
     if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(boton('‹ Lugares'))
     else { await screen.findByTestId('renglon-p4'); await u.click(boton('‹ Lugares')) }
     s.b.pedido = ['p1']; s.fuente.enviar = async () => ({ tipo: 'rechazo', motivo: NO_ENTRO_POR_PEDIDO }); window.dispatchEvent(new Event('online'))
-    const aviso = await screen.findByText(/Pidieron volver a contar Cerveza B en Heladera: entrá y contalo/); expect(aviso).toBeTruthy(); expect(document.body.textContent).not.toMatch(/con «Enviar»|No se pudo enviar/); expect(screen.getByTestId('estado-L1').textContent).toBe('↺ Volver a contar')
+    const aviso = await screen.findByText(/Pidieron volver a contar Cerveza B en Heladera: entrá y contalo/); expect(aviso).toBeTruthy(); expect(document.body.textContent).not.toMatch(/con «Enviar»|No se pudo enviar|sale solo/); expect(screen.getByTestId('estado-L1').textContent).toBe('↺ Volver a contar')
     s.fuente.enviar = ok; s.b.pedido = null; visible('visible'); await waitFor(() => expect(screen.getByTestId('estado-L1').textContent).toBe('Terminado')); await u.click(boton('Entendido')); expect(s.fuente.almacen.leer()).toEqual([])
   })
   it('sin aprobar: entra, y la tarjeta explica que era de antes del pedido', async () => {

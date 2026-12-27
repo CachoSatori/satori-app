@@ -187,6 +187,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       if (area) await cargar(area, true)
       if (res.quedan === 0) setMensaje(m => (m?.tipo === 'atencion' ? { tipo: 'hecho', texto: 'Volvió la señal: se envió lo que estaba guardado.' } : m))
     }
+    if (res.rechazados > 0 && res.quedan === 0) setMensaje(m => (m?.tipo === 'atencion' ? null : m))      // «sale solo cuando vuelva la señal» ya no es cierto
     if (res.enviados === 0 && res.rechazados > 0 && area) await cargar(area, true)      // 323: la base dijo que no: algo cambió allá
     return res
   }, [fuente, leerCola, area, cargar, sumarDescartes, leerCierre])

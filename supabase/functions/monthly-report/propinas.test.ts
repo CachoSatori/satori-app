@@ -24,7 +24,7 @@ type E = { emp: string; crc?: number; usd?: number; covered?: UserRole | null; p
 function sesion(fecha: string, turno: 'AM' | 'PM', cols: Partial<SesionFila>, es: E[]): { s: SesionFila; e: EntryFila[] } {
   const id = `ses-${++n}`
   return {
-    s: { id, session_date: fecha, shift_type: turno, pool_efectivo_crc: 0, pool_efectivo_usd: 0, pool_barra_crc: 0,
+    s: { id, session_date: fecha, shift_type: turno, pool_total_crc: null, pool_efectivo_crc: 0, pool_efectivo_usd: 0, pool_barra_crc: 0,
       pool_barra_electronico_crc: 0, exchange_rate: 640, ...cols },
     e: es.map((x) => ({ employee_id: x.emp, session_id: id, payout_crc: x.payout ?? 1000, tip_amount_crc: x.crc ?? 0,
       tip_amount_usd: x.usd ?? 0, covered_role: x.covered ?? null })),
@@ -69,7 +69,7 @@ function oraculo(s: SesionFila[], e: EntryFila[]): number {
   ).totalPool, 0)
 }
 
-describe('propinas del período: pozo === Σ calcHistory.totalPool (sagrado), al peso', () => {
+describe('sin pozo guardado: el recálculo === Σ calcHistory.totalPool (sagrado), al peso', () => {
   const plan = planReporte('quincena', '2026-12', 'q2')
   const act = delRango(plan.rango), ant = delRango(plan.rangoComparado)
 
@@ -88,6 +88,24 @@ describe('propinas del período: pozo === Σ calcHistory.totalPool (sagrado), al
   })
   it('todas las sesiones juntas también cuadran (la suma no pierde ni duplica)', () => {
     expect(resumenPropinas(todasS, todasE, EMPS).pool).toBe(oraculo(todasS, todasE))
+  })
+})
+
+describe('manda el pozo guardado al cerrar (regla 16)', () => {
+  const es: E[] = [{ emp: 's1', crc: 15_000, payout: 60_000 }, { emp: 'b1', payout: 40_000 }]
+  const am = sesion('2026-12-16', 'AM', { pool_total_crc: 100_000, pool_efectivo_crc: 50_000 }, es)      // el recálculo da 65.000
+  const pm = sesion('2026-12-20', 'PM', { pool_total_crc: null, pool_efectivo_crc: 30_000 }, [{ emp: 's2', crc: 5_000 }])
+  const cero = sesion('2026-12-21', 'PM', { pool_total_crc: 0, pool_efectivo_crc: 7_000 }, [])
+  const r = resumenPropinas([am.s, pm.s, cero.s], [...am.e, ...pm.e], EMPS)
+
+  it('total, turnos, semanas y días salen del guardado; uno sin guardar cae al recálculo, no a cero; un 0 guardado es 0', () => {
+    expect([r.pool, r.amPool, r.pmPool]).toEqual([135_000, 100_000, 35_000])
+    expect(r.semanas.map((s) => [s.sem, s.total])).toEqual([['3', 135_000]])
+    expect(r.diasSem.find((d) => d.dia === 'Miércoles')?.avg).toBe(100_000)
+  })
+  it('el % de cada sector es sobre el pozo guardado', () => {
+    const solo = resumenPropinas([am.s], am.e, EMPS)
+    expect(solo.sectores.map((s) => [s.rol, s.pct])).toEqual([['salonero', 60], ['barman', 40]])
   })
 })
 

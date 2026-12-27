@@ -5,7 +5,8 @@
 //  para poder calcular dos períodos con la misma lógica (la quincena y la misma quincena del mes anterior,
 //  decisión del dueño 15-dic) y para probarlo contra el sagrado. index.ts solo lee las filas y llama acá.
 //
-//  El pozo de cada sesión sale de `poolTotalSesion` (pool.ts), la réplica de calcTurno.totalPool del sagrado
+//  El pozo de cada sesión es el GUARDADO al cerrar (`pool_total_crc`, regla 16 de ESTADO): lo que se repartió, lo mismo que
+//  muestra la app. Solo si faltara, sale de `poolTotalSesion` (pool.ts), la réplica de calcTurno.totalPool del sagrado
 //  `tipCalculations.ts`, atada al peso por pool.test.ts y, para la suma del período, por propinas.test.ts
 //  (igualdad contra calcHistory). Este archivo NO cambia la fórmula del pozo: solo suma sesiones.
 // ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -14,6 +15,8 @@ import { poolTotalSesion, type PoolEntry } from './pool.ts'
 
 export interface SesionFila {
   id: string
+  /** El pozo guardado al cerrar el turno; null = no quedó guardado. */
+  pool_total_crc: number | null
   pool_efectivo_crc: number | null
   pool_efectivo_usd: number | null
   pool_barra_crc: number | null
@@ -62,7 +65,7 @@ const DAYS_ES: Record<number, string> = { 0: 'Domingo', 1: 'Lunes', 2: 'Martes',
 
 /**
  * Resumen del período a partir de las sesiones CERRADAS del rango, sus entries y los empleados.
- * Misma lógica que el `calcPropinas` anterior, línea por línea.
+ * El pozo es el guardado al cerrar; lo demás, la misma lógica del `calcPropinas` original.
  */
 export function resumenPropinas(sesiones: readonly SesionFila[], entries: readonly EntryFila[], emps: readonly EmpleadoFila[]): PropinasCalc {
   if (!sesiones.length) return { ...PROPINAS_VACIO, topProp: [], sectores: [], semanas: [], diasSem: [], fechasConRegistro: [] }
@@ -83,8 +86,8 @@ export function resumenPropinas(sesiones: readonly SesionFila[], entries: readon
   const fechas = new Set<string>()
 
   for (const s of sesiones) {
-    // Pool por sesión = calcTurno.totalPool (sagrado, replicado en ./pool.ts).
-    const p = poolTotalSesion(s, entriesBySesion[s.id] ?? [])
+    // El guardado manda, también si es 0; sin guardado, el recálculo (nunca 0 por no estar).
+    const p = s.pool_total_crc ?? poolTotalSesion(s, entriesBySesion[s.id] ?? [])
     pool += p; barra += (s.pool_barra_crc ?? 0) + (s.pool_barra_electronico_crc ?? 0)
     const isAM = s.shift_type === 'AM' || s.shift_type === 'Mediodía'
     if (isAM) { amCount++; amPool += p } else { pmCount++; pmPool += p }

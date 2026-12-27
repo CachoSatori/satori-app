@@ -27,7 +27,9 @@
 --     cobertura. «Incompleta» son los motivos de Costos (309 + 312) menos los de plata: que falte un costo no cambia la cantidad.
 --   · Cobertura de fichas = venta del rubro cubierta ÷ venta del rubro. Rubro = la categoría de Ventas (198): bebida → Barra; comida,
 --     menú especial y extras → Cocina; merch, otros y personas no son de ninguna. «No gasta producto» está cubierto. Menos de 95 %
---     (o ninguna venta): `parcial`, y entonces «debió» es un piso y la diferencia un techo.
+--     (o ninguna venta), o algún día del período sin ninguna factura cargada: `parcial`, y entonces «debió» es un piso y la diferencia
+--     un techo. Un producto que también usa una ficha de la otra área mira las dos coberturas.
+--   · Una línea en PORCIONES cuenta solo si la ficha de adentro rinde en porciones, sea del tipo que sea (la regla de la 321).
 --   · Grupo de consumo: ingredientes y productos unidos por vínculos que valieron en la ventana. Un producto: en su unidad. Un
 --     ingrediente con varios productos: en la unidad del ingrediente, ya limpio. Varios de los dos lados: en colones.
 --   · Diferencia = se gastó − (lo vendido + cortesías). En colones, al costo de _inv_costos_a_fecha (309) en B, el mismo para los dos
@@ -36,7 +38,8 @@
 --     lo que puede quedar abierto (la regla de `admiteFraccion` de la tablet); si no, 1.
 --   · Esperado = había + entró − debió, del producto entero. Sirve ANTES de aprobar: no pide el conteo de B.
 --   · Los totales comparan LO MISMO de los dos lados: solo los grupos con conteo, ficha y costo. Lo que se gastó y ninguna ficha
---     lleva va aparte, sin diferencia. Lo compartido entre las dos áreas (304), también aparte.
+--     lleva va aparte, sin diferencia. Lo compartido entre las dos áreas (304), también aparte. `reparto` dice a dónde va cada colón de
+--     lo gastado (comparado · con ficha y sin poder comparar · sin ficha · no va en recetas · entre las dos áreas) y suma justo el total.
 --   · Nunca un cero inventado (RC-5): lo que no se sabe va null con su motivo. Nunca un total sin su cobertura (RC-12).
 --
 -- Fuera de acá: las causas y lo que ve el jefe (PR 11), anotar cortesías y comida del personal (PR 12: `personal_anotado` va null y
@@ -135,7 +138,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
       from (select distinct vp.ver from vp where vp.ver is not null) x join public.inv_receta_versiones w on w.id = x.ver
       join public.inv_recetas r on r.id = w.receta_id left join un on un.unidad = w.rinde_unidad),
   lin as materialized (
-    select l.version_id as ver, l.insumo_id, l.subreceta_id, un.base, l.cantidad * un.mult as en_base, coalesce(s.tipo = 'plato', false) as es_plato
+    select l.version_id as ver, l.insumo_id, l.subreceta_id, l.unidad, un.base, l.cantidad * un.mult as en_base, coalesce(s.tipo = 'plato', false) as es_plato
       from fic join public.inv_receta_lineas l on l.version_id = fic.ver
       left join un on un.unidad = l.unidad left join public.inv_recetas s on s.id = l.subreceta_id),
   baja as materialized (     -- un plato de adentro sacado de uso en este local
@@ -146,7 +149,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
       from (select g.ini, g.ver, l.subreceta_id, l.en_base, s.ver as sub_ver, f.rinde_en_base,
                    case when s.ver is null then 'sin_publicar'
                         when f.rinde_en_base is null then 'preparacion_sin_rinde'
-                        when f.rinde_base <> l.base or (l.es_plato and f.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'
+                        when f.rinde_base <> l.base or ((l.es_plato or l.unidad = 'porcion') and f.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'
                         when b.subreceta_id is not null then 'plato_de_baja' end as falta
               from (select distinct vig.ini, vig.ver from vig where vig.ver is not null) g
               join lin l on l.ver = g.ver and l.subreceta_id is not null and l.base is not null
@@ -252,6 +255,10 @@ returns jsonb language sql stable security definer set search_path = public, pg_
                          from codr c where c.rubro = q.rubro and (c.uds > 0 or c.uds_cero > 0)) z),
     'usos', coalesce((select jsonb_agg(jsonb_build_object('c', uso.codigo, 'r', uso.receta_id, 'i', uso.insumo_id, 'j', uso.juego, 'v', uso.vendido, 'k', uso.cortesia)) from uso), '[]'::jsonb),
     'vinculos', coalesce((select jsonb_agg(jsonb_build_object('g', gn.g, 'i', vin.insumo_id, 'j', vin.dia, 'p', vin.producto_id, 'da', vin.da)) from vin join gn on gn.nodo = vin.producto_id), '[]'::jsonb),
+    -- un código que cambió de ficha en la ventana: las unidades de cada una
+    'fichas', coalesce((select jsonb_agg(jsonb_build_object('c', x.codigo, 'r', x.receta_id, 'uds', x.uds, 'uds_cero', x.uds_cero, 'completa', x.completa))
+                          from (select cs.codigo, cs.receta_id, sum(cs.uds) as uds, sum(cs.uds_cero) as uds_cero, bool_and(coalesce(cs.cubierto, false)) as completa
+                                  from cs where cs.receta_id is not null and (cs.uds <> 0 or cs.uds_cero <> 0) group by cs.codigo, cs.receta_id) x), '[]'::jsonb),
     'codigos', coalesce((select jsonb_agg(jsonb_build_object('codigo', c.codigo, 'nombre', c.nombre, 'rubro', c.rubro, 'uds', c.uds, 'uds_cero', c.uds_cero, 'cts', c.cts,
                                   'estado', case when c.sin_decidir then 'sin_decidir' when not c.con_ficha then 'no_gasta' when c.completo then 'completo' else 'incompleto' end,
                                   'faltan', coalesce(fc.j, '[]'::jsonb)))
@@ -294,7 +301,7 @@ comment on function public.inv_consumo_teorico(text, date, date) is
 create function public.inv_consumo_producto(p_local text, p_area text, p_desde date default null, p_hasta date default null, p_producto uuid default null)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp set jit = off as $$
 declare
-  r jsonb; o jsonb; n jsonb; v_a date; v_b date; v_rubro text; v_pct numeric; v_otra numeric; v_ids uuid[]; v_res jsonb;
+  r jsonb; o jsonb; n jsonb; v_a date; v_b date; v_rubro text; v_pct numeric; v_otra numeric; v_sin_dias int; v_ids uuid[]; v_res jsonb;
 begin
   if not coalesce(public._fe_puede_local(p_local), false) then
     raise exception 'Solo el dueño, el contador y el manager de ese local ven el consumo' using errcode = '42501';
@@ -312,6 +319,7 @@ begin
   v_rubro := case p_area when 'barra' then 'bebida' else 'comida' end;
   v_pct := (n->'coberturas'->v_rubro->>'pct')::numeric;
   v_otra := (n->'coberturas'->case p_area when 'barra' then 'comida' else 'bebida' end->>'pct')::numeric;
+  v_sin_dias := greatest((v_b - v_a) - (n->>'dias_con_venta')::int, 0);      -- días del período sin ninguna factura cargada: falta venta, así que «debió» es un piso
   -- un ingrediente puede salir de un producto que cuenta la otra área: solo entonces se lee la otra, con las mismas fechas
   if exists (select 1 from (select w.g, w.p = any (array(select (x->>'producto_id')::uuid from jsonb_array_elements(r->'productos') x)) as aca
                               from jsonb_to_recordset(n->'vinculos') w(g text, p uuid)) z group by z.g having bool_or(z.aca) and not bool_and(z.aca)) then
@@ -325,9 +333,9 @@ begin
 
   with fr as materialized (       -- lo real, de esta área y, si hizo falta, de la otra
     select distinct on (x.producto_id) x.* from (
-      select 1 as orden, x.* from jsonb_to_recordset(r->'productos') x(producto_id uuid, habia numeric, entro numeric, se_gasto numeric, sin_regla int, compartido boolean, lugares_desde int, lugares_hasta int, motivo text)
+      select 1 as orden, x.* from jsonb_to_recordset(r->'productos') x(producto_id uuid, habia numeric, entro numeric, se_gasto numeric, colones numeric, sin_regla int, compartido boolean, lugares_desde int, lugares_hasta int, motivo text)
       union all
-      select 2, x.* from jsonb_to_recordset(coalesce(o->'productos', '[]'::jsonb)) x(producto_id uuid, habia numeric, entro numeric, se_gasto numeric, sin_regla int, compartido boolean, lugares_desde int, lugares_hasta int, motivo text)) x
+      select 2, x.* from jsonb_to_recordset(coalesce(o->'productos', '[]'::jsonb)) x(producto_id uuid, habia numeric, entro numeric, se_gasto numeric, colones numeric, sin_regla int, compartido boolean, lugares_desde int, lugares_hasta int, motivo text)) x
      order by x.producto_id, x.orden),
   us as materialized (select u.* from jsonb_to_recordset(n->'usos') u(c text, r uuid, i uuid, j date, v numeric, k numeric)),
   w as materialized (select w.* from jsonb_to_recordset(n->'vinculos') w(g text, i uuid, j date, p uuid, da numeric)),
@@ -374,30 +382,39 @@ begin
            jsonb_agg(pr.id order by pr.nombre, pr.id) as productos
       from pr join gt on gt.g = pr.g left join fr on fr.producto_id = pr.id
       left join ult on ult.p = pr.id and ult.i = gt.i1 and gt.tipo = 'ingrediente' group by pr.g, gt.tipo),
+  ot as materialized (       -- grupos que también usa una ficha de la otra área (la última publicada o un borrador): les importan las dos coberturas
+    select distinct gn.g from public.inv_receta_lineas l join gn on gn.nodo = l.insumo_id join public.inv_receta_versiones rv on rv.id = l.version_id join public.inv_recetas rr on rr.id = rv.receta_id
+     where (rr.area = 'barra') <> (p_area = 'barra') and (rv.location_id is null or rv.location_id = p_local)
+       and (rv.estado = 'borrador' or (rv.estado = 'publicada' and not exists (select 1 from public.inv_receta_versiones z where z.receta_id = rv.receta_id and z.location_id is not distinct from rv.location_id and z.estado = 'publicada' and z.numero > rv.numero)))),
   gr as materialized (
-    select gt.*, re.gasto, re.productos, re.compartido, re.sin_numero, re.posterior, te.v as vendido, te.k as cortesia, te.v + te.k as debio, coalesce(te.parte, false) as parte,
+    select gt.*, v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95 or ((re.compartido or ot.g is not null) and coalesce(v_otra, 0) < 0.95) as parcial, re.gasto, re.productos, re.compartido, re.sin_numero, re.posterior, te.v as vendido, te.k as cortesia, te.v + te.k as debio, coalesce(te.parte, false) as parte,
            greatest(re.lectura, 0.03 * (te.v + te.k)) as margen, re.gasto - te.v - te.k as dif,
            case gt.tipo when 'producto' then (select pr.referencia from pr where pr.id = gt.p1) when 'ingrediente' then (select ci.costo from ci where ci.i = gt.i1) else 1 end as costo,
            case when re.negativo then 'negativo' when te.v is null then 'falta_dato' when re.gasto is null then 'sin_dato'
                 when abs(re.gasto - te.v - te.k) <= greatest(re.lectura, 0.03 * (te.v + te.k)) then 'medible' else 'mirar' end as estado
-      from gt join re on re.g = gt.g left join te on te.g = gt.g where re.de_aca),
+      from gt join re on re.g = gt.g left join te on te.g = gt.g left join ot on ot.g = gt.g where re.de_aca),
   nom as materialized (select gn.g, jsonb_agg(i.nombre order by i.nombre) as j from gn join public.inv_receta_insumos i on i.id = gn.nodo group by gn.g),
   cmp as materialized (select gr.* from gr where gr.dif is not null and gr.costo is not null),
-  solo as materialized (     -- se gastó y ninguna ficha dice cuánto lleva
-    select pr.*, fr.se_gasto, coalesce(fr.compartido, false) as compartido from pr join fr on fr.producto_id = pr.id and fr.orden = 1 where pr.g is null and fr.se_gasto > 0)
+  rp as materialized (       -- a dónde va cada colón de lo gastado en el área: suma justo el total de inv_consumo_real (los negativos y lo compartido no están en él)
+    select q.clase, count(z.producto_id) as productos, coalesce(sum(z.colones) filter (where z.se_gasto > 0), 0) as crc, count(*) filter (where z.se_gasto > 0 and z.colones is null) as sin_costo
+      from unnest(array['comparado', 'sin_comparar', 'sin_ficha', 'no_van', 'dos_areas']) q(clase)
+      left join (select fr.producto_id, fr.se_gasto, fr.colones,
+                        case when pr.g is null then case when pr.no_va then 'no_van' else 'sin_ficha' end when gr.compartido then 'dos_areas' when cmp.g is not null then 'comparado' else 'sin_comparar' end as clase
+                   from fr join pr on pr.id = fr.producto_id left join gr on gr.g = pr.g left join cmp on cmp.g = pr.g where fr.orden = 1 and not coalesce(fr.compartido, false)) z on z.clase = q.clase
+     group by q.clase)
   select r || jsonb_build_object(
     'teorico', jsonb_build_object(
-      'rubro', v_rubro, 'cobertura', n->'coberturas'->v_rubro, 'parcial', coalesce(v_pct, 0) < 0.95, 'tope_parcial', 0.95,
-      'dias_con_venta', n->'dias_con_venta', 'cortesias_sin_detalle', n->'cortesias_sin_detalle', 'personal_en_pos', n->'personal_en_pos', 'personal_anotado', null,
+      'rubro', v_rubro, 'cobertura', n->'coberturas'->v_rubro, 'parcial', v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95, 'tope_parcial', 0.95,
+      'dias_con_venta', n->'dias_con_venta', 'dias_sin_venta', v_sin_dias, 'cortesias_sin_detalle', n->'cortesias_sin_detalle', 'personal_en_pos', n->'personal_en_pos', 'personal_anotado', null,
       -- lo mismo de los dos lados: grupos de esta área con conteo, ficha y costo
       'comparados', (select jsonb_build_object('grupos', count(*), 'productos', coalesce(sum(cmp.np), 0), 'mirar', count(*) filter (where cmp.estado = 'mirar'),
                               'se_gasto_crc', round(sum(cmp.gasto * cmp.costo), 2), 'vendido_crc', round(sum(cmp.vendido * cmp.costo), 2), 'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),
-                              'debio_crc', round(sum(cmp.debio * cmp.costo), 2), 'diferencia_crc', round(sum(cmp.dif * cmp.costo), 2)) from cmp where not cmp.compartido),
-      'compartidos', (select jsonb_build_object('grupos', count(*), 'diferencia_crc', round(sum(cmp.dif * cmp.costo), 2), 'parcial', coalesce(least(v_pct, v_otra), 0) < 0.95) from cmp where cmp.compartido),
-      'sin_comparar', (select count(*) from gr where gr.dif is null or gr.costo is null),
-      'sin_ficha', (select jsonb_build_object('productos', count(*), 'sin_costo', count(*) filter (where solo.referencia is null), 'se_gasto_crc', round(sum(solo.se_gasto * solo.referencia), 2))
-                      from solo where not coalesce(solo.no_va, false) and not solo.compartido),
-      'no_van', (select count(*) from solo where solo.no_va),
+                              'debio_crc', round(sum(cmp.debio * cmp.costo), 2), 'diferencia_crc', round(sum(cmp.dif * cmp.costo), 2),
+                              -- por separado: tres problemas grandes de signo distinto pueden dar un total casi nulo
+                              'de_mas_crc', round(coalesce(sum(cmp.dif * cmp.costo) filter (where cmp.dif > 0), 0), 2), 'de_menos_crc', round(coalesce(sum(cmp.dif * cmp.costo) filter (where cmp.dif < 0), 0), 2),
+                              'parcial', coalesce(bool_or(cmp.parcial), false)) from cmp where not cmp.compartido),
+      'compartidos', (select jsonb_build_object('grupos', count(*), 'diferencia_crc', round(sum(cmp.dif * cmp.costo), 2), 'parcial', coalesce(bool_or(cmp.parcial), false)) from cmp where cmp.compartido),
+      'reparto', (select jsonb_object_agg(rp.clase, jsonb_build_object('productos', rp.productos, 'crc', round(rp.crc, 2), 'sin_costo', rp.sin_costo)) from rp),
       -- lo regalado con su plato, de todo el local, según el área de la ficha que se marcó
       'cortesias', (select jsonb_object_agg(q.rubro, jsonb_build_object('crc', z.crc, 'incompleto', z.falta)) from (values ('comida'), ('bebida')) q(rubro) cross join lateral (
                       select round(sum(us.k * ci.costo), 2) as crc, coalesce(bool_or(ci.costo is null and not exists (select 1 from public.inv_insumo_producto x where x.location_id = p_local and x.insumo_id = us.i and x.vigente and x.destino = 'no_se_compra')), false) as falta
@@ -406,7 +423,7 @@ begin
     'grupos', coalesce((select jsonb_agg(jsonb_build_object(
         'id', gr.g, 'tipo', gr.tipo, 'productos', gr.productos, 'ingredientes', (select nom.j from nom where nom.g = gr.g),
         'unidad', case gr.tipo when 'producto' then (select pr.unidad from pr where pr.id = gr.p1) when 'ingrediente' then (select i.unidad_base from public.inv_receta_insumos i where i.id = gr.i1) end,
-        'estado', gr.estado, 'parte', gr.parte, 'compartido', gr.compartido, 'parcial', coalesce(case when gr.compartido then least(v_pct, v_otra) else v_pct end, 0) < 0.95,
+        'estado', gr.estado, 'parte', gr.parte, 'compartido', gr.compartido, 'parcial', gr.parcial,
         'se_gasto', round(gr.gasto, 4), 'vendido', round(gr.vendido, 4), 'cortesia', round(gr.cortesia, 4), 'debio', round(gr.debio, 4), 'diferencia', round(gr.dif, 4), 'margen', round(gr.margen, 4),
         'se_gasto_crc', round(gr.gasto * gr.costo, 2), 'debio_crc', round(gr.debio * gr.costo, 2), 'diferencia_crc', round(gr.dif * gr.costo, 2),
         'costo_posterior', gr.costo is null and gr.posterior, 'sin_numero', coalesce(gr.sin_numero, '[]'::jsonb),
@@ -424,12 +441,13 @@ begin
                        from public.inv_movimientos m join public.inv_productos p on p.id = m.producto_id
                       where m.location_id = p_local and m.producto_id = any (v_ids) and m.estado in ('vigente', 'a_confirmar')
                         and coalesce((m.recibido_en at time zone 'America/Costa_Rica')::date, m.fecha) >= v_a and coalesce((m.recibido_en at time zone 'America/Costa_Rica')::date, m.fecha) < v_b), '[]'::jsonb),
-        'vendido', coalesce((select jsonb_agg(jsonb_build_object('codigo', x.c, 'nombre', c.nombre, 'ficha', rr.nombre, 'uds', c.uds, 'uds_cero', c.uds_cero, 'vendido', round(x.v, 4), 'cortesia', round(x.k, 4), 'incompleta', c.estado = 'incompleto',
+        'vendido', coalesce((select jsonb_agg(jsonb_build_object('codigo', x.c, 'nombre', c.nombre, 'ficha_id', x.r, 'ficha', rr.nombre, 'uds', fi.uds, 'uds_cero', fi.uds_cero, 'vendido', round(x.v, 4), 'cortesia', round(x.k, 4), 'incompleta', not fi.completa,
                                      -- caso 13: la primera versión vale también para lo vendido antes de publicarla, y se dice
                                      'publicada', (select min((pv.vigente_desde at time zone 'America/Costa_Rica')::date) from public.inv_receta_versiones pv where pv.receta_id = x.r and pv.estado = 'publicada' having min((pv.vigente_desde at time zone 'America/Costa_Rica')::date) > v_a))
-                                     order by x.v + x.k desc nulls last, x.c)
+                                     order by x.v + x.k desc nulls last, x.c, x.r)
                        from (select uj.c, uj.r, sum(uj.v) as v, sum(uj.k) as k from uj where uj.g = d.g and uj.c is not null group by uj.c, uj.r) x
-                       join jsonb_to_recordset(n->'codigos') c(codigo text, nombre text, uds numeric, uds_cero numeric, estado text) on c.codigo = x.c join public.inv_recetas rr on rr.id = x.r), '[]'::jsonb),
+                       join jsonb_to_recordset(n->'codigos') c(codigo text, nombre text) on c.codigo = x.c
+                       join jsonb_to_recordset(n->'fichas') fi(c text, r uuid, uds numeric, uds_cero numeric, completa boolean) on fi.c = x.c and fi.r = x.r join public.inv_recetas rr on rr.id = x.r), '[]'::jsonb),
         'sin_ligar', (select jsonb_build_object('codigos', count(*), 'uds', coalesce(sum(z.uds), 0), 'primeros', coalesce(jsonb_agg(jsonb_build_object('nombre', z.nombre, 'uds', z.uds) order by z.uds desc, z.codigo) filter (where z.f <= 5), '[]'::jsonb))
                         from (select c.*, row_number() over (order by c.uds desc, c.codigo) as f from jsonb_to_recordset(n->'codigos') c(codigo text, nombre text, rubro text, uds numeric, estado text)
                                where c.estado = 'sin_decidir' and c.rubro = v_rubro and c.uds > 0) z))

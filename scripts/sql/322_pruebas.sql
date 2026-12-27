@@ -146,6 +146,8 @@ create function pg_temp.vender(p_dia date, p_cod text, p_uds numeric, p_monto nu
              values (gen_random_uuid(), 'p322a', 'F322-' || nextval('pg_temp.fac'), pg_temp.ts(p_dia, p_hora), p_estado, 'salon', 'sistema', false, 'ok') returning id)
   insert into public.pos_ndf_ticket_lines (ticket_id, codigo_producto, nombre, cantidad, monto, familia) select t.id, p_cod, 'VENTA', p_uds, p_monto, coalesce(p_fam, (select fam from _v322 where cod = p_cod)) from t $f$;
 select pg_temp.vender(pg_temp.a() + d, cod, u, u * precio) from _v322, lateral (values (1, u1), (5, u5)) x(d, u) where u > 0;
+-- un artículo de merch cada día que no se vendió nada: hay ventas cargadas en los 7 días (si no, todo el período es parcial: E08)
+select pg_temp.vender(pg_temp.a() + d, 'GOR', 1, 10) from unnest(array[0, 3, 4, 6]) d;
 -- cortesías: 2 «TB» y 1 «T3» en ₡0. Y lo que NO entra: la del día B, la de antes de A, una abierta, la genérica y la del personal
 select pg_temp.vender(pg_temp.a() + 5, 'TB', 2, 0), pg_temp.vender(pg_temp.a() + 5, 'T3', 1, 0), pg_temp.vender(pg_temp.b(), 'TA', 50, 5000, '00:01'), pg_temp.vender(pg_temp.a() - 1, 'TA', 50, 5000, '23:59'),
   pg_temp.vender(pg_temp.a() + 2, 'TA', 50, 5000, '20:00', 'X'), pg_temp.vender(pg_temp.a() + 2, 'CORT', 4, 0, '20:00', 'C', 17), pg_temp.vender(pg_temp.a() + 2, 'PERS', 7, 0, '20:00', 'C', 6);
@@ -175,11 +177,12 @@ select pg_temp.r('A10 W: ninguna ficha lo lleva: sin grupo, sin diferencia', pg_
 -- comparados de Barra: X, V, Y (Q, NEG, MP y SC no): 135 000 + 33 600 + 27 500 · vendido 105 360 + 36 000 + 26 400 · cortesía 2 160
 create function pg_temp.a11() returns boolean language sql as $f$
   select pg_temp.n(t->'comparados', 'grupos') = 3 and pg_temp.n(t->'comparados', 'se_gasto_crc') = 196100 and pg_temp.n(t->'comparados', 'vendido_crc') = 167760 and pg_temp.n(t->'comparados', 'cortesia_crc') = 2160
-     and pg_temp.n(t->'comparados', 'debio_crc') = 169920 and pg_temp.n(t->'comparados', 'diferencia_crc') = 26180 and pg_temp.n(t->'comparados', 'mirar') = 2 and pg_temp.n(t, 'sin_comparar') = 4
-     and pg_temp.n(t->'sin_ficha', 'productos') = 1 and pg_temp.n(t->'sin_ficha', 'se_gasto_crc') = 3000 and pg_temp.n(t, 'no_van') = 1 from (select pg_temp.cp()->'teorico' as t) z $f$;
-select pg_temp.r('A11 los totales comparan lo mismo de los dos lados; W aparte; N no va en recetas', pg_temp.a11(), (pg_temp.cp()->'teorico')::text);
+     and pg_temp.n(t->'comparados', 'debio_crc') = 169920 and pg_temp.n(t->'comparados', 'diferencia_crc') = 26180 and pg_temp.n(t->'comparados', 'mirar') = 2 and pg_temp.n(t->'comparados', 'de_mas_crc') = 28580 and pg_temp.n(t->'comparados', 'de_menos_crc') = -2400
+     and (select string_agg(k || ' ' || (t->'reparto'->k->>'productos') || ' ' || trim_scale(pg_temp.n(t->'reparto'->k, 'crc')) || ' ' || (t->'reparto'->k->>'sin_costo'), ' · ' order by k) from jsonb_object_keys(t->'reparto') k)
+         = 'comparado 3 196100 0 · dos_areas 0 0 0 · no_van 1 1400 0 · sin_comparar 4 15000 1 · sin_ficha 1 3000 0' from (select pg_temp.cp()->'teorico' as t) z $f$;
+select pg_temp.r('A11 los totales comparan lo mismo de los dos lados; de más y de menos por separado; W aparte; N no va en recetas', pg_temp.a11(), (pg_temp.cp()->'teorico')::text);
 -- bebida: 4 100 + 3 000 + 1 100 + 4 500 + 1 200 + 100 + 100 + 100 + 100 = 14 300 cubiertos de 15 800 (SD 1 500)
-create function pg_temp.a12() returns boolean language sql as $f$ select pg_temp.n(t->'cobertura', 'pct') = 0.9051 and t->>'parcial' = 'true' and pg_temp.n(t->'cobertura', 'sin_decidir') = 1 and pg_temp.n(t, 'cortesias_sin_detalle') = 4 and pg_temp.n(t, 'personal_en_pos') = 7 and pg_temp.n(t, 'dias_con_venta') = 3 from (select pg_temp.cp()->'teorico' as t) z $f$;
+create function pg_temp.a12() returns boolean language sql as $f$ select pg_temp.n(t->'cobertura', 'pct') = 0.9051 and t->>'parcial' = 'true' and pg_temp.n(t->'cobertura', 'sin_decidir') = 1 and pg_temp.n(t, 'cortesias_sin_detalle') = 4 and pg_temp.n(t, 'personal_en_pos') = 7 and pg_temp.n(t, 'dias_con_venta') = 7 and pg_temp.n(t, 'dias_sin_venta') = 0 from (select pg_temp.cp()->'teorico' as t) z $f$;
 select pg_temp.r('A12 cobertura de bebida 14 300 ÷ 15 800; el merch no cuenta; las 4 genéricas y las 7 del personal, a la vista', pg_temp.a12(), (pg_temp.cp()->'teorico')::text);
 select pg_temp.r('A13 comida: todo ligado y completo: 100 %, no es parcial', pg_temp.n(t->'cobertura', 'pct') = 1 and t->>'parcial' = 'false' and pg_temp.g(pg_temp.cp('cocina'), 'J')->>'parcial' = 'false') from (select pg_temp.cp('cocina')->'teorico' as t) z;
 select pg_temp.r('A14 cortesías con su costo por receta, de comida y de bebida, aparte', pg_temp.n(k->'bebida', 'crc') = 2160 and abs(pg_temp.n(k->'comida', 'crc') - 1543.62) < 0.02 and k->'comida'->>'incompleto' = 'false', k::text) from (select pg_temp.cp()->'teorico'->'cortesias' as k) z;
@@ -279,7 +282,7 @@ select pg_temp.r('E02 un producto de un solo lugar: el mismo «se gastó» que l
   from _c322 c join public.inv_lugares lg on lg.id = pg_temp.k(c.lugar) left join lateral (select sum(x.cantidad) q from public.inv_movimientos x where x.producto_id = pg_temp.k(c.prod) and x.estado = 'vigente' and x.fecha >= pg_temp.a() and x.fecha < pg_temp.b()) m on true where c.prod not in ('X', 'Q');
 create function pg_temp.e03() returns boolean language plpgsql as $f$
 declare g jsonb; begin
-  perform pg_temp.vender(pg_temp.h() - 2, 'BV', 4, 400);
+  perform pg_temp.vender(pg_temp.h() - 2, 'BV', 4, 400), pg_temp.vender(pg_temp.h() - 1, 'GOR', 1, 10);
   insert into public.inv_conteo_lineas (envio_id, producto_id, cantidad) select pg_temp.contar('LF', pg_temp.h(), false), pg_temp.k('V'), 20;
   g := pg_temp.g(pg_temp.cp('barra', 'CO', null, null, pg_temp.h()), 'V');      -- quedaron 30, entraron 9 el día B y se vendieron 4
   return pg_temp.n(g, 'esperado') = 35 and g->>'estado' = 'sin_dato' and g->>'diferencia' is null and g->>'parcial' = 'false';
@@ -302,6 +305,41 @@ create function pg_temp.e07() returns boolean language plpgsql as $f$ begin     
      and pg_temp.g(pg_temp.cp('cocina'), 'P3')->>'parcial' = 'true' and pg_temp.n(pg_temp.cp('cocina')->'teorico'->'comparados', 'grupos') = 2 and pg_temp.n(pg_temp.cp('cocina')->'teorico'->'compartidos', 'grupos') = 1; end $f$;
 select pg_temp.r('E07 un ingrediente que sale de productos de las dos áreas: el mismo número en las dos, y fuera del total de cada una', pg_temp.sin_rastro('pg_temp.e07()'));
 
+create function pg_temp.a15() returns boolean language sql as $f$ select bool_and((select sum((x.value->>'crc')::numeric) from jsonb_each(c->'teorico'->'reparto') x) = pg_temp.n(c, 'se_gasto_crc')) from (select pg_temp.cp(ar) as c from unnest(array['barra', 'cocina']) ar) z $f$;
+select pg_temp.r('A15 el reparto suma justo lo que se gastó en el área', pg_temp.a15());
+create function pg_temp.b19() returns boolean language plpgsql as $f$      -- PIE se cargó como plato que rinde 8 porciones; hoy es una preparación que rinde 8 «ud» y el combo sigue diciendo «1 porción»
+declare a numeric := pg_temp.n(pg_temp.i(pg_temp.ct(), 'I3'), 'vendido'); v uuid := gen_random_uuid(); begin
+  insert into public.inv_recetas (id, nombre, area, tipo) values (v, 'Ficha Ficticia PIE 322', 'cocina', 'plato');
+  insert into _k322 values ('PIE', v), ('CPIE', gen_random_uuid());
+  insert into public.inv_recetas (id, nombre, area, tipo) values (pg_temp.k('CPIE'), 'Ficha Ficticia CPIE 322', 'cocina', 'plato');
+  perform pg_temp.pub('PIE', 'I3 800 g', 8), pg_temp.pub('CPIE', '@PIE 1 porcion');
+  insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) values ('p322a', 'CPIE', 'VENTA FICTICIA CPIE', 2, pg_temp.h() - 60, pg_temp.h());
+  perform pg_temp.pos('CPIE', 'CPIE'); insert into _v322 values ('CPIE', 'CPIE', 2, 0, 0, 100); perform pg_temp.vender(pg_temp.a() + 3, 'CPIE', 10, 1000);
+  if pg_temp.n(pg_temp.i(pg_temp.ct(), 'I3'), 'vendido') <> a + 1000 then return false; end if;      -- mientras rinde en porciones, 10 × 100 g
+  set local session_replication_role = replica;
+  update public.inv_recetas set tipo = 'preparacion' where id = v; update public.inv_receta_versiones set rinde_unidad = 'ud' where receta_id = v;
+  set local session_replication_role = origin;
+  return pg_temp.n(pg_temp.i(pg_temp.ct(), 'I3'), 'vendido') = a and pg_temp.n(pg_temp.ct()->'coberturas'->'comida', 'pct') = round(8200 / 9200.0, 4)
+     and exists (select 1 from jsonb_array_elements(pg_temp.ct()->'incompletos') x where x->>'codigo' = 'CPIE' and x->'faltan' @> '[{"tipo": "preparacion_otra_medida"}]'); end $f$;
+select pg_temp.r('B19 una línea en porciones de algo que rinde en «ud» (ya no es plato): no descuenta un octavo, y no cubre (regla de la 321)', pg_temp.sin_rastro('pg_temp.b19()'));
+create function pg_temp.sin_dias() returns void language sql as $f$      -- se borran las facturas de dos días: la venta de comida y bebida es la misma
+  with t as (select t.id from public.pos_ndf_tickets t where t.local = 'p322a' and t.fecha_registra >= pg_temp.ts(pg_temp.a() + 3, '00:00') and t.fecha_registra < pg_temp.ts(pg_temp.a() + 5, '00:00')),
+       l as (delete from public.pos_ndf_ticket_lines l using t where l.ticket_id = t.id returning 1)
+  update public.pos_ndf_tickets x set estado = 'X' from t where x.id = t.id $f$;
+create function pg_temp.e08() returns boolean language plpgsql as $f$ begin
+  perform pg_temp.sin_dias();
+  return (select t->'cobertura'->>'pct' = '1.0000' and t->>'parcial' = 'true' and t->>'dias_sin_venta' = '2' and t->'comparados'->>'parcial' = 'true' from (select pg_temp.cp('cocina')->'teorico' as t) z); end $f$;
+select pg_temp.r('E08 todo ligado y sin ventas cargadas en 2 de los 7 días: es parcial, y dice cuántos faltan', pg_temp.sin_rastro('pg_temp.e08()'));
+create function pg_temp.e09() returns boolean language plpgsql as $f$ begin
+  perform pg_temp.sin_dias(); return (select bool_and(x->>'parcial' = 'true') and count(*) = 3 from jsonb_array_elements(pg_temp.cp('cocina')->'grupos') x); end $f$;
+select pg_temp.r('E09 …también en cada producto (y en su «Esperado»)', pg_temp.sin_rastro('pg_temp.e09()'));
+create function pg_temp.e10() returns boolean language plpgsql as $f$ begin      -- una ficha de Barra, en borrador, usa lo de J (Cocina); la bebida está al 90 %
+  perform set_config('request.jwt.claims', json_build_object('sub', pg_temp.k('OW'), 'role', 'authenticated')::text, true);
+  perform public.recetario_version_guardar(pg_temp.k('BOR'), null, null, '{"rinde_cantidad": 1, "rinde_unidad": "porcion"}', pg_temp.lineas('IJ 10 ml'));
+  perform set_config('request.jwt.claims', '', true);
+  return pg_temp.g(pg_temp.cp('cocina'), 'J')->>'parcial' = 'true' and pg_temp.g(pg_temp.cp('cocina'), 'P3')->>'parcial' = 'false' and pg_temp.cp('cocina')->'teorico'->>'parcial' = 'false' and pg_temp.cp('cocina')->'teorico'->'comparados'->>'parcial' = 'true'; end $f$;
+select pg_temp.r('E10 un producto que también usa una ficha de la otra área mira las dos coberturas; los demás, la suya', pg_temp.sin_rastro('pg_temp.e10()'));
+
 -- ── F. El detalle ──
 create function pg_temp.det(p_k text, p_area text default 'barra') returns jsonb language sql as $f$ select pg_temp.cp(p_area, 'CO', p_k)->'detalle' $f$;
 select pg_temp.r('F01 conteos por lugar y fecha, compras (también la que está a confirmar) y lo vendido por código', jsonb_array_length(d->'conteos') = 4 and jsonb_array_length(d->'compras') = 2 and (select count(*) = 1 from jsonb_array_elements(d->'compras') x where x->>'a_confirmar' = 'true')
@@ -309,6 +347,14 @@ select pg_temp.r('F01 conteos por lugar y fecha, compras (también la que está 
 select pg_temp.r('F02 sin ligar: cuántos códigos del rubro y cuántas unidades', d->'sin_ligar'->>'codigos' = '1' and (d->'sin_ligar'->>'uds')::numeric = 3 and jsonb_array_length(d->'sin_ligar'->'primeros') = 1) from pg_temp.det('X') d;
 select pg_temp.r('F03 el detalle de un grupo trae todos sus productos; el de uno sin ficha, lo suyo', jsonb_array_length(pg_temp.det('P3', 'cocina')->'conteos') = 4 and jsonb_array_length(pg_temp.det('W')->'conteos') = 2 and pg_temp.det('W')->'vendido' = '[]'::jsonb);
 select pg_temp.r('F04 ni proveedor ni persona en la respuesta', (pg_temp.cp('barra', 'CO', 'X')::text || pg_temp.ct()::text) !~* 'prov-322|proveedor|empleado|Persona Ficticia|creado_por');
+
+create function pg_temp.f05() returns boolean language plpgsql as $f$      -- TB pasa a la ficha TC en A+4: 10 con una y 20 (+ 2 de cortesía) con la otra
+declare v jsonb; begin
+  perform pg_temp.pos('TB', 'TC', 1, pg_temp.a() + 4);
+  select jsonb_agg(x order by (x->>'uds')::numeric) into v from jsonb_array_elements(pg_temp.det('X')->'vendido') x where x->>'codigo' = 'TB';
+  return jsonb_array_length(v) = 2 and pg_temp.n(v->0, 'uds') = 10 and pg_temp.n(v->0, 'uds_cero') = 0 and v->0->>'ficha_id' = pg_temp.k('TB')::text and pg_temp.n(v->0, 'vendido') = 0.6
+     and pg_temp.n(v->1, 'uds') = 20 and pg_temp.n(v->1, 'uds_cero') = 2 and v->1->>'ficha_id' = pg_temp.k('TC')::text and pg_temp.n(v->1, 'vendido') = 2.4; end $f$;
+select pg_temp.r('F05 un código que cambió de ficha: las unidades de cada una, no el total dos veces', pg_temp.sin_rastro('pg_temp.f05()'));
 
 -- ── P. Permisos ──
 create function pg_temp.nada(p_k text, p_l text default 'p322a') returns boolean language sql as $f$
@@ -330,11 +376,11 @@ insert into _x322 values
  ('m04 usa el vínculo de hoy para el código', 'N', 'order by sg.ini, p.pos_codigo, (coalesce(p.vigente_desde, ''-infinity''::date) <= sg.ini) desc,', 'order by sg.ini, p.pos_codigo, p.vigente_desde desc nulls last,', 'pg_temp.b06()'),
  ('m05 el juego de productos no cambia con la fecha', 'N', 'public._inv_insumo_vinculos(p_local, jg.insumo_id, jg.dia)', 'public._inv_insumo_vinculos(p_local, jg.insumo_id, p_desde)', 'pg_temp.b08()'),
  ('m06 un código sin decisión cuenta como cubierto', 'N', 'filter (where cs.cubierto), 0) as cts_cubierto', 'filter (where cs.cubierto is not false), 0) as cts_cubierto', 'pg_temp.a12()'),
- ('m07 un total sin avisar que es parcial', 'C', '''parcial'', coalesce(v_pct, 0) < 0.95, ''tope_parcial''', '''parcial'', false, ''tope_parcial''', 'pg_temp.a12()'),
- ('m08 sin ventas se da por completo', 'C', '''parcial'', coalesce(v_pct, 0) < 0.95, ''tope_parcial''', '''parcial'', coalesce(v_pct, 1) < 0.95, ''tope_parcial''', 'pg_temp.e05()'),
+ ('m07 un total sin avisar que es parcial', 'C', '''parcial'', v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95, ''tope_parcial''', '''parcial'', false, ''tope_parcial''', 'pg_temp.a12()'),
+ ('m08 sin ventas se da por completo', 'C', '''parcial'', v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95, ''tope_parcial''', '''parcial'', coalesce(v_pct, 1) < 0.95, ''tope_parcial''', 'pg_temp.e05()'),
  ('m09 las cortesías quedan en la diferencia', 'C', 're.gasto - te.v - te.k as dif', 're.gasto - te.v as dif', 'pg_temp.a01()'),
  ('m10 las cortesías cuentan como vendidas', 'N', 'coalesce(sum(vl.uds) filter (where vl.cts <> 0), 0) as uds', 'sum(vl.uds) as uds', 'pg_temp.a01()'),
- ('m11 entra lo vendido el día B', 'N', 'tk.fecha_registra <  (p_hasta::timestamp', 'tk.fecha_registra <  ((p_hasta + 1)::timestamp', 'pg_temp.ix() = 4390 and (pg_temp.ct()->>''dias_con_venta'') = ''3'''),
+ ('m11 entra lo vendido el día B', 'N', 'tk.fecha_registra <  (p_hasta::timestamp', 'tk.fecha_registra <  ((p_hasta + 1)::timestamp', 'pg_temp.ix() = 4390 and (pg_temp.ct()->>''dias_con_venta'') = ''7'''),
  ('m12 el día es UTC', 'N', 'tk.fecha_registra <  (p_hasta::timestamp at time zone ''America/Costa_Rica'')', 'tk.fecha_registra <  (p_hasta::timestamp at time zone ''UTC'')', 'pg_temp.b18()'),
  ('m13 cuenta facturas abiertas', 'N', 'and tk.estado = ''C''', '', 'pg_temp.ix() = 4390'),
  ('m14 el combo suma dos veces', 'N', 'e.tandas * s.tandas, e.nivel + 1', 'e.tandas * s.tandas * 2, e.nivel + 1', 'pg_temp.b09()'),
@@ -348,7 +394,7 @@ insert into _x322 values
  ('m22 sin el dato para convertir, un cero', 'C', 'sum(uj.v) as v, sum(uj.k) as k, bool_or(uj.v is null) as parte', 'coalesce(sum(uj.v), 0) as v, coalesce(sum(uj.k), 0) as k, bool_or(uj.v is null) as parte', 'pg_temp.b15()'),
  ('m23 un negativo da diferencia', 'C', 'fr.se_gasto is not null and fr.se_gasto >= 0', 'fr.se_gasto is not null', 'pg_temp.a08()'),
  ('m24 el costo a mano de después se usa', 'public._inv_costos_a_fecha(text,date,uuid[])', '(p.costo_manual_en at time zone ''America/Costa_Rica'')::date <= p_fecha', 'true', 'pg_temp.a09()'),
- ('m25 el total suma lo que ninguna ficha lleva', 'C', 'sum(cmp.gasto * cmp.costo), 2), ''vendido_crc''', 'sum(cmp.gasto * cmp.costo) + (select sum(solo.se_gasto * solo.referencia) from solo), 2), ''vendido_crc''', 'pg_temp.a11()'),
+ ('m25 el total suma lo que ninguna ficha lleva', 'C', 'sum(cmp.gasto * cmp.costo), 2), ''vendido_crc''', 'sum(cmp.gasto * cmp.costo) + (select rp.crc from rp where rp.clase = ''sin_ficha''), 2), ''vendido_crc''', 'pg_temp.a11()'),
  ('m26 margen sin contar las lecturas', 'C', 'greatest(re.lectura, 0.03 * (te.v + te.k)) as margen', '0.03 * (te.v + te.k) as margen', 'pg_temp.a01()'),
  ('m27 el plato sacado de uso sigue contando', 'N', 'when b.subreceta_id is not null then ''plato_de_baja''', 'when false then null', 'pg_temp.b17()'),
  ('m28 sacado de uso: también antes de esa fecha', 'N', 'public._recetario_plato_de_baja(q.subreceta_id, p_local, sg.ini)', 'public._recetario_plato_de_baja(q.subreceta_id, p_local, p_hasta)', 'pg_temp.b17()'),
@@ -358,7 +404,14 @@ insert into _x322 values
  ('m33 cocina entra', 'T', '#candados', '', 'pg_temp.nada(''CK'')'),
  ('m34 un salonero entra', 'T', '#candados', '', 'pg_temp.nada(''SA'')'),
  ('m31 «esperado» usa lo contado', 'C', 'round(fr.habia + fr.entro - gr.debio, 4)', 'round(fr.habia + fr.entro - fr.se_gasto, 4)', 'pg_temp.e03()'),
- ('m32 compartido adentro del total del área', 'C', 'from cmp where not cmp.compartido)', 'from cmp)', 'pg_temp.e07()');
+ ('m32 compartido adentro del total del área', 'C', 'from cmp where not cmp.compartido)', 'from cmp)', 'pg_temp.e07()'),
+ ('m35 una porción de algo que rinde en «ud» descuenta 1/8', 'N', '(l.es_plato or l.unidad = ''porcion'')', '(l.es_plato)', 'pg_temp.b19()'),
+ ('m36 con días sin ventas el total sale firme', 'C', '''parcial'', v_sin_dias > 0 or coalesce(v_pct, 0) < 0.95, ''tope_parcial''', '''parcial'', coalesce(v_pct, 0) < 0.95, ''tope_parcial''', 'pg_temp.e08()'),
+ ('m37 con días sin ventas cada producto sale firme', 'C', 'select gt.*, v_sin_dias > 0 or', 'select gt.*,', 'pg_temp.e09()'),
+ ('m38 las unidades del código, con cada ficha', 'N', '''uds'', x.uds, ''uds_cero''', '''uds'', (select sum(z.uds) from cs z where z.codigo = x.codigo), ''uds_cero''', 'pg_temp.f05()'),
+ ('m39 lo que no se puede comparar no aparece en el reparto', 'C', 'when cmp.g is not null then ''comparado'' else ''sin_comparar'' end', 'when cmp.g is not null then ''comparado'' end', 'pg_temp.a15()'),
+ ('m40 de más y de menos se tapan', 'C', 'filter (where cmp.dif > 0)', '', 'pg_temp.a11()'),
+ ('m41 la otra área no importa', 'C', '(re.compartido or ot.g is not null)', 're.compartido', 'pg_temp.e10()');
 create function pg_temp.fn(p text) returns regprocedure language sql as $f$ select (case p when 'N' then 'public._inv_teorico_nucleo(text,date,date)' when 'T' then 'public.inv_consumo_teorico(text,date,date)' when 'C' then 'public.inv_consumo_producto(text,text,date,date,uuid)' else p end)::regprocedure $f$;
 -- el chequeo escribe a veces: va siempre en una subtransacción que se deshace
 create function pg_temp.mutar(p_mut text, p_fn text, p_de text, p_a text, p_ch text) returns void language plpgsql as $f$
@@ -457,7 +510,7 @@ declare v_ok int; v_esp int; v_mal text; v_mut text; v_mut_mal int; v_n int;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || left(detalle, 700) || ']', ''), ' | ') filter (where not ok) into v_ok, v_esp, v_mal from _r322;
   select string_agg(mut || case when cae is null then ' ERROR' else ' NO muerde' end, ', ') filter (where cae is not true), count(*) filter (where cae is not true), count(*) into v_mut, v_mut_mal, v_n from _m322;
-  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 34 or v_esp < 80 then
+  if v_ok < v_esp or v_mut_mal > 0 or v_n <> 41 or v_esp < 80 then
     raise exception '322-FALLAN: pasaron % de % · fallan: % · mutaciones (%): % · P2: %', v_ok, v_esp, v_mal, v_n, v_mut, current_setting('t322.p2', true);
   end if;
   raise exception '322-OK: pasaron % de % · % mutaciones, todas muerden · P2: % · rollback ok', v_ok, v_esp, v_n, current_setting('t322.p2', true);

@@ -68,7 +68,9 @@ def armar() -> str:
     # la 326 va con sus comentarios y su sangría: edita la 322 por texto exacto
     casos = _marcar(casos, '@@322@@', v322 + '\n' + _sin_beg_com(leer('supabase/migrations/326_cortesias_y_personal.sql')))
     sql = leer('scripts/sql/326_pruebas.sql')
-    for marca, cuerpo in (('@@CASOS-322@@', casos), ('@@ARNES-322@@', arnes), ('@@P2-322@@', p2), ('@@326R@@', _sin_beg_com(leer('scripts/sql/326_rollback.sql')))):
+    rb = leer('scripts/sql/326_rollback.sql')
+    guarda = re.search(r'do \$antes326\$.*?end \$antes326\$;', rb, re.S).group(0)      # la guarda sola, para probar que frena
+    for marca, cuerpo in (('@@GUARDA-R@@', 'create function pg_temp.guarda_r() returns text language sql as $gr$ select $gt$' + guarda + '$gt$ $gr$;'), ('@@CASOS-322@@', casos), ('@@ARNES-322@@', arnes), ('@@P2-322@@', p2), ('@@326R@@', _sin_beg_com(leer('scripts/sql/326_rollback.sql')))):
         sql = _marcar(sql, marca, cuerpo)
     return sql
 

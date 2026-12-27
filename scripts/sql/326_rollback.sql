@@ -4,9 +4,17 @@
 -- Con la 326 en el ledger de prod va como migración nueva (regla 10), junto con el revert de la app. En staging, la fila del ledger se saca aparte (R14).
 begin;
 do $antes326$
+declare v text;
 begin
   if to_regprocedure('public._inv_fuera_venta(text,date,date)') is null then
     raise exception '326 (vuelta atrás): la 326 no está puesta: se para sin tocar nada';
+  end if;
+  -- con la 322 sola, un código de cortesía ligado mete su ficha en períodos anteriores a su fecha
+  select string_agg(distinct x.location_id || ' ' || x.pos_codigo || ' (lote ' || x.lote_id || ')', ', ') into v from public.inv_receta_pos x
+    join public.pos_productos pp on pp.local = x.location_id and btrim(pp.codigo) = x.pos_codigo and pp.familia = 17 where x.vigente and x.destino = 'receta';
+  if v is not null then
+    raise exception '326 (vuelta atrás): hay códigos de cortesía ligados: %. Se para sin tocar nada', v
+      using hint = 'Primero deshacé cada lote con inv_receta_lote_deshacer (hasta 30 días) o, si es más viejo, pasá el código a «no_gasta» desde la misma fecha con inv_receta_pos_lote. PASE-326 §7.';
   end if;
 end $antes326$;
 
@@ -25,13 +33,18 @@ select pg_temp.volver326('public._inv_teorico_nucleo(text,date,date)',
   $a$'cortesias_sin_detalle', (select coalesce(sum(f.cantidad), 0) from fv0 f where f.fuente = 'generica'),
     'anotado', jsonb_build_object(      -- 326
       'personal', (select count(*) from fv where fv.personal), 'cortesias', (select count(*) from fv where not fv.personal),
-      -- lo que no se sabe y sigue adentro de la diferencia y del costo del área: fichas que no dicen todo (o un producto en otra unidad), genéricas y días sin comida anotada
-      'por_saber', (select jsonb_build_object('personal', count(*) filter (where z.falta and z.renglon = 'personal'), 'cortesia', count(*) filter (where z.falta and z.renglon is distinct from 'personal' and z.fuente <> 'generica'),
-                                              'genericas', count(*) filter (where z.fuente = 'generica'), 'dias', (select count(*) from dx where not exists (select 1 from fv0 where fv0.dia = dx.dia and fv0.renglon = 'personal' and fv0.area = 'cocina')))
-                      from (select f.fuente, f.renglon, f.fuente <> 'sin_comida' and not f.vale or (f.receta_id is not null and (vig.ver is null or mal.raiz is not null)) as falta
-                              from fv0 f left join vig on vig.ini = f.ini and vig.receta_id = f.receta_id left join mal on mal.ini = f.ini and mal.raiz = f.receta_id) z),
       'sueltos', coalesce((select jsonb_agg(jsonb_build_object('p', z.producto_id, 'q', z.q)) from (select fv.producto_id, sum(fv.cantidad) as q from fv
-                    where fv.producto_id is not null and not exists (select 1 from fvp where fvp.id = fv.id) group by fv.producto_id) z), '[]'::jsonb)),$a$,
+                    where fv.producto_id is not null and not exists (select 1 from fvp where fvp.id = fv.id) group by fv.producto_id) z), '[]'::jsonb))
+      -- lo que no se sabe y sigue adentro de la diferencia y del costo del área: fichas que no dicen todo (o un producto en otra unidad), genéricas y días sin comida anotada.
+      -- `por_area`: lo mismo, según la ficha (o dónde se anotó el producto). La comida de un día es de Cocina; una genérica no dice de cuál es: va en las dos
+      || (select jsonb_build_object('por_saber', jsonb_build_object('personal', q.pb + q.pc, 'cortesia', q.cb + q.cc, 'genericas', q.g, 'dias', q.d),
+                 'por_area', jsonb_build_object('barra', jsonb_build_object('personal', q.pb, 'cortesia', q.cb, 'genericas', q.g, 'dias', 0), 'cocina', jsonb_build_object('personal', q.pc, 'cortesia', q.cc, 'genericas', q.g, 'dias', q.d)))
+            from (select count(*) filter (where z.falta and z.personal and z.barra) as pb, count(*) filter (where z.falta and z.personal and not z.barra) as pc,
+                         count(*) filter (where z.falta and not z.personal and z.barra) as cb, count(*) filter (where z.falta and not z.personal and not z.barra) as cc, count(*) filter (where z.fuente = 'generica') as g,
+                         (select count(*) from dx where not exists (select 1 from fv0 where fv0.dia = dx.dia and fv0.renglon = 'personal' and fv0.area = 'cocina')) as d
+                    from (select f.fuente, f.renglon is not distinct from 'personal' as personal, coalesce(rr.area, f.area, case f.renglon when 'cortesia_bebida' then 'barra' end, 'cocina') = 'barra' as barra,
+                                 f.fuente not in ('sin_comida', 'generica') and (not f.vale or (f.receta_id is not null and (vig.ver is null or mal.raiz is not null))) as falta
+                            from fv0 f left join public.inv_recetas rr on rr.id = f.receta_id left join vig on vig.ini = f.ini and vig.receta_id = f.receta_id left join mal on mal.ini = f.ini and mal.raiz = f.receta_id) z) q),$a$,
   $b$'cortesias_sin_detalle', (select coalesce(sum(vl.uds), 0) from vl where vl.familia = 17),$b$, '1',
   $a$'v', uso.vendido, 'k', uso.cortesia, 's', uso.personal)) from uso)$a$,
   $b$'v', uso.vendido, 'k', uso.cortesia)) from uso)$b$, '1',
@@ -62,6 +75,12 @@ select pg_temp.volver326('public._inv_teorico_nucleo(text,date,date)',
     select f.id, f.dia, f.renglon = 'personal' as personal, f.receta_id, f.producto_id, f.cantidad, f.ini from fv0 f where f.vale and f.fuente in ('app', 'detalle', 'ligada')),
   dx as materialized (       -- a qué tramo va cada día$a$,
   $b$  dx as materialized (       -- a qué tramo va cada día$b$, '1',
+  $a$     where p.location_id = p_local and p.vigente
+       -- 326: un código de cortesía (familia 17) no trae su ficha por acá: entra por `fv`, y solo desde su fecha. Si no, ligarlo hoy metía sus productos en períodos de antes
+       and (p.pos_codigo in (select v.codigo from v) or p.pos_codigo not in (select vl.codigo from vl where vl.familia = 17 union select btrim(pp.codigo) from public.pos_productos pp where pp.local = p_local and pp.familia = 17))
+     order by sg.ini, p.pos_codigo,$a$,
+  $b$     where p.location_id = p_local and p.vigente
+     order by sg.ini, p.pos_codigo,$b$, '1',
   $a$filter (where vl.gratis)$a$,
   $b$filter (where vl.cts = 0)$b$, '1',
   $a$filter (where not vl.gratis)$a$,
@@ -86,7 +105,7 @@ select pg_temp.volver326('public.inv_consumo_producto(text,text,date,date,uuid)'
   $b$        'sin_ligar', (select jsonb_build_object('codigos', count(*)$b$, '1',
   $a$'cortesia', round(gr.cortesia, 4), 'personal', round(gr.personal, 4), 'debio'$a$,
   $b$'cortesia', round(gr.cortesia, 4), 'debio'$b$, '1',
-  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal', public._inv_monto(sum(cmp.personal * cmp.costo), v_fp), 'cortesia', public._inv_monto(sum(cmp.cortesia * cmp.costo), v_fc),$a$,
+  $a$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2), 'personal', public._inv_monto(sum(cmp.personal * cmp.costo), v_p or (v_po and coalesce(bool_or(cmp.cruza), false))), 'cortesia', public._inv_monto(sum(cmp.cortesia * cmp.costo), v_c or (v_co and coalesce(bool_or(cmp.cruza), false))),$a$,
   $b$'cortesia_crc', round(sum(cmp.cortesia * cmp.costo), 2),$b$, '1',
   $a$'anotado', n->'anotado',
       -- 326 · el costo del área (RC-14): lo gastado menos lo que se fue aparte, de los MISMOS productos que suma `gasto`. Lo que no se sabe de lo aparte lo hace un techo;
@@ -104,14 +123,18 @@ select pg_temp.volver326('public.inv_consumo_producto(text,text,date,date,uuid)'
   $b$'personal_anotado', null,$b$, '1',
   $a$'incompleto', z.falta or v_fc)$a$,
   $b$'incompleto', z.falta)$b$, '1',
-  $a$select gt.*, v_fp or v_fc or v_sin_dias > 0 or$a$,
+  $a$select gt.*, re.compartido or ot.g is not null as cruza, v_p or v_c or ((re.compartido or ot.g is not null) and (v_po or v_co)) or v_sin_dias > 0 or$a$,
   $b$select gt.*, v_sin_dias > 0 or$b$, '1',
   $a$  -- 326: ¿falta saber algo de la comida del personal? ¿y de las cortesías? Con eso, ningún total sale firme
   v_fp := (n->'anotado'->'por_saber'->>'personal')::int + (n->'anotado'->'por_saber'->>'dias')::int > 0;
   v_fc := (n->'anotado'->'por_saber'->>'cortesia')::int + (n->'anotado'->'por_saber'->>'genericas')::int > 0;
+  -- lo de esta área, y lo de la otra: un dato que falta en una no tapa un «de más» de la otra, salvo en lo que usan las dos
+  v_q := n->'anotado'->'por_area'->(case when p_area = 'barra' then 'barra' else 'cocina' end); v_qo := n->'anotado'->'por_area'->(case when p_area = 'barra' then 'cocina' else 'barra' end);
+  v_p := (v_q->>'personal')::int + (v_q->>'dias')::int > 0; v_c := (v_q->>'cortesia')::int + (v_q->>'genericas')::int > 0;
+  v_po := (v_qo->>'personal')::int + (v_qo->>'dias')::int > 0; v_co := (v_qo->>'cortesia')::int + (v_qo->>'genericas')::int > 0;
   v_rubro := case p_area when$a$,
   $b$  v_rubro := case p_area when$b$, '1',
-  $a$v_ids uuid[]; v_res jsonb; v_fp boolean; v_fc boolean;$a$,
+  $a$v_ids uuid[]; v_res jsonb; v_fp boolean; v_fc boolean; v_p boolean; v_c boolean; v_po boolean; v_co boolean; v_q jsonb; v_qo jsonb;$a$,
   $b$v_ids uuid[]; v_res jsonb;$b$, '1',
   $a$te.v + te.k + te.s$a$,
   $b$te.v + te.k$b$, '3',

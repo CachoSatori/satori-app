@@ -89,7 +89,7 @@ describe('lo que no se sabe nunca es ₡ 0 ni un total firme (RC-5, RC-12)', () 
 describe('ronda 3', () => {
   it('una factura entera sin cobrar sale marcada, con su número y cuántas son; un código ligado dice que se sumó solo', async () => {
     const g = await abrir(); const t = plano(g.getByTestId('renglon-cortesia_comida'))
-    expect(t.match(/Factura F322-\d+: no se cobró entera/g)).toHaveLength(1); expect(plano(g.getByTestId('fuera-sin-cobrar'))).toMatch(/^1 factura entera no se cobró\. Lo que se sirvió cuenta como cortesía, no como venta/)
+    expect(t.match(/Factura F322-\d+: no se cobró entera/g)).toHaveLength(1); expect(plano(g.getByTestId('fuera-sin-cobrar'))).toMatch(/^1 factura entera no se cobró\. Lo que se sirvió cuenta como cortesía, no como venta/); expect(plano(g.getByTestId('fuera-sin-cobrar'))).toContain('Si se cobra después, acá sigue como cortesía')
     expect(plano(g.getByTestId('renglon-cortesia_bebida'))).toContain('el PoS la marcó «VENTA», ligada a esta ficha')
   })
   it('«N de M días anotados», y por qué dice «al menos»: los de antes de empezar, aparte de los que nadie anotó', async () => {
@@ -115,13 +115,18 @@ describe('ronda 3', () => {
     const [a, b, z] = V.ligarVenta.mock.calls; expect(a[0]).toBe(b[0]); expect(z[0]).not.toBe(a[0]); expect(z[2]).toEqual([{ codigo: 'CORT', destino: 'receta', receta_id: 'f1', porciones: 1, desde: '2026-11-03', sugerencia: 'manual' }])
     expect(plano(g.getByTestId('fuera-codigos'))).toContain('es «Plato B» desde el mar 3-nov.'); expect(F.fueraCosto.mock.calls.length).toBeGreaterThan(n)
   })
+  it('lo que falta en Cocina no pone parcial a Barra: sin franja, y el costo del área sí lo dice', async () => {
+    const t = BARRA_326.teorico; const nada = { personal: 0, cortesia: 0, genericas: 0, dias: 0 }; const firme = { crc: 0, al_menos: false }
+    H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_326, grupos: BARRA_326.grupos.map(x => ({ ...x, parcial: false })), teorico: { ...t, parcial: false, cobertura: { ...t.cobertura, pct: 1 }, comparados: { ...t.comparados, parcial: false, personal: firme, cortesia: firme }, anotado: { ...t.anotado, por_saber: { ...nada, dias: 2 }, por_area: { barra: nada, cocina: { ...nada, dias: 2 } } } } }) })
+    await abrir(); expect(screen.queryByTestId('consumo-franja')).toBeNull(); expect(plano(screen.getByTestId('seccion-mirar'))).toContain('Se gastó de más'); expect(plano(screen.getByTestId('consumo-como'))).not.toContain('sigue dentro de la diferencia'); expect(plano(screen.getByTestId('consumo-costo-area'))).toContain('Falta la comida del personal de 2 días')
+  })
   it('lo anotado pasa lo gastado: el costo del área es «—», con el motivo; nunca negativo', async () => {
     H.consumoProductoLeer.mockResolvedValue({ ok: true, data: parsearConsumo({ ...BARRA_326, teorico: { ...BARRA_326.teorico, costo_area: { ...BARRA_326.teorico.costo_area, crc: null, pasado: true, firme: false } } }) })
     await abrir(); expect(plano(screen.getByTestId('consumo-costo-area'))).toMatch(/: — · Lo anotado aparte \(al menos ₡ 17 080\) pasa lo que se gastó/)
   })
   it('todo ligado y vendido, y falta un día de comida: «de más» no es firme, nada va a «Para mirar» por eso, y la franja lo dice', async () => {
     const t = BARRA_326.teorico; const nada = { personal: 0, cortesia: 0, genericas: 0, dias: 0 }
-    const con = (dias: number) => ({ ok: true, data: parsearConsumo({ ...BARRA_326, grupos: BARRA_326.grupos.map(x => ({ ...x, parcial: dias > 0 })), teorico: { ...t, parcial: false, cobertura: { ...t.cobertura, pct: 1 }, dias_sin_venta: 0, comparados: { ...t.comparados, parcial: dias > 0 }, anotado: { ...t.anotado, por_saber: { ...nada, dias } } } }) })
+    const con = (dias: number) => ({ ok: true, data: parsearConsumo({ ...BARRA_326, grupos: BARRA_326.grupos.map(x => ({ ...x, parcial: dias > 0 })), teorico: { ...t, parcial: false, cobertura: { ...t.cobertura, pct: 1 }, dias_sin_venta: 0, comparados: { ...t.comparados, parcial: dias > 0 }, anotado: { ...t.anotado, por_saber: { ...nada, dias }, por_area: { barra: { ...nada, dias }, cocina: nada } } } }) })
     H.consumoProductoLeer.mockResolvedValue(con(1)); await abrir()
     expect(plano(screen.getByTestId('consumo-franja'))).toBe('Parcial: falta la comida del personal de 1 día. Lo que sale «de más» puede ser solo eso.'); expect(plano(screen.getByTestId('consumo-comparacion'))).toContain('De más sin confirmar, hasta')
     const mirar = plano(screen.getByTestId('seccion-mirar')); expect(mirar).not.toContain('Se gastó de más'); cleanup()
@@ -133,7 +138,8 @@ describe('la diferencia de arriba', () => {
   it('el costo del área sale sin lo que se fue aparte (RC-14), y «debió gastarse» dice sus tres partes', async () => {
     await abrir()
     expect(plano(screen.getByTestId('consumo-costo-area'))).toBe('Costo de Barra, sin cortesías ni comida del personal: por ahora ₡ 198 420 · Falta la comida del personal de 5 días, 1 cortesía sin decir qué fue y 2 anotaciones o cortesías con la ficha sin terminar; contar o costear algún producto. · Comida del personal anotada: 2 de 7 días. 8 de 9 productos con número.')
-    expect(plano(screen.getByTestId('consumo-como'))).toMatch(/lo vendido ₡ 167 760 \+ cortesías al menos ₡ 6 480 \+ comida del personal al menos ₡ 9 600\)\. Falta la comida del personal de 5 días/)
+    expect(plano(screen.getByTestId('consumo-como'))).toMatch(/lo vendido ₡ 167 760 \+ cortesías al menos ₡ 6 480 \+ comida del personal ₡ 9 600\)\. Falta 1 cortesía sin decir qué fue y 1 anotación o cortesía con la ficha sin terminar: sigue dentro/)
+    const f = plano(screen.getByTestId('consumo-franja')); expect(f).toContain('falta 1 cortesía sin decir qué fue y 1 anotación'); expect(f).not.toContain('la comida del personal')      // eso es de Cocina
   })
   it('un producto anotado que ninguna ficha lleva lo dice en su fila; el detalle dice qué se anotó, sin nombres', async () => {
     await abrir()

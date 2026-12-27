@@ -2,7 +2,7 @@
 -- ║ 321 · Ningún plato se lleva a sí mismo, en ninguna fecha; Salud y Costos, un solo «confiable» ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ Lleva la firma del dueño antes del merge (esquema: dos disparadores; tres funciones editadas). Condición para cargar combos.
+-- ⛔ Lleva la firma del dueño antes del merge (esquema: dos disparadores; cuatro funciones editadas). Condición para cargar combos.
 --
 -- El problema: la 312 deja que un plato lleve otros. El control del árbol (246) mira la ÚLTIMA versión por número, no la que vale o
 -- va a valer (_recetario_vigente, 292). Con una versión de fecha futura, o al deshacer un lote, entraba un círculo (A lleva B, B lleva
@@ -19,9 +19,12 @@
 --      que se podría publicar, y contesta con una frase, no con una palabra clave.
 --   4. inv_recetas_salud: un círculo y un quinto nivel se dicen y nunca son confiables (antes se cortaban callados). Y mira lo mismo que
 --      inv_receta_costos (309): duda del jefe o línea de Drive sin cerrar, ficha donde nada se costea, no se sabe cuántas porciones salen.
---      Una preparación «a gusto» no se costea ni frena, como en Costos. Costos no cambia: ya decía el círculo.
+--      Una preparación «a gusto» no se costea ni frena, como en Costos.
+--   5. Salud e inv_receta_costos: una línea en PORCIONES cuenta solo si la ficha de adentro rinde en porciones, sea del tipo que sea. La 312 lo
+--      pedía solo para platos: si el de adentro pasaba a preparación o reventa mientras estaba fuera del combo, al deshacer volvía y 8 «ud»
+--      contaban como 8 porciones, con un costo confiable. Ahora queda «incompleto», como el rinde del punto 2.
 --
--- Candados: el mismo turno de publicar de la 312, ahora también al deshacer un lote de publicar o tocar un retiro de una ficha que lleva otras.
+-- Candados: el mismo turno de publicar de la 312, ahora también al deshacer un lote de publicar o tocar cualquier retiro.
 -- No escribe datos. No toca Caja (cash_movements, I5), sagrados, permisos, stock, la 322 ni _recetario_vigente. Sin pg_net.
 -- Va después de la 312 y de la 309. Vuelta atrás: scripts/sql/321_rollback.sql. Pruebas: scripts/sql/321_pruebas.py y 321_concurrencia.py.
 
@@ -36,10 +39,10 @@ begin
       ('public._recetario_arbol_error(uuid,text,uuid[])', '1744d42979865c6a7c31f366c5a9b631'),              -- 246 + 312
       ('public.inv_recetas_salud(text,integer)', 'b27bba4c6b75b75a2a17759ba5e87008'),                       -- 298 + 312
       ('public.inv_receta_lote_deshacer(uuid)', '8eb6d1d8c3cd5fc00125660804dc0bc6'),                        -- 298
+      ('public.inv_receta_costos(text,date,uuid)', 'e3d642f785bcc55a34593233e4651792'),                     -- 309 + 312
       -- no se tocan, pero de ellas depende lo de acá
       ('public._recetario_vigente(uuid,text,date)', 'fec6bd041151ca5a0da3cc5b007847f1'),                    -- 292
       ('public._recetario_dudas(text,uuid[])', '5557085eaa92e4c62e36ca386bb2f6fe'),                         -- 309
-      ('public.inv_receta_costos(text,date,uuid)', 'e3d642f785bcc55a34593233e4651792'),                     -- 309 + 312
       ('public._recetario_turno_publicar()', 'bed8789e327f1cbd09c54e84bdcc49b0')                            -- 312
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
@@ -108,11 +111,17 @@ returns setof text language sql stable security definer set search_path = public
   order by 1 nulls first
 $$;
 
--- El motivo, para leer en la pantalla.
-create function public._recetario_arbol_frase(p_motivo text, p_ruta uuid[], p_dia date, p_local text)
+-- «desde el 10/01/2027, en Local, » · vacío si es hoy y en la base.
+create function public._recetario_arbol_cuando(p_dia date, p_local text)
 returns text language sql stable security definer set search_path = public, pg_temp as $$
   select case when p_dia > public._recetario_hoy() then 'desde el ' || to_char(p_dia, 'DD/MM/YYYY') || ', ' else '' end
       || coalesce('en ' || (select l.name from public.locations l where l.id = p_local) || ', ', '')
+$$;
+
+-- El motivo, para leer en la pantalla.
+create function public._recetario_arbol_frase(p_motivo text, p_ruta uuid[], p_dia date, p_local text)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select public._recetario_arbol_cuando(p_dia, p_local)
       || case when p_motivo = 'ciclo' then 'la ficha ' || split_part(n.camino, ' → ', 1) || ' terminaría adentro de sí misma: '
               else 'quedarían más de 4 niveles de fichas, una adentro de otra: ' end || n.camino
     from (select string_agg('«' || r.nombre || '»', ' → ' order by u.o) as camino
@@ -139,7 +148,7 @@ begin
         join public.inv_receta_versiones w on w.id = public._recetario_vigente(r.id, v_local, v_dia)
        where l.version_id = v_ver and (w.rinde_unidad is distinct from 'porcion' or w.rinde_cantidad is null);
       if v_mal is not null then
-        return 'desde el ' || to_char(v_dia, 'DD/MM/YYYY') || ', ' || v_mal || ' no dice cuántas porciones rinde: corregí primero esa ficha';
+        return public._recetario_arbol_cuando(v_dia, v_local) || v_mal || ' no dice cuántas porciones rinde: corregí primero esa ficha';
       end if;
     else
       -- vuelve a valer una versión que lleva un plato, y la ficha ya no es un plato (cambió de tipo mientras estaba deshecha)
@@ -199,10 +208,15 @@ returns trigger language plpgsql security definer set search_path = public, pg_t
 declare v_receta uuid; v_ambito text; v_mal text;
 begin
   select v.receta_id, v.location_id into v_receta, v_ambito from public.inv_receta_versiones v where v.id = new.version_id;
-  -- ninguna de sus versiones lleva otra ficha (las reventas de «se vende tal cual», por ejemplo): nada que mirar, y sin turno
+  -- el turno ANTES de preguntar: otra sesión puede estar publicando una versión de esta ficha que sí lleva otras
+  begin
+    perform public._recetario_turno_publicar();
+  exception when sqlstate '55P03' then
+    raise exception 'Otra persona está publicando recetas en este momento: no se cambió nada. Probá de nuevo en unos segundos' using errcode = '55P03';
+  end;
+  -- ninguna de sus versiones lleva otra ficha (las reventas de «se vende tal cual», por ejemplo): nada que mirar
   if not exists (select 1 from public.inv_receta_versiones v join public.inv_receta_lineas l on l.version_id = v.id and l.subreceta_id is not null
                   where v.receta_id = v_receta and v.estado = 'publicada') then return null; end if;
-  perform public._recetario_turno_publicar();
   v_mal := public._recetario_arbol_problema(v_receta, v_ambito);
   if v_mal is not null then raise exception '%', v_mal using errcode = '22023'; end if;
   return null;
@@ -217,7 +231,7 @@ create constraint trigger trg_inv_receta_retiros_arbol after insert or update on
 do $permisos321$
 declare f text;
 begin
-  foreach f in array array['public._recetario_arbol_mirar(uuid,text,date,uuid[])', 'public._recetario_dias()', 'public._recetario_lugares(text)', 'public._recetario_arbol_frase(text,uuid[],date,text)',
+  foreach f in array array['public._recetario_arbol_mirar(uuid,text,date,uuid[])', 'public._recetario_dias()', 'public._recetario_lugares(text)', 'public._recetario_arbol_cuando(date,text)', 'public._recetario_arbol_frase(text,uuid[],date,text)',
                            'public._recetario_arbol_problema(uuid,text,uuid)', 'public._recetario_publica_arbol()', 'public._recetario_retiro_arbol()'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
@@ -290,7 +304,20 @@ select pg_temp.editar321('public.inv_recetas_salud(text,integer)',
   $a$in ('plato_de_baja', 'producto_sin_contenido',$a$,
   $b$in ('ciclo', 'muchos_niveles', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones', 'plato_de_baja', 'producto_sin_contenido',$b$, '3',
   $a$in ('preparacion_sin_rinde', 'plato_de_baja')$a$,
-  $b$in ('preparacion_sin_rinde', 'plato_de_baja', 'ciclo', 'muchos_niveles', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones')$b$, '4');
+  $b$in ('preparacion_sin_rinde', 'plato_de_baja', 'ciclo', 'muchos_niveles', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones')$b$, '4',
+  $a$    select n.receta_id, l.insumo_id, l.subreceta_id, (select u.base$a$,
+  $b$    select n.receta_id, l.insumo_id, l.subreceta_id, l.unidad, (select u.base$b$, '1',
+  $a$(sv.rinde_unidad <> 'porcion' and exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato'))$a$,
+  $b$(sv.rinde_unidad <> 'porcion' and (lin.unidad = 'porcion' or exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato')))$b$, '1');
+
+-- ── 6. Costos: la misma regla de las porciones ──────────────────────────────────────────────────────────────────────
+select pg_temp.editar321('public.inv_receta_costos(text,date,uuid)',
+  $a$or (s.tipo = 'plato' and s.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'$a$,
+  $b$or ((s.tipo = 'plato' or l.unidad = 'porcion') and s.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'$b$, '1',
+  $a$and un.base is not null and s.rinde_base = un.base
+$a$,
+  $b$and un.base is not null and s.rinde_base = un.base and (l.unidad <> 'porcion' or s.rinde_unidad = 'porcion')
+$b$, '1');
 
 drop function pg_temp.editar321(text, text[]);
 
@@ -301,7 +328,7 @@ comment on function public._recetario_arbol_problema(uuid, text, uuid) is
 comment on function public.inv_recetas_salud(text, integer) is
   'Mig 298, 312 y 321. Salud de recetas: venta con decisión, con ficha publicada y con costo confiable (la misma regla que inv_receta_costos), y lo que frena cada escalón. Sin colones. Gerencia de ese local.';
 
--- ── 6. Lo que ya estuviera mal no frena el pase: se avisa y Salud lo dice ───────────────────────────────────────────
+-- ── 7. Lo que ya estuviera mal no frena el pase: se avisa y Salud lo dice ───────────────────────────────────────────
 do $queda321$
 declare v text;
 begin

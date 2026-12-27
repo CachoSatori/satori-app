@@ -1,5 +1,5 @@
 -- 321 · Vuelta atrás: el árbol vuelve a mirar la última versión por número (246 + 312) y Salud deja de decir los círculos y las dudas.
--- Devuelve los tres cuerpos y lo comprueba por md5. No borra ni cambia datos: se puede correr con combos cargados, pero desde ese
+-- Devuelve los cuatro cuerpos y lo comprueba por md5. No borra ni cambia datos: se puede correr con combos cargados, pero desde ese
 -- momento un círculo puede volver a entrar (versión de fecha futura, o deshacer un lote): NO cargar ni publicar combos sin la 321.
 -- Con la 321 en el ledger de prod, va como migración nueva (regla 10) junto con el revert del código de la app.
 begin;
@@ -74,7 +74,19 @@ select pg_temp.volver321('public.inv_recetas_salud(text,integer)',
   $b$in ('ciclo', 'muchos_niveles', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones', 'plato_de_baja', 'producto_sin_contenido',$b$,
   $a$in ('plato_de_baja', 'producto_sin_contenido',$a$, '3',
   $b$in ('preparacion_sin_rinde', 'plato_de_baja', 'ciclo', 'muchos_niveles', 'duda_del_jefe', 'linea_sin_cargar', 'nada_se_costea', 'sin_porciones')$b$,
-  $a$in ('preparacion_sin_rinde', 'plato_de_baja')$a$, '4');
+  $a$in ('preparacion_sin_rinde', 'plato_de_baja')$a$, '4',
+  $b$    select n.receta_id, l.insumo_id, l.subreceta_id, l.unidad, (select u.base$b$,
+  $a$    select n.receta_id, l.insumo_id, l.subreceta_id, (select u.base$a$, '1',
+  $b$(sv.rinde_unidad <> 'porcion' and (lin.unidad = 'porcion' or exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato')))$b$,
+  $a$(sv.rinde_unidad <> 'porcion' and exists (select 1 from public.inv_recetas p where p.id = lin.subreceta_id and p.tipo = 'plato'))$a$, '1');
+
+select pg_temp.volver321('public.inv_receta_costos(text,date,uuid)',
+  $b$or ((s.tipo = 'plato' or l.unidad = 'porcion') and s.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'$b$,
+  $a$or (s.tipo = 'plato' and s.rinde_unidad <> 'porcion') then 'preparacion_otra_medida'$a$, '1',
+  $b$and un.base is not null and s.rinde_base = un.base and (l.unidad <> 'porcion' or s.rinde_unidad = 'porcion')
+$b$,
+  $a$and un.base is not null and s.rinde_base = un.base
+$a$, '1');
 
 drop function pg_temp.volver321(text, text[]);
 
@@ -125,6 +137,7 @@ drop function public._recetario_retiro_arbol();
 drop function public._recetario_arbol_problema(uuid, text, uuid);
 drop function public._recetario_arbol_mirar(uuid, text, date, uuid[]);
 drop function public._recetario_arbol_frase(text, uuid[], date, text);
+drop function public._recetario_arbol_cuando(date, text);
 drop function public._recetario_dias();
 drop function public._recetario_lugares(text);
 
@@ -135,7 +148,8 @@ begin
     from (values
       ('public._recetario_arbol_error(uuid,text,uuid[])', '1744d42979865c6a7c31f366c5a9b631'),
       ('public.inv_recetas_salud(text,integer)', 'b27bba4c6b75b75a2a17759ba5e87008'),
-      ('public.inv_receta_lote_deshacer(uuid)', '8eb6d1d8c3cd5fc00125660804dc0bc6')
+      ('public.inv_receta_lote_deshacer(uuid)', '8eb6d1d8c3cd5fc00125660804dc0bc6'),
+      ('public.inv_receta_costos(text,date,uuid)', 'e3d642f785bcc55a34593233e4651792')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(p.prosrc) is distinct from f.huella;

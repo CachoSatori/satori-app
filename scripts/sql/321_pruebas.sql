@@ -21,7 +21,7 @@ select pg_temp.r('V01 vuelta atrás: mismas funciones (cuerpo, permisos, comenta
 select pg_temp.r('V02 las editadas conservan permisos; las nuevas no las ejecuta nadie de afuera',
   has_function_privilege('authenticated', 'public.inv_recetas_salud(text,integer)', 'execute') and has_function_privilege('authenticated', 'public.inv_receta_lote_deshacer(uuid)', 'execute')
   and not exists (select 1 from unnest(array['public._recetario_arbol_error(uuid,text,uuid[])', 'public._recetario_arbol_mirar(uuid,text,date,uuid[])', 'public._recetario_dias()', 'public._recetario_lugares(text)',
-        'public._recetario_arbol_frase(text,uuid[],date,text)', 'public._recetario_arbol_problema(uuid,text,uuid)', 'public._recetario_publica_arbol()', 'public._recetario_retiro_arbol()']) f
+        'public._recetario_arbol_cuando(date,text)', 'public._recetario_arbol_frase(text,uuid[],date,text)', 'public._recetario_arbol_problema(uuid,text,uuid)', 'public._recetario_publica_arbol()', 'public._recetario_retiro_arbol()']) f
       where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute'))
   and not has_function_privilege('anon', 'public.inv_recetas_salud(text,integer)', 'execute') and not has_function_privilege('anon', 'public.inv_receta_lote_deshacer(uuid)', 'execute'));
 
@@ -255,6 +255,32 @@ begin
   perform pg_temp.deshecha(v);
   return pg_temp.distintos() is null and pg_temp.confiable() = round(254 / 511.0, 4) and pg_temp.dice(pg_temp.salud(), 'preparacion_sin_rinde', 'Z');
 end $f$;
+-- el de adentro cambió de tipo mientras estaba fuera del combo y rinde 8 ud: al volver (deshacer el lote, o anular el retiro) nunca cuenta 1/8
+create function pg_temp.de_adentro(p_tipo text, p_lote boolean) returns boolean language plpgsql as $f$
+declare v uuid; v_ret uuid; c jsonb;
+begin
+  v := (pg_temp.hacer('A', 'Z 1 porcion')->>'version_id')::uuid;
+  if p_lote then
+    if pg_temp.jefe('A', 'Q1', 'IG 70 g') ? 'error' or (pg_temp.lote(array['Q1'])->>'publicadas')::int is distinct from 1 then return false; end if;
+  else v_ret := pg_temp.deshecha(v); end if;
+  if pg_temp.como('OW', format('public.recetario_receta_guardar(%L, ''Ficha Z'', ''cocina'', %L)', pg_temp.k('Z'), p_tipo)) ? 'error' or not pg_temp.ok(pg_temp.hacer('Z', 'IG 80 g', 0, '8 ud')) then return false; end if;
+  if p_lote then
+    if (pg_temp.deshacer()->>'deshechos')::int is distinct from 1 then return false; end if;
+  else update public.inv_receta_retiros set anulado_por = pg_temp.k('OW'), anulado_en = now() where id = v_ret; end if;
+  select f into c from jsonb_array_elements(pg_temp.costos()->'filas') f where f->>'codigo' = 'VA';
+  return pg_temp.distintos() is null and pg_temp.confiable() = round(254 / 511.0, 4) and pg_temp.dice(pg_temp.salud(), 'preparacion_sin_rinde', 'Z')
+     and c->>'estado' = 'incompleto' and c->'costo' = 'null' and coalesce((c->>'al_menos')::numeric, 0) = 0 and exists (select 1 from jsonb_array_elements(c->'faltan') x where x->>'tipo' = 'preparacion_otra_medida' and x->>'id' = pg_temp.k('Z')::text)
+     and pg_temp.ok(pg_temp.hacer('Z', 'IG 80 g', 0, '8 porcion')) and (select f->>'estado' from jsonb_array_elements(pg_temp.costos()->'filas') f where f->>'codigo' = 'VA') = 'completo';      -- y si rinde en porciones, cuenta
+end $f$;
+create function pg_temp.q_adentro_lote() returns boolean language sql as $f$ select pg_temp.de_adentro('preparacion', true) $f$;
+create function pg_temp.q_adentro_anular() returns boolean language sql as $f$ select pg_temp.de_adentro('preparacion', false) $f$;
+create function pg_temp.q_adentro_reventa() returns boolean language sql as $f$ select pg_temp.de_adentro('reventa', true) $f$;
+create function pg_temp.q_rinde_local() returns boolean language plpgsql as $f$   -- la falla está en la variante de un local: lo nombra, hoy y a futuro
+begin
+  if not pg_temp.ok(pg_temp.hacer('Z', 'IG 80 g', 0, '8 ud', 'p321a')) or not pg_temp.ok(pg_temp.hacer('H', 'IG 80 g', 10, '8 ud', 'p321b')) then return false; end if;
+  return coalesce(pg_temp.hacer('A', 'Z 1 porcion')->>'error' like '22023:en Local Ficticio A, «Ficha Z» no dice cuántas porciones rinde%', false)
+     and coalesce(pg_temp.hacer('B', 'H 1 porcion')->>'error' like '22023:' || pg_temp.dia(10) || ', en Local Ficticio B, «Ficha H» no dice%', false);
+end $f$;
 -- Salud y Costos
 create function pg_temp.q_salud_ciclo() returns boolean language plpgsql as $f$   -- un círculo que ya estuviera: las dos contestan, lo dicen y no lo cuentan
 declare s jsonb; c jsonb;
@@ -407,6 +433,10 @@ begin
     ('q_rinde_futuro', 'C12 un plato que va a dejar de rendir en porciones no entra a un combo'),
     ('q_tipo', 'C13 al anular no vuelve una preparación que lleva un plato'),
     ('q_rinde_deshacer', 'C14 al deshacer vuelve un plato que rinde en unidades: se deja y queda incompleto en las dos'),
+    ('q_adentro_lote', 'C15 el de adentro pasó a preparación y rinde 8 ud: al deshacer el lote, incompleto en las dos, nunca 1/8'),
+    ('q_adentro_anular', 'C16 ídem al anular el retiro'),
+    ('q_adentro_reventa', 'C17 ídem si pasó a reventa'),
+    ('q_rinde_local', 'C18 la frase del rinde dice el local cuando la falla está en su variante'),
     ('q_salud_ciclo', 'S01 un círculo ya cargado: Salud y Costos contestan, lo dicen y no lo cuentan'),
     ('q_salud_hondo', 'S02 cinco niveles: ídem; cuatro cuentan'),
     ('q_salud_duda', 'S03 una duda del jefe frena en las dos, también al combo; al cerrarla, vuelven juntas'),
@@ -450,6 +480,10 @@ insert into _mut321 values
  ('m25 Salud baja por lo que va «a gusto»', 'public.inv_recetas_salud(text,integer)', 'and (select u.base from public._recetario_unidad(l.unidad) u) is not null)', ')', 'q_salud_gusto'),
  ('m26 al azar: mira solo hoy', 'public._recetario_dias()', '> h.d', '< ''1900-01-01''::date', 'q_azar_arbol'),
  ('m27 al azar: Salud sin porciones', 'public.inv_recetas_salud(text,integer)', 'where a.nivel = 0 and case', 'where false and case', 'q_azar_salud'),
+ ('m29 Salud: porciones de algo que rinde en ud', 'public.inv_recetas_salud(text,integer)', 'lin.unidad = ''porcion'' or', 'false or', 'q_adentro_lote'),
+ ('m30 Costos: porciones de algo que rinde en ud', 'public.inv_receta_costos(text,date,uuid)', '(s.tipo = ''plato'' or l.unidad = ''porcion'')', '(s.tipo = ''plato'')', 'q_adentro_anular'),
+ ('m31 Costos: esa tanda se cuenta igual', 'public.inv_receta_costos(text,date,uuid)', 'and (l.unidad <> ''porcion'' or s.rinde_unidad = ''porcion'')', '', 'q_adentro_reventa'),
+ ('m32 la frase no dice el local', 'public._recetario_arbol_problema(uuid,text,uuid)', 'public._recetario_arbol_cuando(v_dia, v_local)', 'public._recetario_arbol_cuando(v_dia, null)', 'q_rinde_local'),
  ('m28 deshacer no dice por qué', 'public.inv_receta_lote_deshacer(uuid)', 'No se deshizo nada: %.', 'Error %.', 'q_deshacer');
 do $mut$
 declare m record; v_def text; v boolean; v_e text;
@@ -511,7 +545,7 @@ begin
 end $p2$;
 
 do $fin$
-declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; v_en int := 25; v_em int := 28;
+declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; v_en int := 29; v_em int := 32;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || detalle || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r321;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m321;

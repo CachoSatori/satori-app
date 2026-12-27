@@ -322,6 +322,8 @@ describe('un plato lleva otros platos', () => {
       p('combo-doble', 1, 'porcion', [sub('rollo', 0.5, 'porcion'), sub('rollo', 0.5, 'porcion')]),
       p('combo-de-combos', 1, 'porcion', [sub('combo', 2, 'porcion')]),
       p('combo-unidad', 1, 'porcion', [sub('por-unidad', 1, 'porcion')]),
+      p('combo-prep-ud', 1, 'porcion', [sub('prep-ud', 1, 'porcion')]),
+      { ...p('prep-ud', 8, 'ud', [li('ins-a', 800, 'g')]), tipo: 'preparacion' as const },
       p('combo-en-ud', 1, 'porcion', [sub('rollo', 1, 'ud')]),
       p('combo-incompleto', 1, 'porcion', [sub('rollo', 1, 'porcion'), sub('sin-costo', 1, 'porcion')]),
       p('combo-ciclo', 1, 'porcion', [sub('combo-ciclo-2', 1, 'porcion')]),
@@ -340,8 +342,8 @@ describe('un plato lleva otros platos', () => {
   it('un combo dentro de otro multiplica', () => {
     expect(costoFicha(catalogo, costos, 'combo-de-combos')).toMatchObject({ estado: 'completo', total: 1020 })
   })
-  it('8 unidades no son 8 porciones: sin «porcion» en la línea y en el rinde, incompleto', () => {
-    for (const id of ['combo-unidad', 'combo-en-ud']) {
+  it('8 unidades no son 8 porciones: sin «porcion» en la línea y en el rinde, incompleto (321: tampoco si el de adentro es una preparación)', () => {
+    for (const id of ['combo-unidad', 'combo-en-ud', 'combo-prep-ud']) {
       expect(costoFicha(catalogo, costos, id)).toMatchObject({ estado: 'incompleto', faltantes: [{ motivo: 'rinde_invalido' }] })
     }
   })

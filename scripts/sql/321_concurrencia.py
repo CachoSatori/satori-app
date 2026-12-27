@@ -11,7 +11,8 @@ Casos (cada uno con fichas propias):
   3 al revés: primero deshacer, después publicar: no se publica.
   4 dos personas deshacen el mismo lote: se deshace una vez.
   5 quien no alcanza el turno en 5 s: no se deshace nada, mensaje para reintentar, y al reintentar se deshace.
-Después, una mutación: sin el turno, los casos 1 y 2 dejan un círculo. Sale 0 si todo da.
+  6 un retiro escrito por un script (la ficha todavía no llevaba otras) mientras se publica su versión futura, que sí: se rechaza.
+Después, mutaciones: sin el turno, los casos 1 y 2 dejan un círculo; preguntando antes de tomar el turno, el 6 también. Sale 0 si todo da.
 """
 import re
 import subprocess
@@ -104,6 +105,17 @@ def caso1() -> tuple:
     return x, circulo(a, b)
 
 
+def caso6() -> tuple:
+    """A vale hoy sin nada adentro y B lleva a A. Se publica A→B para después (vale desde ese día si B ya no la lleva); el retiro de la
+    versión de hoy de A la adelanta (D-RC-4: la primera vale hacia atrás)."""
+    a, b = ficha(), ficha()
+    sql(publica(borrador(b, a)))
+    sql(publica(borrador(b, None), 10))
+    v1 = sql(f"select id from public.inv_receta_versiones where receta_id = '{a}' and estado = 'publicada';")
+    x = a_la_vez(publica(borrador(a, b), 11), f"insert into public.inv_receta_retiros (version_id, motivo, hecho_por) values ('{v1}', 'deshacer', '{OW}');")
+    return x, circulo(a, b)
+
+
 def caso2() -> tuple:
     a, b = ficha(), ficha()
     lote = cerrar(lote_que_saca(a, b))
@@ -140,6 +152,17 @@ L = cerrar(lote_que_saca(A, B))
 x = a_la_vez(publica(borrador(D, B)), deshace(L), 7)
 bien = x[0][0] == 'ok' and '55P03' in x[1][1] and 'no se deshizo nada' in x[1][1] and 'deadlock' not in x[1][1]
 caso('5 sin turno en 5 s: no se deshace nada, y al reintentar sí', bien and '"deshechos": 1' in sql(deshace(L)), x)
+x, c = caso6()
+caso('6 retiro por script mientras se publica una versión futura: se rechaza', x[0][0] == 'ok' and '22023' in x[1][1] and 'adentro de sí misma' in x[1][1] and not c, (x, c))
+RT = 'public._recetario_retiro_arbol()'
+antes = subprocess.run([*PSQL, '-c', f"select pg_get_functiondef('{RT}'::regprocedure)"], capture_output=True, text=True).stdout
+i, j = antes.index('  begin\n    perform public._recetario_turno'), antes.index('  -- ninguna de sus versiones')
+bloque, k = antes[i:j], antes.index('  v_mal := public._recetario_arbol_problema')
+sql(antes[:i] + antes[j:k] + bloque + antes[k:] + ';')
+try:
+    caso('m3 el turno después de preguntar: el caso 6 deja un círculo', caso6()[1])
+finally:
+    sql(antes + ';')
 FN = 'public._recetario_turno_publicar()'
 antes = subprocess.run([*PSQL, '-c', f"select pg_get_functiondef('{FN}'::regprocedure)"], capture_output=True, text=True).stdout
 sql(f'create or replace function {FN} returns void language sql as $$ select null::void $$;')

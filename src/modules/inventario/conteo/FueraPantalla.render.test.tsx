@@ -169,5 +169,6 @@ describe('anular, rechazos y permisos', () => {
   it('una tablet de las dos áreas tiene un botón para cada una', async () => { cred(['cocina', 'barra']); await abrir(); expect(within(screen.getByTestId('botones-fuera')).getAllByRole('button').map(b => b.textContent)).toEqual(['Comida del personal y cortesías · Cocina', 'Comida del personal y cortesías · Barra']) })
   it('ni un colón en la pantalla ni en lo que guarda la tablet, aunque la base lo mandara', async () => {
     BD.ultima = { ...AYER, costo: 4321 }; await entrar(); await tocar(/^Igual que ayer/); expect(document.body.textContent).not.toMatch(/₡|4321|costo/i)
+    expect(JSON.stringify({ ...localStorage })).toContain('Comida del día A'); expect(JSON.stringify({ ...localStorage })).not.toMatch(/4321|costo/i)
   })
 })

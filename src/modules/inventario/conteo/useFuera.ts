@@ -26,7 +26,7 @@ const hayRed = () => typeof navigator === 'undefined' || navigator.onLine !== fa
 
 export function useFuera(f: FuenteFuera, cadaMs = 30_000): Fuera {
   const alm = useMemo(() => (f.modo === 'aparato' ? almacenFuera(f.local) : almacenMemoria()), [f.modo, f.local])
-  const guardado = useCallback((a: Area): LeidoFuera | null => { const g = f.modo === 'aparato' ? leerLeido(f.local, a) : null; return g ? { datos: parsearFuera(g), error: null, guardado: true } : null }, [f])
+  const guardado = useCallback((a: Area): LeidoFuera | null => { const g = f.modo === 'aparato' ? leerLeido(f.local, a) : null; return g ? { datos: g, error: null, guardado: true } : null }, [f])
   const [cola, setCola] = useState<ItemFuera[]>(() => alm.leer())
   const [leido, setLeido] = useState<ReadonlyMap<Area, LeidoFuera>>(() => new Map(f.areas.flatMap(a => { const g = guardado(a); return g ? [[a, g] as const] : [] })))
   const [sinSenal, setSinSenal] = useState(() => !hayRed())
@@ -43,7 +43,7 @@ export function useFuera(f: FuenteFuera, cadaMs = 30_000): Fuera {
     if (!vivo.current || turno.current.get(area) !== t) return
     if (r.ok) {
       const datos = parsearFuera(r.data)
-      if (f.modo === 'aparato' && datos.listas) guardarLeido(f.local, area, { ...(r.data as object), ahora: null })      // el desfase del reloj no se guarda: era de ese momento
+      if (f.modo === 'aparato' && datos.listas) guardarLeido(f.local, area, datos)
       setLeido(m => new Map(m).set(area, { datos, error: null, guardado: false }))
       return
     }

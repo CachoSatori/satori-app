@@ -35,6 +35,7 @@ describe('los tres renglones', () => {
   it('lo que falta, a la vista: sin costo con su motivo, sin detalle, días sin anotar y anuladas', async () => {
     const g = await abrir()
     expect(plano(g.getByTestId('fuera-sin-costo'))).toMatch(/^Sin costo todavía: 2 .*la ficha no está publicada\..*falta ligar un ingrediente: Ingrediente Ficticio ISP 322\./)
+    expect(plano(g.getByTestId('fuera-sin-costo'))).toContain('«Ficha Ficticia BOR 322» · 1 porción · —')      // nunca ₡ 0
     expect(plano(g.getByTestId('fuera-genericas'))).toMatch(/^Cortesías sin detalle: 2 .*«VENTA» × 2/); expect(plano(g.getByTestId('fuera-genericas'))).not.toContain('₡')
     expect(plano(g.getByTestId('fuera-dias'))).toMatch(/: 4 .*jue 5-nov · vie 6-nov · sáb 7-nov · dom 8-nov/)
     expect(plano(g.getByTestId('fuera-anuladas'))).toContain('Anotó Jefe Ficticio · anuló Ficticio MA')

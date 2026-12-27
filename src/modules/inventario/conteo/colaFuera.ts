@@ -4,7 +4,7 @@
 // Anular algo que todavía no salió: si nunca se intentó mandar, se saca y listo. Si ya se intentó, la respuesta pudo perderse y no se sabe si llegó:
 // se manda de nuevo (el mismo id es la misma fila) y enseguida se anula. Así siempre termina en una sola fila, anulada.
 import type { Area } from './conteoLogica'
-import type { Cosa, Motivo, PorQue } from './fueraLogica'
+import type { Cosa, DatosFuera, Motivo, PorQue } from './fueraLogica'
 
 export interface ItemFuera extends Cosa {
   id: string; area: Area; empleado: string | null; motivo: Motivo; cantidad: number; porQue: PorQue | null; nota: string | null
@@ -81,7 +81,8 @@ export async function mandarFuera(alm: AlmacenFuera, m: MandarFuera, reloj: () =
 
 // ── Lo último que se leyó, para anotar sin señal: nombres de fichas y productos del área, nunca plata ──
 const claveLeido = (local: string, area: Area) => `inv.fuera.leido.v1:${local}:${area}`
-export function leerLeido(local: string, area: Area): unknown { try { return JSON.parse(globalThis.localStorage?.getItem(claveLeido(local, area)) ?? 'null') } catch { return null } }
-export function guardarLeido(local: string, area: Area, crudo: unknown): void { try { globalThis.localStorage?.setItem(claveLeido(local, area), JSON.stringify(crudo)) } catch { /* solo se pierde poder abrir sin señal */ } }
+export function leerLeido(local: string, area: Area): DatosFuera | null { try { const v = JSON.parse(globalThis.localStorage?.getItem(claveLeido(local, area)) ?? 'null') as DatosFuera | null; return v && Array.isArray(v.jefes) && Array.isArray(v.listas?.anotado) ? v : null } catch { return null } }
+/** Se guarda lo ya filtrado (nunca la respuesta cruda). El desfase del reloj, no: era de ese momento. */
+export function guardarLeido(local: string, area: Area, d: DatosFuera): void { try { globalThis.localStorage?.setItem(claveLeido(local, area), JSON.stringify({ ...d, desfase: 0 })) } catch { /* solo se pierde poder abrir sin señal */ } }
 /** Aparato revocado: se borran las fichas guardadas para leer (§3.6). Lo anotado sin mandar no se borra. */
 export function borrarLeido(local: string): void { for (const area of ['barra', 'cocina'] as const) try { globalThis.localStorage?.removeItem(claveLeido(local, area)) } catch { /* nada */ } }

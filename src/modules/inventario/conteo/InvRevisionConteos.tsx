@@ -27,7 +27,7 @@ import { DudasGerencia } from './DudasGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
 import { conteoRetirarReconteo, reconteosLeer } from '../../../shared/api/invReconteo'
 import { PedirReconteo, ReconteosLugar, RetirarPedido } from './Reconteos'
-import { pedidoVencido, type Reconteo } from './reconteoLogica'
+import { pedidoVencido, textoSigueAbierta, type Reconteo } from './reconteoLogica'
 import { cerrado } from './cierreLogica'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
@@ -148,11 +148,12 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     return true
   }
 
+  const reabierta = elCierre?.dato?.cierres[0]?.reabierto ? NOMBRE_AREA[area] : undefined
   const retirarReconteo = async (e: EnvioRevision): Promise<boolean> => {
     setAviso(null)
     const r = await conteoRetirarReconteo(e.id)
     if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return false }
-    setAviso({ tipo: 'hecho', texto: r.data.retirado ? `Pedido retirado: ${e.lugar}. Valen los números que estaban.` : `${e.lugar} ya no tenía un pedido abierto.` })
+    setAviso({ tipo: 'hecho', texto: r.data.retirado ? `Pedido retirado: ${e.lugar}. Valen los números que estaban.${reabierta ? ` ${textoSigueAbierta(reabierta)}` : ''}` : `${e.lugar} ya no tenía un pedido abierto.` })
     await cargar()
     return true
   }
@@ -164,7 +165,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       <>
         {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
         <DetalleLugar cerroJefe={lugar.envio ? elCierre?.dato?.envios[lugar.envio.id] : undefined} local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
-          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo} onRetirar={retirarReconteo}
+          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo} onRetirar={retirarReconteo} reabierta={reabierta}
           onVolver={() => { setAbierto(null); setAviso(null) }} />
       </>
     )
@@ -225,7 +226,7 @@ function DetalleLugar(p: {
   local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
   aprobando: boolean; onAprobar: (e: EnvioRevision, sacar?: string[]) => void
   onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>
-  onPedirReconteo: (e: EnvioRevision, motivo: string, productos?: string[]) => Promise<boolean>; onRetirar: (e: EnvioRevision) => Promise<boolean>; onVolver: () => void
+  onPedirReconteo: (e: EnvioRevision, motivo: string, productos?: string[]) => Promise<boolean>; onRetirar: (e: EnvioRevision) => Promise<boolean>; reabierta?: string; onVolver: () => void
 }) {
   const { local, area, fecha, lugar } = p
   const e = lugar.envio
@@ -355,7 +356,7 @@ function DetalleLugar(p: {
         </div>
       )}
       {errorReconteos && <Aviso tipo="error" titulo={`No se pudo leer qué se recontó: ${errorReconteos}`} />}
-      {e && !errorReconteos && reconteos !== undefined && <RetirarPedido rol={p.rol} envio={e} reconteos={reconteos} onRetirar={p.onRetirar} />}
+      {e && !errorReconteos && reconteos !== undefined && <RetirarPedido rol={p.rol} envio={e} reconteos={reconteos} reabierta={p.reabierta} onRetirar={p.onRetirar} />}
       {e && !errorReconteos && reconteos !== undefined && !(e.reconteo && vencido) && <PedirReconteo rol={p.rol} envio={e} reconteos={reconteos} onPedir={p.onPedirReconteo}
         productos={(filas ?? []).filter(f => enLugar.has(f.producto_id)).map(f => ({ id: f.producto_id, nombre: f.nombre, unidad: f.unidad, contado: f.contado }))} />}
       {reconteos && <ReconteosLugar reconteos={reconteos} />}

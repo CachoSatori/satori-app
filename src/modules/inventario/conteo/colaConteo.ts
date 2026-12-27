@@ -161,6 +161,10 @@ export function reactivarPorCredencial(alm: AlmacenCola): number {
   return n
 }
 
+/** 323: contado antes de que pidieran recontar un lugar ya aprobado. No se puede mandar de otra forma: no traba el lugar ni el cierre, y se va con «Entendido». */
+export const NO_ENTRO_POR_PEDIDO = 'Ese lugar ya estaba aprobado y pidieron volver a contarlo: lo que mandaste era de antes y no entró.'
+export const esDeAntesDelPedido = (i: Pick<ItemCola, 'estado' | 'motivo'>): boolean => i.estado === 'rechazado' && i.motivo === NO_ENTRO_POR_PEDIDO
+
 export const TEXTO_POR_CREDENCIAL =
   'Este aparato no está habilitado. Quedó guardado: cuando el gerente lo vuelva a habilitar con un código nuevo, sale solo, sin perder lo tecleado.'
 

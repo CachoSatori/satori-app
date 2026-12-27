@@ -47,5 +47,7 @@ const quien = (n: string | null, en: string | null): string => `${n ?? '?'}${en 
 export const textoPidio = (r: Reconteo): string => `${quien(r.pidio, r.pidioEn)}${r.origen === 'tablet' ? ' (por una duda)' : ''}`
 /** Se recuenta hasta el día siguiente a la fecha del conteo; después, un pedido abierto solo se puede retirar. */
 export const pedidoVencido = (fecha: string, hoy: string): boolean => Date.parse(hoy) - Date.parse(fecha) > 86_400_000
+/** Retirar un pedido no vuelve a cerrar el área que el pedido reabrió. */
+export const textoSigueAbierta = (area: string): string => `El conteo de ${area} sigue abierto: el jefe tiene que tocar «Cerrar conteo» otra vez en la tablet.`
 export const textoRetiro = (r: Reconteo): string => (r.estado === 'retirado' ? ` · Retiró: ${quien(r.retiro, r.retiroEn)}` : '')
 export const textoConto = (r: Reconteo): string => (r.contoEn ? quien(r.conto, r.contoEn) : '—')

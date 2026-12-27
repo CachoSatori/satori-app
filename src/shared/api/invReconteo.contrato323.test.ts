@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const H = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('./supabase', () => ({ supabase: { rpc: H.rpc } }))
 import { aparatoEnviar, conteoPedirReconteo } from './invConteo'
+import { NO_ENTRO_POR_PEDIDO } from '../../modules/inventario/conteo/colaConteo'
 import { conteoRetirarReconteo, reconteosLeer } from './invReconteo'
 const SQL = readFileSync(join(__dirname, '../../../supabase/migrations/323_reconteo_a_ciegas.sql'), 'utf8')
 const firma = (f: string) => new RegExp(`create (?:or replace )?function public\\.${f}\\(([^)]*)\\)`).exec(SQL)![1].split(',').map(a => ({ n: a.trim().split(' ')[0], d: / default /.test(a) }))
@@ -26,6 +27,12 @@ describe('contrato 323', () => {
   it('502 al mandar un conteo: no es un rechazo, se reintenta con el mismo id; con código de la base, sí es', async () => {
     H.rpc.mockResolvedValueOnce({ data: null, error: { message: '<html>502 Bad Gateway</html>' } }); expect(await aparatoEnviar('c', envio)).toEqual({ tipo: 'red' })
     H.rpc.mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: 'la fecha ya cerró' } }); expect(await aparatoEnviar('c', envio)).toMatchObject({ tipo: 'rechazo', motivo: 'La fecha ya cerró.' })
+  })
+  it('lo contado antes del pedido, en un lugar aprobado: nunca el texto de la base que manda a tocar «Enviar»', async () => {
+    const base = readFileSync(join(__dirname, '../../../supabase/migrations/302_conteo_no_esta_aca.sql'), 'utf8') + SQL
+    for (const m of ['el reconteo de un lugar ya aprobado se manda completo (todos los productos, con «Enviar»): hasta entonces sigue valiendo el aprobado', 'ese lugar está aprobado y pidieron recontar solo algunos productos: contá primero esos (si no los ves, actualizá la app). Este envío no cambió nada']) {
+      expect(base).toContain(m); H.rpc.mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: m } }); expect(await aparatoEnviar('c', envio)).toMatchObject({ tipo: 'rechazo', motivo: NO_ENTRO_POR_PEDIDO })
+    }
   })
   it('las que no se guardaron dicen por qué', async () => {
     H.rpc.mockResolvedValueOnce({ data: { descartadas: [{ producto_id: 'p', nombre: 'N', motivo: 'ya_recontado' }, { producto_id: 'q', nombre: 'M', motivo: 'otro' }] }, error: null })

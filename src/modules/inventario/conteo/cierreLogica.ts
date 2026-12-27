@@ -2,7 +2,7 @@
 // todo (quién cierra, qué vale, qué sale); acá solo se muestra. Nunca stock, costo ni proveedor.
 import { horaCR, dateCR } from '../../../shared/utils'
 import { fechaLarga, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
-import type { ItemCola } from './colaConteo'
+import { esDeAntesDelPedido, type ItemCola } from './colaConteo'
 import type { Borrador } from './almacenAparato'
 
 type O = Record<string, unknown>
@@ -158,7 +158,7 @@ export function noEntraron(lugares: readonly LugarConteo[], borrador: (l: LugarC
   })
 }
 export function sinMandar(p: { lugares: readonly LugarConteo[]; cola: readonly ItemCola[]; local: string; area: Area; fecha: string; borrador: (l: LugarConteo) => Borrador | null }): SinMandar {
-  const deArea = p.cola.filter(i => i.local === p.local && i.area === p.area && i.fecha_catalogo === p.fecha)
+  const deArea = p.cola.filter(i => i.local === p.local && i.area === p.area && i.fecha_catalogo === p.fecha && !esDeAntesDelPedido(i))
   const nombre = (id: string) => p.lugares.find(l => l.id === id)?.nombre ?? 'Un lugar'
   const de = (estado: ItemCola['estado']) => [...new Set(deArea.filter(i => i.estado === estado).map(i => nombre(i.envio.lugar_id)))]
   return { cola: de('pendiente'), rechazados: de('rechazado'),

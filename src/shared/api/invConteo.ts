@@ -10,7 +10,7 @@ import { supabase } from './supabase'
 import {
   AREAS, esArea, parsearCatalogo, type Area, type CatalogoConteo, type EnvioConteo, type ProductoConteo,
 } from '../../modules/inventario/conteo/conteoLogica'
-import { clasificarError, type AConfirmar, type Cambiada, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
+import { clasificarError, NO_ENTRO_POR_PEDIDO, type AConfirmar, type Cambiada, type Descartada, type ResultadoEnvio } from '../../modules/inventario/conteo/colaConteo'
 import {
   SIN_SENAL, parsearLineas, parsearRevision, parsearStock, textoErrorAprobar, textoErrorConfirmar, textoErrorReconteo,
   type MovimientoFlujo,
@@ -83,7 +83,7 @@ async function enviarRpc(fn: string, args: Record<string, unknown>): Promise<Res
     if (error) {
       if (!error.code) return { tipo: 'red' }      // 323: sin código contestó la puerta (502, 504) y no la base: pudo guardarlo. Se reintenta con el mismo id
       const c = clasificarError(error)
-      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: textoError(error, c.motivo), credencial: c.credencial } : c
+      return c.tipo === 'rechazo' ? { tipo: 'rechazo', motivo: /reconteo de un lugar ya aprobado|pidieron recontar solo algunos/i.test(error.message ?? '') ? NO_ENTRO_POR_PEDIDO : textoError(error, c.motivo), credencial: c.credencial } : c
     }
     const r = o(data)
     return { tipo: 'ok', repetido: r.repetido === true, tipo_guardado: s(r.tipo), a_confirmar: aConfirmar(r.a_confirmar),

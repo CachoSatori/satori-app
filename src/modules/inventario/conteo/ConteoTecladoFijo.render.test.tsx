@@ -28,7 +28,8 @@ function abrir(lat: number) {
   }
   render(<ConteoFlujo fuente={fuente} />)
 }
-const pasa = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+// 323: al abrir un lugar primero se lee la lista: esas vueltas se dan antes de que corra el tiempo
+const pasa = async (ms: number) => { for (const x of [0, 0, 0, ms]) await act(async () => { await vi.advanceTimersByTimeAsync(x) }) }
 const boton = (n: string | RegExp) => screen.getByRole('button', { name: n })
 const toca = async (n: string | RegExp, despues = 0) => { fireEvent.click(boton(n)); await pasa(despues) }
 const valor = (id: string) => screen.getByTestId(`valor-${id}`).textContent

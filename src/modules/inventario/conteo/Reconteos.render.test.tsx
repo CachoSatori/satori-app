@@ -53,6 +53,10 @@ describe('retirar el pedido', () => {
     expect(t).toContain('Valen los números que estaban. Lo que ya recontaron (1 producto) no entra. El lugar se puede aprobar.'); expect(onRetirar).not.toHaveBeenCalled()
     await u.click(screen.getByRole('button', { name: 'Cancelar' })); await u.click(screen.getByRole('button', { name: 'Retirar pedido' })); await u.click(screen.getByRole('button', { name: 'Sí, retirar' })); expect(onRetirar).toHaveBeenCalledTimes(1)
   })
+  it('si el pedido reabrió el conteo, dice que sigue abierto y qué hacer', async () => {
+    render(<RetirarPedido rol="owner" envio={pedido} reconteos={[]} reabierta="Barra" onRetirar={async () => true} />); await userEvent.setup().click(screen.getByRole('button', { name: 'Retirar pedido' }))
+    expect(screen.getByTestId('retirar-reabierta').textContent).toBe('El conteo de Barra sigue abierto: el jefe tiene que tocar «Cerrar conteo» otra vez en la tablet.')
+  })
   it('sin pedido, sin permiso o con una base sin la 323, no se ofrece', () => {
     poner(ENVIO); poner(pedido, 'barman'); poner(pedido, 'owner', null); expect(screen.queryByRole('button')).toBeNull()
   })

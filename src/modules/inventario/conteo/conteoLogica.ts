@@ -454,8 +454,8 @@ export function estadoLugar(l: LugarConteo, o: {
   /** 323: cuántos de los productos pedidos faltan volver a contar (sin pedido, null). */
   porRecontar?: number | null
 }): EstadoLugar {
+  if (l.envio?.pedido) return o.porRecontar === 0 ? 'recontado' : 'reconteo'      // 323: gana a «no se pudo enviar» y a «números para confirmar»; solo contar lo pedido lo saca de «volver a contar»
   if (o.rechazado) return 'rechazado'
-  if (l.envio?.pedido) return o.porRecontar === 0 ? 'recontado' : 'reconteo'      // 323: gana a «números para confirmar»; solo contar lo pedido lo saca de «volver a contar»
   if (o.aConfirmar) return 'a_confirmar'
   if (l.envio?.reconteo && !o.pendiente && !o.terminadoEnCola) return 'reconteo'
   if (l.envio?.aprobado && !l.envio.reconteo) return 'aprobado'

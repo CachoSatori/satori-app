@@ -471,7 +471,7 @@ describe('menores del cierre (#635)', () => {
       await screen.findByTestId('cierre-reabierto')
       expect(screen.queryByTestId('no-entraron')).toBeNull()
       await u.click(screen.getByRole('button', { name: /Estante/ }))
-      expect(screen.getByTestId('valor-p2').textContent).toMatch(/^9/)
+      expect((await screen.findByTestId('valor-p2')).textContent).toMatch(/^9/)
     })
     it('borrarlos pide confirmar; antes de confirmar siguen', async () => {
       const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)

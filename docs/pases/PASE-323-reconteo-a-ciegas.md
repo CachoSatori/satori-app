@@ -13,7 +13,7 @@
 - **Esquema:** una tabla, `inv_conteo_reconteos` (RLS sin políticas ni grants). Once funciones cambian y nueve son nuevas; ninguna nueva para `anon`.
 - **A ciegas, con una sola lista:** `_inv_lo_pedido` dice qué está pedido y todo lo que tapa pregunta ahí. En el cierre, lo pedido sale solo en `recontar`; en «Lugares y
   orden» (`inv_aparato_lugares`, 270) figura «contado» tenga número o no: hasta recontarlo, el jefe no lo saca de ese lugar desde la tablet.
-- **«Retirar pedido» (⚠ propuesta del coordinador, a confirmar por el dueño; va en un commit aparte que se saca con un revert):** owner, contador y manager del local, también con la
+- **«Retirar pedido» (decidido por el dueño el 27-dic):** owner, contador y manager del local, también con la
   fecha ya cerrada. Valen los números que estaban y el lugar se puede aprobar; queda quién y cuándo (`retirado_por`, `resuelto_en`). No vuelve a cerrar un área que el pedido reabrió.
 - **Datos:** carga en la tabla nueva los pedidos abiertos que todavía se pueden contar (27-dic en prod: 0).
 - **No toca:** `inv_movimientos`, `cash_movements` (I5), sagrados, Edge ni secretos.

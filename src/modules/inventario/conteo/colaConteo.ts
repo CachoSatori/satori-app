@@ -53,8 +53,8 @@ export interface AConfirmar { producto_id: string; cantidad: number; fecha: stri
 
 /** 267 · línea que la base NO guardó porque ya tenía un dato más nuevo de ese producto (otro aparato o envío). */
 export interface Descartada { producto_id: string; nombre: string
-  /** 323: en un reconteo, por qué: otra persona ya lo había recontado, o el producto ya no está en ese lugar. */
-  motivo?: 'ya_recontado' | 'ya_no_esta' }
+  /** 323: en un reconteo, por qué: otra persona ya lo había recontado, el producto ya no está en ese lugar, o gerencia retiró el pedido. */
+  motivo?: 'ya_recontado' | 'ya_no_esta' | 'ya_no_pedido' }
 
 /** 267 · aviso «había un dato más nuevo» de un envío que salió: qué lugar y qué productos no se guardaron. */
 export interface AvisoDescarte { id: string; local: string; lugar_id: string; fecha_catalogo: string; productos: Descartada[]

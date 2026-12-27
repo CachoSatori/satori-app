@@ -371,6 +371,29 @@ create function pg_temp.s22() returns void language plpgsql as $f$ begin   -- un
   update public.inv_conteo_envios set fecha_conteo = pg_temp.hoy() - 7 where location_id = 'z'; update public.inv_conteo_reconteos set fecha_conteo = pg_temp.hoy() - 7 where location_id = 'z';
   perform pg_temp.a(pg_temp.vez('z', 'A', 'P', 1)->>'fuera' = 'true', 'en el conteo siguiente vuelve a avisar');
 end $f$;
+create function pg_temp.retirar(p_quien text, p_envio uuid) returns jsonb language sql as $f$ select pg_temp.como(case when p_quien is not null then pg_temp.k(p_quien) end, format('public.inv_conteo_retirar_reconteo(%L)', p_envio)) $f$;
+create function pg_temp.s23() returns void language plpgsql as $f$ declare v jsonb; begin   -- un pedido vencido, a medio contar: se retira y el lugar se aprueba con lo que estaba
+  perform pg_temp.base('z'); perform pg_temp.pedir('MA', 'z', 'A', array['P', 'Q']); perform pg_temp.env('z', 'r1', 'A', '{"P": 50}', null, pg_temp.ped('z', 'A'));
+  update public.inv_conteo_envios set fecha_conteo = pg_temp.hoy() - 3 where location_id = 'z'; update public.inv_conteo_reconteos set fecha_conteo = pg_temp.hoy() - 3 where location_id = 'z';
+  perform pg_temp.a(pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_aprobar(%L)', pg_temp.k('ze1')))->>'error' like '%se pidió reconteo%', 'vencido y sin retirar, no se puede aprobar');
+  perform pg_temp.a((select bool_and(pg_temp.err(pg_temp.retirar(q, pg_temp.k('ze1'))) = '42501') from unnest(array['MB', 'SA', 'IN', null]) q) and (pg_temp.fila('z', 'P')).estado = 'contado', 'lo retiran los mismos que lo piden, nadie más');
+  v := pg_temp.retirar('CO', pg_temp.k('ze1')); perform pg_temp.a(v->>'retirado' = 'true' and (v->>'productos')::int = 2, 'se retira entero');
+  perform pg_temp.a((select count(*) = 2 and bool_and(r.estado = 'retirado' and r.retirado_por = pg_temp.k('CO') and r.resuelto_en = now()) and sum(r.cantidad) = 50 from public.inv_conteo_reconteos r where r.location_id = 'z'), 'queda quién y cuándo, y lo que se había recontado');
+  perform pg_temp.a((select e.reconteo_en is null and e.estado = 'vigente' from public.inv_conteo_envios e where e.id = pg_temp.k('ze1')) and (select l.cantidad = 47.25 from public.inv_conteo_lineas l where l.envio_id = pg_temp.k('ze1') and l.producto_id = pg_temp.k('zP')), 'valen los números que estaban');
+  v := pg_temp.como(pg_temp.k('OW'), format('public.inv_conteo_aprobar(%L)', pg_temp.k('ze1'))); perform pg_temp.a(v->>'aprobado' = 'true', 'y el lugar se puede aprobar');
+  perform pg_temp.a(pg_temp.retirar('OW', pg_temp.k('ze1'))->>'retirado' = 'false' and (select bool_and(r.retirado_por = pg_temp.k('CO')) from public.inv_conteo_reconteos r where r.location_id = 'z'), 'retirarlo otra vez no hace nada');
+  v := pg_temp.como(pg_temp.k('MA'), format('public.inv_conteo_reconteos(''z'', ''cocina'', %L)', pg_temp.hoy() - 3)); perform pg_temp.a(v->0->>'retiro' = 'Ficticio 323 CO' and v->0->>'retiro_en' is not null, 'gerencia lo ve');
+end $f$;
+create function pg_temp.s24() returns void language plpgsql as $f$ declare v jsonb; e jsonb; begin   -- la tablet contesta un pedido que ya retiraron; y se puede pedir otra vez
+  perform pg_temp.base('z', true); perform pg_temp.pedir('MA', 'z', 'A', array['P']); e := pg_temp.ped('z', 'A'); perform pg_temp.retirar('MA', pg_temp.k('ze1'));
+  perform pg_temp.a((pg_temp.vig('z', 'A')).aprobado_en is not null and pg_temp.vez('z', 'A', 'P', 1)->>'cantidad' = '47.25', 'el aprobado sigue aprobado y ya no hay nada tapado');
+  v := pg_temp.env('z', 'r1', 'A', '{"P": 99}', null, e); perform pg_temp.a(v->'descartadas'->0->>'motivo' = 'ya_no_pedido' and pg_temp.num('z', 'A', 'P') = 47.25 and (pg_temp.vig('z', 'A')).id = pg_temp.k('ze1') and (pg_temp.fila('z', 'P')).estado = 'retirado', 'la respuesta tardía no entra, y se avisa');
+  v := pg_temp.pedir('OW', 'z', 'A', array['P']); perform pg_temp.a((v->>'agregados')::int = 1 and pg_temp.ped('z', 'A') <> e, 'se puede pedir de nuevo');
+  v := pg_temp.env('z', 'r2', 'A', '{"P": 99}', null, e); perform pg_temp.a((pg_temp.fila('z', 'P')).estado = 'pendiente' and (pg_temp.vig('z', 'A')).reconteo_en is not null, 'y la respuesta al retirado no cumple el nuevo');
+end $f$;
+create function pg_temp.s25() returns void language plpgsql as $f$ declare v jsonb; begin   -- un pedido de antes de la 323, ya vencido, sin filas
+  v := pg_temp.retirar('OW', (select id from public.inv_conteo_envios where location_id = 'w')); perform pg_temp.a(v->>'retirado' = 'true' and (select count(*) = 2 and bool_and(estado = 'retirado' and motivo = 'de antes' and retirado_por = pg_temp.k('OW')) from public.inv_conteo_reconteos where location_id = 'w'), 'también tiene salida, y queda anotado');
+end $f$;
 create function pg_temp.quieto() returns text language sql as $f$ select md5(concat((select count(*) from public.inv_movimientos), (select count(*) from public.cash_movements),
   (select string_agg(e.id::text || e.estado || coalesce(e.aprobado_en::text, ''), '' order by e.id) from public.inv_conteo_envios e where e.location_id = 'y'), public.inv_stock('y', 'cocina', pg_temp.hoy())::text, public.inv_consumo_real('y', 'cocina')::text)) $f$;
 create function pg_temp.s18() returns void language plpgsql as $f$ declare a text; begin   -- lo de los demás locales, stock, consumo, compras y caja
@@ -388,7 +411,7 @@ do $c$ declare s text; e text; begin for s in select p.proname from pg_proc p wh
 -- ── Catálogo ──
 select pg_temp.r('F01 solo cambiaron las funciones de la lista', (select array_agg(split_part(a.f, '(', 1) order by a.f) from _antes323 a left join pg_proc p on p.oid = to_regprocedure(a.f) where a.f !~ '_inv_conteo_fecha' and (md5(p.prosrc), p.proacl::text) is distinct from (a.h, a.acl))
   = array['_inv_conteo_catalogo', 'inv_aparato_catalogo', 'inv_aparato_cierre_ver', 'inv_aparato_dudas', 'inv_aparato_enviar', 'inv_aparato_lugares', 'inv_aparato_vez_pasada', 'inv_conteo_catalogo', 'inv_conteo_enviar', 'inv_conteo_pedir_reconteo', 'inv_conteo_vez_pasada']);
-select pg_temp.r('F02 lo nuevo no se abre de más', (select count(*) = 9 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')
+select pg_temp.r('F02 lo nuevo no se abre de más', (select count(*) = 10 and bool_and(not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')
     and has_function_privilege('authenticated', p.oid, 'execute') = (p.proname !~ '^_') and p.prosecdef and p.proconfig::text like '%search_path=public, pg_temp%')
   from pg_proc p where p.pronamespace = 'public'::regnamespace and not exists (select 1 from _antes323 a where a.f = p.oid::regprocedure::text)));
 select pg_temp.r('F03 la tabla no se lee ni se escribe directo', (select relrowsecurity from pg_class where oid = 'public.inv_conteo_reconteos'::regclass) and not exists (select 1 from pg_policies where tablename = 'inv_conteo_reconteos')
@@ -456,6 +479,11 @@ select pg_temp.mutar('M45 una función nueva o vieja que mañana traiga el núme
 select pg_temp.mutar('M46 lo ya contestado deja de estar tapado', '_inv_lo_pedido', $$r.estado in ('pendiente', 'contado')$$, $$r.estado = 'pendiente'$$, 's20');
 select pg_temp.mutar('M47 «Sí, están bien» confirma lo pedido', '_inv_conteo_recibir', $$then z || '{"fuera_confirmado": false}' else z end$$, 'then z else z end', 's21');
 select pg_temp.mutar('M48 un pedido vencido calla «la vez pasada»', '_inv_lo_pedido', 'public._inv_hoy_cr() <= r.fecha_conteo + 1', 'true', 's22');
+select pg_temp.mutar('M49 lo retira cualquiera', 'inv_conteo_retirar_reconteo', 'if public._inv_conteo_gerencia(e.location_id) is not true then', 'if false then', 's23');
+select pg_temp.mutar('M50 retirado, el lugar sigue trabado', 'inv_conteo_retirar_reconteo', 'set reconteo_motivo = null, reconteo_por = null, reconteo_en = null', 'set tipo = tipo', 's23');
+select pg_temp.mutar('M51 no queda quién lo retiró', 'inv_conteo_retirar_reconteo', $$set estado = 'retirado', retirado_por = auth.uid()$$, $$set estado = 'retirado', retirado_por = r.pedido_por$$, 's23');
+select pg_temp.mutar('M52 una respuesta tardía revive lo retirado', '_inv_conteo_recibir', $$if r.estado = 'retirado' then$$, 'if false then', 's24');
+select pg_temp.mutar('M53 el pedido viejo vencido no tiene salida', 'inv_conteo_retirar_reconteo', 'if v_n = 0 then', 'if false then', 's25');
 insert into _r323 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m323;
 
 -- ── vuelta atrás: con un pedido a medio contar ──

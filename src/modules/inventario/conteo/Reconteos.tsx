@@ -2,7 +2,7 @@
 // lo contó. La tablet muestra solo lo pedido y sin el número anterior.
 import { useState } from 'react'
 import { MOTIVO_MAX, motivoValido, puedePedirReconteo, ROLES_REABREN, type EnvioRevision } from './revisionLogica'
-import { abiertos, textoAntes, textoConto, textoDespues, textoPidio, textoResultado, type Reconteo } from './reconteoLogica'
+import { abiertos, textoAntes, textoConto, textoDespues, textoPidio, textoResultado, textoRetiro, type Reconteo } from './reconteoLogica'
 import { numeroTexto } from './conteoLogica'
 import { Aviso } from '../../../shared/ui/estandar'
 
@@ -81,6 +81,25 @@ export function PedirReconteo({ rol, envio, productos, reconteos, onPedir }: {
   )
 }
 
+/** «Retirar pedido»: los mismos que lo piden. También cuando la fecha ya cerró y nadie lo contó: es la única salida. */
+export function RetirarPedido({ rol, envio, reconteos, onRetirar }: { rol: string; envio: EnvioRevision; reconteos: readonly Reconteo[] | null; onRetirar: (e: EnvioRevision) => Promise<boolean> }) {
+  const [seguro, setSeguro] = useState(false)
+  const [retirando, setRetirando] = useState(false)
+  if (!envio.reconteo || reconteos === null || !ROLES_REABREN.includes(rol) || envio.estado !== 'vigente') return null
+  const hechos = abiertos(reconteos).filter(r => r.estado === 'contado').length
+  if (!seguro) return <div className="cnt-pie"><button type="button" className="cnt-accion texto" onClick={() => setSeguro(true)}>Retirar pedido</button></div>
+  return (
+    <div className="cnt-bloque" role="group" aria-label="Retirar pedido" data-testid="retirar-pedido">
+      <p><strong>¿Retirar el pedido de reconteo de {envio.lugar}?</strong></p>
+      <p className="cnt-nota">Valen los números que estaban.{hechos > 0 && ` Lo que ya recontaron (${hechos === 1 ? '1 producto' : `${hechos} productos`}) no entra.`} {envio.aprobado_en ? 'El lugar sigue aprobado.' : 'El lugar se puede aprobar.'} Queda anotado que lo retiraste.</p>
+      <div className="cnt-pie">
+        <button type="button" className="cnt-accion primaria" disabled={retirando} onClick={() => { setRetirando(true); void onRetirar(envio).then(hecho => { setRetirando(false); if (hecho) setSeguro(false) }) }}>{retirando ? 'Retirando…' : 'Sí, retirar'}</button>
+        <button type="button" className="cnt-accion texto" disabled={retirando} onClick={() => setSeguro(false)}>Cancelar</button>
+      </div>
+    </div>
+  )
+}
+
 /** Lo recontado de un lugar ese día: antes → después. */
 export function ReconteosLugar({ reconteos }: { reconteos: readonly Reconteo[] }) {
   if (reconteos.length === 0) return null
@@ -92,7 +111,7 @@ export function ReconteosLugar({ reconteos }: { reconteos: readonly Reconteo[] }
         {reconteos.map(r => (
           <li key={`${r.pedido}:${r.productoId}`} data-testid={`reconteo-${r.productoId}`}>
             <p><strong>{r.nombre}</strong> <span className="rec-cambio">{textoAntes(r)} → <strong>{textoDespues(r)}</strong></span> <small className="cnt-nota">{r.unidad}</small> {textoResultado(r)}</p>
-            <p className="cnt-nota">Pidió: {textoPidio(r)} · Contó: {textoConto(r)} · «{r.motivo}»</p>
+            <p className="cnt-nota">Pidió: {textoPidio(r)} · Contó: {textoConto(r)}{textoRetiro(r)} · «{r.motivo}»</p>
           </li>
         ))}
       </ul>

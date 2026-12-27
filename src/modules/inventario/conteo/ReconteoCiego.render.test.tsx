@@ -127,6 +127,10 @@ describe('sin señal y dos tablets', () => {
     const w = await entrar(s); expect(screen.getByTestId('valor-p1').textContent).toMatch(/^8/); await volver(w); cleanup(); void u
     s.srv.pedidos.clear(); s.srv.pedir('L1', ['p1']); await entrar(s); expect(screen.getByTestId('valor-p1').textContent).toMatch(/^—/)
   })
+  it('gerencia retiró el pedido mientras contaban: se avisa', async () => {
+    const s = armar({ pide: ['p1'] }); s.fuente.enviar = async () => ({ tipo: 'ok', repetido: false, tipo_guardado: 'parcial', descartadas: [{ producto_id: 'p1', nombre: 'Cerveza B', motivo: 'ya_no_pedido' }] }); const u = await entrar(s)
+    await tecla(u, '9'); await guardar(u); expect(await screen.findByText(/el encargado retiró el pedido; quedó el número que estaba/)).toBeTruthy()
+  })
   it('otra tablet lo recontó antes: se avisa y no se pierde callado', async () => {
     const s = armar({ pide: ['p1'] }); const u = await entrar(s); s.srv.pedidos.clear(); s.srv.corregirDesdeOtro('L1', 'p1', 40)
     await tecla(u, '9'); await guardar(u)

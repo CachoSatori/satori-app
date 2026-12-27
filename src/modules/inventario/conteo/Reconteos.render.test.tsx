@@ -3,8 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { PedirReconteo, ReconteosLugar } from './Reconteos'
-import { parsearReconteos } from './reconteoLogica'
+import { PedirReconteo, ReconteosLugar, RetirarPedido } from './Reconteos'
+import { parsearReconteos, pedidoVencido } from './reconteoLogica'
 import type { EnvioRevision } from './revisionLogica'
 
 const ENVIO = { id: 'e1', lugar_id: 'L1', lugar: 'Heladera', tipo: 'completo', estado: 'vigente', aprobado_en: null, reconteo: null } as unknown as EnvioRevision
@@ -41,6 +41,25 @@ describe('pedir', () => {
     const { u, onPedir } = montar({ reconteos: null }); await u.click(screen.getByRole('button', { name: 'Pedir reconteo' })); expect(screen.queryByLabelText('Todo el lugar')).toBeNull()
     await u.type(screen.getByLabelText(/Motivo/), 'mirar'); await u.click(confirmar()); expect(onPedir).toHaveBeenCalledWith(ENVIO, 'mirar'); cleanup()
     montar({ rol: 'barman' }); expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('retirar el pedido', () => {
+  const pedido = { ...ENVIO, reconteo: { motivo: 'x', en: null, por: null } }
+  const poner = (envio: EnvioRevision = pedido, rol = 'contador', reconteos: ReturnType<typeof parsearReconteos> | null = parsearReconteos([fila({ estado: 'contado', despues: 50, conto: 'Ana P.', conto_en: '2026-12-28T17:00:00Z' }), fila({ producto_id: 'p2' })])) => {
+    const onRetirar = vi.fn(async () => true); render(<RetirarPedido rol={rol} envio={envio} reconteos={reconteos} onRetirar={onRetirar} />); return { u: userEvent.setup(), onRetirar } }
+  it('pregunta antes, dice qué queda valiendo y recién con «Sí» lo retira', async () => {
+    const { u, onRetirar } = poner(); await u.click(screen.getByRole('button', { name: 'Retirar pedido' })); const t = screen.getByTestId('retirar-pedido').textContent
+    expect(t).toContain('Valen los números que estaban. Lo que ya recontaron (1 producto) no entra. El lugar se puede aprobar.'); expect(onRetirar).not.toHaveBeenCalled()
+    await u.click(screen.getByRole('button', { name: 'Cancelar' })); await u.click(screen.getByRole('button', { name: 'Retirar pedido' })); await u.click(screen.getByRole('button', { name: 'Sí, retirar' })); expect(onRetirar).toHaveBeenCalledTimes(1)
+  })
+  it('sin pedido, sin permiso o con una base sin la 323, no se ofrece', () => {
+    poner(ENVIO); poner(pedido, 'barman'); poner(pedido, 'owner', null); expect(screen.queryByRole('button')).toBeNull()
+  })
+  it('queda quién lo retiró; vence dos días después de la fecha del conteo', () => {
+    render(<ReconteosLugar reconteos={parsearReconteos([fila({ estado: 'retirado', despues: 50, conto: 'Ana P.', conto_en: '2026-12-28T17:00:00Z', retiro: 'Olga F.', retiro_en: '2026-12-30T17:00:00Z' })])} />)
+    expect(screen.getByTestId('reconteo-p1').textContent).toContain('47 → se retiró el pedido'); expect(screen.getByTestId('reconteo-p1').textContent).toContain('lo recontado (50) no entró'); expect(screen.getByTestId('reconteo-p1').textContent).toContain('Retiró: Olga F. · 30/12 11:00')
+    expect(['2026-12-28', '2026-12-29', '2026-12-30'].map(h => pedidoVencido('2026-12-28', h))).toEqual([false, false, true])
   })
 })
 

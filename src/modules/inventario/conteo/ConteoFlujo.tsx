@@ -726,7 +726,7 @@ function DatoMasNuevo({ aviso, lugar, onEntendido }: { aviso: AvisoDescarte; lug
         </Aviso>
       )}
       <ul className="cnt-candidatos">
-        {aviso.productos.map(p => <li key={p.producto_id}><strong>{nombre(p)}</strong>: {p.motivo === 'ya_recontado' ? 'otra persona ya lo había recontado con otro número; quedó ese.' : p.motivo === 'ya_no_esta' ? 'ya no está en este lugar.' : 'había un dato más nuevo.'}</li>)}
+        {aviso.productos.map(p => <li key={p.producto_id}><strong>{nombre(p)}</strong>: {p.motivo === 'ya_recontado' ? 'otra persona ya lo había recontado con otro número; quedó ese.' : p.motivo === 'ya_no_esta' ? 'ya no está en este lugar.' : p.motivo === 'ya_no_pedido' ? 'el encargado retiró el pedido; quedó el número que estaba.' : 'había un dato más nuevo.'}</li>)}
         {(aviso.cambiadas ?? []).map(c => (
           <li key={`c-${c.producto_id}`}><strong>{nombre(c)}</strong>: {c.antes === null ? 'habían dicho que no está en este lugar; quedó tu número.' : `habían contado ${lugar ? numeroTexto(c.antes) : 'otra cosa'}; quedó «No está en este lugar».`}</li>
         ))}

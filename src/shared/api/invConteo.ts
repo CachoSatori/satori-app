@@ -65,7 +65,7 @@ const nOnull = (x: unknown): number | null => {
 }
 /** 267 · «descartadas»: líneas que la base no guardó porque tenía un dato más nuevo (producto y su nombre). */
 export function descartadas(d: unknown): Descartada[] {
-  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre), ...(r.motivo === 'ya_recontado' || r.motivo === 'ya_no_esta' ? { motivo: r.motivo } : {}) } as Descartada }).filter(x => x.producto_id)
+  return a(d).map(x => { const r = o(x); return { producto_id: s(r.producto_id), nombre: s(r.nombre), ...(r.motivo === 'ya_recontado' || r.motivo === 'ya_no_esta' || r.motivo === 'ya_no_pedido' ? { motivo: r.motivo } : {}) } as Descartada }).filter(x => x.producto_id)
 }
 /** 302 · «cambiadas»: respuestas de otro que este envío cambió (número ↔ «no está en este lugar»). */
 export function cambiadas(d: unknown): Cambiada[] {

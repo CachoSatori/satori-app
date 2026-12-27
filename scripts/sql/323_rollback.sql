@@ -9,7 +9,7 @@ begin
     raise exception '323 rollback: la 323 no está: se para sin tocar nada';
   end if;
 end $guarda323r$;
-drop function public.inv_conteo_pedir_reconteo(uuid, text, uuid[]), public.inv_conteo_reconteos(text, text, date);
+drop function public.inv_conteo_pedir_reconteo(uuid, text, uuid[]), public.inv_conteo_retirar_reconteo(uuid), public.inv_conteo_reconteos(text, text, date);
 create function public.inv_conteo_pedir_reconteo(p_envio uuid, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare e public.inv_conteo_envios; v_motivo text := btrim(coalesce(p_motivo, ''));

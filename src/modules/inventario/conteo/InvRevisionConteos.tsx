@@ -25,9 +25,9 @@ import { SinContar } from './SinContar'
 import { CierreGerencia } from './CierreGerencia'
 import { DudasGerencia } from './DudasGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
-import { reconteosLeer } from '../../../shared/api/invReconteo'
-import { PedirReconteo, ReconteosLugar } from './Reconteos'
-import type { Reconteo } from './reconteoLogica'
+import { conteoRetirarReconteo, reconteosLeer } from '../../../shared/api/invReconteo'
+import { PedirReconteo, ReconteosLugar, RetirarPedido } from './Reconteos'
+import { pedidoVencido, type Reconteo } from './reconteoLogica'
 import { cerrado } from './cierreLogica'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
@@ -148,6 +148,15 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
     return true
   }
 
+  const retirarReconteo = async (e: EnvioRevision): Promise<boolean> => {
+    setAviso(null)
+    const r = await conteoRetirarReconteo(e.id)
+    if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return false }
+    setAviso({ tipo: 'hecho', texto: r.data.retirado ? `Pedido retirado: ${e.lugar}. Valen los números que estaban.` : `${e.lugar} ya no tenía un pedido abierto.` })
+    await cargar()
+    return true
+  }
+
   if (error) return <Aviso tipo="error" titulo={error}>Si es tu local, avisá al owner.</Aviso>
   const lugar = lugares?.find(l => l.lugar_id === abierto) ?? null
   if (lugar) {
@@ -155,7 +164,7 @@ function ConteosArea({ local, area, rol, usuario, mios }: { local: string; area:
       <>
         {aviso && <Aviso tipo={aviso.tipo} titulo={aviso.texto} />}
         <DetalleLugar cerroJefe={lugar.envio ? elCierre?.dato?.envios[lugar.envio.id] : undefined} local={local} area={area} fecha={fecha} lugar={lugar} rol={rol} usuario={usuario} mios={mios}
-          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo}
+          aprobando={aprobando} onAprobar={aprobar} onConfirmar={confirmar} onPedirReconteo={pedirReconteo} onRetirar={retirarReconteo}
           onVolver={() => { setAbierto(null); setAviso(null) }} />
       </>
     )
@@ -216,7 +225,7 @@ function DetalleLugar(p: {
   local: string; area: Area; fecha: string; lugar: LugarRevision; rol: string; usuario: string; mios: string[]
   aprobando: boolean; onAprobar: (e: EnvioRevision, sacar?: string[]) => void
   onConfirmar: (e: EnvioRevision, producto: string, nombre: string) => Promise<void>
-  onPedirReconteo: (e: EnvioRevision, motivo: string, productos?: string[]) => Promise<boolean>; onVolver: () => void
+  onPedirReconteo: (e: EnvioRevision, motivo: string, productos?: string[]) => Promise<boolean>; onRetirar: (e: EnvioRevision) => Promise<boolean>; onVolver: () => void
 }) {
   const { local, area, fecha, lugar } = p
   const e = lugar.envio
@@ -279,6 +288,7 @@ function DetalleLugar(p: {
   const marcar = (id: string, si: boolean) => { if (e) setSalen({ de: e.id, ids: si ? [...sacar, id] : sacar.filter(x => x !== id) }) }
   const mandarAprobar = (x: EnvioRevision) => (dicenNo.length > 0 ? p.onAprobar(x, sacar) : p.onAprobar(x))
   const lector = !ROLES_APRUEBAN.includes(p.rol)
+  const vencido = pedidoVencido(fecha, todayCR())
   const confirmable = puedeConfirmar(p.rol, p.usuario, p.mios, e)
   const confirmarLinea = async (f: FilaDetalle) => {
     if (!e || !confirmable.ok) return
@@ -340,12 +350,13 @@ function DetalleLugar(p: {
         <div data-testid="reconteo-pedido">
           <Aviso tipo="atencion" titulo={`↺ Reconteo pedido: ${e.reconteo.motivo}`}>
             {`Lo pidió ${e.reconteo.por?.nombre ?? '?'}${e.reconteo.en ? ` el ${fechaCorta(dateCR(e.reconteo.en))} a las ${horaCR(e.reconteo.en)}` : ''}. `}
-            {e.aprobado_en ? 'Hasta que llegue el conteo nuevo, sigue valiendo este (aprobado).' : reconteos?.length ? 'Se aprueba cuando esté contado todo lo pedido.' : 'El conteo nuevo reemplaza a este y se aprueba ese.'}
+            {vencido ? `Ya no se puede contar: esa fecha cerró. ${e.aprobado_en ? 'Sigue valiendo lo aprobado.' : 'Para aprobar este lugar, retirá el pedido.'}` : e.aprobado_en ? 'Hasta que llegue el conteo nuevo, sigue valiendo este (aprobado).' : reconteos?.length ? 'Se aprueba cuando esté contado todo lo pedido.' : 'El conteo nuevo reemplaza a este y se aprueba ese.'}
           </Aviso>
         </div>
       )}
       {errorReconteos && <Aviso tipo="error" titulo={`No se pudo leer qué se recontó: ${errorReconteos}`} />}
-      {e && !errorReconteos && reconteos !== undefined && <PedirReconteo rol={p.rol} envio={e} reconteos={reconteos} onPedir={p.onPedirReconteo}
+      {e && !errorReconteos && reconteos !== undefined && <RetirarPedido rol={p.rol} envio={e} reconteos={reconteos} onRetirar={p.onRetirar} />}
+      {e && !errorReconteos && reconteos !== undefined && !(e.reconteo && vencido) && <PedirReconteo rol={p.rol} envio={e} reconteos={reconteos} onPedir={p.onPedirReconteo}
         productos={(filas ?? []).filter(f => enLugar.has(f.producto_id)).map(f => ({ id: f.producto_id, nombre: f.nombre, unidad: f.unidad, contado: f.contado }))} />}
       {reconteos && <ReconteosLugar reconteos={reconteos} />}
       {error ? <Aviso tipo="error" titulo={error} /> : filas === null ? <p className="cnt-nota">Cargando…</p> : (

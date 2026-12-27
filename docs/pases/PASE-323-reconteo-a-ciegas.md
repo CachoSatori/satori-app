@@ -10,9 +10,11 @@
   gerencia ve antes → después, con quién pidió y quién contó. «Contarlo de nuevo» desde una duda (314) usa lo mismo.
 - **No cambia cómo cierra el jefe:** `inv_aparato_cierre_cerrar`, `_inv_cierre_resumen`, `_inv_conteo_guardar`, `inv_conteo_aprobar`, `_inv_anclas`, `inv_stock` e
   `inv_consumo_real` quedan byte a byte iguales. Un lugar con un pedido sin cumplir se comporta al cerrar igual que hoy: aprobado, sigue valiendo; sin aprobar, no vale.
-- **Esquema:** una tabla, `inv_conteo_reconteos` (RLS sin políticas ni grants). Once funciones cambian y ocho son nuevas; ninguna nueva para `anon`.
+- **Esquema:** una tabla, `inv_conteo_reconteos` (RLS sin políticas ni grants). Once funciones cambian y nueve son nuevas; ninguna nueva para `anon`.
 - **A ciegas, con una sola lista:** `_inv_lo_pedido` dice qué está pedido y todo lo que tapa pregunta ahí. En el cierre, lo pedido sale solo en `recontar`; en «Lugares y
   orden» (`inv_aparato_lugares`, 270) figura «contado» tenga número o no: hasta recontarlo, el jefe no lo saca de ese lugar desde la tablet.
+- **«Retirar pedido» (⚠ propuesta del coordinador, a confirmar por el dueño; va en un commit aparte que se saca con un revert):** owner, contador y manager del local, también con la
+  fecha ya cerrada. Valen los números que estaban y el lugar se puede aprobar; queda quién y cuándo (`retirado_por`, `resuelto_en`). No vuelve a cerrar un área que el pedido reabrió.
 - **Datos:** carga en la tabla nueva los pedidos abiertos que todavía se pueden contar (27-dic en prod: 0).
 - **No toca:** `inv_movimientos`, `cash_movements` (I5), sagrados, Edge ni secretos.
 
@@ -35,12 +37,12 @@ Las de antes están en la guarda de la migración; el 27-dic, las trece que ya v
 | Función | después |
 |---|---|
 | `_inv_conteo_catalogo` | `012eb007c979dbd45da859861311e307` |
-| `_inv_conteo_recibir` | `23e2efacf931012a4ceab4360b7a3938` |
+| `_inv_conteo_recibir` | `cf6c5c63e6cd244daf35d7e3e4091398` |
 | `_inv_en_lugar` | `cbb8a3445c54ae60e8c89a9e2ec46c42` |
 | `_inv_lo_pedido` | `27b5a690abbb529db74454e16f046c2d` |
 | `_inv_reconteo_abierto` | `2732974cf879e76ef519ffe87888a859` |
 | `_inv_reconteo_ajustar` | `da50419a5393656b680b03cebbf63166` |
-| `_inv_reconteo_resolver` | `688c3ceedafa31da631a15a236aba5a3` |
+| `_inv_reconteo_resolver` | `28a31200e360eaf191eb215495c59429` |
 | `_inv_reconteo_tapar` | `c3bf3ba921025cf30e3223e5a1ba81b2` |
 | `inv_aparato_catalogo` | `0f67430567389184a767102dec8ab201` |
 | `inv_aparato_cierre_ver` | `abd1cbe2a817fa1f5cdcc13ee846bb16` |
@@ -51,10 +53,11 @@ Las de antes están en la guarda de la migración; el 27-dic, las trece que ya v
 | `inv_conteo_catalogo` | `67e0272caf9126bba2e19b370829b960` |
 | `inv_conteo_enviar` | `f69be3fe98cb72ea4666bcc6a35e2886` |
 | `inv_conteo_pedir_reconteo` | `ba2fcc845fde6219c00fe39d531c55b3` |
-| `inv_conteo_reconteos` | `1ba3bfaeadddd941f1729072fc90f7a7` |
+| `inv_conteo_reconteos` | `15492e48c2290738a084c8a0575a926e` |
+| `inv_conteo_retirar_reconteo` | `9a4a4711a08ecb0e0b93e8c9a1019cfc` |
 | `inv_conteo_vez_pasada` | `0fe16745bb1e6868a66d3101bdb89f91` |
 
-sha256 del `.sql`: `dad61e2be7f6f8c06411d97dac4e3f6e089d251a4818b1fffe17afcfe83e3445`.
+sha256 del `.sql`: `7990a5c5a9940d37b1f18b8e4c7b8a1d40be07127ca90a886cc78723d7585c27`.
 
 ## Consultas de antes y después (solo lectura, sin nombres)
 
@@ -75,7 +78,7 @@ commit;
 
 ## Prueba (27-dic)
 
-- **Postgres 16 local** (`scripts/sql/323_pruebas.py`): «323-OK 84 casos con 115 chequeos (48 mutaciones caen)».
+- **Postgres 16 local** (`scripts/sql/323_pruebas.py`): «323-OK 92 casos con 128 chequeos (53 mutaciones caen)».
 - **La recorrida** (s19 y s20): llama a TODAS las funciones que una tablet puede ejecutar (salen del catálogo de la base: una nueva entra sola) en locales iguales en todo salvo la respuesta
   anterior del producto pedido (otro número, cero, «no está»). Si una sola respuesta cambia, falla y dice cuál. Dos diferencias se aceptan, a propósito: sacar del lugar algo ya contado
   (la base lo frena, 270) y cuántos productos con número tuvo un cierre ya hecho (el cierre no se toca). La mitad de la tablet: `LoPedido.render.test.tsx`.

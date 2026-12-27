@@ -16,6 +16,7 @@
 --     lista para contar, ni «la vez pasada» (en un lugar aprobado, ese número es justo el de hoy), ni el resumen del cierre, ni las dudas, ni
 --     «Lugares y orden», ni la respuesta del envío.
 --   · Un producto que se dio de baja o salió del lugar no traba el pedido: queda «anulado» y se sigue con los demás.
+--   · «Retirar pedido» (propuesta, a confirmar por el dueño): gerencia lo retira, también ya vencido; valen los números que estaban.
 --   · «Contarlo de nuevo» desde una duda (314): el mismo envío, con `reconteo.propio`. Pedido y cumplido en el acto.
 -- NO cambia cómo cierra el jefe: _inv_cierre_resumen, inv_aparato_cierre_cerrar, _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas,
 -- inv_stock e inv_consumo_real quedan iguales. No escribe inv_movimientos, caja (I5) ni sagrados. Sin pg_net ni cron.
@@ -51,13 +52,14 @@ begin
   -- después de una vuelta atrás con reconteos hechos, la tabla queda como rastro: se sigue sobre ella, si es la misma
   if to_regclass('public.inv_conteo_reconteos') is not null and (
        select md5(string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || case when a.attnotnull then ' not null' else '' end, ', ' order by a.attnum))
-         from pg_attribute a where a.attrelid = to_regclass('public.inv_conteo_reconteos') and a.attnum > 0 and not a.attisdropped) is distinct from '966724069e062a5415dc231ddcbf9717' then
+         from pg_attribute a where a.attrelid = to_regclass('public.inv_conteo_reconteos') and a.attnum > 0 and not a.attisdropped) is distinct from '3e6c4367a2db6dd1f93398f3f2e136cb' then
     raise exception '323: inv_conteo_reconteos ya existe y no es la de esta migración: se para sin tocar nada';
   end if;
 end $guarda323$;
 
 -- ── 1. Tabla: un producto pedido a recontar ──
 -- pendiente (falta contarlo) · contado (contestado, espera a los demás) · cumplido (ya entró en un conteo) · anulado (salió del lugar)
+-- retirado (gerencia retiró el pedido: `retirado_por`, y cuándo en `resuelto_en`)
 create table if not exists public.inv_conteo_reconteos (
   pedido             uuid        not null,
   producto_id        uuid        not null references public.inv_productos (id),
@@ -73,7 +75,7 @@ create table if not exists public.inv_conteo_reconteos (
   pedido_empleado    uuid        references public.employees (id),         -- jefe, desde la tablet
   pedido_dispositivo uuid        references public.inv_dispositivos (id),
   pedido_en          timestamptz not null default now(),
-  estado             text        not null default 'pendiente' check (estado in ('pendiente', 'contado', 'cumplido', 'anulado')),
+  estado             text        not null default 'pendiente' check (estado in ('pendiente', 'contado', 'cumplido', 'anulado', 'retirado')),
   cantidad           numeric     check (cantidad >= 0 and cantidad < 1000000),
   cerradas           numeric,
   fraccion           numeric,
@@ -86,12 +88,13 @@ create table if not exists public.inv_conteo_reconteos (
   envio_aparato      uuid,                                    -- el id que puso el aparato: un reintento es el mismo
   envio_id           uuid        references public.inv_conteo_envios (id),   -- el conteo en el que entró
   resuelto_en        timestamptz,
+  retirado_por       uuid,                                    -- perfil (gerencia)
   primary key (pedido, producto_id),
   constraint inv_conteo_reconteos_pidio_ck check ((origen = 'gerencia') = (pedido_por is not null) and (origen = 'tablet') = (pedido_empleado is not null)),
   constraint inv_conteo_reconteos_conto_ck check (((cantidad is not null or no_esta) = (contado_en is not null)) and not (cantidad is not null and no_esta)
     and (contado_en is null) = (empleado_id is null) and (contado_en is null) = (envio_aparato is null)),
   constraint inv_conteo_reconteos_estado_ck check ((estado <> 'pendiente' or contado_en is null) and (estado not in ('contado', 'cumplido') or contado_en is not null)
-    and (estado = 'cumplido') = (envio_id is not null) and (estado in ('cumplido', 'anulado')) = (resuelto_en is not null))
+    and (estado = 'cumplido') = (envio_id is not null) and (estado in ('cumplido', 'anulado', 'retirado')) = (resuelto_en is not null) and (estado = 'retirado') = (retirado_por is not null))
 );
 create unique index if not exists inv_conteo_reconteos_abierto_uq on public.inv_conteo_reconteos (lugar_id, fecha_conteo, producto_id) where estado in ('pendiente', 'contado');
 create index if not exists inv_conteo_reconteos_fecha_idx on public.inv_conteo_reconteos (location_id, area, fecha_conteo);
@@ -157,7 +160,7 @@ begin
    where r.pedido = p_pedido and r.estado in ('pendiente', 'contado') and not public._inv_en_lugar(r.lugar_id, r.producto_id);
   if exists (select 1 from public.inv_conteo_reconteos r where r.pedido = p_pedido and r.estado = 'pendiente') then return false; end if;
   select r.* into u from public.inv_conteo_reconteos r where r.pedido = p_pedido order by r.estado = 'contado' desc, r.contado_en desc nulls last, r.producto_id limit 1;
-  if u.estado = 'cumplido' then return true; end if;
+  if u.estado in ('cumplido', 'retirado') then return true; end if;
   select e.* into v from public.inv_conteo_envios e where e.lugar_id = u.lugar_id and e.fecha_conteo = u.fecha_conteo and e.estado = 'vigente' and e.tipo <> 'prueba' for update;
   if v.id is null then raise exception 'no hay un conteo para recontar en ese lugar' using errcode = 'P0001'; end if;
   if u.estado <> 'contado' then            -- no quedó nada de lo pedido en el lugar: sigue valiendo lo que había
@@ -310,7 +313,9 @@ begin
       select q.* into r from public.inv_conteo_reconteos q where q.pedido = v_pedido and q.producto_id = x.producto_id;
       if not found then raise exception 'un producto no es de los que pidieron recontar: actualizá la lista' using errcode = '22023'; end if;
       if r.envio_aparato = v_id then raise exception 'un producto viene dos veces: elegí una sola respuesta' using errcode = '22023'; end if;
-      if r.estado in ('pendiente', 'contado') and not public._inv_en_lugar(v_lugar.id, x.producto_id) or r.estado = 'anulado' then
+      if r.estado = 'retirado' then              -- lo contó sin saber que lo habían retirado: vale el número que estaba, y se le avisa
+        v_desc := v_desc || jsonb_build_object('producto_id', x.producto_id, 'nombre', (select p.nombre from public.inv_productos p where p.id = x.producto_id), 'motivo', 'ya_no_pedido');
+      elsif r.estado in ('pendiente', 'contado') and not public._inv_en_lugar(v_lugar.id, x.producto_id) or r.estado = 'anulado' then
         v_desc := v_desc || jsonb_build_object('producto_id', x.producto_id, 'nombre', (select p.nombre from public.inv_productos p where p.id = x.producto_id), 'motivo', 'ya_no_esta');
       elsif r.estado = 'cumplido' or r.estado = 'contado' and r.contado_en > v_hora then
         if (r.cantidad, r.no_esta) is distinct from (x.cantidad, x.no_esta) then                    -- otra persona lo recontó antes de que esto llegara
@@ -612,6 +617,33 @@ begin
   return jsonb_build_object('id', e.id, 'reconteo', true, 'repetido', false, 'motivo', v_motivo, 'aprobado', e.aprobado_en is not null, 'agregados', v_n);
 end $$;
 
+-- «Retirar pedido» (gerencia: los mismos que lo piden). También con la fecha ya cerrada: es la salida de un pedido que nadie contestó a tiempo.
+-- Valen los números que estaban, como estaban (aprobado o no); lo recontado a medias no entra y queda anotado, con quién lo retiró y cuándo.
+create function public.inv_conteo_retirar_reconteo(p_envio uuid)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare e public.inv_conteo_envios; v_n int; v_pedido uuid := gen_random_uuid();
+begin
+  perform 1 from public.inv_lugares l where l.id = (select x.lugar_id from public.inv_conteo_envios x where x.id = p_envio) for update;
+  select * into e from public.inv_conteo_envios where id = p_envio for update;
+  if not found then raise exception 'envío desconocido' using errcode = '22023'; end if;
+  if public._inv_conteo_gerencia(e.location_id) is not true then
+    raise exception 'retira el pedido el owner, el contador o el manager del local' using errcode = '42501';
+  end if;
+  if e.estado <> 'vigente' then raise exception 'ese conteo fue reemplazado por uno más nuevo: actualizá y miralo de nuevo' using errcode = 'P0001'; end if;
+  if e.reconteo_en is null then return jsonb_build_object('id', e.id, 'retirado', false, 'productos', 0); end if;   -- ya se cumplió o ya lo retiraron
+  update public.inv_conteo_reconteos r set estado = 'retirado', retirado_por = auth.uid(), resuelto_en = now()
+   where r.lugar_id = e.lugar_id and r.fecha_conteo = e.fecha_conteo and r.estado in ('pendiente', 'contado');
+  get diagnostics v_n = row_count;
+  if v_n = 0 then            -- un pedido de antes de la 323 que ya había vencido: no tenía filas; quedan ahora, retiradas
+    insert into public.inv_conteo_reconteos (pedido, producto_id, location_id, area, lugar_id, fecha_conteo, origen, motivo, antes, pedido_por, pedido_en, estado, retirado_por, resuelto_en)
+    select v_pedido, l.producto_id, e.location_id, e.area, e.lugar_id, e.fecha_conteo, 'gerencia', e.reconteo_motivo, l.cantidad, coalesce(e.reconteo_por, auth.uid()), e.reconteo_en, 'retirado', auth.uid(), now()
+      from public.inv_conteo_lineas l where l.envio_id = e.id;
+    get diagnostics v_n = row_count;
+  end if;
+  update public.inv_conteo_envios set reconteo_motivo = null, reconteo_por = null, reconteo_en = null where id = e.id;
+  return jsonb_build_object('id', e.id, 'retirado', true, 'productos', v_n, 'aprobado', e.aprobado_en is not null);
+end $$;
+
 create function public.inv_conteo_reconteos(p_local text, p_area text, p_fecha date)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
@@ -622,7 +654,8 @@ begin
       'pedido', r.pedido, 'lugar_id', r.lugar_id, 'lugar', lg.nombre, 'producto_id', r.producto_id, 'nombre', p.nombre, 'unidad', p.unidad, 'estado', r.estado, 'origen', r.origen, 'motivo', r.motivo,
       'antes', trim_scale(r.antes), 'antes_no_esta', r.antes_no_esta, 'despues', trim_scale(r.cantidad), 'despues_no_esta', r.no_esta,
       'pidio', coalesce((select pr.full_name from public.profiles pr where pr.id = r.pedido_por), (select x.full_name from public.employees x where x.id = r.pedido_empleado)), 'pidio_en', r.pedido_en,
-      'conto', (select x.full_name from public.employees x where x.id = r.empleado_id), 'conto_en', r.contado_en, 'aparato', (select d.nombre from public.inv_dispositivos d where d.id = r.dispositivo_id))
+      'conto', (select x.full_name from public.employees x where x.id = r.empleado_id), 'conto_en', r.contado_en, 'aparato', (select d.nombre from public.inv_dispositivos d where d.id = r.dispositivo_id),
+      'retiro', (select pr.full_name from public.profiles pr where pr.id = r.retirado_por), 'retiro_en', case when r.estado = 'retirado' then r.resuelto_en end)
       order by r.pedido_en desc, r.pedido, p.nombre, p.id)
     from public.inv_conteo_reconteos r join public.inv_productos p on p.id = r.producto_id join public.inv_lugares lg on lg.id = r.lugar_id
    where r.location_id = p_local and r.area = p_area and r.fecha_conteo = p_fecha), '[]'::jsonb);
@@ -649,11 +682,12 @@ do $acl323$
 declare f text;
 begin
   foreach f in array array['_inv_en_lugar(uuid,uuid)', '_inv_lo_pedido(uuid,date)', '_inv_reconteo_abierto(uuid,date)', '_inv_reconteo_tapar(jsonb,date)', '_inv_reconteo_resolver(uuid,uuid)', '_inv_reconteo_ajustar(text,text)',
-      '_inv_conteo_recibir(text,text[],uuid,uuid,jsonb)', 'inv_conteo_pedir_reconteo(uuid,text,uuid[])', 'inv_conteo_reconteos(text,text,date)'] loop
+      '_inv_conteo_recibir(text,text[],uuid,uuid,jsonb)', 'inv_conteo_pedir_reconteo(uuid,text,uuid[])', 'inv_conteo_retirar_reconteo(uuid)', 'inv_conteo_reconteos(text,text,date)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated, service_role', f);
   end loop;
 end $acl323$;
 grant execute on function public.inv_conteo_pedir_reconteo(uuid, text, uuid[]) to authenticated;
+grant execute on function public.inv_conteo_retirar_reconteo(uuid) to authenticated;
 grant execute on function public.inv_conteo_reconteos(text, text, date) to authenticated;
 
 commit;

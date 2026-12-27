@@ -6,7 +6,7 @@
 //   · «Sacar de uso» apaga primero la receta en el local y recién después cierra la revisión; si apagar falla, no cierra.
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const raiz = path.resolve(__dirname, '../../..')
 const leer = (r: string) => fs.readFileSync(path.join(raiz, r), 'utf8')
@@ -49,16 +49,16 @@ describe('contrato 292/246 — para publicar', () => {
   })
 })
 
-const H = vi.hoisted(() => ({ llamadas: [] as string[], falla: null as string | null }))
+const H = vi.hoisted(() => ({ llamadas: [] as string[], falla: null as string | null, error: null as { code: string; message: string } | null }))
 vi.mock('./supabase', () => ({
   supabase: {
     rpc: async (fn: string) => {
       H.llamadas.push(fn)
-      return H.falla === fn ? { data: null, error: { code: '42501', message: 'Solo el owner o el manager de ese local' } } : { data: fn === 'recetario_local_activar' ? null : { ok: true }, error: null }
+      return H.falla === fn ? { data: null, error: H.error ?? { code: '42501', message: 'Solo el owner o el manager de ese local' } } : { data: fn === 'recetario_local_activar' ? null : { ok: true }, error: null }
     },
   },
 }))
-import { errorEnPalabras, sacarDeUso } from './recetarioPublicar'
+import { errorEnPalabras, publicarLote, sacarDeUso } from './recetarioPublicar'
 
 describe('Sacar de uso', () => {
   beforeEach(() => { H.llamadas = []; H.falla = null })
@@ -73,6 +73,16 @@ describe('Sacar de uso', () => {
     expect(r.ok).toBe(false)
     expect(H.llamadas).toEqual(['recetario_local_activar'])
     if (!r.ok) expect(r.error).toBe('Solo el owner o el manager de ese local.')
+  })
+})
+
+describe('la base cortó por tiempo (57014)', () => {
+  beforeEach(() => { H.llamadas = []; H.falla = 'recetario_propuestas_publicar'; H.error = { code: '57014', message: 'canceling statement due to statement timeout' } })
+  afterEach(() => { H.falla = null; H.error = null })
+  it('publicar un lote: tardó demasiado, no se publicó nada, con menos fichas. Nunca «Sin señal» (y no se toma por un corte de red)', async () => {
+    const r = await publicarLote('l', 'santa-teresa', ['p'], null, null, {})
+    expect(r).toEqual({ ok: false, red: false, error: expect.stringMatching(/Tardó demasiado.*no se publicó nada.*menos fichas/) })
+    expect(JSON.stringify(r)).not.toMatch(/señal|statement/)
   })
 })
 

@@ -1291,6 +1291,12 @@
       "bloque": "operacion4",
       "rama": "claude/recetario-debio-gastarse",
       "destino": "Recetario PR 10 (spec recetario-consumo-por-producto §5): debió gastarse y diferencia. Tres funciones nuevas de solo lectura: _inv_teorico_nucleo (interna), inv_consumo_teorico(local, desde, hasta) e inv_consumo_producto(local, área, desde, hasta, producto), para dueño, contador y manager de su local. No reemplaza ninguna función, no crea tablas ni escribe nada; sin cash_movements (I5) ni sagrados; sin pg_net. Va después de la 309 (#648) y la 312 (#652): la guarda lo exige. 313 a 321 son de otras ramas: si alguna entra después, se renumera esa (R16). PR en borrador con firma."
+    },
+    "321": {
+      "nombre": "recetario_sin_ciclos",
+      "bloque": "operacion4",
+      "rama": "claude/recetario-sin-ciclos",
+      "destino": "Condición para cargar combos: ningún plato se lleva a sí mismo ni pasa de 4 niveles, hoy ni en ninguna fecha futura, al publicar, al deshacer un lote y al anular un retiro (con lo que vale de verdad, _recetario_vigente, en la base y en cada local). Dos disparadores, ocho funciones nuevas y cuatro editadas con guarda md5: _recetario_arbol_error, inv_recetas_salud e inv_receta_costos (cuerpos de la 312) e inv_receta_lote_deshacer (298). Salud dice los círculos y da el mismo «confiable» que inv_receta_costos (309); en las dos, una línea en porciones cuenta solo si la ficha de adentro rinde en porciones. La guarda exige además _recetario_vigente (292), _recetario_dudas (309) y _recetario_turno_publicar (312) como están. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 309 y la 312; no depende de la 308, 310, 311 ni 313 a 320 (probada con y sin ellas). PR en borrador con firma."
     }
   },
   "omitidas": {

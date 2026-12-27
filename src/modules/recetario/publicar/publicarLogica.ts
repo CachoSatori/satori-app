@@ -233,7 +233,9 @@ export function resultadoTexto(r: string, detalle: string | null = null): { ok: 
 
 /** `detalle`: el motivo de la base, solo si es un texto pensado para leer (22023); cualquier otro error no se muestra crudo. */
 export interface FilaResultado { propuesta: string; resultado: string; detalle?: string }
-const motivo = (d: unknown) => { const m = str(d); return m?.startsWith('22023: ') ? { detalle: m.slice(7) } : {} }
+const motivo = (d: unknown) => { const m = str(d); return m?.startsWith('22023: ') ? { detalle: sinPrefijo(m.slice(7)) } : {} }
+/** La 246 envuelve el motivo del árbol en «Sub-recetas: … (máximo 4 niveles, sin ciclos)»; desde la 321 el motivo ya es una frase entera. */
+const sinPrefijo = (m: string) => /^Sub-recetas: ((?:la|en|desde|quedarían) .+?)(?: \(máximo 4 niveles, sin ciclos\))?$/.exec(m)?.[1] ?? m
 export interface ResultadoLote { lote: string; publicadas: number; repetido: boolean; filas: FilaResultado[] }
 
 export function parsearResultadoLote(d: unknown): ResultadoLote | null {

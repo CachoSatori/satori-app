@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **Recetario sin círculos** (mig 321; PR en borrador con firma): los textos al publicar y al deshacer cuando un plato terminaría adentro de sí mismo, y «Salud» con el mismo «confiable» que «Costos». Verificada contra la rama `claude/recetario-sin-ciclos` sobre `45b25035` (27/12/2026), sin recorrido en staging. Guía 6.17.
 > **Recetario PR 9 «💰 Costos»** (mig 309 `inv_receta_costos`; PR en borrador con firma): cuánto cuesta cada plato, de dónde sale, qué subió y qué falta (owner, contador y manager de su local). Pestaña nueva en `/recetario`. Guía 6.17, Tarea 12. Verificada contra la rama `claude/recetario-pr9-costos` (23/12/2026, ronda 2 con los arreglos del verificador); `verificado_en_commit` = `5e7fb3c8` + ese PR.
 > **«Debió gastarse» y la diferencia** (Recetario PR 10, mig 322 `inv_consumo_producto`; PR en borrador con firma): en «🗂 Ver conteos» → «Consumo», y «Esperado» en la revisión de un lugar (6.16, Tareas 6 y 7 bis). Dueño, contador y manager de su local; quien cuenta y los jefes no lo ven. Verificada contra la rama `claude/recetario-debio-gastarse` sobre `45b25035` (27/12/2026); `verificado_en_commit` = `45b25035` + ese PR.
 >

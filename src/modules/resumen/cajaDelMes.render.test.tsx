@@ -117,7 +117,7 @@ describe('Reporte mensual = Caja → Resumen = Movimientos', () => {
       expect([ym, r.plata]).toEqual([ym, c.plata]); expect([ym, r.plata]).toEqual([ym, enMovimientos(ym)])
       expect([ym, r.dolares]).toEqual([ym, c.dolares])
       expect(c.avisos.length).toBeGreaterThan(1)
-      expect([ym, r.notas.slice(-c.avisos.length)]).toEqual([ym, c.avisos])
+      expect([ym, r.notas.slice(0, c.avisos.length)]).toEqual([ym, c.avisos])
     }
   }, 60_000)   // dibuja Movimientos entero
 
@@ -125,7 +125,7 @@ describe('Reporte mensual = Caja → Resumen = Movimientos', () => {
     await abrirReporte('2026-07')
     const n = notas().join('\n')
     expect(n).toContain(`Apertura de caja ${fi(733_000)}`); expect(n).toContain(`Traspaso · Caja Fuerte → Banco ${fi(300_000)}`); expect(n).toContain(`Rechazados ${fi(2_000)}`)
-    expect(n).toContain(`Pagos pendientes, ya sumados en los egresos y los ingresos: ${fi(7_000)} (1).`)
+    expect(n).toContain(`Pagos pendientes, ya contados en los totales: ${fi(7_000)} (1).`)
     expect(n).toContain(`${fi(6_000)} se cubrió con saldo a favor`)
     expect(n).toMatch(/El cierre del 31\/07\/2026 se selló en Ago 2026/); expect(n).toMatch(/se restan dos veces/)
     expect(celda('Ingresos')).toEqual(['Ingresos', fi(770_000), `${fd(75)} aparte`]); expect(celda('Resultado')[2]).toBe(`+${fd(55)} aparte`)

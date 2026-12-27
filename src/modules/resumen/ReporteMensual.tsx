@@ -127,10 +127,10 @@ const aparte = (usd: number, texto = fd(usd)) => usd !== 0 ? `${texto} aparte` :
 function notasCaja(c: CajaMes): string[] {
   const n = c.pendientes.cantidad
   return [
-    ...(n > 0 ? [`Pagos pendientes, ya sumados en los egresos y los ingresos: ${montoTexto(c.pendientes)} (${n}).`] : []),
+    ...c.avisos,   // primero qué es «Resultado»
+    ...(n > 0 ? [`Pagos pendientes, ya contados en los totales: ${montoTexto(c.pendientes)} (${n}).`] : []),
     ...(c.saldoAFavor > 0 ? [`De los egresos, ${fi(c.saldoAFavor)} se cubrió con saldo a favor de proveedores: no se transfirió.`] : []),
     ...(c.noSuman.length > 0 ? [`No suman (tampoco en Movimientos): ${c.noSuman.map(x => `${x.nombre} ${montoTexto(x)}`).join(', ')}.`] : []),
-    ...c.avisos,
   ]
 }
 

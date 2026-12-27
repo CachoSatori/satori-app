@@ -150,6 +150,12 @@ describe('publicar un combo (312): el motivo se entiende y se puede reintentar',
   it('un motivo de la base escrito para leer se muestra; uno crudo, no', () => {
     const a = fila('error', '22023: Sub-recetas: ciclo (máximo 4 niveles, sin ciclos)')
     expect(resultadoTexto(a.resultado, a.detalle).texto).toBe('No se publicó: Sub-recetas: ciclo (máximo 4 niveles, sin ciclos)')
+    // 321: la frase entera, sin el envoltorio de la 246 (guardar la manda con el paréntesis; publicar, sin él)
+    const frase = 'desde el 10/01/2027, la ficha «Ficha B» terminaría adentro de sí misma: «Ficha B» → «Ficha A» → «Ficha B»'
+    for (const d of [frase, `Sub-recetas: ${frase}`, `Sub-recetas: ${frase} (máximo 4 niveles, sin ciclos)`]) {
+      const c = fila('error', `22023: ${d}`)
+      expect(resultadoTexto(c.resultado, c.detalle).texto).toBe(`No se publicó: ${frase}`)
+    }
     const b = fila('error', '23505: duplicate key value')
     expect(b.detalle).toBeUndefined()
     expect(resultadoTexto(b.resultado, b.detalle).texto).not.toMatch(/duplicate/)

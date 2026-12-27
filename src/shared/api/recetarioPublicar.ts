@@ -24,9 +24,11 @@ export type Res<T> = { ok: true; dato: T } | { ok: false; error: string; red?: b
 const SIN_SENAL = 'Sin señal: probá de nuevo cuando vuelva.'
 
 /** Sin código no contestó la base: corte de red, o un 502/504 del camino. Ahí no se sabe si la acción entró (`red`).
- *  Error de la base → palabras. 42501, 22023 y 55P03 («otra persona está publicando», 312) traen un texto pensado para leer; lo demás, el texto por defecto. */
-export function errorEnPalabras(e: { code?: string; message?: string } | null | undefined, porDefecto: string): { error: string; red: boolean } {
+ *  Error de la base → palabras. 42501, 22023 y 55P03 («otra persona está publicando», 312) traen un texto pensado para leer; lo demás, el texto por defecto.
+ *  57014 = la base cortó por tiempo: contestó, y deshizo todo. Quien pasa `tardo` lo dice así; no es falta de señal. */
+export function errorEnPalabras(e: { code?: string; message?: string } | null | undefined, porDefecto: string, tardo?: string): { error: string; red: boolean } {
   const m = e?.message ?? ''
+  if (tardo && e?.code === '57014') return { error: tardo, red: false }
   if (!e?.code || /^(08|57|53|PGRST0)/.test(e.code ?? '')) {
     return { error: SIN_SENAL, red: true }
   }
@@ -36,10 +38,10 @@ export function errorEnPalabras(e: { code?: string; message?: string } | null | 
   return { error: porDefecto, red: false }
 }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<Res<T>> {
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, tardo?: string): Promise<Res<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
-    if (error) { const x = errorEnPalabras(error, porDefecto); return { ok: false, error: x.error, red: x.red } }
+    if (error) { const x = errorEnPalabras(error, porDefecto, tardo); return { ok: false, error: x.error, red: x.red } }
     if (clavesDePlata(data).length > 0) return { ok: false, error: 'La respuesta trajo un dato que esta pantalla no debe mostrar. Avisá al coordinador.' }
     const v = leer(data)
     return v === null ? { ok: false, error: porDefecto } : { ok: true, dato: v }
@@ -53,11 +55,12 @@ export const leerPropuestas = (local: string, estado: 'todas' | 'enviada' = 'tod
   rpc('recetario_propuestas', { p_local: local, p_estado: estado }, 'No se pudieron leer las recetas para publicar. Probá de nuevo en un rato.',
     parsearPropuestas) as Promise<Res<ListaPropuestas>>
 
+export const TARDO_PUBLICAR = 'Tardó demasiado y se cortó: no se publicó nada. Probá de nuevo con menos fichas.'
 /** Publica en UN lote (un toque = una llamada). `lote` lo pone la pantalla: un reintento devuelve lo mismo. `vistas` (299):
  *  el `enviado_en` de cada revisión TAL CUAL vino en la lista (sin pasarlo por Date: pierde los microsegundos). */
 export const publicarLote = (lote: string, local: string, ids: string[], tipoCambio: TipoCambio | null, desde: string | null, vistas: Vistas) =>
   rpc('recetario_propuestas_publicar', { p_lote: lote, p_local: local, p_ids: ids, p_tipo_cambio: tipoCambio, p_desde: desde, p_vistas: vistas },
-    'No se pudo publicar. No cambió nada: probá de nuevo.', parsearResultadoLote) as Promise<Res<ResultadoLote>>
+    'No se pudo publicar. No cambió nada: probá de nuevo.', parsearResultadoLote, TARDO_PUBLICAR) as Promise<Res<ResultadoLote>>
 
 export const devolverPropuesta = (id: string, motivo: string, descartar = false) =>
   rpc('recetario_propuesta_devolver', { p_id: id, p_motivo: motivo, p_descartar: descartar },

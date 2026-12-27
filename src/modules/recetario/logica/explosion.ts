@@ -195,7 +195,7 @@ function terminarSubrecetas(
     if (!hijo.ok) return hijo
 
     const rinde = rindeEnBase(sub)
-    if (!rinde || (sub.tipo === 'plato' && (sub.rinde_unidad !== 'porcion' || l.unidad !== 'porcion'))) { faltante('rinde_invalido'); continue }
+    if (!rinde || (sub.tipo === 'plato' && l.unidad !== 'porcion') || ((sub.tipo === 'plato' || l.unidad === 'porcion') && sub.rinde_unidad !== 'porcion')) { faltante('rinde_invalido'); continue }
     const b = aBase(l.cantidad, l.unidad, rinde.base, sub.conversion)
     if (!b.ok) {
       if (b.motivo === 'no_costea') {

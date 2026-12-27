@@ -97,6 +97,7 @@ create table public.hor_semanas (
   publicada_por uuid,
   publicada_en  timestamptz,
   cambiada_en   timestamptz,                         -- último cambio después de publicar
+  quitados      uuid[]      not null default '{}',   -- ids de turnos quitados: un alta reenviada no los revive
   unique (location_id, lunes),
   check ((estado = 'publicada') = (publicada_en is not null))
 );
@@ -128,7 +129,7 @@ create table public.hor_cambios (
   turno_id     uuid,
   antes        jsonb,
   despues      jsonb,
-  avisos       jsonb,                                -- reglas pasadas por alto al publicar
+  avisos       jsonb,                                -- reglas pasadas por alto, al publicar o al cambiar una publicada
   motivo       text,
   por          uuid        not null,
   en           timestamptz not null default clock_timestamp(),
@@ -275,21 +276,22 @@ begin
       'turnos', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'dia', t.dia, 'puesto_id', t.puesto_id, 'entrada', to_char(t.entrada, 'HH24:MI'),
                    'salida', to_char(t.salida, 'HH24:MI'), 'tipo', t.tipo, 'plaza', t.plaza, 'empleado_id', t.empleado_id) order by t.dia, t.entrada, t.plaza, t.id)
                    from public.hor_turnos t join public.employees e on e.id = t.empleado_id
-                  where t.semana_id = s.id and (e.is_active or t.dia < v_hoy)), '[]'::jsonb),
+                  where t.semana_id = s.id and (t.dia < v_hoy or public._hor_empleado_vale(p_local, e.id))), '[]'::jsonb),
       'puestos', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'area', p.area, 'nombre', p.nombre, 'orden', p.orden) order by p.orden, p.nombre, p.id)
                    from public.hor_puestos p where p.id in (select puesto_id from public.hor_turnos where semana_id = s.id)), '[]'::jsonb),
       'personas', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.full_name) order by e.full_name, e.id)
-                   from public.employees e where e.id in (select t.empleado_id from public.hor_turnos t where t.semana_id = s.id)), '[]'::jsonb));
+                   from public.employees e where e.id in (select t.empleado_id from public.hor_turnos t where t.semana_id = s.id
+                                                             and (t.dia < v_hoy or public._hor_empleado_vale(p_local, t.empleado_id)))), '[]'::jsonb));
   end if;
 
   return jsonb_build_object('local', p_local, 'lunes', v_lunes, 'hoy', v_hoy, 'acceso', v_acc,
     'semana', case when s.id is not null then jsonb_build_object('estado', s.estado, 'temporada', s.temporada, 'revision', s.revision,
                 'publicada_en', s.publicada_en, 'cambiada_en', s.cambiada_en, 'publicada_por', (select full_name from public.profiles where id = s.publicada_por)) end,
-    -- un inactivo no cubre de hoy en adelante: la celda vuelve vacía y dice quién era
+    -- quien está de baja o pasó a otro local no cubre de hoy en adelante: la celda vuelve vacía y dice quién era
     'turnos', coalesce((select jsonb_agg(jsonb_build_object('id', t.id, 'dia', t.dia, 'puesto_id', t.puesto_id, 'entrada', to_char(t.entrada, 'HH24:MI'),
                  'salida', to_char(t.salida, 'HH24:MI'), 'tipo', t.tipo, 'plaza', t.plaza, 'version', t.version, 'por', (select full_name from public.profiles where id = t.por),
-                 'empleado_id', case when e.is_active or t.dia < v_hoy then t.empleado_id end,
-                 'era', case when not e.is_active and t.dia >= v_hoy then e.full_name end) order by t.dia, t.entrada, t.plaza, t.id)
+                 'empleado_id', case when t.dia < v_hoy or public._hor_empleado_vale(p_local, e.id) then t.empleado_id end,
+                 'era', case when t.dia >= v_hoy and not public._hor_empleado_vale(p_local, e.id) then e.full_name end) order by t.dia, t.entrada, t.plaza, t.id)
                  from public.hor_turnos t left join public.employees e on e.id = t.empleado_id where t.semana_id = s.id), '[]'::jsonb),
     'puestos', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'area', p.area, 'nombre', p.nombre, 'orden', p.orden, 'activo', p.activo) order by p.orden, p.nombre, p.id)
                  from public.hor_puestos p where p.location_id = p_local), '[]'::jsonb),
@@ -344,8 +346,9 @@ begin
     if p_reemplazar_revision is not null and p_reemplazar_revision <> s.revision then
       raise exception 'alguien cambió esa semana mientras tanto' using errcode = 'P0001', detail = 'cambio';
     end if;
+    update public.hor_semanas set temporada = p_temporada, revision = revision + 1,
+           quitados = quitados || coalesce((select array_agg(id) from public.hor_turnos where semana_id = s.id), '{}') where id = s.id;
     delete from public.hor_turnos where semana_id = s.id;
-    update public.hor_semanas set temporada = p_temporada, revision = revision + 1 where id = s.id;
   else
     insert into public.hor_semanas (location_id, lunes, temporada, creada_por) values (p_local, p_lunes, p_temporada, auth.uid()) returning * into s;
   end if;
@@ -363,16 +366,18 @@ begin
     select * into a from public.hor_semanas z where z.location_id = p_local and z.lunes between p_lunes - 56 and p_lunes - 7
        and exists (select 1 from public.hor_turnos t where t.semana_id = z.id) order by z.lunes desc limit 1;
     if not found then raise exception 'no hay una semana anterior para copiar' using errcode = 'P0001', detail = 'sin_anterior'; end if;
-    for r in select t.*, e.full_name, e.is_active, p.nombre as puesto from public.hor_turnos t join public.hor_puestos p on p.id = t.puesto_id and p.activo
+    for r in select t.*, e.full_name, e.is_active, p.nombre as puesto, p.activo as puesto_en_uso from public.hor_turnos t join public.hor_puestos p on p.id = t.puesto_id
                left join public.employees e on e.id = t.empleado_id where t.semana_id = a.id order by t.dia, t.entrada, p.orden, t.plaza, t.id loop
       r.dia := p_lunes + (r.dia - a.lunes);
       v_emp := r.empleado_id; v_por := null;
-      if v_emp is not null and not public._hor_empleado_vale(p_local, v_emp) then v_por := case when r.is_active then 'otro_local' else 'baja' end;
+      if not r.puesto_en_uso then v_por := 'puesto';   -- no se copia, y se dice
+      elsif v_emp is not null and not public._hor_empleado_vale(p_local, v_emp) then v_por := case when r.is_active then 'otro_local' else 'baja' end;
       elsif v_emp is not null and public._hor_se_pisa(v_emp, null, r.dia, r.entrada, r.salida) then v_por := 'se_pisa'; end if;
       if v_por is not null then
         v_vac := v_vac || jsonb_build_object('nombre', r.full_name, 'por', v_por, 'dia', r.dia, 'puesto', r.puesto,
                                              'entrada', to_char(r.entrada, 'HH24:MI'), 'salida', to_char(r.salida, 'HH24:MI'));
         v_emp := null;
+        if v_por = 'puesto' then continue; end if;
       end if;
       insert into public.hor_turnos (id, semana_id, dia, puesto_id, entrada, salida, tipo, plaza, empleado_id, por)
       values (gen_random_uuid(), s.id, r.dia, r.puesto_id, r.entrada, r.salida, r.tipo, r.plaza, v_emp, auth.uid());
@@ -391,7 +396,7 @@ create function public.hor_editar(p_local text, p_lunes date, p_ops jsonb, p_mot
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
   s public.hor_semanas; t public.hor_turnos; n public.hor_turnos; o jsonb; v_hay boolean; v_est text; v_por text; v_res jsonb := '[]'::jsonb;
-  v_motivo text := nullif(btrim(p_motivo), ''); v_toco boolean := false; v_op uuid;
+  v_motivo text := nullif(btrim(p_motivo), ''); v_toco boolean := false; v_op uuid; v_cambios jsonb := '[]'::jsonb; v_av jsonb;
 begin
   perform public._hor_porton(p_local, p_lunes);
   if p_ops is null or jsonb_typeof(p_ops) <> 'array' or jsonb_array_length(p_ops) not between 1 and 300 then
@@ -413,13 +418,14 @@ begin
       elsif t.version is distinct from (o->>'base')::int and (t.ultimo_op is null or t.ultimo_op is distinct from (o->>'tras')::uuid) then v_est := 'choque';
       else
         delete from public.hor_turnos where id = t.id; v_est := 'ok';
+        update public.hor_semanas set quitados = quitados || t.id where id = s.id;
       end if;
     elsif o->>'accion' = 'guardar' then
       n.id := (o->>'turno')::uuid; n.semana_id := s.id; n.dia := (o->>'dia')::date; n.puesto_id := (o->>'puesto_id')::uuid;
       n.entrada := (o->>'entrada')::time; n.salida := (o->>'salida')::time; n.tipo := coalesce(o->>'tipo', 'normal');
       n.plaza := coalesce((o->>'plaza')::smallint, 1); n.empleado_id := (o->>'empleado_id')::uuid;
       if v_hay and (t.dia, t.puesto_id, t.entrada, t.salida, t.tipo, t.empleado_id) is not distinct from (n.dia, n.puesto_id, n.entrada, n.salida, n.tipo, n.empleado_id) then v_est := 'ya';
-      elsif not v_hay and (o->>'base') is not null then v_est := 'choque';
+      elsif not v_hay and ((o->>'base') is not null or exists (select 1 from public.hor_semanas where id = s.id and n.id = any (quitados))) then v_est := 'choque';
       elsif v_hay and t.version is distinct from (o->>'base')::int and (t.ultimo_op is null or t.ultimo_op is distinct from (o->>'tras')::uuid) then v_est := 'choque';
       elsif n.dia is null or n.dia not between s.lunes and s.lunes + 6 or n.entrada is null or n.salida is null or n.entrada = n.salida
          or n.tipo not in ('normal', 'refuerzo', 'on_call', 'prueba') or n.plaza not between 1 and 99
@@ -441,13 +447,20 @@ begin
     if v_est = 'ok' then
       v_toco := true;
       if s.estado = 'publicada' then
-        insert into public.hor_cambios (semana_id, accion, turno_id, antes, despues, motivo, por)
-        values (s.id, case when o->>'accion' = 'quitar' then 'quitar' when v_hay then 'cambiar' else 'agregar' end, (o->>'turno')::uuid,
-                case when v_hay then public._hor_turno_json(t) end, case when o->>'accion' = 'guardar' then public._hor_turno_json(n) end, v_motivo, auth.uid());
+        v_cambios := v_cambios || jsonb_build_object('accion', case when o->>'accion' = 'quitar' then 'quitar' when v_hay then 'cambiar' else 'agregar' end, 'turno', o->>'turno',
+          'antes', case when v_hay then public._hor_turno_json(t) end, 'despues', case when o->>'accion' = 'guardar' then public._hor_turno_json(n) end);
       end if;
     end if;
     v_res := v_res || jsonb_build_object('op', v_op, 'turno', o->>'turno', 'estado', v_est, 'por', v_por);
   end loop;
+  -- El rastro va al final: la regla que pasa cada persona puesta se mira con todos los cambios adentro
+  if v_cambios <> '[]'::jsonb then
+    v_av := public._hor_avisos(s.id);
+    insert into public.hor_cambios (semana_id, accion, turno_id, antes, despues, avisos, motivo, por)
+    select s.id, x->>'accion', (x->>'turno')::uuid, nullif(x->'antes', 'null'::jsonb), nullif(x->'despues', 'null'::jsonb),
+           (select jsonb_agg(a) from jsonb_array_elements(v_av) a where a->>'empleado_id' = x->'despues'->>'empleado_id'), v_motivo, auth.uid()
+      from jsonb_array_elements(v_cambios) with ordinality q(x, i) order by i;
+  end if;
   if v_toco then
     update public.hor_semanas set revision = revision + 1, cambiada_en = case when estado = 'publicada' then now() end where id = s.id;
   end if;
@@ -457,7 +470,7 @@ end $$;
 -- ── 6. Publicar ──
 create function public.hor_publicar(p_local text, p_lunes date, p_revision integer, p_motivo text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare s public.hor_semanas; v_av jsonb; v_motivo text := nullif(btrim(p_motivo), '');
+declare s public.hor_semanas; v_av jsonb; v_vac jsonb; v_motivo text := nullif(btrim(p_motivo), '');
 begin
   perform public._hor_porton(p_local, p_lunes);
   select * into s from public.hor_semanas where location_id = p_local and lunes = p_lunes for update;
@@ -466,9 +479,13 @@ begin
   if s.revision is distinct from p_revision then
     raise exception 'alguien cambió la semana mientras la mirabas: revisala antes de publicar' using errcode = 'P0001', detail = 'cambio';
   end if;
-  -- quien quedó inactivo no cubre de hoy en adelante
-  update public.hor_turnos t set empleado_id = null, version = version + 1, ultimo_op = null, por = auth.uid(), en = now()
-    from public.employees e where e.id = t.empleado_id and not e.is_active and t.semana_id = s.id and t.dia >= public._hor_hoy();
+  -- quien está de baja o pasó a otro local no sale publicado de hoy en adelante: queda sin cubrir, y se dice
+  with v as (update public.hor_turnos t set empleado_id = null, version = version + 1, ultimo_op = null, por = auth.uid(), en = now()
+               from public.employees e, public.hor_puestos p where e.id = t.empleado_id and p.id = t.puesto_id and t.semana_id = s.id and t.dia >= public._hor_hoy()
+                and not public._hor_empleado_vale(p_local, e.id)
+             returning e.full_name, e.is_active, t.dia, p.nombre, t.entrada, t.salida)
+  select coalesce(jsonb_agg(jsonb_build_object('nombre', full_name, 'por', case when is_active then 'otro_local' else 'baja' end, 'dia', dia, 'puesto', nombre,
+           'entrada', to_char(entrada, 'HH24:MI'), 'salida', to_char(salida, 'HH24:MI')) order by dia, entrada, nombre), '[]'::jsonb) into v_vac from v;
   if not exists (select 1 from public.hor_turnos where semana_id = s.id and empleado_id is not null) then
     raise exception 'no hay ningún turno cubierto' using errcode = 'P0001', detail = 'vacia';
   end if;
@@ -479,7 +496,7 @@ begin
   update public.hor_semanas set estado = 'publicada', publicada_por = auth.uid(), publicada_en = now(), revision = revision + 1 where id = s.id;
   insert into public.hor_cambios (semana_id, accion, avisos, motivo, por)
   values (s.id, 'publicar', nullif(v_av, '[]'::jsonb), case when v_av <> '[]'::jsonb then v_motivo end, auth.uid());
-  return public.hor_semana(p_local, p_lunes) || jsonb_build_object('ya_estaba', false);
+  return public.hor_semana(p_local, p_lunes) || jsonb_build_object('ya_estaba', false, 'vaciados', v_vac);
 end $$;
 
 -- ── 7. Curva de venta por hora: porcentaje del día, por día de la semana, últimas 8 semanas. Lo cobrado antes de las 5 es del día anterior ──

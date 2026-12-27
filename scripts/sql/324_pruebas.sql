@@ -192,6 +192,53 @@ select pg_temp.r('P10 el rastro no se cambia ni se borra', pg_temp.toca_rastro('
 select pg_temp.r('P11 la semana que se abre sola: el personal, la publicada; quien arma, una sin publicar', (pg_temp.como(pg_temp.k('SA'), $$public.hor_semana('p324a')$$)->>'lunes')::date = date_trunc('week', public._hor_hoy())::date
   and (pg_temp.como(pg_temp.k('MA'), $$public.hor_semana('p324a')$$)->>'lunes')::date in (pg_temp.l(-2), pg_temp.l(-1)));
 
+-- ── Q · ronda 2: el verificador ──
+select pg_temp.vacia('p324a', pg_temp.l(10));
+select pg_temp.edita('MA', 'p324a', pg_temp.l(10), jsonb_build_array(pg_temp.op('q1', 'p324a', pg_temp.l(10), 'Salón', '11:00', '16:00', 'ana'), pg_temp.op('q2', 'p324a', pg_temp.l(10), 'Salón', '16:00', '22:00', 'dani')));
+update public.employees set location_id = 'p324b' where id = pg_temp.k('dani');
+select pg_temp.r('Q01 pasó a otro local: la gerencia ya lo ve vacío, con quién era', exists (select 1 from jsonb_array_elements(pg_temp.ver('MA', 'p324a', pg_temp.l(10))->'turnos') x where x->>'era' = 'Dani Ficticio' and x->>'empleado_id' is null));
+create function pg_temp.pub_otro() returns boolean language plpgsql as $f$ declare v jsonb; begin
+  v := pg_temp.publicar('MA', 'p324a', pg_temp.l(10));
+  return v->'vaciados' @> '[{"nombre": "Dani Ficticio", "por": "otro_local", "puesto": "Salón", "entrada": "16:00"}]' and (pg_temp.t('q2')).empleado_id is null and (pg_temp.t('q1')).empleado_id is not null; end $f$;
+create temp table _q2 on commit drop as select pg_temp.pub_otro() ok;
+select pg_temp.r('Q02 publicar no saca a quien pasó a otro local, y dice cuál quedó vacío', ok) from _q2;
+update public.employees set location_id = 'p324a' where id = pg_temp.k('dani');
+select pg_temp.edita('MA', 'p324a', pg_temp.l(10), pg_temp.op('q2', 'p324a', pg_temp.l(10), 'Salón', '16:00', '22:00', 'dani', 2), 'vuelve');
+update public.employees set is_active = false where id = pg_temp.k('dani');
+create function pg_temp.sin_nombre() returns boolean language sql as $f$ select pg_temp.ver('SA', 'p324a', pg_temp.l(10))::text !~ 'Dani' and pg_temp.ver('SA', 'p324a', pg_temp.l(10))::text ~ 'Ana' $f$;
+select pg_temp.r('Q03 baja después de publicar: al personal no le llega ni el turno ni el nombre', pg_temp.sin_nombre(), pg_temp.ver('SA', 'p324a', pg_temp.l(10))::text);
+update public.employees set is_active = true where id = pg_temp.k('dani');
+-- 5: pasar una regla en una publicada queda escrito, con todos los cambios de la tanda adentro
+create function pg_temp.septimo() returns boolean language plpgsql as $f$ begin
+  perform pg_temp.edita('MA', 'p324a', pg_temp.l(10), (select jsonb_agg(pg_temp.op('q7' || i, 'p324a', pg_temp.l(10) + i, 'Salón', '11:00', '16:00', 'ana') order by i) from generate_series(1, 6) i) || pg_temp.op('q8', 'p324a', pg_temp.l(10), 'Runner', '11:00', '16:00', 'beto'), 'semana pico');
+  return (select count(*) = 6 from public.hor_cambios where semana_id = pg_temp.sid('p324a', pg_temp.l(10)) and motivo = 'semana pico' and avisos @> '[{"regla": "turnos", "valor": 7, "max": 6, "nombre": "Ana Ficticia"}]' and jsonb_array_length(avisos) = 1)
+     and exists (select 1 from public.hor_cambios where turno_id = pg_temp.k('q8') and avisos is null and antes is null and despues->>'empleado' = 'Beto Ficticio'); end $f$;
+create temp table _q4 on commit drop as select pg_temp.septimo() ok;
+select pg_temp.r('Q04 el 7.º turno en una publicada guarda qué regla pasó y de quién; a quien no pasa nada, no', ok) from _q4;
+-- 6: puesto en desuso
+select pg_temp.como(pg_temp.k('MA'), $$public.hor_puesto_guardar('p324a', null, 'Viejo', 'salon')$$), pg_temp.vacia('p324a', pg_temp.l(20));
+select pg_temp.edita('MA', 'p324a', pg_temp.l(20), jsonb_build_array(pg_temp.op('q9', 'p324a', pg_temp.l(20), 'Viejo', '11:00', '16:00', 'ana'), pg_temp.op('q10', 'p324a', pg_temp.l(20), 'Salón', '16:00', '22:00', 'beto')));
+update public.hor_puestos set activo = false where nombre = 'Viejo';
+create function pg_temp.desuso() returns boolean language plpgsql as $f$ declare v jsonb; begin v := pg_temp.armar('MA', 'p324a', pg_temp.l(21), 'copiar');
+  return jsonb_array_length(v->'turnos') = 1 and v->'vaciados' = jsonb_build_array(jsonb_build_object('nombre', 'Ana Ficticia', 'por', 'puesto', 'dia', pg_temp.l(21), 'puesto', 'Viejo', 'entrada', '11:00', 'salida', '16:00')); end $f$;
+create function pg_temp.desuso_otra() returns boolean language plpgsql as $f$ begin delete from public.hor_turnos where semana_id = pg_temp.sid('p324a', pg_temp.l(21)); delete from public.hor_semanas where id = pg_temp.sid('p324a', pg_temp.l(21)); return pg_temp.desuso(); end $f$;
+create temp table _q5 on commit drop as select pg_temp.desuso() ok;
+select pg_temp.r('Q05 copiar un turno de un puesto en desuso: no entra y lo dice, con quién estaba', ok) from _q5;
+-- 7: el alta reenviada
+select pg_temp.vacia('p324a', pg_temp.l(11));
+create function pg_temp.reviva() returns boolean language plpgsql as $f$ declare a jsonb := pg_temp.op('qa', 'p324a', pg_temp.l(11), 'Salón', '11:00', '16:00', 'ana', null, 'normal', 'qa1'); begin
+  perform pg_temp.edita('MA', 'p324a', pg_temp.l(11), a);
+  perform pg_temp.edita('OW', 'p324a', pg_temp.l(11), jsonb_build_object('op', gen_random_uuid(), 'turno', pg_temp.k('qa'), 'base', 1, 'accion', 'quitar'));
+  return pg_temp.res(pg_temp.edita('MA', 'p324a', pg_temp.l(11), a)) = 'choque' and pg_temp.t('qa') is null; end $f$;
+create temp table _q6 on commit drop as select pg_temp.reviva() ok;
+select pg_temp.r('Q06 un alta reenviada no revive el turno que otro quitó: choca', ok) from _q6;
+create function pg_temp.reviva_rearmada() returns boolean language plpgsql as $f$ declare a jsonb := pg_temp.op('qb', 'p324a', pg_temp.l(11), 'Salón', '11:00', '16:00', 'ana', null, 'normal', 'qb1'); begin
+  perform pg_temp.edita('MA', 'p324a', pg_temp.l(11), a);
+  perform pg_temp.armar('OW', 'p324a', pg_temp.l(11), 'plantilla', (select revision from public.hor_semanas where id = pg_temp.sid('p324a', pg_temp.l(11))));
+  return pg_temp.res(pg_temp.edita('MA', 'p324a', pg_temp.l(11), a)) = 'choque'; end $f$;
+create temp table _q7 on commit drop as select pg_temp.reviva_rearmada() ok;
+select pg_temp.r('Q07 ni el que se fue al volver a armar la semana', ok) from _q7;
+
 -- ── M · dos locales ──
 select pg_temp.como(pg_temp.k('OW'), $$public.hor_preparar('p324b')$$);
 select pg_temp.r('M01 habilitar a alguien de otro local: el owner sí; el manager que no ve ese local, no', pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.hor_empleado_puestos_guardar(%L, %L, %L::uuid[])', 'p324b', pg_temp.k('beto'), array[pg_temp.puesto('p324b', 'Salón')]))) = '42501'
@@ -288,13 +335,40 @@ select pg_temp.mutar('X25 el conteo no mira el otro local', '_hor_cuentas(uuid)'
 select pg_temp.mutar('X26 la plantilla vieja pisa a la nueva', 'public.hor_plantilla_guardar(text,text,integer,jsonb,integer,integer)', 'v is distinct from p_version', 'false', $$pg_temp.plan('OW', 1, '[1, 1, 1, 1, 1, 1, 1]')->>'detalle' = 'cambio'$$);
 select pg_temp.mutar('X27 un manager trae gente de un local que no ve', 'public.hor_empleado_puestos_guardar(text,uuid,uuid[])', 'public.puede_ver_local_estricto(e.location_id)', 'true', $$pg_temp.err(pg_temp.como(pg_temp.k('MB'), format('public.hor_empleado_puestos_guardar(%L, %L, %L::uuid[])', 'p324b', pg_temp.k('dani'), array[pg_temp.puesto('p324b', 'Salón')]))) = '42501'$$);
 select pg_temp.mutar('X28 se borra el borrador ajeno al rearmar', pg_temp.ar(), 'p_reemplazar_revision <> s.revision', 'false', $$pg_temp.armar('MA', 'p324a', pg_temp.l(9), 'plantilla', 99)->>'detalle' = 'cambio'$$);
+create function pg_temp.pub_otra() returns boolean language plpgsql as $f$ begin
+  update public.employees set location_id = 'p324b' where id = pg_temp.k('dani');
+  update public.hor_semanas set estado = 'borrador', publicada_en = null where id = pg_temp.sid('p324a', pg_temp.l(10));
+  delete from public.hor_turnos where semana_id = pg_temp.sid('p324a', pg_temp.l(10)) and id not in (pg_temp.k('q1'), pg_temp.k('q2')); return pg_temp.pub_otro(); end $f$;
+create function pg_temp.baja_dani() returns boolean language plpgsql as $f$ begin update public.employees set is_active = false where id = pg_temp.k('dani'); return pg_temp.sin_nombre(); end $f$;
+create function pg_temp.septimo_otra() returns boolean language plpgsql as $f$ begin delete from public.hor_turnos where semana_id = pg_temp.sid('p324a', pg_temp.l(10)) and id not in (pg_temp.k('q1'), pg_temp.k('q2'));
+  update public.hor_semanas set quitados = '{}'; alter table public.hor_cambios disable trigger hor_cambios_solo_inserta; delete from public.hor_cambios; return pg_temp.septimo(); end $f$;
+create function pg_temp.reviva_otra() returns boolean language plpgsql as $f$ begin update public.hor_semanas set quitados = '{}'; delete from public.hor_turnos where id = pg_temp.k('qa'); return pg_temp.reviva(); end $f$;
+select pg_temp.mutar('X29 publica a quien pasó a otro local', pg_temp.pu(), 'not public._hor_empleado_vale(p_local, e.id)', 'not e.is_active', 'pg_temp.pub_otra()');
+select pg_temp.mutar('X30 el nombre de quien está de baja llega al personal', pg_temp.le(), $$
+                                                             and (t.dia < v_hoy or public._hor_empleado_vale(p_local, t.empleado_id))$$, '', 'pg_temp.baja_dani()');
+select pg_temp.mutar('X31 el cambio no guarda la regla que pasó', pg_temp.ed(), 'v_av := public._hor_avisos(s.id)', $$v_av := '[]'$$, 'pg_temp.septimo_otra()');
+select pg_temp.mutar('X32 le anota la regla a cualquiera', pg_temp.ed(), $$where a->>'empleado_id' = x->'despues'->>'empleado_id'$$, '', 'pg_temp.septimo_otra()');
+select pg_temp.mutar('X33 el puesto en desuso se cae callado', pg_temp.ar(), $$if not r.puesto_en_uso then v_por := 'puesto'$$, $$if not r.puesto_en_uso then continue$$, 'pg_temp.desuso_otra()');
+select pg_temp.mutar('X34 el alta reenviada revive el turno', pg_temp.ed(), 'and n.id = any (quitados)', 'and false', 'pg_temp.reviva_otra()');
 insert into _r324 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m324;
 
 -- ── vuelta atrás ──
 create function pg_temp.freno() returns text language plpgsql as $f$ begin
   execute $g$ -- @@324F@@
 $g$; return 'siguió'; exception when others then return sqlerrm; end $f$;
-select pg_temp.r('W01 con semanas publicadas la vuelta atrás se para sin tocar nada', pg_temp.freno() like '324 rollback: hay semanas publicadas%' and to_regclass('public.hor_semanas') is not null);
+create function pg_temp.freno_con(p_deja text) returns text language plpgsql as $f$ declare v text; begin
+  begin
+    alter table public.hor_cambios disable trigger hor_cambios_solo_inserta;
+    delete from public.hor_cambios;
+    update public.hor_semanas set estado = 'borrador', publicada_en = null;
+    if p_deja <> 'borradores' then delete from public.hor_turnos; delete from public.hor_semanas; end if;
+    if p_deja = 'nada' then delete from public.empleado_puestos; delete from public.hor_plantilla_turnos; delete from public.hor_plantillas; delete from public.hor_puestos; end if;
+    v := pg_temp.freno(); raise exception 'X';
+  exception when others then if sqlerrm <> 'X' then return 'error: ' || sqlerrm; end if; end;
+  return v; end $f$;
+select pg_temp.r('W01 con cualquier dato la vuelta atrás se para sin tocar nada, y dice qué hay: publicadas, solo borradores, solo plantillas', pg_temp.freno() ~ 'hay datos cargados .*hor_cambios=' and to_regclass('public.hor_semanas') is not null
+  and pg_temp.freno_con('borradores') ~ 'hor_semanas=\d+ hor_turnos=\d+' and pg_temp.freno_con('plantillas') ~ 'cargados \(hor_plantillas=\d+ hor_puestos=' and pg_temp.freno_con('nada') = 'siguió',
+  concat_ws(' | ', pg_temp.freno(), pg_temp.freno_con('borradores'), pg_temp.freno_con('plantillas'), pg_temp.freno_con('nada')));
 set local satori.r324_borrar = 'si';
 -- @@324R@@
 select pg_temp.r('W02 no queda ninguna tabla ni función, ni distinta (cuerpo y permisos)', not exists (

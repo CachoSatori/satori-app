@@ -96,6 +96,7 @@ Vendido ese día: 20 TA · 10 TB · 1 TC · 5 BV · 4 TY · 12 T3 · 1 sin decid
   3 000 ms por llamada. Con las facturas de prod (2 880, 17 280 líneas) y con el triple da parecido, porque pesan más las fichas:
   **700 a 1 700 ms** con la máquina tranquila (CPU por llamada, 0,6 a 1,7 s). Con otros agentes ocupando los dos núcleos (carga 5 a 6)
   el reloj pasó la meta varias veces, hasta 3 654 ms, y ahí el caso P2b falla: es tiempo de espera, no de la función.
+  **Ronda 2:** de 430 a 1 950 ms con carga 2,6; con carga cerca de 5, tres corridas dieron hasta 2 700, 3 070 (ahí P2b falla) y 1 590 ms con las facturas de prod.
 - El núcleo lleva `enable_nestloop` y `enable_mergejoin` en `off` (precedente: la 207): sin eso, con los mismos datos, a veces tardaba 7 s.
 
 ## Criterios de parada y vuelta atrás

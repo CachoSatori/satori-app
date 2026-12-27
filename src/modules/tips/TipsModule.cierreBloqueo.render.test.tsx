@@ -25,7 +25,7 @@ vi.mock('../../shared/api/tips', () => ({
   getActiveEmployees: vi.fn(async () => EMPS),
   getAllEmployees: vi.fn(async () => EMPS),
   getRoleTipPoints: vi.fn(async () => PTS),
-  createTipSession: vi.fn(), deleteTipSession: vi.fn(), deleteTipEntry: vi.fn(),
+  createTipSession: vi.fn(), deleteTipEntry: vi.fn(),
   upsertTipEntry: api.upsertTipEntry,
   updateSessionPools: api.updateSessionPools,
   savePayouts: api.savePayouts,

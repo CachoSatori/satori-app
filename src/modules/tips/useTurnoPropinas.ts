@@ -6,7 +6,7 @@
 // El reparto sigue siendo el de calcTurno (tipCalculations.ts, sagrado).
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRealtimeRefetch } from '../../shared/hooks/useRealtimeRefetch'
-import { createTipSession, deleteTipSession } from '../../shared/api/tips'
+import { createTipSession } from '../../shared/api/tips'
 import { calcTurno, formatCRC, NO_PROPINA_ROLES, type DraftLine } from '../../shared/utils/tipCalculations'
 import type { TipSession, TipEntry, Employee, RoleTipPoints, UserRole } from '../../shared/types/database'
 import {
@@ -107,7 +107,7 @@ function queFalta(t: Turno): string[] {
   ]
 }
 
-export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: { id: string } | null; isManager: boolean; canOperate: boolean }) {
+export function useTurnoPropinas({ profile, canOperate }: { profile: { id: string } | null; canOperate: boolean }) {
   // ── Datos base ────────────────────────────────────────────
   const [allEmployees, setAllEmployees] = useState<Employee[]>([])   // todos — para Historial/Estadísticas/Quincenal
   const [rolePoints, setRolePoints] = useState<RoleTipPoints[]>([])
@@ -572,19 +572,6 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     void guardarFila(empId)
   }
 
-  // ── Eliminar sesión (desde el historial) ──────────────────
-  const handleDeleteSession = async (session: TipSession) => {
-    if (!isManager) return
-    if (!window.confirm(`¿Estás seguro de eliminar el turno ${session.session_date} ${shiftLabel(session.shift_type)}?\n\nSe borra la sesión y todas sus propinas. No se puede deshacer.`)) return
-    setError(null)
-    try {
-      await conTope(() => deleteTipSession(session.id))
-      await loadData()
-    } catch (e) {
-      setError(`No se eliminó el turno: ${motivoEnEspanol(e)}`)
-    }
-  }
-
   // ── Cerrar turno ──────────────────────────────────────────
   const handleCloseSession = async () => {
     if (!t.current || !profile || !canOperate || ctl.current.cerrando) return
@@ -666,7 +653,7 @@ export function useTurnoPropinas({ profile, isManager, canOperate }: { profile: 
     loading, error, setError, showNewSession, setShowNewSession, closing,
     datosListos, fallo, leyendo, loadData, pendientes,
     guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
-    handleCreateSession, handleDiscardSession, handleDeleteSession, handleCloseSession,
+    handleCreateSession, handleDiscardSession, handleCloseSession,
     toggleLine, handleHoursChange, handlePropinaChange, addCobertura, removeCobertura,
   }
 }

@@ -46,9 +46,9 @@ export default function TipsModule() {
     loading, error, setError, showNewSession, setShowNewSession, closing,
     datosListos, fallo, leyendo, loadData, pendientes,
     guardarFila, guardarPozo, cambiarPozo, resolverFila, resolverPozo,
-    handleCreateSession, handleDiscardSession, handleDeleteSession, handleCloseSession,
+    handleCreateSession, handleDiscardSession, handleCloseSession,
     toggleLine, handleHoursChange, handlePropinaChange, addCobertura, removeCobertura,
-  } = useTurnoPropinas({ profile, isManager, canOperate })
+  } = useTurnoPropinas({ profile, canOperate })
   const { efectivoCRC = '', efectivoUSD = '', barraCRC = '', barraElecCRC = '' } = pozo?.local ?? {}
 
   const [showCobPicker, setShowCobPicker] = useState(false)
@@ -506,7 +506,6 @@ export default function TipsModule() {
               employees={allEmployees}
               rolePoints={rolePoints}
               onCalcReady={(id, calc) => setTipCalcCache(prev => ({ ...prev, [id]: calc }))}
-              onDeleteSession={handleDeleteSession}
               onSaved={() => loadData()}
               isManager={isManager}
             />

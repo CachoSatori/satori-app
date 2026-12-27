@@ -216,22 +216,32 @@ describe('lo que no se puede reproducir no se edita', () => {
   })
 })
 
-describe('la base suma el pozo con el puesto de hoy (mig 318): se avisa antes', () => {
-  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8, crc: 10000 }, { id: 'beto', rol: 'salonero', h: 8 }], { ef: 20000 })
-  const falta = (hoy: ReadonlyMap<string, UserRole>, f: (x: FilaEdicion[]) => FilaEdicion[] = x => x) => {
-    const c = congelar(t.turno, t.entradas, hoy, tabla(DE_ENTONCES))
-    return repartirEdicion(c, f(abrir(c)), pozos(t.turno), 500, hoy).falta
+describe('el puesto del turno que guarda la base (mig 325)', () => {
+  const t = cerrar([{ id: 'ana', rol: 'salonero', h: 8, crc: 10000 }, { id: 'beto', rol: 'barman', h: 8 }, { id: 'fer', rol: 'cocina', h: 8 }], { ef: 40000 })
+  const guardadas = t.entradas.map((e, i) => ({ ...e, rol_cierre: ['salonero', 'barman', 'cocina'][i], pts_rol_cierre: [10, 5, 5][i] }))
+  const cruzados = con(t, { ana: 'barman', beto: 'cocina', fer: 'barman' })
+  const conBarra = { ...pozos(t.turno), barraCRC: 8000 }
+  const corregir = (entradas: EntradaCerrada[], f: (x: FilaEdicion[]) => FilaEdicion[] = x => x, pz: PozosEdicion = conBarra) => {
+    const c = congelar(t.turno, entradas, cruzados, tabla(DE_ENTONCES))
+    return repartirEdicion(c, f(abrir(c)), pz, 500, cruzados)
   }
-  it('de salón a barra con propina propia: no se puede guardar, y dice quién y por qué', () => {
-    expect(falta(con(t, { ana: 'barman' }))).toMatch(/^Por ahora este turno no se puede guardar: ana \(hoy Barman, ese día en salón\)/)
+  it('manda sobre el de hoy, no se pregunta y no hay nada que confirmar', () => {
+    const c = congelar(t.turno, guardadas, cruzados, tabla({ salonero: 7, barman: 1, cocina: 2 }))   // también cambiaron los puntos
+    expect(c.lineas.map(l => [l.rol, l.origen, l.pts_rol, l.alternativas.length])).toEqual([['salonero', 'guardado', 10, 1], ['barman', 'guardado', 5, 1], ['cocina', 'guardado', 5, 1]])
+    const r = corregir(guardadas)
+    expect(r).toMatchObject({ falta: null, porConfirmar: [] }); expect(r.confirmados.size).toBe(0)
+    expect(r.cambios.find(x => x.employeeId === 'beto')).toMatchObject({ antes: 12500, despues: 20500 })
   })
-  it('sin propina propia, o entre puestos de salón: se guarda', () => {
-    expect(falta(con(t, { beto: 'barman' }))).toBeNull()
-    expect(falta(con(t, { ana: 'runner' }))).toBeNull()
+  it('sin guardar se pregunta; solo lo que dijo la persona va como confirmado', () => {
+    expect(corregir(t.entradas).porConfirmar.map(p => p.employeeId).sort()).toEqual(['beto', 'fer'])
+    const uno = corregir(t.entradas, x => cambiar(x, 'beto', { confirmado: 'barman' }))
+    expect([...uno.confirmados]).toEqual(['beto']); expect(uno.falta).toContain('fer')
+    expect([...corregir(t.entradas, x => cambiar(x, 'beto', { confirmado: 'barman', coveredRole: 'runner' })).confirmados]).toEqual([])
+    expect([...corregir(guardadas, x => cambiar(x, 'beto', { confirmado: 'cocina' })).confirmados]).toEqual([])
   })
-  it('si al corregir le cargan propina propia, también se avisa', () => {
-    expect(falta(con(t, { beto: 'barman' }), x => cambiar(x, 'beto', { propina_crc: 3000 }))).toMatch(/^Falta confirmar el puesto de beto:/)
-    expect(falta(con(t, { beto: 'barman' }), x => cambiar(x, 'beto', { propina_crc: 3000, confirmado: 'salonero' }))).toContain('beto (hoy Barman')
+  it('de salón a barra con propina propia: se corrige, con su propina en el pozo', () => {
+    const r = corregir(guardadas, x => cambiar(x, 'fer', { hours: 4 }), pozos(t.turno))
+    expect(r.falta).toBeNull(); expect(r.totals.totalPool).toBe(50000)
   })
 })
 

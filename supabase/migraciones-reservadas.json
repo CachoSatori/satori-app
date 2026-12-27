@@ -1279,6 +1279,12 @@
       "bloque": "operacion4",
       "rama": "claude/corregir-propina-dia-cerrado",
       "destino": "PLATA (decisión del dueño, 25-dic): corregir un turno de propinas cerrado entra en una sola transacción (propina_turno_corregir) y, si su pago contó en un día con cierre completo, no lo pisa: pide motivo y elección, y si la plata se movió crea un movimiento aparte («Ajuste de propinas»). Tablas nuevas propina_correcciones (rastro, solo inserción; leen owner, manager y contador del local) y propina_correcciones_vistas (aviso del Inicio). Escribe cash_movements (I5, excepción por firmar): un update de amount_crc del pago pendiente o de un día sin cerrar, y el insert del ajuste. No reemplaza ninguna función ni toca la cuenta del cierre, sagrados o datos; sin pg_net. Los números 308 a 317 son de otros PR abiertos; va después de la 317 (#670). PR en borrador con firma."
+    },
+    "325": {
+      "nombre": "propina_puesto_del_turno",
+      "bloque": "operacion4",
+      "rama": "claude/propinas-puesto-guardado",
+      "destino": "PLATA (decisiones del dueño, 27-dic): un turno de propinas cerrado conserva el puesto y los puntos con que se cerró. tip_entries gana rol_cierre, rol_cierre_origen y pts_rol_cierre (los escribe la base al cerrar; los turnos viejos, solo si el puesto se deduce con certeza). propina_turno_corregir (318) revisa el puesto y los puntos de ese turno. Un turno cerrado no se escribe por la API; tip_entries respeta el local. Eliminar con motivo y registro (propina_turnos_eliminados), nunca pagado, con ajustes o de un día con la caja cerrada. Excepción I5: las mismas dos escrituras de la 318, sin escrituras nuevas. Va después de la 318 y la 319; los números 308 a 324 son de otros PR abiertos. PR en borrador con firma."
     }
   },
   "omitidas": {

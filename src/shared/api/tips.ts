@@ -101,22 +101,6 @@ export async function updateTipSessionNotes(sessionId: string, notes: string): P
   if (error) throw new Error(error.message)
 }
 
-// Reopen a closed session for editing
-export async function reopenTipSession(sessionId: string): Promise<void> {
-  const { error } = await supabase
-    .from('tip_sessions')
-    .update({ status: 'open', closed_by: null })
-    .eq('id', sessionId)
-  if (error) throw new Error(error.message)
-}
-
-// Eliminar una sesión completa (entradas + sesión)
-export async function deleteTipSession(sessionId: string): Promise<void> {
-  await supabase.from('tip_entries').delete().eq('session_id', sessionId)
-  const { error } = await supabase.from('tip_sessions').delete().eq('id', sessionId)
-  if (error) throw new Error(error.message)
-}
-
 // ── Propinas por pagar en Caja (Bug C) ──────────────────────
 // Sesiones de propinas CERRADAS de una fecha, con el total de payout a entregar.
 // Caja las muestra como "Propinas por pagar" para que el cajero las pague o las

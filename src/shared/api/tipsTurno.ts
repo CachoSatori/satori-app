@@ -53,6 +53,8 @@ export function esPasajero(e: unknown): boolean {
   const { status, code, message, name } = (e ?? {}) as { status?: number; code?: string; message?: string; name?: string }
   return classifyServerError({ status, code, message, name }, sinSenal()).result === 'retry'
 }
+/** La base no escribe un turno cerrado (mig 325): lo cerraron entre que se miró y se guardó. */
+const yaCerro = (e: unknown) => (e as ErrorBase)?.code === 'PC011'
 // Un filtro que no encontró la fila tal como estaba, pero la fila SIGUE como estaba: la base no dejó escribir
 // (RLS filtra el UPDATE sin dar error).
 const sinPermiso = () => new ErrorBase('la base no dejó guardar', '42501', 403)
@@ -101,7 +103,10 @@ function siSigueAsi(q: Consulta, vista: Record<string, unknown>): Consulta {
 const columnas = <K extends string>(nombres: Record<K, string>, valores: Record<K, unknown>, campos: readonly K[]) =>
   Object.fromEntries(campos.map(k => [nombres[k], valores[k]]))
 
-export async function aplicarFila({ session_id, employee_id, antes, ahora }: EscrituraFila): Promise<ResultadoFila> {
+export async function aplicarFila(f: EscrituraFila): Promise<ResultadoFila> {
+  try { return await escribirFila(f) } catch (e) { if (yaCerro(e)) return { estado: 'cerrado' }; throw e }
+}
+async function escribirFila({ session_id, employee_id, antes, ahora }: EscrituraFila): Promise<ResultadoFila> {
   const ses = await pedir<{ status: string } | null>(s => supabase.from('tip_sessions').select('status').eq('id', session_id).abortSignal(s).maybeSingle())
   if (ses?.status !== 'open') return { estado: 'cerrado' }
   const comoEsta = async (): Promise<FilaTurno | null> => {
@@ -165,7 +170,7 @@ export interface PagoPropina { id: string; vista: FilaTurno; points: number; pay
 export async function cerrarTurno(sessionId: string, pozo: PozoTurno, total: number, pagos: PagoPropina[], userId: string): Promise<boolean> {
   const guardados = await Promise.all(pagos.map(p => pedir<Cruda[] | null>(s =>
     siSigueAsi(supabase.from('tip_entries').update({ points: p.points, payout_crc: p.payout_crc } as never).eq('id', p.id) as Consulta,
-      columnas(COL_FILA, p.vista, CAMPOS_FILA)).select('id').abortSignal(s))))
+      columnas(COL_FILA, p.vista, CAMPOS_FILA)).select('id').abortSignal(s)).catch(e => { if (yaCerro(e)) return null; throw e })))
   if (guardados.some(g => !g?.length)) return false
   const comoQuedo = async () => (await pedir<{ status: string; closed_by: string | null } | null>(s =>
     supabase.from('tip_sessions').select('*').eq('id', sessionId).abortSignal(s).maybeSingle()))

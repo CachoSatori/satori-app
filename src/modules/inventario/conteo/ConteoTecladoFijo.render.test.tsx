@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Conteo · el teclado no se va mientras revisa y un toque que venía en camino no contesta ni abre otra cosa. Reloj
+// Conteo · «Listo» no espera a la base; mientras «Guardar» revisa el teclado no se va, y un toque que venía en camino no contesta ni abre otra cosa. Reloj
 // simulado (también `performance`): los toques son `fireEvent.click` sobre lo que haya en ese lugar. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -47,44 +47,38 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
-describe('Conteo · el teclado queda fijo mientras revisa', () => {
+describe('Conteo · el teclado queda fijo mientras «Guardar» revisa', () => {
+  const guardar = async (despues = 0) => { fireEvent.click(screen.getByTestId('guardar-seguir')); await pasa(despues) }
   it('sigue en su lugar con el producto y el número que se revisan, ocupado, y sus toques no hacen nada ni quedan en cola', async () => {
     await entrar(300)
     await toca('5')
     const caja = screen.getByTestId('teclado-caja')
-    await toca('Listo ›', 200)
+    await guardar(200)
     expect(screen.getByTestId('teclado-caja')).toBe(caja)            // el mismo nodo: nunca se desmontó
     expect(caja.getAttribute('aria-busy')).toBe('true')
     expect(caja.textContent).toContain('Producto a1')
     expect(tecleado()).toBe('5')
     expect(screen.getByRole('status').textContent).toBe('Revisando…')
     await toca('7'); await toca('No hay (0)'); await toca('Dejar vacío')
-    expect([tecleado(), valor('a1'), activo()]).toEqual(['5', '5 botella', 'prod-a1'])
+    expect([tecleado(), valor('a1'), activo(), enviados.length]).toEqual(['5', '5 botella', 'prod-a1', 0])
     await pasa(1000)
-    expect(caja.getAttribute('aria-busy')).toBe('false')
-    expect([activo(), tecleado(), valor('a1'), valor('a2')]).toEqual(['prod-a2', '—', '5 botella', '— botella'])
+    expect(enviados[0].envio.lineas.map(l => [l.producto_id, l.cantidad])).toEqual([['a1', 5]])
+    expect([activo(), tecleado()]).toEqual(['prod-b1', '—'])         // y pasó al lugar que sigue
   })
 
-  it('una ráfaga que arrancó mientras revisaba no deja medio número: del «12» no entra solo el «2»', async () => {
-    await entrar(300)
-    await toca('5'); await toca('Listo ›', 200)
-    await toca('1', 200)                                             // tragado: todavía revisa
-    expect(activo()).toBe('prod-a2')                                 // ya libre
-    await toca('2')
-    expect(tecleado()).toBe('—')
-    expect(screen.getByRole('status').textContent).toBe('Muy rápido: tecleá de nuevo')
-    await toca('Listo ›', 650)                                       // la ráfaga entera; después, una pausa
-    expect(activo()).toBe('prod-a2')
-    expect(screen.getByRole('status').textContent).toBe('')
-    await toca('1'); await toca('2'); await toca('Listo ›', 350)
-    expect([valor('a2'), activo()]).toEqual(['12 botella', 'prod-a3'])
+  it('con mala señal, «5 Listo 1 2 Listo» corrido entra entero: nada espera ni se traga', async () => {
+    await entrar(2000)
+    await toca('5', 60); await toca('Listo ›', 60)
+    expect([activo(), screen.getByTestId('teclado-caja').getAttribute('aria-busy')]).toEqual(['prod-a2', 'false'])
+    await toca('1', 60); await toca('2', 60); await toca('Listo ›', 60)
+    expect([valor('a1'), valor('a2'), activo()]).toEqual(['5 botella', '12 botella', 'prod-a3'])
   })
 
-  it('el dedo que se apoyó mientras revisaba y se levantó después no teclea en el producto siguiente', async () => {
+  it('el dedo que se apoyó mientras revisaba y se levantó después no teclea en el lugar siguiente', async () => {
     await entrar(300)
-    await toca('5'); await toca('Listo ›', 200)
+    await toca('5'); await guardar(200)
     fireEvent.pointerDown(boton('7')); await pasa(200)
-    expect(activo()).toBe('prod-a2')
+    expect(activo()).toBe('prod-b1')
     await toca('7')
     expect(tecleado()).toBe('—')
   })
@@ -102,18 +96,19 @@ describe('Conteo · el teclado queda fijo mientras revisa', () => {
     await entrar(300)
     await toca('5'); await toca('Listo ›', 1000)
     fireEvent.click(screen.getByTestId('sumar-a1')); await pasa(500)
-    await toca('3'); await toca('Listo ›', 100)
+    await toca('3'); await guardar(100)
     expect(screen.getByTestId('teclado-caja').getAttribute('aria-busy')).toBe('true')
     expect(screen.getByTestId('suma-vista').textContent).toContain('= 8')
     await pasa(1000)
-    expect([valor('a1'), screen.queryByTestId('suma-vista')]).toEqual(['8 botella', null])
+    expect(enviados[0].envio.lineas[0].cantidad).toBe(8)
   })
 })
 
 describe('Conteo · un toque en camino no contesta ni abre otra cosa', () => {
   it('«Muy distinto»: apenas aparece no se contesta sola; leída, «Sí, son N» anda al primer toque', async () => {
     await entrar(300)
-    await toca('4'); await toca('0'); await toca('Listo ›', 350)
+    await toca('4'); await toca('0'); await toca('Listo ›', 500)
+    fireEvent.click(screen.getByTestId('prod-a1')); await pasa(50)
     await toca('Sí, son 40', 500)
     expect(screen.getByRole('dialog', { name: 'Muy distinto' })).toBeTruthy()
     await pasa(200)
@@ -123,7 +118,8 @@ describe('Conteo · un toque en camino no contesta ni abre otra cosa', () => {
 
   it('«Muy distinto»: la lista que asoma arriba de la pregunta tampoco abre otro producto', async () => {
     await entrar(300)
-    await toca('4'); await toca('0'); await toca('Listo ›', 350)
+    await toca('4'); await toca('0'); await toca('Listo ›', 500)
+    fireEvent.click(screen.getByTestId('prod-a1')); await pasa(50)
     fireEvent.click(screen.getByTestId('prod-a3')); await pasa(0)
     expect([activo(), !!screen.queryByRole('dialog')]).toEqual(['prod-a1', true])
   })
@@ -138,13 +134,12 @@ describe('Conteo · un toque en camino no contesta ni abre otra cosa', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('«No, eran kilos»: mientras revisa, el teclado muestra el número nuevo', async () => {
-    await entrar(300)
+  it('«No, eran kilos»: queda en gramos y sigue, sin esperar a la base', async () => {
+    await entrar(2000)
     fireEvent.click(screen.getByTestId('prod-a4')); await pasa(500)
     await toca('0'); await toca('coma'); await toca('0'); await toca('0'); await toca('5'); await toca('Listo ›', 500)
-    await toca(/No, eran kilos/, 100)
-    expect(screen.getByRole('status').textContent).toBe('Revisando…')
-    expect(tecleado()).toBe('5')
+    await toca(/No, eran kilos/, 0)
+    expect([screen.queryByRole('dialog'), valor('a4')]).toEqual([null, '5 g'])
   })
 
   it.each([['No hay (0)', 0], ['Listo ›', 0], ['No hay (0)', 100], ['Listo ›', 100]])('doble toque en «%s» (red %i ms): el segundo no toca el producto siguiente', async (b, lat) => {

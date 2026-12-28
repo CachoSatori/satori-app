@@ -337,3 +337,47 @@
 .sinc p, .sinc h3 { margin: 0; }
 .sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .sinc-filtros { flex-wrap: wrap; }
+
+/* Contar más rápido (27-dic). La marca «Revisar» / «Muy distinto: mirar» va dentro del alto de la fila: la de «muy distinto» llega
+   después de «Listo» y no puede correr la lista bajo el dedo. */
+.cnt-producto { position: relative; }
+.cnt-producto .cnt-revisar { position: absolute; left: 0; bottom: 2px; line-height: 1; font-weight: 600; white-space: nowrap; }
+.cnt-producto.revisar .cnt-producto-nombre { padding-bottom: 0.45rem; margin-top: -0.45rem; }
+/* «Guardar a medias», con cuántos faltan, siempre a la vista: al pie de la pantalla en las listas de lo que falta (la lista termina
+   arriba de ella) y en el renglón de «Guardar y seguir» mientras se cuenta. */
+.cnt-pie-fijo { position: sticky; bottom: 0; z-index: 5; margin-top: 0; background: var(--c-fondo); border-top: 1px solid var(--c-oro);
+  padding: 0.5rem 0 calc(0.5rem + env(safe-area-inset-bottom, 0px)); }
+.cnt-cuantos { flex: 1 0 100%; font-variant-numeric: tabular-nums; }
+@media (max-width: 1023px) {
+  .shell-contenido .cnt-pie-fijo { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); padding-bottom: 0.5rem; }
+}
+.cnt-pie-guardar { flex-wrap: nowrap; align-items: stretch; }
+.cnt-hoja .cnt-pie-guardar .cnt-accion { min-width: 0; height: auto; padding: 0.15rem 0.5rem; line-height: 1.1; }
+.cnt-a-medias { flex: 0 1 38%; font-size: 0.85rem; }
+.cnt-a-medias small { display: block; font-size: 0.78rem; font-weight: 600; color: var(--c-oro-texto); font-variant-numeric: tabular-nums; }
+
+/* Tablet horizontal (useAlLado): la lista a la izquierda y el teclado a la derecha, que acompaña al bajar. */
+.cnt-lugar-lista { display: contents; }
+.cnt.cnt-ancho { max-width: 1240px; }
+.cnt-ancho > .cnt-paso:not(.cnt-al-lado) { width: 100%; max-width: 616px; margin: 0 auto; }
+.cnt-al-lado { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 33vw, 400px); gap: 1rem; align-items: start; }
+.cnt-al-lado .cnt-lugar-lista { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.cnt-al-lado .cnt-hoja { position: sticky; top: 0; bottom: auto; z-index: 1; max-height: 100vh; box-shadow: none; border-top: none; padding: 0.6rem 0; }
+/* alto fijo: con una pregunta en vez del teclado, «Guardar» no sube a donde estaban las teclas */
+.cnt-al-lado .cnt-hoja-cuerpo { gap: 0.5rem; min-height: 30.5rem; }
+.cnt-al-lado .cnt-hoja .cnt-teclado { gap: 0.45rem; }
+.cnt-al-lado .cnt-hoja .cnt-teclado-producto { font-size: 1.05rem; white-space: normal; min-height: 1.4em; }
+.cnt-al-lado .cnt-hoja .cnt-pantallita { font-size: 1.6rem; min-height: 2.4rem; }
+.cnt-al-lado .cnt-hoja .cnt-tecla { min-height: 54px; }
+.cnt-al-lado .cnt-hoja .cnt-tecla.chica, .cnt-al-lado .cnt-hoja .cnt-fila-fracciones { min-height: 44px; }
+.cnt-al-lado .cnt-hoja .cnt-fila-acciones .cnt-accion { min-height: 52px; padding: 0.3rem 0.6rem; }
+.cnt-al-lado .cnt-hoja .cnt-pie-guardar { margin-top: auto; padding-top: 0.5rem; }
+.cnt-al-lado .cnt-hoja .cnt-pie-guardar .cnt-accion { min-height: 52px; }
+.cnt-al-lado .cnt-buscador { padding: 0.35rem 0; }
+/* una fila = un renglón: «No hay (0)» y «No está en este lugar» al costado, así contestar no corre la lista y entran más productos */
+.cnt-al-lado .cnt-producto-fila, .cnt-al-lado .cnt-producto-fila:has(> .cnt-salidas) { flex-wrap: nowrap; }
+.cnt-al-lado .cnt-producto-fila > .cnt-salidas { flex: none; flex-wrap: nowrap; }
+.cnt-al-lado .cnt-producto-fila .cnt-salida { flex: none; width: 5.6rem; min-height: 52px; padding: 0.2rem 0.3rem; font-size: 0.78rem; line-height: 1.15; }
+/* el activo, con los dos que siguen a la vista */
+.cnt-al-lado .cnt-producto-fila { scroll-margin-bottom: 8.5rem; }
+@media (max-height: 699px) { .cnt-al-lado .cnt-hoja .cnt-tecla { min-height: 46px; } .cnt-al-lado .cnt-hoja-cuerpo { min-height: 28.5rem; } }

@@ -68,6 +68,7 @@ describe('ConteoFlujo', () => {
     await entrarAlLugar(u)
     await teclear(u, '40')
     await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    await u.click(await screen.findByRole('button', { name: /^Ron ficticio.*Muy distinto: mirar/ }))      // la marca llega a su fila
     expect(await screen.findByText(/Muy distinto a la vez pasada/)).toBeTruthy()
     expect((await screen.findByTestId('vez-pasada')).textContent).toContain('6 botella')
     await u.click(screen.getByRole('button', { name: 'Corregir' }))
@@ -77,9 +78,7 @@ describe('ConteoFlujo', () => {
     await u.click(screen.getByTestId('guardar-seguir'))
     expect(enviados).toHaveLength(0)
     expect(screen.getByText(/para revisar/)).toBeTruthy()
-    // confirmar
-    await u.click(screen.getByTestId('prod-p1'))
-    await u.click(screen.getByRole('button', { name: 'Listo ›' }))
+    // confirmar: «Guardar» ya dejó la pregunta abierta
     await u.click(await screen.findByRole('button', { name: 'Sí, son 40' }))
     await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(enviados).toHaveLength(1))

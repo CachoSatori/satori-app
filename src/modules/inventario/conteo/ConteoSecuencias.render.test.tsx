@@ -17,6 +17,9 @@ const PRODUCTOS = [
 type Visto = number | 'no está' | null
 let base: Map<string, Visto>
 let envios: { lineas: Record<string, Visto> }[]
+/** Lo que la base ya contestó que es muy distinto (producto:número) y lo que salió sin confirmar igual. */
+let dichos: Set<string>, colados: string[]
+let demora: () => number | null      // ms de «la vez pasada»; null: no contesta nunca
 const fuente = (): FuenteConteo => ({
   modo: 'aparato', local: 'local-ficticio', areas: ['cocina'], almacen: almacenMemoria(), cadaMs: 0,
   catalogo: async () => ({ ok: true, data: parsearCatalogo({
@@ -25,10 +28,18 @@ const fuente = (): FuenteConteo => ({
       lineas: [...base].filter(([, c]) => typeof c === 'number').map(([producto_id, cantidad]) => ({ producto_id, cantidad })),
       no_esta: [...base].filter(([, c]) => c === 'no está').map(([id]) => id) } }],
   })! }),
-  vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }),
+  esperaVezMs: 15,
+  vezPasada: async (_l, p, v) => {
+    const ms = demora()
+    if (ms === null) return new Promise(() => {})
+    if (ms > 0) await new Promise(ok => setTimeout(ok, ms))
+    if (v >= 50 && v < 200) { dichos.add(`${p}:${v}`); return { ok: true, data: { fuera: true, fecha: null, cantidad: 7 } } }
+    return { ok: true, data: { fuera: false, fecha: null, cantidad: null } }
+  },
   enviar: async i => {
     const lineas: Record<string, Visto> = Object.fromEntries([...i.envio.lineas.map(l => [l.producto_id, l.cantidad]), ...(i.envio.no_esta ?? []).map(id => [id, 'no está'])])
     envios.push({ lineas })
+    for (const l of i.envio.lineas) if (!l.fuera_confirmado && dichos.has(`${l.producto_id}:${l.cantidad}`)) colados.push(`${l.producto_id}:${l.cantidad}`)
     for (const [k, v] of Object.entries(lineas)) base.set(k, v)
     return { tipo: 'ok', repetido: false, tipo_guardado: 'parcial' }
   },
@@ -69,7 +80,8 @@ const enElLugar = () => screen.queryByTestId('pantalla-lugar') !== null
 
 async function secuencia(semilla: number, largo: number) {
   const r = azar(semilla), uno = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]
-  base = new Map(); envios = []; localStorage.clear()
+  base = new Map(); envios = []; dichos = new Set(); colados = []; localStorage.clear()
+  const red = azar(semilla + 77_777); demora = () => { const x = red(); return x < 0.5 ? 0 : x < 0.95 ? Math.floor(red() * 6) : null }
   for (const p of PRODUCTOS) if (r() < 0.5) base.set(p.id, uno([0, 9, 12, 60, 100]))
   render(<ConteoFlujo fuente={fuente()} />)
   await act(async () => {})
@@ -96,19 +108,24 @@ async function secuencia(semilla: number, largo: number) {
   }
   const guardar = async () => {
     const antes = envios.length
+    let esperas = 0
     pasos.push('Guardar')
     for (let i = 0; i < 30 && (enElLugar() || screen.queryByTestId('pantalla-responder')); i++) {
       if (screen.queryByRole('dialog')) { await responder(); continue }
       if (i % 3 === 2) {                                                     // quedó un «Revisar»: volver al lugar y «Listo» hace la pregunta
         await tocar(porNombre(/^Volver al lugar/)); await tocar(porNombre(/^Listo/)); mirar(); continue
       }
-      await tocar(screen.queryByTestId('guardar-a-medias') ?? screen.queryByTestId('guardar-seguir'))
+      if (!(await tocar(screen.queryByTestId('guardar-a-medias') ?? screen.queryByTestId('guardar-seguir')))) {
+        await act(async () => { await new Promise(ok => setTimeout(ok, 4)) }); i--; if (++esperas > 100) break      // «Revisando…»: espera a la base
+      }
       if (enElLugar()) mirar()
     }
     await act(async () => {})
     expect(porNombre(/^Estante/), falla('no se pudo guardar')).toBeTruthy()
+    expect(colados, falla('salió sin confirmar un número que la base ya había dicho que era muy distinto')).toEqual([])
     for (const e of envios.slice(antes)) for (const [id, v] of Object.entries(e.lineas)) expect(v, falla(`se mandó ${id}`)).toBe(visto[id])
     for (const p of PRODUCTOS) if (visto[p.id] !== null) expect(base.get(p.id), falla(`la base quedó sin lo que se vio de ${p.id}`)).toBe(visto[p.id])
+    dichos.clear()                                                           // al volver a entrar se consulta de nuevo (y puede no contestar)
     await tocar(porNombre(/^Estante/))
     filas = Object.fromEntries(PRODUCTOS.map(p => [p.id, fila(p.id)])); Object.assign(visto, filas); tecladoAntes = enTeclado()
   }

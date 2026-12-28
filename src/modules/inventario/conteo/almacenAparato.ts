@@ -51,6 +51,13 @@ export function guardarBorrador(modo: ModoConteo, local: string, lugar: string, 
 }
 export const borrarBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => borrar(claveBorrador(modo, local, lugar, fecha))
 
+/** La base contestó «muy distinto» cuando ya se había salido del lugar: la marca queda en lo tecleado, si sigue siendo ese número. */
+export function marcarDistintoEnBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string, producto: string, cantidad: number): void {
+  const b = leerBorrador(modo, local, lugar, fecha)
+  const v = b?.valores[producto]
+  if (b && v?.cantidad === cantidad && !v.fuera && !v.fuera_confirmado) guardarBorrador(modo, local, lugar, fecha, { ...b, valores: { ...b.valores, [producto]: { ...v, fuera: true } } })
+}
+
 /** El borrador que vale para abrir el lugar: el del formato nuevo, o uno viejo si la base no tiene nada del lugar hoy. */
 export function leerBorradorVigente(modo: ModoConteo, local: string, lugar: LugarConteo, fecha: string): Borrador | null {
   const b = leerBorrador(modo, local, lugar.id, fecha)

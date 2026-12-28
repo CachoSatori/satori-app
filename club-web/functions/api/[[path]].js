@@ -11,16 +11,29 @@
 //   leer responden 503: falla cerrada. No es un plan A: es la señal de que falta el binding en el panel.
 import { manejar } from '../_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from '../../worker/interno.js'
+import { ENCABEZADO_ENTORNO, esSitioDePrueba } from '../../worker/entorno.js'
+
+/** Las respuestas de una función no llevan `_headers`: en el sitio de prueba, el «no me indexes» se pone acá. */
+const sinIndexar = r => { const h = new Headers(r.headers); h.set('X-Robots-Tag', 'noindex, nofollow'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }) }
 
 export async function onRequest({ request, env, params }) {
-  if (env.CLUB_API && typeof env.CLUB_API.fetch === 'function') {
+  // (28-dic) Sitio de PRUEBA: contesta SOLO su Worker, que valida el token de Cloudflare Access (worker/acceso.js) antes de mirar nada. Sin el
+  // binding no se responde con las variables de Pages: esta función no valida, así que no puede dar datos.
+  const prueba = esSitioDePrueba(new URL(request.url).hostname)
+  const api = prueba ? env.CLUB_API_STAGING : env.CLUB_API   // cada sitio lee SOLO su binding: el del otro, puesto por error, no hace nada
+  if (prueba && typeof api?.fetch !== 'function') {
+    return sinIndexar(new Response('{"error":"falta_el_binding_club_api_staging"}', { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }))
+  }
+  if (api && typeof api.fetch === 'function') {
     const ip = request.headers.get('CF-Connecting-IP') || ''
     const origen = new URL(request.url)
     const h = new Headers(request.headers)
     h.set(ENCABEZADO_IP, ip)
+    if (prueba) h.set(ENCABEZADO_ENTORNO, 'staging'); else h.delete(ENCABEZADO_ENTORNO)   // lo pone el sitio, nunca el cliente
     const pedido = new Request(`https://${HOST_INTERNO}${origen.pathname}${origen.search}`,
       { method: request.method, headers: h, body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer() })
-    return env.CLUB_API.fetch(pedido)
+    const r = await api.fetch(pedido)
+    return prueba ? sinIndexar(r) : r
   }
   const path = Array.isArray(params.path) ? params.path.join('/') : String(params.path || '')
   const r = await manejar(request, env, path)

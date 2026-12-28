@@ -1,0 +1,42 @@
+# Worker «satori-club-api-staging» (28-dic): la API del portal de PRUEBA. Mismo código que el de verdad (../worker/index.js), otra configuración.
+# Pasos, claves y costo: docs/club-satori/PORTAL-STAGING.md. Lo cuida worker/entorno.test.mjs.
+#
+# · Va en su propia carpeta para que Workers Builds encuentre un wrangler.toml con el nombre de ESTE Worker (root: club-web/worker-staging). Con la
+#   carpeta del otro, Cloudflare propone un PR que le cambiaría el nombre al de verdad: no se acepta.
+# · CLUB_ENTORNO y SUPABASE_URL van ACÁ y no en el panel: si alguien las cambia ahí, el próximo deploy las pisa, y con otra base responde 503.
+# · En el panel del Worker: TEAM_DOMAIN y POLICY_AUD (texto, de Cloudflare Access: sin ellas todo responde 403), STAGING_SUPABASE_ANON_KEY
+#   (texto), STAGING_CLUB_WEB_KEY y STAGING_CLUB_PASE_SYNC_KEY (Secret). Nombre propio a propósito: con el del Worker de verdad acá no se leen.
+name = "satori-club-api-staging"
+main = "../worker/index.js"
+compatibility_date = "2025-10-01"
+workers_dev = false   # sin URL pública: solo lo llama el service binding del Pages de prueba
+preview_urls = false
+keep_vars = true      # no borra las que se cargan en el panel
+
+[vars]
+CLUB_ENTORNO = "staging"
+SUPABASE_URL = "https://hwiatgicyyqyezqwldia.supabase.co"
+# La clave de PRUEBA pública de Cloudflare Turnstile (siempre pasa). No es un secreto; en el de verdad va la real, como Secret.
+TURNSTILE_SECRET = "1x0000000000000000000000000000000AA"
+
+# namespace_id propios: con los del otro Worker compartirían los contadores (son de toda la cuenta) y una prueba gastaría el cupo de los clientes.
+[[unsafe.bindings]]
+name = "RL_CREAR"
+type = "ratelimit"
+namespace_id = "2101"
+simple = { limit = 5, period = 60 }
+
+[[unsafe.bindings]]
+name = "RL_LEER"
+type = "ratelimit"
+namespace_id = "2102"
+simple = { limit = 60, period = 60 }
+
+[[unsafe.bindings]]
+name = "RL_EQUIPO"
+type = "ratelimit"
+namespace_id = "2103"
+simple = { limit = 15, period = 60 }
+
+[triggers]
+crons = ["*/10 * * * *"]

@@ -216,7 +216,12 @@ export interface LineaRev {
   nombreFicha?: string | null
   /** Texto de la duda para el dueño cuando no es un «No sé» a secas (p. ej. «es una preparación sin escribir»). */
   dudaTexto?: string | null
+  /** Cómo estaba el renglón antes del primer cambio («Volver a como estaba»). Solo en la tablet: no se manda. */
+  original?: FotoLinea
+  /** Era un «No sé» cuando se marcó «No lleva» (para que «Sí lleva» lo deje igual). Solo en la tablet. */
+  eraNoSe?: boolean
 }
+export type FotoLinea = Pick<LineaRev, 'ref' | 'cantidad' | 'unidad' | 'noLleva' | 'noSe' | 'deEncuesta'> & { dudaTexto: string | null }
 export interface Revision {
   lineas: LineaRev[]
   rinde: { cantidad: number; unidad: UnidadReceta } | null
@@ -315,6 +320,32 @@ export function revisionInicial(f: FichaJefe, datos: Pick<DatosJefe, 'insumos' |
     lineas, rinde, rindeHueco: esPrep && (!rinde || (!!dudaRinde && !rindeDeEncuesta)),
     rindeDicho: dudaRinde ? dudaRinde.detalle : null, rindeDeEncuesta,
   }
+}
+
+// ── Cambiar, quitar y volver atrás (28-dic) ──────────────────────────────────────────────────────────────────────────
+/** Lo agregado con «+ Agregar algo que falta» se reconoce por su clave («n…»), también en borradores guardados de antes.
+ *  Lo que viene de la ficha o de una revisión lleva «b», «a», «r» o «d». */
+export const esAgregada = (l: Pick<LineaRev, 'k'>): boolean => l.k.startsWith('n')
+export function lineaAgregada(ref: Ref, unidad: UnidadReceta, lineas: readonly LineaRev[]): LineaRev {
+  let t = Date.now()
+  while (lineas.some(l => l.k === `n${t.toString(36)}`)) t++
+  return { k: `n${t.toString(36)}`, ref, cantidad: null, unidad, noLleva: false, noSe: false, hueco: 'cuanto', dicho: null, deEncuesta: false, antes: null, nota: null }
+}
+const foto = (l: LineaRev): FotoLinea =>
+  ({ ref: l.ref, cantidad: l.cantidad, unidad: l.unidad, noLleva: l.noLleva, noSe: l.noSe, deEncuesta: l.deEncuesta, dudaTexto: l.dudaTexto ?? null })
+/** Aplica un cambio y recuerda cómo estaba antes del primero. Lo agregado no lo necesita: se quita. */
+export const cambiarLinea = (l: LineaRev, cambio: Partial<LineaRev>): LineaRev =>
+  ({ ...l, ...cambio, ...(esAgregada(l) ? {} : { original: l.original ?? foto(l) }) })
+export const marcarNoLleva = (l: LineaRev): LineaRev => cambiarLinea(l, { noLleva: true, noSe: false, eraNoSe: l.noSe })
+/** Deshace «No lleva»: vuelve lo último que tenía el renglón. */
+export const siLleva = (l: LineaRev): LineaRev => ({ ...l, noLleva: false, noSe: l.eraNoSe === true, eraNoSe: undefined })
+/** ¿Hay algo a lo que volver? (se cambió y ahora no está igual) */
+export const cambiada = (l: LineaRev): boolean => !!l.original && JSON.stringify(foto(l)) !== JSON.stringify(l.original)
+export const volverAComoEstaba = (l: LineaRev): LineaRev => (l.original ? { ...l, ...l.original, original: undefined, eraNoSe: undefined } : l)
+/** ¿Es lo mismo que se abrió? Entonces no hay nada corregido que guardar. */
+export function mismaRevision(x: Revision, y: Revision): boolean {
+  const t = (r: Revision) => JSON.stringify([r.lineas.map(l => [l.k, foto(l)]), r.rinde, r.rindeHueco])
+  return t(x) === t(y)
 }
 
 /** ¿La línea está resuelta? (o el jefe dijo «No lleva» / «No sé») */

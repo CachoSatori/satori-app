@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import type { Supplier, CashMovement, CashSession, SupplierCredit, CreditApplication } from '../../shared/types/database'
-import { deactivateSupplier, sendPagoProveedorEmail } from '../../shared/api/cash'
+import { deactivateSupplier } from '../../shared/api/cash'
 import AltaProveedor from '../../shared/AltaProveedor'
 import {
   listLinkedDocs, uploadImage, createDocumentRow, extractImageDetalle, sha256File, findDuplicate, findDuplicateClave, findFacturaParecida,
@@ -17,6 +17,7 @@ import { puedeCambiarDatosPago } from '../../shared/utils/proveedorDatosPago'
 import EditarProveedor from '../proveedores/EditarProveedor'
 import { FORM_VACIO } from '../proveedores/formProveedor'
 import BotonesReenvio from '../proveedores/BotonesReenvio'
+import BotonCorreoPago from '../proveedores/BotonCorreoPago'
 import FacturaVerify from '../../shared/FacturaVerify'
 import { computeSupplierStatus } from './proveedoresStatus'
 import { saldoCredito } from './supplierCredits'
@@ -321,11 +322,7 @@ export default function CashProveedores({ suppliers, movements, credits, applica
                                   {pmt.proveedor_notificado_at
                                     ? <span style={{ color: 'var(--c-teal)' }}>📧 Comprobante enviado · {pmt.proveedor_notificado_at.slice(0, 10)}</span>
                                     : <span style={{ color: 'var(--c-oro-texto)' }}>📧 No enviado</span>}
-                                  <button
-                                    onClick={async () => { await sendPagoProveedorEmail([pmt.id]); onRefresh() }}
-                                    style={{ background: 'none', border: 'none', color: 'var(--c-teal)', cursor: 'pointer', fontSize: '0.62rem', padding: 0, textDecoration: 'underline' }}>
-                                    {pmt.proveedor_notificado_at ? 'Reenviar' : 'Enviar comprobante'}
-                                  </button>
+                                  <BotonCorreoPago id={pmt.id} avisado={!!pmt.proveedor_notificado_at} alTerminar={onRefresh} />
                                 </div>
                               )}
                               {/* (19-nov) Reenviar el comprobante de ESTA factura por WhatsApp o PNG (a todo proveedor, tenga o no correo). */}

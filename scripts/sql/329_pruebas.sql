@@ -6,7 +6,7 @@
 begin;
 create function pg_temp.foto() returns table (f text, h text) language sql as $f$
   select p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid)) || coalesce(p.proacl::text, '') || coalesce(obj_description(p.oid, 'pg_proc'), '')
-    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and (p.proname like '%recetario%' or p.proname like 'inv_receta%')
+    from pg_proc p where p.pronamespace = 'public'::regnamespace and p.prokind = 'f' and (p.proname like '%recetario%' or p.proname like 'inv_receta%' or p.proname like '%vinculo%')
   union all select tgname::text, pg_get_triggerdef(oid) from pg_trigger where not tgisinternal and tgrelid::regclass::text like '%inv_receta%' $f$;
 create temp table _antes329 on commit drop as select * from pg_temp.foto();
 -- @@329@@
@@ -19,14 +19,14 @@ create function pg_temp.r(p_caso text, p_ok boolean, p_det text default null) re
 select pg_temp.r('V01 vuelta atrás: mismas funciones (cuerpo, permisos, comentario) y disparadores que antes',
   not exists (select 1 from pg_temp.foto() d full join _antes329 a on a.f = d.f where a.h is distinct from d.h));
 -- @@329@@
-select pg_temp.r('V02 cambian cuatro funciones y hay cinco nuevas; nada más',
-  (select count(*) filter (where a.f is null) = 5 and count(*) filter (where a.f is not null and d.h <> a.h) = 4 and count(*) filter (where d.f is null) = 0
+select pg_temp.r('V02 cambian seis funciones y hay siete nuevas; nada más',
+  (select count(*) filter (where a.f is null) = 7 and count(*) filter (where a.f is not null and d.h <> a.h) = 6 and count(*) filter (where d.f is null) = 0
      from pg_temp.foto() d full join _antes329 a on a.f = d.f where a.h is distinct from d.h));
 select pg_temp.r('V03 las internas no las ejecuta nadie de afuera; las editadas, igual que antes (anon no)',
   not exists (select 1 from unnest(array['public._recetario_sin_publicar(uuid[])', 'public._recetario_contenido_subs(jsonb)', 'public._recetario_escalones(jsonb)',
-        'public._recetario_valen(uuid[])', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])']) f
+        'public._recetario_valen(uuid[])', 'public._recetario_quien_lleva(uuid[])', 'public._recetario_sin_rinde(uuid[])', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])', 'public._inv_vinculos_lote_deshacer(uuid,uuid)']) f
       where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute'))
-  and not exists (select 1 from unnest(array['public.recetario_version_publicar(uuid,timestamptz)', 'public.recetario_importar_lote(jsonb)', 'public.inv_receta_lote_deshacer(uuid)',
+  and not exists (select 1 from unnest(array['public.recetario_version_publicar(uuid,timestamptz)', 'public.recetario_importar_lote(jsonb)', 'public.inv_receta_lote_deshacer(uuid)', 'public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)',
         'public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)']) f
       where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute'))
   and not has_table_privilege('authenticated', 'public.inv_receta_versiones', 'insert, update, delete') and not has_table_privilege('authenticated', 'public.inv_receta_retiros', 'insert, update, delete'));
@@ -34,7 +34,7 @@ select pg_temp.r('V03 las internas no las ejecuta nadie de afuera; las editadas,
 create temp table _k329 (k text primary key, id uuid not null) on commit drop;
 insert into _k329 (k, id) select x, ('00000000-0000-4000-8329-' || lpad(n::text, 12, '0'))::uuid
   from unnest(array['OW', 'CO', 'MA', 'JC', 'EJ', 'IG', 'A', 'B', 'C', 'P', 'Q', 'S', 'X', 'R',
-                    'L1', 'L2', 'L3', 'L4', 'L5', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'N8', 'N9']) with ordinality u(x, n);
+                    'L1', 'L2', 'L3', 'L4', 'L5', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'N8', 'N9', 'PV']) with ordinality u(x, n);
 grant select on _k329 to authenticated, anon;
 create function pg_temp.k(p_k text) returns uuid language sql stable as $f$ select id from _k329 where k = p_k $f$;
 insert into public.locations (id, name) values ('p329a', 'Local Ficticio A') on conflict (id) do nothing;
@@ -80,6 +80,7 @@ end $f$;
 create function pg_temp.ok(p jsonb) returns boolean language sql as $f$ select coalesce(p->>'resultado' = 'publicada', false) $f$;
 create function pg_temp.no(p jsonb, p_texto text) returns boolean language sql as $f$ select coalesce(p->>'error' like '22023:' || p_texto || '%', false) $f$;
 -- las que preguntan cómo quedó van en plpgsql: en sql se resolverían dentro de la misma consulta y verían la base de antes
+create function pg_temp.pubid(p_id uuid) returns boolean language plpgsql as $f$ begin return public._recetario_publicada_base(p_id); end $f$;
 create function pg_temp.pub(p_ficha text) returns boolean language plpgsql as $f$ begin return public._recetario_publicada_base(pg_temp.k(p_ficha)); end $f$;
 create function pg_temp.retirar(p_ficha text) returns void language sql as $f$      -- como un script: la última publicada, fuera
   insert into public.inv_receta_retiros (version_id, motivo, hecho_por) select v.id, 'deshacer', pg_temp.k('OW') from public.inv_receta_versiones v
@@ -254,19 +255,19 @@ begin
   perform pg_temp.jefe('P', 'N3', 'IG 5');
   if pg_temp.res(pg_temp.lote('L3', array['N3'])) <> 'P=sin_cambios' or (pg_temp.deshacer('L3')->>'deshechos')::int <> 1 or not pg_temp.pub('P') then return false; end if;
   v := pg_temp.deshacer('L1');
-  return (v->>'deshechos')::int = 2 and (v->>'descartadas')::int = 1 and pg_temp.est('N1') = 'descartada' and pg_temp.est('N3') = 'enviada' and pg_temp.est('N2') = 'enviada'
+  return (v->>'deshechos')::int = 1 and (v->>'descartadas')::int = 1 and pg_temp.est('N1') = 'descartada' and pg_temp.est('N3') = 'enviada' and pg_temp.est('N2') = 'enviada'
      and not pg_temp.pub('P') and not pg_temp.pub('B') and pg_temp.res(pg_temp.lote('L4', array['N3'])) = 'P=sin_cambios' and pg_temp.pub('P');
 end $f$;
 create function pg_temp.q_deshacer_repetida_al_reves() returns boolean language plpgsql as $f$      -- lo mismo, primero L1 y después L3
 begin
   perform pg_temp.jefe('P', 'N1', 'IG 5'); perform pg_temp.lote('L1', array['N1']); perform pg_temp.jefe('P', 'N3', 'IG 5'); perform pg_temp.lote('L3', array['N3']);
-  return (pg_temp.deshacer('L1')->>'deshechos')::int = 1 and (pg_temp.deshacer('L3')->>'descartadas')::int = 1 and pg_temp.est('N1') = 'enviada' and pg_temp.est('N3') = 'descartada' and not pg_temp.pub('P');
+  return (pg_temp.deshacer('L1')->>'deshechos')::int = 1 and pg_temp.deshacer('L3') @> '{"deshechos": 0, "descartadas": 1}' and pg_temp.est('N1') = 'enviada' and pg_temp.est('N3') = 'descartada' and not pg_temp.pub('P');
 end $f$;
 create function pg_temp.q_deshacer_abierta() returns boolean language plpgsql as $f$      -- el jefe ya empezó otra: queda la del jefe, sin tocarla
 begin
   perform pg_temp.jefe('P', 'N1', 'IG 5'); perform pg_temp.lote('L1', array['N1']);
   if (pg_temp.empieza('P', 'N3', 'IG 6')->>'ok')::boolean is distinct from true then return false; end if;
-  return (pg_temp.deshacer('L1')->>'descartadas')::int = 1 and pg_temp.est('N3') = 'abierta' and pg_temp.est('N1') = 'descartada';
+  return pg_temp.deshacer('L1') @> '{"deshechos": 0, "descartadas": 1}' and pg_temp.est('N3') = 'abierta' and pg_temp.est('N1') = 'descartada';
 end $f$;
 create function pg_temp.q_deshacer_reactivada() returns boolean language plpgsql as $f$      -- el lote la había hecho volver («sin_cambios» sobre una deshecha): deshacerlo la saca, y A la lleva
 begin
@@ -280,6 +281,60 @@ begin
   if not pg_temp.ok(pg_temp.hacer('P', 'IG 5')) or not pg_temp.ok(pg_temp.hacer('C', 'P 1')) or (pg_temp.lote('L1', array['N2', 'N3'])->>'publicadas')::int <> 2 then return false; end if;
   perform pg_temp.retirar('P');
   return pg_temp.incompletas() > 0 and (pg_temp.deshacer('L1')->>'deshechos')::int = 2;
+end $f$;
+create function pg_temp.q_deshacer_vuelve_despues() returns boolean language plpgsql as $f$      -- A nace con fecha a 10 días; un lote «corrige un error» la cambia por otra que lleva P, que vale desde hoy;
+begin      -- después se publica A sin P. La de P no vale hoy ni empieza después, pero en 10 días vuelve a valer
+  if not pg_temp.ok(pg_temp.hacer('A', 'IG 1', 'OW', null, 10)) then return false; end if;
+  perform pg_temp.jefe('P', 'N1', 'IG 5'); perform pg_temp.lote('L1', array['N1']); perform pg_temp.jefe('A', 'N2', 'P 1');
+  if pg_temp.res(pg_temp.lote('L2', array['N2'], 'corrige_error')) <> 'A=publicada' or not pg_temp.ok(pg_temp.hacer('A', 'IG 2')) then return false; end if;
+  return pg_temp.no(pg_temp.deshacer('L1'), 'No se deshizo nada: «Ficha A» está publicada y lleva «Ficha P»') and pg_temp.intacto('L1') and pg_temp.incompletas() = 0;
+end $f$;
+-- 5 · los otros caminos: deshacer un lote de «Ligar lo que se vende» y cambiar el tipo
+create function pg_temp.vende() returns uuid language plpgsql as $f$      -- «se vende tal cual»: crea la reventa y la publica. Devuelve la ficha
+declare v jsonb;
+begin
+  insert into public.inv_productos (id, location_id, nombre, unidad, area, categoria, cuenta_pl, activo, costo_manual, creado_por, creado_rol, unidad_base, contenido_base, contenido_origen)
+  values (pg_temp.k('PV'), 'p329a', 'Producto Ficticio 329', 'paquete', 'cocina', 'alimentos', 'alimentos', true, 5.5, pg_temp.k('OW'), 'owner', 'g', 1000, 'manual');
+  insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) values ('p329a', 'V329', 'VENTA FICTICIA 329', 1, current_date - 60, current_date);
+  v := pg_temp.como('OW', format('public.inv_receta_pos_lote(%L, ''p329a'', %L::jsonb)', pg_temp.k('L5'), jsonb_build_array(jsonb_build_object('codigo', 'V329', 'destino', 'tal_cual', 'producto_id', pg_temp.k('PV'), 'cantidad', 100, 'unidad', 'g'))));
+  if (v->>'ligados')::int is distinct from 1 then raise exception 'ligar: %', v; end if;
+  return (select (f->'creados'->>'receta')::uuid from public.inv_receta_lotes l, jsonb_array_elements(l.filas) f where l.id = pg_temp.k('L5'));
+end $f$;
+create function pg_temp.q_venta_llevada() returns boolean language plpgsql as $f$      -- la que creó el lote pasó a preparación (por un script) y A la lleva: esa fila queda, con su motivo; sin A, se deshace
+declare v uuid := pg_temp.vende(); d jsonb; b jsonb;
+begin
+  update public.inv_recetas set tipo = 'preparacion' where id = v;
+  update _k329 set id = v where k = 'X';
+  if not pg_temp.ok(pg_temp.hacer('A', 'X 1')) then return false; end if;
+  begin
+    d := pg_temp.deshacer('L5');
+    b := to_jsonb(d->>'deshechos' = '0' and d::text like '%ficha_en_uso%' and pg_temp.pubid(v));
+    raise exception using errcode = 'P0329', message = 'otra';
+  exception when sqlstate 'P0329' then null; end;
+  if b is distinct from 'true' then return false; end if;
+  perform pg_temp.retirar('A');
+  return pg_temp.deshacer('L5')->>'deshechos' = '1' and not pg_temp.pubid(v);
+end $f$;
+create function pg_temp.q_venta_igual() returns boolean language plpgsql as $f$      -- lo de siempre: nadie la lleva, se deshace
+declare v uuid := pg_temp.vende();
+begin return pg_temp.deshacer('L5')->>'deshechos' = '1' and not pg_temp.pubid(v); end $f$;
+create function pg_temp.a_preparacion(p_id uuid) returns jsonb language sql as $f$
+  select pg_temp.como('OW', format('public.recetario_receta_guardar(%L, ''Ficha cambiada 329'', ''cocina'', ''preparacion'')', p_id)) $f$;
+create function pg_temp.sin_rinde(p_ficha text) returns jsonb language sql as $f$
+  select pg_temp.como('OW', format('public.recetario_version_publicar(public.recetario_version_guardar(%L, null, null, ''{}'', %L::jsonb))', pg_temp.k(p_ficha), pg_temp.lineas('IG 3'))) $f$;
+create function pg_temp.q_tipo() returns boolean language plpgsql as $f$      -- publicada sin rinde: no pasa a preparación (tampoco la reventa del lote); con rinde, o sin publicar, sí
+begin
+  if not pg_temp.ok(pg_temp.sin_rinde('B')) or not pg_temp.no(pg_temp.a_preparacion(pg_temp.k('B')), '«Ficha B» está publicada y no dice cuánto rinde') then return false; end if;
+  if not pg_temp.no(pg_temp.a_preparacion(pg_temp.vende()), '«VENTA FICTICIA 329» está publicada y no dice') then return false; end if;
+  if pg_temp.a_preparacion(pg_temp.k('C')) ? 'error' or not pg_temp.ok(pg_temp.hacer('B', 'IG 4')) or pg_temp.a_preparacion(pg_temp.k('B')) ? 'error' then return false; end if;
+  return (select tipo from public.inv_recetas where id = pg_temp.k('B')) = 'preparacion';
+end $f$;
+create function pg_temp.q_tipo_deshacer() returns boolean language plpgsql as $f$      -- ya es preparación: al deshacer no vuelve la versión que no decía cuánto rinde
+begin
+  if not pg_temp.ok(pg_temp.sin_rinde('B')) then return false; end if;
+  perform pg_temp.jefe('B', 'N1', 'IG 9'); perform pg_temp.lote('L1', array['N1']);
+  if pg_temp.a_preparacion(pg_temp.k('B')) ? 'error' then return false; end if;
+  return pg_temp.no(pg_temp.deshacer('L1'), 'No se deshizo nada: volvería a valer la «Ficha cambiada 329» de antes, que no dice cuánto rinde') and pg_temp.intacto('L1');
 end $f$;
 -- 4 · el importador
 create function pg_temp.q_importar_deshecha() returns boolean language plpgsql as $f$      -- P viene en el lote, da «sin_cambios» y está deshecha: A no se publica. Cuando P vuelve, sí
@@ -352,7 +407,11 @@ begin
             if v ? 'error' then n_nodes := n_nodes + 1; else n_des := n_des + 1; end if;
           end if;
         else
-          perform pg_temp.hacer(fi, li, 'MA', 'p329a');
+          if random() < 0.4 then perform pg_temp.hacer(fi, li, 'MA', 'p329a', (array[0, 5, 10])[1 + floor(random() * 3)::int]);
+          else
+            perform pg_temp.hacer(fi, li, 'OW', null, (array[0, 5, 10])[1 + floor(random() * 3)::int]);
+          end if;
+          delete from public.inv_receta_versiones where estado = 'borrador' and creado_por in (pg_temp.k('OW'), pg_temp.k('MA'));
         end if;
         if pg_temp.incompletas() > 0 then raise exception 'incompleta en la historia %, paso %', h, p; end if;
       end loop;
@@ -400,6 +459,11 @@ begin
     ('q_deshacer_abierta', 'D09 el jefe ya empezó otra: queda esa'),
     ('q_deshacer_reactivada', 'D10 el lote la había hecho volver: tampoco deja al plato sin ella'),
     ('q_deshacer_de_antes', 'D11 una incompleta de antes no frena otro lote'),
+    ('q_deshacer_vuelve_despues', 'D12 una versión que hoy no vale pero vuelve a valer en una fecha futura también frena'),
+    ('q_venta_llevada', 'E01 deshacer un lote de venta no retira la ficha que otra publicada lleva; sin esa, sí'),
+    ('q_venta_igual', 'E02 deshacer un lote de venta, como siempre'),
+    ('q_tipo', 'E03 publicada sin rinde no pasa a preparación; con rinde o sin publicar, sí'),
+    ('q_tipo_deshacer', 'E04 al deshacer no vuelve una preparación sin rinde'),
     ('q_importar_deshecha', 'I01 importador: la preparación vino «sin_cambios» pero está deshecha; cuando vuelve, el plato sale'),
     ('q_importar_afuera', 'I02 importador: la preparación no vino y está deshecha'),
     ('q_importar_cadena', 'I03 importador: preparaciones en cadena, en una corrida; repetir no cambia nada'),
@@ -415,7 +479,8 @@ end $casos$;
 create temp table _mut329 (mut text, fn text, de text, a text, q text) on commit drop;
 insert into _mut329
 select m.mut, case m.f when 'pub' then 'public.recetario_version_publicar(uuid,timestamptz)' when 'lote' then 'public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)'
-         when 'des' then 'public.inv_receta_lote_deshacer(uuid)' when 'imp' then 'public.recetario_importar_lote(jsonb)' else m.f end, m.de, m.a, m.q
+         when 'des' then 'public.inv_receta_lote_deshacer(uuid)' when 'imp' then 'public.recetario_importar_lote(jsonb)' when 'venta' then 'public._inv_vinculos_lote_deshacer(uuid,uuid)'
+         when 'tipo' then 'public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)' when 'valen' then 'public._recetario_valen(uuid[])' when 'inc' then 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])' else m.f end, m.de, m.a, m.q
   from (values
  ('m01 publicar no mira', 'pub', 'raise exception ''lleva %, sin publicar. Publicá primero lo que lleva'', v_motivo using errcode = ''22023'';', 'null;', 'q_publicar'),
  ('m02 ídem, la variante', 'pub', 'if v_motivo is not null then
@@ -434,9 +499,16 @@ select m.mut, case m.f when 'pub' then 'public.recetario_version_publicar(uuid,t
  ('m12 ídem, la anterior', 'des', 'if v_mal is not null then', 'if false then', 'q_deshacer_vuelve'),
  ('m13 no mira si vuelve una incompleta', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])', 'if v_falta is not null then', 'if false then', 'q_deshacer_vuelve'),
  ('m14 no mira quién la lleva', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])', 'if found then', 'if false then', 'q_deshacer_reactivada'),
- ('m15 solo lo que vale hoy', 'public._recetario_version_viva(uuid)', 'v.vigente_desde > now()', 'false', 'q_deshacer_futura'),
- ('m16 solo la base', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])', 'and w.estado = ''publicada''', 'and w.estado = ''publicada'' and w.location_id is null', 'q_deshacer_variante'),
- ('m17 frena por una versión vieja', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])', 'where public._recetario_version_viva(w.id) order', 'where true order', 'q_deshacer_vieja_no'),
+ ('m15 solo lo que vale hoy', 'valen', 'public._recetario_dias() d', '(select public._recetario_hoy() as d) d', 'q_deshacer_futura'),
+ ('m16 solo la base', 'valen', 'public._recetario_lugares(null) c', '(select null::text as c) c', 'q_deshacer_variante'),
+ ('m17 frena por una versión vieja', 'public._recetario_quien_lleva(uuid[])', 'from c join vale on vale.id = c.version_id', 'from c', 'q_deshacer_vieja_no'),
+ ('m28 vale hoy o empieza después (la ronda 1)', 'valen', 'select public._recetario_vigente(r, c, d) as v
+            from (select distinct unnest(p_recetas) as r) q, public._recetario_dias() d, public._recetario_lugares(null) c',
+    'select w.id as v from public.inv_receta_versiones w where w.receta_id = any (p_recetas) and w.estado = ''publicada'' and public._recetario_version_viva(w.id)', 'q_deshacer_vuelve_despues'),
+ ('m29 el lote de venta no mira', 'venta', 'or exists (select 1 from public._recetario_quien_lleva(array[v_rec]))', '', 'q_venta_llevada'),
+ ('m30 el tipo no se mira', 'tipo', 'if public._recetario_sin_rinde(public._recetario_valen(array[p_id])) then', 'if false then', 'q_tipo'),
+ ('m31 al deshacer no se mira el rinde', 'inc', 'if v.tipo = ''preparacion'' and', 'if false and', 'q_tipo_deshacer'),
+ ('m32 las descartadas cuentan como devueltas', 'des', 'v_ok - v_desc', 'v_ok', 'q_deshacer_repetida'),
  ('m18 frena por lo de antes', 'des', 'v_mal := public._recetario_deshacer_incompleta(v_recetas, v_estaban, v_valian);',
     'v_mal := public._recetario_deshacer_incompleta((select array_agg(id) from public.inv_recetas), (select array_agg(id) from public.inv_recetas), ''{}'');', 'q_deshacer_de_antes'),
  ('m19 el choque se cae', 'des', 'exception when unique_violation then', 'exception when division_by_zero then', 'q_deshacer_repetida'),
@@ -506,7 +578,7 @@ begin
 end $p2$;
 
 do $fin$
-declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; v_en int := 33; v_em int := 27;
+declare v_ok int; v_n int; v_mal text; v_mut int; v_mm text; v_en int := 38; v_em int := 32;
 begin
   select count(*) filter (where ok), count(*), string_agg(caso || coalesce(' [' || detalle || ']', ''), ' | ') filter (where not ok) into v_ok, v_n, v_mal from _r329;
   select count(*) filter (where cae), string_agg(mut, ' | ') filter (where cae is not true) into v_mut, v_mm from _m329;

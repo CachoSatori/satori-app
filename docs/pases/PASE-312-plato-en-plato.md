@@ -16,7 +16,8 @@ sha256 de `312_recetario_plato_en_plato.sql`: `8d537f08b0125f514e171b93ad9716cc2
   alergia, consultar con cocina.». Nada se declara ni se confirma. Los comentarios de la 312 que hablan de confirmar, y su aviso «no está la
   311», son de una versión anterior de la 311: el aviso sale siempre y no frena nada.
 - «Está en otro» cuenta lo vivo: borradores, la versión que vale hoy y la que empieza después. Lo que ya salió queda libre.
-- Componente sin publicar, incompleto, **dado de baja o sacado de uso en el local**: el combo queda **incompleto** en Salud y en el costo.
+- **Desde la 329, un combo con un componente sin publicar no se publica** (antes se publicaba, con el costo incompleto).
+- Componente publicado pero incompleto, **dado de baja o sacado de uso en el local**: el combo queda **incompleto** en Salud y en el costo.
 - **Se publica de a uno por vez** (candado de toda la marca, 5 s de espera) y el árbol se vuelve a mirar con el candado tomado: dos
   publicaciones a la vez no arman un ciclo ni terminan en «deadlock»; si no toca el turno, el mensaje dice que se pruebe de nuevo.
 - **Costo por plato (309):** dos reglas en la CTE `lin` de `inv_receta_costos`: un plato que rinde en otra cosa que «porcion» o dado de

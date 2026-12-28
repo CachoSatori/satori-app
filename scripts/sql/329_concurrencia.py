@@ -12,7 +12,9 @@ Casos (cada uno con fichas propias: un plato que lleva una preparación publicad
   4 lo mismo que 2 con la variante de un local.
   5 el jefe empieza otra revisión de la preparación mientras se deshace su lote: no se cae, queda una sola abierta.
   6 importar un plato mientras se deshace la preparación: queda por completar.
-Después, la mutación: sin el turno, los casos 1 y 2 dejan un plato incompleto. Sale 0 si todo da.
+  7 publicar un plato y, mientras, deshacer el lote de venta que creó la ficha que lleva (pasada a preparación por un script): esa fila queda.
+  8 pasar una ficha a preparación y, mientras, deshacer el lote que le puso el rinde: no se deshace nada.
+Después, la mutación: sin el turno, los casos 1, 2 y 7 dejan un plato incompleto. Sale 0 si todo da.
 """
 import json
 import re
@@ -115,6 +117,20 @@ def caso2(local: str = 'null') -> tuple:
     return x, incompleto(p, a)
 
 
+def caso7() -> tuple:
+    global n
+    n += 1
+    cod, a = f'C{corrida}{n}', ficha('plato')
+    prod = sql(f"""insert into public.pos_productos (local, codigo, nombre, familia, visto_desde, visto_hasta) values ('conc329', '{cod}', 'Conc venta {cod}', 1, current_date, current_date);
+      insert into public.inv_productos (location_id, nombre, unidad, area, categoria, cuenta_pl, activo, costo_manual, creado_por, creado_rol, unidad_base, contenido_base, contenido_origen)
+      values ('conc329', 'Conc producto {cod}', 'paquete', 'cocina', 'alimentos', 'alimentos', true, 5, '{OW}', 'owner', 'g', 1000, 'manual') returning id;""")
+    r = json.loads(sql(f"""select public.inv_receta_pos_lote(gen_random_uuid(), 'conc329', '[{{"codigo":"{cod}","destino":"tal_cual","producto_id":"{prod}","cantidad":100,"unidad":"g"}}]'::jsonb);"""))
+    p = r['filas'][0]['creados']['receta']
+    sql(f"update public.inv_recetas set tipo = 'preparacion' where id = '{p}';")
+    x = a_la_vez(publica(borrador(a, p)), deshace(r['lote']))
+    return x, incompleto(p, a)
+
+
 subprocess.run([*PSQL, '-c', f"""insert into auth.users (id, raw_user_meta_data) values ('{OW}', '{{"full_name":"Ficticio Conc"}}') on conflict do nothing;
 insert into public.locations (id, name) values ('conc329', 'Local Conc') on conflict do nothing;
 insert into public.profiles (id, full_name, role, is_active) values ('{OW}', 'Ficticio Conc', 'owner', true) on conflict (id) do update set role = 'owner', is_active = true;
@@ -150,12 +166,20 @@ LOTE = json.dumps({'formato': 'satori-fichas-2027/v1', 'glosario': [], 'fichas':
     'lineas': [{'orden': 0, 'texto': 'x', 'insumo': None, 'sub': o[P], 'cantidad': 5, 'unidad': 'g', 'valida': True}]}]})
 x = a_la_vez(deshace(L), f"select public.recetario_importar_lote('{LOTE}'::jsonb);")
 caso('6 importar el plato mientras se deshace: queda por completar', x[0][0] == 'ok' and '"por_completar": 1' in x[1][1] and not incompleto(P, A), x)
+x, c = caso7()
+caso('7 publicar el plato y, mientras, deshacer el lote de venta: esa fila queda', x[0][0] == 'ok' and 'ficha_en_uso' in x[1][1] and not c, (x, c))
+B = ficha('plato')
+sql(f"select public.recetario_version_publicar(public.recetario_version_guardar('{B}', null, null, '{{}}', jsonb_build_array(jsonb_build_object('insumo_id', {INS}, 'cantidad', 9, 'unidad', 'g'))));")
+r = json.loads(sql(f"with q as (select '{sql(enviada(B, contenido('plato')))}'::uuid as id) select public.recetario_propuestas_publicar(gen_random_uuid(), 'conc329', array[q.id], 'cambia_desde') from q;"))
+x = a_la_vez(f"select public.recetario_receta_guardar('{B}', 'Conc 329 cambiada {corrida}', 'cocina', 'preparacion');", deshace(r['lote']))
+caso('8 pasar a preparación y, mientras, deshacer lo que le puso el rinde: no se deshace', x[0][0] == 'ok' and 'no dice cuánto rinde' in x[1][1], (r, x))
 FN = 'public._recetario_turno_publicar()'
 antes = subprocess.run([*PSQL, '-c', f"select pg_get_functiondef('{FN}'::regprocedure)"], capture_output=True, text=True).stdout
 sql(f'create or replace function {FN} returns void language sql as $$ select null::void $$;')
 try:
     caso('m1 sin el turno: el caso 1 deja un plato incompleto', caso1()[1])
     caso('m2 sin el turno: el caso 2 deja un plato incompleto', caso2()[1])
+    caso('m3 sin el turno: el caso 7 deja un plato incompleto', caso7()[1])
 finally:
     sql(antes + ';')
 print(f"329-CONCURRENCIA {'OK' if all(res) else 'FALLA'}: {sum(res)} de {len(res)}")

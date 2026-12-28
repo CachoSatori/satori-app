@@ -2,7 +2,7 @@
 -- ║ 329 · La base no deja publicar una ficha a la que le falta una preparación             ║
 -- ╚══════════════════════════════════════════════════════════════════════════════════════╝
 --
--- ⛔ Lleva la firma del dueño antes del merge (esquema: cuatro funciones editadas y cinco internas nuevas). Decisión del dueño (28-dic).
+-- ⛔ Lleva la firma del dueño antes del merge (esquema: seis funciones editadas y siete internas nuevas). Decisión del dueño (28-dic).
 --
 -- El problema: desde el #698 la pantalla «Para publicar» no manda un plato incompleto, pero la base lo acepta. Queda abierto por la API,
 -- con una app vieja, con el importador, al deshacer un lote y con dos personas en el mismo instante.
@@ -19,9 +19,15 @@
 --   3. inv_receta_lote_deshacer (298 + 321): mira cómo queda todo al final, como la 321, y es todo o nada. No deshace si otra ficha
 --      publicada que vale (hoy o desde una fecha que viene, en la base o en un local) se quedaría sin lo que lleva, ni si volvería a valer
 --      una versión anterior incompleta. Y si el jefe ya tiene otra revisión abierta de esa ficha, queda esa y la del lote pasa a
---      «descartada»: antes chocaba el índice «una sola abierta» (23505) y se caía el lote entero.
+--      «descartada»: antes chocaba el índice «una sola abierta» (23505) y se caía el lote entero. `deshechos` cuenta solo las que volvieron a
+--      «Para publicar»; las otras van en `descartadas`.
 --   4. recetario_importar_lote (248): publica en orden de dependencia y, justo antes de publicar cada ficha, mira si lo que lleva quedó
 --      publicado de verdad. Si no, la deja «por completar». Una ficha que ya estaba completa y no cambió no se vuelve a escribir.
+--   5. _inv_vinculos_lote_deshacer (298), un lote de «Ligar lo que se vende»: no retira la ficha que creó si otra publicada la lleva. Esa fila
+--      queda como está, con el motivo que ya existe («ficha_en_uso»). Toma el turno al empezar.
+--   6. recetario_receta_guardar (246 + 292): una ficha publicada que no dice cuánto rinde no pasa a preparación; y al deshacer no vuelve a
+--      valer una versión sin rinde de una que hoy es preparación. Publicar ya lo pedía (246).
+-- «Que vale» = _recetario_vigente en cada fecha en que empieza una versión, en la base y en cada local (como la 321).
 -- Reemplaza una regla de la 312: un combo con un plato sin publicar ya no se publica. El control al deshacer mira solo lo que ese lote cambia:
 -- una ficha que ya estaba incompleta de antes no frena nada.
 --
@@ -42,10 +48,14 @@ begin
       ('public.recetario_importar_lote(jsonb)', '79c26ee4bb43488512581416e3dd4287'),                                     -- 248
       ('public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)', '7007bb2c0cf011d4746aed26dee20ec1'),    -- 299 + 312
       ('public.inv_receta_lote_deshacer(uuid)', '00c53e4a1e0ed13e90fea6e3ac65480b'),                                     -- 298 + 321
+      ('public._inv_vinculos_lote_deshacer(uuid,uuid)', '56a3e5e7c6ca99a74a9b09b835d9c927'),                             -- 298
+      ('public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)', '21c4de8d431f3074da422f4b7022c0f1'),    -- 246 + 292
       -- no se tocan, pero de ellas depende lo de acá
       ('public._recetario_publicada_base(uuid)', '4dff4d7bfc6fe5bce128502e18c56dce'),                                    -- 292
       ('public._recetario_vigente(uuid,text,date)', 'fec6bd041151ca5a0da3cc5b007847f1'),                                 -- 292
-      ('public._recetario_version_viva(uuid)', '3d6e52f9b96acd1939620b3859d8fb55'),                                      -- 312
+      ('public._recetario_unidad(text)', '918d79b6b6ad2f18e979408e5197a022'),                                            -- 246
+      ('public._recetario_dias()', '01b826f33dbf239373b5e7468f948d3a'),                                                  -- 321
+      ('public._recetario_lugares(text)', '0e3e5b3bbf7ddc577251271d6119c511'),                                           -- 321
       ('public._recetario_turno_publicar()', 'bed8789e327f1cbd09c54e84bdcc49b0')                                         -- 312
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
@@ -91,35 +101,55 @@ returns table (ficha uuid, escalon integer) language sql stable security definer
   select n.ficha, max(n.escalon) from n group by n.ficha
 $$;
 
--- Las versiones publicadas de esas fichas que valen: hoy, o desde una fecha que viene.
+-- Las versiones de esas fichas que valen algún día: hoy o desde que empieza cualquier versión, en la base y en cada local con variantes. No
+-- alcanza con «vale hoy o empieza después»: una de hoy puede dejar de valer y volver más adelante, si corrigió a una de fecha futura.
 create function public._recetario_valen(p_recetas uuid[])
 returns uuid[] language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce(array_agg(v.id), '{}') from public.inv_receta_versiones v
-   where v.receta_id = any (p_recetas) and v.estado = 'publicada' and public._recetario_version_viva(v.id)
+  select coalesce(array_agg(distinct x.v), '{}')
+    from (select public._recetario_vigente(r, c, d) as v
+            from (select distinct unnest(p_recetas) as r) q, public._recetario_dias() d, public._recetario_lugares(null) c) x
+   where x.v is not null
+$$;
+
+-- Quién lleva esas fichas en una versión que vale.
+create function public._recetario_quien_lleva(p_subs uuid[])
+returns table (receta uuid, sub uuid) language sql stable security definer set search_path = public, pg_temp as $$
+  with c as materialized (
+    select distinct w.receta_id, l.version_id, l.subreceta_id
+      from public.inv_receta_lineas l join public.inv_receta_versiones w on w.id = l.version_id and w.estado = 'publicada'
+     where l.subreceta_id = any (p_subs)),
+  vale as materialized (select unnest(public._recetario_valen((select array_agg(c.receta_id) from c))) as id)      -- una sola vez, no por renglón
+  select distinct c.receta_id, c.subreceta_id from c join vale on vale.id = c.version_id
+$$;
+
+-- De esas versiones, ¿alguna no dice cuánto rinde? (la regla con la que la 246 publica una preparación)
+create function public._recetario_sin_rinde(p_versiones uuid[])
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.inv_receta_versiones v where v.id = any (p_versiones)
+                    and (v.rinde_cantidad is null or (select u.base from public._recetario_unidad(v.rinde_unidad) u) is null))
 $$;
 
 -- Cómo QUEDÓ después de deshacer. p_recetas: las fichas del lote · p_estaban: las que antes tenían versión publicada · p_valian: las
 -- versiones que valían. null = nada quedó incompleto por esto; si no, por qué, en una frase.
 create function public._recetario_deshacer_incompleta(p_recetas uuid[], p_estaban uuid[], p_valian uuid[])
 returns text language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare v_falta text; v_ficha text; v_sacadas uuid[]; v record;
+declare v_falta text; v_ficha text; v record; v_valen uuid[] := public._recetario_valen(p_recetas);
 begin
-  -- a) vuelve a valer una versión anterior que lleva algo sin publicar
-  for v in select w.id, r.nombre from public.inv_receta_versiones w join public.inv_recetas r on r.id = w.receta_id
-            where w.id = any (public._recetario_valen(p_recetas)) and w.id <> all (p_valian) order by lower(r.nombre), w.id loop
+  -- a) vuelve a valer una versión anterior que lleva algo sin publicar, o una preparación que no dice cuánto rinde
+  for v in select w.id, r.nombre, r.tipo from public.inv_receta_versiones w join public.inv_recetas r on r.id = w.receta_id
+            where w.id = any (v_valen) and w.id <> all (p_valian) order by lower(r.nombre), w.id loop
     v_falta := public._recetario_sin_publicar((select array_agg(l.subreceta_id) from public.inv_receta_lineas l where l.version_id = v.id and l.subreceta_id is not null));
     if v_falta is not null then
       return format('volvería a valer la «%s» de antes, que lleva %s, sin publicar', v.nombre, v_falta);
     end if;
+    if v.tipo = 'preparacion' and public._recetario_sin_rinde(array[v.id]) then
+      return format('volvería a valer la «%s» de antes, que no dice cuánto rinde, y ahora es una preparación', v.nombre);
+    end if;
   end loop;
   -- b) otra ficha publicada lleva una que dejó de estarlo
-  select coalesce(array_agg(x), '{}') into v_sacadas from unnest(p_estaban) x where not public._recetario_publicada_base(x);
-  if cardinality(v_sacadas) = 0 then return null; end if;
-  select r.nombre, s.nombre into v_ficha, v_falta
-    from (select distinct l.version_id, l.subreceta_id from public.inv_receta_lineas l where l.subreceta_id = any (v_sacadas)) c
-    join public.inv_receta_versiones w on w.id = c.version_id and w.estado = 'publicada'
-    join public.inv_recetas r on r.id = w.receta_id join public.inv_recetas s on s.id = c.subreceta_id
-   where public._recetario_version_viva(w.id) order by lower(r.nombre), lower(s.nombre), w.id limit 1;
+  select r.nombre, x.nombre into v_ficha, v_falta
+    from public._recetario_quien_lleva((select array_agg(e) from unnest(p_estaban) e where not public._recetario_publicada_base(e))) q
+    join public.inv_recetas r on r.id = q.receta join public.inv_recetas x on x.id = q.sub order by lower(r.nombre), lower(x.nombre), r.id limit 1;
   if found then
     return format('«%s» está publicada y lleva «%s». Deshacé primero «%s», o publicá una versión que no la lleve', v_ficha, v_falta, v_ficha);
   end if;
@@ -130,7 +160,7 @@ do $permisos329$
 declare f text;
 begin
   foreach f in array array['public._recetario_sin_publicar(uuid[])', 'public._recetario_contenido_subs(jsonb)', 'public._recetario_escalones(jsonb)',
-                           'public._recetario_valen(uuid[])', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])'] loop
+                           'public._recetario_valen(uuid[])', 'public._recetario_quien_lleva(uuid[])', 'public._recetario_sin_rinde(uuid[])', 'public._recetario_deshacer_incompleta(uuid[],uuid[],uuid[])'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
 end $permisos329$;
@@ -210,7 +240,33 @@ select pg_temp.editar329('public.inv_receta_lote_deshacer(uuid)',
   $a$  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok, 'cambiados_despues', v_despues, 'ya_deshecho', false);$a$,
   $b$  v_mal := public._recetario_deshacer_incompleta(v_recetas, v_estaban, v_valian);      -- 329: nada queda incompleto por deshacer
   if v_mal is not null then raise exception 'No se deshizo nada: %', v_mal using errcode = '22023'; end if;
-  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok, 'cambiados_despues', v_despues, 'ya_deshecho', false, 'descartadas', v_desc);$b$);
+  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok - v_desc, 'cambiados_despues', v_despues, 'ya_deshecho', false, 'descartadas', v_desc);$b$);
+
+-- Un lote de «Ligar lo que se vende»: por fila, como siempre (RC-4). La ficha que creó no se retira si otra publicada la lleva.
+select pg_temp.editar329('public._inv_vinculos_lote_deshacer(uuid,uuid)',
+  $a$  -- los mismos candados que al ligar y en el mismo orden: códigos → ingredientes → productos → fichas$a$,
+  $b$  if l.tipo = 'venta' then      -- 329: el turno antes de preguntar quién lleva la ficha: nadie publica un plato con ella mientras tanto
+    begin
+      perform public._recetario_turno_publicar();
+    exception when sqlstate '55P03' then
+      raise exception 'Otra persona está publicando recetas en este momento: no se deshizo nada. Probá de nuevo en unos segundos' using errcode = '55P03';
+    end;
+  end if;
+  -- los mismos candados que al ligar y en el mismo orden: códigos → ingredientes → productos → fichas$b$,
+  $a$                 or exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente and p.id <> all (v_nuevos))$a$,
+  $b$                 or exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente and p.id <> all (v_nuevos))
+                 or exists (select 1 from public._recetario_quien_lleva(array[v_rec]))      -- 329$b$);
+
+-- Pasar a preparación una ficha publicada: tiene que decir cuánto rinde
+select pg_temp.editar329('public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)',
+  $a$    update public.inv_recetas set nombre = btrim(p_nombre)$a$,
+  $b$    if p_tipo = 'preparacion' and v_viejo.tipo <> 'preparacion' then      -- 329: con el turno, para que nadie deshaga la que sí lo dice
+      perform public._recetario_turno_publicar();
+      if public._recetario_sin_rinde(public._recetario_valen(array[p_id])) then
+        raise exception '«%» está publicada y no dice cuánto rinde: publicá primero una versión con su rinde y después pasala a preparación', v_viejo.nombre using errcode = '22023';
+      end if;
+    end if;
+    update public.inv_recetas set nombre = btrim(p_nombre)$b$);
 
 -- ── 5. El importador de Drive ───────────────────────────────────────────────────────────────────────────────────────
 select pg_temp.editar329('public.recetario_importar_lote(jsonb)',
@@ -255,9 +311,9 @@ comment on function public._recetario_deshacer_incompleta(uuid[], uuid[], uuid[]
 do $queda329$
 declare n int;
 begin
-  select count(distinct w.receta_id) into n
-    from public.inv_receta_lineas l join public.inv_receta_versiones w on w.id = l.version_id and w.estado = 'publicada'
-   where l.subreceta_id is not null and not public._recetario_publicada_base(l.subreceta_id) and public._recetario_version_viva(w.id);
+  select count(distinct q.receta) into n
+    from public._recetario_quien_lleva((select array_agg(distinct l.subreceta_id) from public.inv_receta_lineas l
+                                         where l.subreceta_id is not null and not public._recetario_publicada_base(l.subreceta_id))) q;
   if n > 0 then raise warning '329: ya había % fichas publicadas a las que les falta lo que llevan. No se tocan', n; end if;
 end $queda329$;
 

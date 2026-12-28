@@ -1,5 +1,5 @@
 -- 329 · Vuelta atrás: la base vuelve a aceptar una ficha a la que le falta una preparación (queda solo el freno de la pantalla, #698).
--- Devuelve los cuatro cuerpos anteriores (246, 248, 299 + 312 y 298 + 321) y lo comprueba por md5. No borra ni cambia datos: las revisiones que
+-- Devuelve los seis cuerpos anteriores (246, 248, 292, 298, 299 + 312 y 298 + 321) y lo comprueba por md5. No borra ni cambia datos: las revisiones que
 -- un «Deshacer» dejó en «descartada» quedan así. Con la 329 en el ledger de prod, va como migración nueva (regla 10). Va ANTES que las
 -- vueltas atrás de la 321 y la 312: con la 329 puesta, esas se paran.
 begin;
@@ -79,8 +79,32 @@ select pg_temp.volver329('public.inv_receta_lote_deshacer(uuid)',
      where id = (f->>'propuesta')::uuid;$a$,
   $b$  v_mal := public._recetario_deshacer_incompleta(v_recetas, v_estaban, v_valian);      -- 329: nada queda incompleto por deshacer
   if v_mal is not null then raise exception 'No se deshizo nada: %', v_mal using errcode = '22023'; end if;
-  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok, 'cambiados_despues', v_despues, 'ya_deshecho', false, 'descartadas', v_desc);$b$,
+  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok - v_desc, 'cambiados_despues', v_despues, 'ya_deshecho', false, 'descartadas', v_desc);$b$,
   $a$  v_res := jsonb_build_object('lote', p_lote, 'deshechos', v_ok, 'cambiados_despues', v_despues, 'ya_deshecho', false);$a$);
+
+select pg_temp.volver329('public._inv_vinculos_lote_deshacer(uuid,uuid)',
+  $b$  if l.tipo = 'venta' then      -- 329: el turno antes de preguntar quién lleva la ficha: nadie publica un plato con ella mientras tanto
+    begin
+      perform public._recetario_turno_publicar();
+    exception when sqlstate '55P03' then
+      raise exception 'Otra persona está publicando recetas en este momento: no se deshizo nada. Probá de nuevo en unos segundos' using errcode = '55P03';
+    end;
+  end if;
+  -- los mismos candados que al ligar y en el mismo orden: códigos → ingredientes → productos → fichas$b$,
+  $a$  -- los mismos candados que al ligar y en el mismo orden: códigos → ingredientes → productos → fichas$a$,
+  $b$                 or exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente and p.id <> all (v_nuevos))
+                 or exists (select 1 from public._recetario_quien_lleva(array[v_rec]))      -- 329$b$,
+  $a$                 or exists (select 1 from public.inv_receta_pos p where p.receta_id = v_rec and p.vigente and p.id <> all (v_nuevos))$a$);
+
+select pg_temp.volver329('public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)',
+  $b$    if p_tipo = 'preparacion' and v_viejo.tipo <> 'preparacion' then      -- 329: con el turno, para que nadie deshaga la que sí lo dice
+      perform public._recetario_turno_publicar();
+      if public._recetario_sin_rinde(public._recetario_valen(array[p_id])) then
+        raise exception '«%» está publicada y no dice cuánto rinde: publicá primero una versión con su rinde y después pasala a preparación', v_viejo.nombre using errcode = '22023';
+      end if;
+    end if;
+    update public.inv_recetas set nombre = btrim(p_nombre)$b$,
+  $a$    update public.inv_recetas set nombre = btrim(p_nombre)$a$);
 
 select pg_temp.volver329('public.recetario_importar_lote(jsonb)',
   $b$  v_ins_creados int := 0; v_ins_conflicto int := 0; v_cambio int; v_listas uuid[]; v_frenada boolean;$b$,
@@ -115,6 +139,8 @@ select pg_temp.volver329('public.recetario_importar_lote(jsonb)',
 
 drop function pg_temp.volver329(text, text[]);
 drop function public._recetario_deshacer_incompleta(uuid[], uuid[], uuid[]);
+drop function public._recetario_quien_lleva(uuid[]);
+drop function public._recetario_sin_rinde(uuid[]);
 drop function public._recetario_valen(uuid[]);
 drop function public._recetario_escalones(jsonb);
 drop function public._recetario_contenido_subs(jsonb);
@@ -128,7 +154,9 @@ begin
       ('public.recetario_version_publicar(uuid,timestamptz)', '33670582b89651cb1bdc000ea94bf9ae'),
       ('public.recetario_importar_lote(jsonb)', '79c26ee4bb43488512581416e3dd4287'),
       ('public.recetario_propuestas_publicar(uuid,text,uuid[],text,date,jsonb)', '7007bb2c0cf011d4746aed26dee20ec1'),
-      ('public.inv_receta_lote_deshacer(uuid)', '00c53e4a1e0ed13e90fea6e3ac65480b')
+      ('public.inv_receta_lote_deshacer(uuid)', '00c53e4a1e0ed13e90fea6e3ac65480b'),
+      ('public._inv_vinculos_lote_deshacer(uuid,uuid)', '56a3e5e7c6ca99a74a9b09b835d9c927'),
+      ('public.recetario_receta_guardar(uuid,text,text,text,uuid,boolean,text)', '21c4de8d431f3074da422f4b7022c0f1')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(p.prosrc) is distinct from f.huella;

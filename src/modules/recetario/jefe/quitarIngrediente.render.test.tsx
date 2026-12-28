@@ -2,9 +2,10 @@
 // «Recetas por revisar»: cambiar el ingrediente, quitar lo que uno agregó y volver atrás (28-dic, el jefe de Barra en su
 // teléfono). Contra una base con las reglas de la 292. Todo ficticio.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import RecetasRevisar from './RecetasRevisar'
+import { FRENO } from '../../inventario/conteo/frenoToques'
 import { servidor292, tablet } from './servidor292.testutil'
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -30,7 +31,8 @@ const BARRA = () => ({
 
 type S = ReturnType<typeof servidor292>
 let u: ReturnType<typeof userEvent.setup>; let s: S; let t: ReturnType<typeof tablet>
-beforeEach(() => { localStorage.clear(); u = userEvent.setup(); s = servidor292(BARRA()); t = tablet(s) })
+const DE_VERDAD = { ...FRENO }
+beforeEach(() => { Object.assign(FRENO, { asentar: 0, doble: 0, pausa: 0 }); localStorage.clear(); u = userEvent.setup(); s = servidor292(BARRA()); t = tablet(s) })
 afterEach(cleanup)
 
 const montar = () => render(<RecetasRevisar fuente={t.fuente} area="barra" onSalir={() => {}} />)
@@ -51,7 +53,7 @@ const claveRev = () => Object.keys(localStorage).filter(k => k.startsWith('rec.j
 /** Lo guardado como lo dejaba la versión anterior de la app: sin los campos nuevos. */
 const comoAntes = () => claveRev().forEach(k => {
   const g = JSON.parse(localStorage.getItem(k)!)
-  for (const l of g.rev.lineas) { delete l.original; delete l.eraNoSe }
+  for (const l of g.rev.lineas) { delete l.original; delete l.eraNoSe; delete l.anterior }
   localStorage.setItem(k, JSON.stringify(g))
 })
 const JUGO = { insumo_id: ID(70), cantidad: 60, unidad: 'ml' }
@@ -171,7 +173,7 @@ describe('volver atrás', () => {
     await tocar(/Jugo/)
     expect(screen.queryByTestId('rj-volver')).toBeNull()   // sin cambios no hay a qué volver
     await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('máquina', 'Soda de máquina')
-    await tocar(/Soda de máquina/); await cifras('45')
+    await cifras('45')
     reabrir(); await abrir(/Trago Uno/)
     await tocar(/Soda de máquina/)
     expect(screen.getByTestId('rj-volver').textContent).toBe('Volver a como estaba: Jugo ficticio · 60 ml')
@@ -190,6 +192,159 @@ describe('volver atrás', () => {
     await u.click(screen.getByTestId('rj-enviar'))
     await waitFor(() => expect(s.enviados).toHaveLength(1))
     expect(s.guardados[0].cont).toEqual({ lineas: [JUGO], rinde: RINDE, dudas: [{ texto: 'No sé: «Agua · 500 ml»' }] })
+  })
+})
+
+describe('doble toque en «Quitar» y «Deshacer»', () => {
+  it('el segundo toque no borra el renglón que subió, y «Deshacer» lo repone en su lugar', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await agregar('tónica', 'Agua tónica 200 ml'); await cifras('2')
+    await agregar('máquina', 'Soda de máquina'); await cifras('20')
+    const antes = lineas()
+    Object.assign(FRENO, DE_VERDAD)
+    fireEvent.click(boton('Quitar Agua tónica 200 ml'))
+    fireEvent.click(boton('Quitar Soda de máquina'))       // lo que quedó bajo el dedo
+    expect(lineas().some(x => /tónica/.test(x))).toBe(false)
+    expect(lineas().some(x => /máquina/.test(x))).toBe(true)
+    expect(screen.getByTestId('rj-quitada').textContent).toMatch(/Quitaste: Agua tónica 200 ml/)
+    await new Promise(x => setTimeout(x, DE_VERDAD.asentar + DE_VERDAD.pausa + 100))   // pasada la ráfaga, sí
+    fireEvent.click(screen.getByTestId('rj-deshacer'))
+    expect(lineas()).toEqual(antes)
+    expect(screen.queryByTestId('rj-quitada')).toBeNull()
+  })
+
+  it('quitados dos, se reponen los dos en orden, y lo enviado los lleva', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await u.click(screen.getByTestId('rj-sacar'))
+    await agregar('tónica', 'Agua tónica 200 ml'); await cifras('2')
+    await agregar('máquina', 'Soda de máquina'); await cifras('20')
+    const antes = lineas()
+    await u.click(boton('Quitar Agua tónica 200 ml')); await u.click(boton('Quitar Soda de máquina'))
+    await u.click(screen.getByTestId('rj-deshacer')); await u.click(screen.getByTestId('rj-deshacer'))
+    expect(lineas()).toEqual(antes)
+    await u.click(screen.getByTestId('rj-enviar'))
+    await waitFor(() => expect(s.enviados).toHaveLength(1))
+    expect(s.guardados[0].cont).toEqual({ lineas: [JUGO, { insumo_id: ID(72), cantidad: 2, unidad: 'ud' }, { insumo_id: ID(73), cantidad: 20, unidad: 'ml' }], rinde: RINDE, dudas: [] })
+  })
+})
+
+describe('la cantidad es de su ingrediente', () => {
+  it('«Agua» → vidrio, 3 unidades → tónica: vuelve a pedir «¿cuánto?» con lo anterior de ayuda', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await buscarYElegir('soda 350', 'Agua soda 350 ml (vidrio)'); await cifras('3')
+    await tocar(/Agua soda/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('tónica', 'Agua tónica 200 ml')
+    expect(screen.getByTestId('rj-tecleado').textContent).toBe('—')
+    expect(screen.getByTestId('rj-anterior').textContent).toMatch(/Agua soda 350 ml \(vidrio\) · 3 unidad/)
+    await u.click(boton('Cerrar'))
+    expect(lineas().find(x => /tónica/.test(x))).toMatch(/¿cuánto\?/)
+    expect((screen.getByTestId('rj-enviar') as HTMLButtonElement).disabled).toBe(true)
+    await tocar(/tónica/); expect(screen.getByTestId('rj-anterior')).toBeTruthy()
+    await cifras('1')
+    await u.click(screen.getByTestId('rj-enviar'))
+    await waitFor(() => expect(s.enviados).toHaveLength(1))
+    expect(s.guardados[0].cont).toEqual({ lineas: [JUGO, { insumo_id: ID(72), cantidad: 1, unidad: 'ud' }], rinde: RINDE, dudas: [] })
+  })
+
+  it('la de la ficha para un renglón sin identificar se conserva mientras se busca cuál es', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await buscarYElegir('máquina', 'Soda de máquina')
+    expect(lineas().find(x => /máquina/.test(x))).toMatch(/500 ml/)
+    await tocar(/máquina/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('jugo', 'Jugo ficticio')
+    expect(lineas()[1]).toMatch(/Jugo ficticio.*500 ml/)
+  })
+
+  it('cambiar un renglón de la ficha no le pasa su cantidad ni su nota al nuevo; volver a elegir el de antes, sí las trae', async () => {
+    const c = BARRA(); (c.fichas[0].lineas[0] as Record<string, unknown>).nota = 'recién exprimido'
+    s = servidor292(c); t = tablet(s)
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await u.click(screen.getByTestId('rj-sacar'))
+    await tocar(/Jugo/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('máquina', 'Soda de máquina')
+    expect(screen.getByTestId('rj-anterior').textContent).toMatch(/Jugo ficticio · 60 ml/)
+    await cifras('45')
+    const cont = () => JSON.parse(localStorage.getItem(claveRev()[0])!).rev.lineas[0]
+    expect([cont().ref.nombre, cont().cantidad, cont().nota]).toEqual(['Soda de máquina', 45, null])
+    await tocar(/Soda de máquina/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('jugo', 'Jugo ficticio')
+    expect([cont().cantidad, cont().nota]).toEqual([60, 'recién exprimido'])
+  })
+})
+
+describe('borrador de la versión anterior', () => {
+  it('«Volver a como estaba» trae lo de la ficha, no lo mal elegido', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await buscarYElegir('soda 350', 'Agua soda 350 ml (vidrio)'); await cifras('3')
+    comoAntes(); reabrir(); await abrir(/Trago Uno/)
+    await tocar(/Agua soda/)
+    expect(screen.getByTestId('rj-volver').textContent).toBe('Volver a como estaba: «Agua · 500 ml»')
+    await u.click(screen.getByTestId('rj-volver'))
+    expect(lineas()[1]).toMatch(/¿cuál es\?/)
+  })
+  it('si sus renglones ya no son los de la ficha, no ofrece volver a algo inventado', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await buscarYElegir('soda 350', 'Agua soda 350 ml (vidrio)'); await cifras('3')
+    comoAntes()
+    const k = claveRev()[0]; const g = JSON.parse(localStorage.getItem(k)!)
+    g.rev.lineas[1].dicho = 'Otra cosa'; localStorage.setItem(k, JSON.stringify(g))
+    reabrir(); await abrir(/Trago Uno/); await tocar(/Agua soda/); await cifras('4'); await tocar(/Agua soda/)
+    expect(screen.queryByTestId('rj-volver')).toBeNull()
+  })
+})
+
+describe('«No sé»', () => {
+  it('tras elegir mal, la duda dice lo elegido y lo que dice la ficha', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await buscarYElegir('soda 350', 'Agua soda 350 ml (vidrio)'); await u.click(boton('No sé'))
+    await u.click(screen.getByTestId('rj-enviar'))
+    await waitFor(() => expect(s.enviados).toHaveLength(1))
+    expect((s.guardados[0].cont as { dudas: unknown }).dudas).toEqual([{ texto: 'No sé cuánto: «Agua soda 350 ml (vidrio)». En la ficha dice: «Agua · 500 ml»' }])
+  })
+  it('al cambiar un renglón de la ficha y no saber cuál, nombra el de la ficha', async () => {
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await u.click(screen.getByTestId('rj-sacar'))
+    await tocar(/Jugo/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('máquina', 'Soda de máquina')
+    await u.click(boton('Cambiar el ingrediente')); await u.click(boton('No sé'))
+    await u.click(screen.getByTestId('rj-enviar'))
+    await waitFor(() => expect(s.enviados).toHaveLength(1))
+    expect(s.guardados[0].cont).toEqual({ lineas: [], rinde: RINDE, dudas: [{ texto: 'No sé: «Jugo ficticio»' }] })
+  })
+  it('devuelta con una duda: volver a tocar «No sé» no la anida, ni «sin escribir»', async () => {
+    const d = 'No sé: «Agua · 500 ml»'
+    s.poner(T1, 'devuelta', { cont: { lineas: [JUGO], rinde: RINDE, dudas: [{ texto: d }] } })
+    montar(); await abrir(/Trago Uno/)
+    await tocar(/Agua/); await u.click(boton('No sé'))
+    const duda = () => JSON.parse(localStorage.getItem(claveRev()[0])!).rev.lineas[1].dudaTexto
+    expect(duda()).toBe(d)
+    await tocar(/Agua/); await u.click(boton(/sin escribir$/))
+    expect(duda()).toBe('Es una preparación nuestra sin escribir: «Agua · 500 ml»')
+  })
+})
+
+describe('cuándo deja de haber algo corregido', () => {
+  it('con el rinde cambiado, quitar no borra lo corregido', async () => {
+    montar(); await u.click(await screen.findByRole('button', { name: /^Publicadas/ })); await abrir(/Trago Dos/)
+    await u.click(screen.getByTestId('rj-cambio-algo'))
+    await u.click(screen.getByTestId('rj-rinde')); await u.click(boton('2')); await u.click(boton('Listo'))
+    await agregar('máquina', 'Soda de máquina'); await u.click(boton('Cerrar'))
+    await u.click(boton('Quitar Soda de máquina'))
+    expect(claveRev()).toHaveLength(1)
+    expect(screen.getByTestId('rj-rinde').textContent).toMatch(/2 porción/)
+  })
+  it('si ya se había enviado, quitar no olvida ese envío', async () => {
+    montar(); await u.click(await screen.findByRole('button', { name: /^Publicadas/ })); await abrir(/Trago Dos/)
+    await u.click(screen.getByTestId('rj-cambio-algo')); await u.click(screen.getByTestId('rj-enviar'))
+    await waitFor(() => expect(s.enviados).toHaveLength(1))
+    t.senal = 'sin'; reabrir()
+    await u.click(await screen.findByRole('button', { name: /^Enviadas/ })); await abrir(/Trago Dos/)
+    await agregar('máquina', 'Soda de máquina'); await u.click(boton('Cerrar'))
+    await u.click(boton('Quitar Soda de máquina'))
+    expect(JSON.parse(localStorage.getItem(claveRev()[0])!).intentos).toHaveLength(1)
+  })
+  it('al cambiar el ingrediente se va «respondido en la encuesta»', async () => {
+    const c = BARRA(); c.fichas[0].respuestas = [{ clave: 'linea:1:cual', tipo: 'insumo', insumo_id: ID(73) }] as never
+    s = servidor292(c); t = tablet(s)
+    montar(); await abrir(/Trago Uno/)
+    expect(screen.getByTestId('rj-de-encuesta')).toBeTruthy()
+    await tocar(/Soda de máquina/); await u.click(boton('Cambiar el ingrediente')); await buscarYElegir('tónica', 'Agua tónica 200 ml'); await cifras('1')
+    expect(screen.queryByTestId('rj-de-encuesta')).toBeNull()
   })
 })
 

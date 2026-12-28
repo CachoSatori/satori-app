@@ -9,12 +9,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Poi
 /** ms. `asentar`: menos de lo que se tarda en leer lo que apareció. Las pruebas que tocan sin pausa los ponen en 0. */
 export const FRENO = { asentar: 400, doble: 350, pausa: 600 }
 
-export function useFrenoToques({ revisando, forma, producto }: {
+export function useFrenoToques({ revisando, forma, producto, alAbrir = true }: {
   revisando: boolean
   /** Qué hay en pantalla (teclado, cuál pregunta, buscador): cuando cambia, se asienta. Lo que sale de «cargando…» no se
    *  asienta (no lo trajo un toque: llegó la lista). */
   forma: string
   producto: string | null
+  /** `false`: al montarse no se asienta, solo cuando cambia `forma` (Recetas por revisar: «Quitar»). */
+  alAbrir?: boolean
 }) {
   const hasta = useRef(-Infinity)
   const nacioFrenado = useRef(false)
@@ -25,9 +27,9 @@ export function useFrenoToques({ revisando, forma, producto }: {
 
   const previa = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (!(previa.current ?? forma).startsWith('cargando')) hasta.current = Math.max(hasta.current, performance.now() + FRENO.asentar)
+    if ((alAbrir || previa.current !== null) && !(previa.current ?? forma).startsWith('cargando')) hasta.current = Math.max(hasta.current, performance.now() + FRENO.asentar)
     previa.current = forma
-  }, [forma])
+  }, [forma, alAbrir])
   useEffect(() => () => window.clearTimeout(reloj.current), [])
 
   const frenado = (t: EventTarget) => performance.now() < hasta.current

@@ -216,12 +216,14 @@ export interface LineaRev {
   nombreFicha?: string | null
   /** Texto de la duda para el dueño cuando no es un «No sé» a secas (p. ej. «es una preparación sin escribir»). */
   dudaTexto?: string | null
-  /** Cómo estaba el renglón antes del primer cambio («Volver a como estaba»). Solo en la tablet: no se manda. */
+  /** Cómo estaba el renglón al abrir la ficha («Volver a como estaba»; `conOriginales`). Solo en la tablet: no se manda. */
   original?: FotoLinea
   /** Era un «No sé» cuando se marcó «No lleva» (para que «Sí lleva» lo deje igual). Solo en la tablet. */
   eraNoSe?: boolean
+  /** «Agua soda · 3 unidad»: lo que decía antes de cambiar el ingrediente, de ayuda en «¿cuánto?». Solo en la tablet. */
+  anterior?: string | null
 }
-export type FotoLinea = Pick<LineaRev, 'ref' | 'cantidad' | 'unidad' | 'noLleva' | 'noSe' | 'deEncuesta'> & { dudaTexto: string | null }
+export type FotoLinea = Pick<LineaRev, 'ref' | 'cantidad' | 'unidad' | 'noLleva' | 'noSe' | 'deEncuesta' | 'nota'> & { dudaTexto: string | null }
 export interface Revision {
   lineas: LineaRev[]
   rinde: { cantidad: number; unidad: UnidadReceta } | null
@@ -332,16 +334,28 @@ export function lineaAgregada(ref: Ref, unidad: UnidadReceta, lineas: readonly L
   return { k: `n${t.toString(36)}`, ref, cantidad: null, unidad, noLleva: false, noSe: false, hueco: 'cuanto', dicho: null, deEncuesta: false, antes: null, nota: null }
 }
 const foto = (l: LineaRev): FotoLinea =>
-  ({ ref: l.ref, cantidad: l.cantidad, unidad: l.unidad, noLleva: l.noLleva, noSe: l.noSe, deEncuesta: l.deEncuesta, dudaTexto: l.dudaTexto ?? null })
-/** Aplica un cambio y recuerda cómo estaba antes del primero. Lo agregado no lo necesita: se quita. */
-export const cambiarLinea = (l: LineaRev, cambio: Partial<LineaRev>): LineaRev =>
-  ({ ...l, ...cambio, ...(esAgregada(l) ? {} : { original: l.original ?? foto(l) }) })
-export const marcarNoLleva = (l: LineaRev): LineaRev => cambiarLinea(l, { noLleva: true, noSe: false, eraNoSe: l.noSe })
+  ({ ref: l.ref, cantidad: l.cantidad, unidad: l.unidad, noLleva: l.noLleva, noSe: l.noSe, deEncuesta: l.deEncuesta, nota: l.nota, dudaTexto: l.dudaTexto ?? null })
+/**
+ * Le pone a cada renglón que venía cómo estaba al abrir la ficha. Un borrador de la versión anterior no lo trae: se toma de la
+ * ficha, solo si sus renglones son los mismos (lo que nunca cambia al corregir). Si no se puede saber, no se ofrece volver.
+ */
+export function conOriginales(rev: Revision, inicial: Revision): Revision {
+  const venian = rev.lineas.filter(l => !esAgregada(l))
+  if (venian.every(l => l.original)) return rev
+  const fijo = (ls: readonly LineaRev[]) => JSON.stringify(ls.map(l => [l.k, l.hueco, l.dicho, l.antes, l.nombreFicha ?? null]))
+  if (fijo(venian) !== fijo(inicial.lineas)) return rev
+  const de = new Map(inicial.lineas.map(l => [l.k, foto(l)]))
+  return { ...rev, lineas: rev.lineas.map(l => (esAgregada(l) || l.original ? l : { ...l, original: de.get(l.k) })) }
+}
+export const marcarNoLleva = (l: LineaRev): LineaRev => ({ ...l, noLleva: true, noSe: false, eraNoSe: l.noSe })
 /** Deshace «No lleva»: vuelve lo último que tenía el renglón. */
 export const siLleva = (l: LineaRev): LineaRev => ({ ...l, noLleva: false, noSe: l.eraNoSe === true, eraNoSe: undefined })
 /** ¿Hay algo a lo que volver? (se cambió y ahora no está igual) */
 export const cambiada = (l: LineaRev): boolean => !!l.original && JSON.stringify(foto(l)) !== JSON.stringify(l.original)
-export const volverAComoEstaba = (l: LineaRev): LineaRev => (l.original ? { ...l, ...l.original, original: undefined, eraNoSe: undefined } : l)
+export const volverAComoEstaba = (l: LineaRev): LineaRev => (l.original ? { ...l, ...l.original, eraNoSe: undefined, anterior: undefined } : l)
+export const mismoRef = (x: Ref | null, y: Ref | null): boolean =>
+  (!x || !y ? x === y : x.tipo === 'nuevo' || y.tipo === 'nuevo' ? x.tipo === y.tipo && x.nombre === y.nombre && 'medida' in y && 'medida' in x && x.medida === y.medida
+    : x.tipo === y.tipo && x.id === y.id)
 /** ¿Es lo mismo que se abrió? Entonces no hay nada corregido que guardar. */
 export function mismaRevision(x: Revision, y: Revision): boolean {
   const t = (r: Revision) => JSON.stringify([r.lineas.map(l => [l.k, foto(l)]), r.rinde, r.rindeHueco])

@@ -58,8 +58,20 @@ De las 13, dos tienen más de 30 días y hoy no se ven.
 | Resolver una, 72 tarjetas | 10 ms | 113 ms |
 | Número del Inicio, 600 tarjetas (cerca de un año a este ritmo) | 390–650 ms | 1,3–1,6 s |
 
-Suma cerca de 1,5 ms por tarjeta vieja que no resolvió una persona, y las que da por buenas la app se vuelven a mirar siempre. Máquina
-compartida: los tiempos son orientativos. **Falta la medición en staging** (P2), que se hace antes de pedir la firma.
+En esta máquina suma cerca de 1,5 ms por tarjeta vieja que no resolvió una persona. **En prod cuesta más: de 5 a 11 ms por tarjeta** (medido por
+el verificador, solo lectura). Las que da por buenas la app se vuelven a mirar siempre, así que crece con ellas: con unas 600 serían de 3 a 6 s,
+**sumados** a lo que ya tarda el Inicio (5,7 s en frío, con corte a los 8 s).
+
+**Hasta cuántas aguanta:** quedan 2,3 s de margen, o sea unas **200 tarjetas** a 11 ms (unas 460 a 5 ms). El 28-dic eran 57. Al ritmo de hoy
+(72 en 45 días), las 200 llegan en unos tres meses. Antes de eso hay que dejar de recalcular las viejas que ya dieron bien (pendiente en el PR).
+
+## Condición antes de la firma (staging, P2)
+Pendiente. Medir el número del Inicio (`club_excepciones_abiertas`) **en frío**, con la 331 puesta y el volumen de facturas de prod:
+
+1. Con las tarjetas de hoy (72, 57 sin resolver por una persona).
+2. Con unas 600 inventadas.
+
+**Criterio:** si con las de hoy pasa de **6,5 s**, no se firma y se arregla antes. La medición con 600 dice cuándo hace falta el arreglo de arriba.
 
 ## Después
 1. Ledger: una fila `331`. Huellas de «después». «Supabase Preview» en success.

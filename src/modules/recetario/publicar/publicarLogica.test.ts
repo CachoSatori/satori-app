@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avisoTexto, comparar, fraseDeshacer, fraseLote, marcadaPorDefecto, parsearDeshacer, parsearPropuestas,
   parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable, estaMarcada,
-  firmaLote, vistasDe, armarMarcas, conLoQueLleva, idSiguiente, llevaTexto, porToque, proximaTanda, sinMandarTexto, trabaDeshacer, trabaPropia, type Eleccion,
+  firmaLote, vistasDe, armarMarcas, conLoQueLleva, idSiguiente, llevaTexto, porToque, proximaTanda, sinMandarTexto, nombresTexto, trabaDeshacer, trabaPropia, type Eleccion,
 } from './publicarLogica'
 
 import { propuestaCruda } from './propuestasFicticias.testutil'
@@ -220,6 +220,10 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
     expect(ids(ps(f('x', [], { receta: rec('reventa'), rinde_antes: null })))).toEqual(['p-x'])
     expect(ids(ps(f('x', [], { accion: 'se_compra_hecha' })))).toEqual(['p-x'])
   })
+  it('un lote se reconoce por los nombres de sus fichas', () => {
+    expect(nombresTexto(['A', 'B'])).toBe('A, B')
+    expect(nombresTexto(['A', 'B', 'C', 'D', 'E'])).toBe('A, B, C y 2 más')
+  })
   it('deshacer: no deja publicado un incompleto, ni vuelve a uno de antes; lo que ya estaba incompleto no lo frena', () => {
     const T = ['2026-12-21T10:00:00Z', '2026-12-21T11:00:00Z', '2026-12-21T12:00:00Z']
     const pub = (r: string, t: number, subs: string[] = [], over = {}) => f(r, subs, { id: `p-${r}-${t}`, estado: 'publicada', actualizado_en: T[t], ...over })
@@ -232,6 +236,12 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
     expect(trabaDeshacer(dos, ['L1', 'L0'])).toBeNull()
     // la salsa tiene otra versión publicada, antes o después: deshacer no la deja sin publicar
     expect(trabaDeshacer(listas([1, 1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')), pub('salsa', 2)), ['L2'])).toBeNull()
+    // reenviada igual («sin_cambios»): las dos revisiones son la misma versión, y deshacer la primera deja al plato sin salsa
+    const igual = listas([1, 1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')), pub('salsa', 2))
+    expect(trabaDeshacer(igual, ['L0'])).toMatchObject({ receta: 'salsa', texto: expect.stringMatching(/^No se puede deshacer: «salsa» se volvió a publicar después\. Deshacé primero el lote del 21-dic.*6:00.*\(«salsa»\)\.$/) as string })
+    expect(trabaDeshacer(igual, ['L0', 'L2'])).toMatchObject({ receta: 'plato' })
+    // el lote del plato ya no está (más de 30 días): no manda a deshacer algo que no se ve
+    expect(trabaDeshacer({ ...dos, lotes: dos.lotes.slice(0, 1) }, ['L0'])!.texto).toMatch(/ese lote ya no se puede deshacer/)
     // volvería a valer el plato de antes, incompleto
     expect(trabaDeshacer(listas([1, 1], pub('plato', 0, ['salsa']), pub('plato', 1)), ['L1'])).toMatchObject({ receta: 'salsa' })
     expect(trabaDeshacer(listas([1, 1], pub('plato', 0), pub('plato', 1)), ['L1'])).toBeNull()

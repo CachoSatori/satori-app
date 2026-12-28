@@ -156,6 +156,11 @@ export default function RecetarioImportar() {
                 ¿Importar {rp.fichas} fichas ({rp.completas} se publican; el resto queda como borrador) a la base de la marca?
                 Es una sola transacción: si algo falla, no cambia nada.
               </p>
+              {rp.completas > 0 && (
+                <p data-testid="aviso-deshechas" style={{ marginBottom: '0.5rem', color: 'var(--c-oro-texto)' }}>
+                  Ojo: si en «Para publicar» deshiciste una preparación, publicala antes de importar. Acá no se revisa, y un plato puede quedar publicado sin ella.
+                </p>
+              )}
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button className="tips-btn" disabled={enviando} onClick={() => void importar()}>
                   {enviando ? 'Importando…' : 'Sí, importar'}

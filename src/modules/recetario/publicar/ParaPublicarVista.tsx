@@ -15,7 +15,7 @@ import {
   deshacerLote, devolverPropuesta, leerPropuestas, misLocales, nuevoIdLote, publicarLote, sacarDeUso, activarEnLocal,
 } from '../../../shared/api/recetarioPublicar'
 import {
-  ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, conLoQueLleva, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, idSiguiente, llevaTexto,
+  ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, conLoQueLleva, cuando, fichasDelLote, nombresTexto, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, idSiguiente, llevaTexto,
   motivoSacarDeUso, pideSacarDeUso, porToque, proximaTanda, resultadoTexto, resumenCambios, sinMandarTexto, trabaDeshacer, trabaPropia, TRABA_TXT,
   type Eleccion, type Falta, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
@@ -25,13 +25,6 @@ type Vista = 'enviada' | 'devuelta' | 'publicada'
 const AREA_TXT: Record<string, string> = { cocina: 'Cocina', sushi: 'Sushi', barra: 'Barra' }
 const LOCAL_TXT: Record<string, string> = { 'santa-teresa': 'Santa Teresa', nosara: 'Nosara' }
 
-const cuando = (iso: string | null) => {
-  if (!iso) return ''
-  try {
-    const f = new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-    return f.format(new Date(iso))
-  } catch { return '' }
-}
 const pct = (n: number) => `${new Intl.NumberFormat('es-CR', { maximumFractionDigits: 1 }).format(n)} %`
 
 const chip = (activo: boolean): React.CSSProperties => ({
@@ -477,7 +470,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onVerFicha, onOcupado 
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {toques.map(g => { const n = g.reduce((t, l) => t + l.publicadas, 0); return (
               <li key={g[0].id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
-                <span>{cuando(g[0].hechoEn)} · {n === 1 ? '1 ficha' : `${n} fichas`}{g[0].yo ? ' · lo hiciste vos' : ''}</span>
+                <span>{cuando(g[0].hechoEn)} · {n === 1 ? '1 ficha' : `${n} fichas`}{g[0].yo ? ' · lo hiciste vos' : ''}
+                  <span style={{ display: 'block', color: 'var(--c-gris)' }}>{nombresTexto(g.flatMap(l => fichasDelLote(datos.propuestas, l)).map(p => p.nombre))}</span>
+                </span>
                 {botonDeshacer(g.map(l => l.id))}
               </li>
             )})}

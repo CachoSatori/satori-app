@@ -250,26 +250,47 @@ export const sinMandarTexto = (p: Propuesta | undefined, pedidas: ReadonlySet<st
   return `no se publicó porque lleva ${partes.filter(Boolean).join(' y ')}. Sigue en la lista.`
 }
 
+export const cuando = (iso: string | null): string => {
+  if (!iso) return ''
+  try {
+    return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+  } catch { return '' }
+}
+/** Las fichas que publicó un lote: la base las marca en la misma transacción, con la misma hora (`actualizado_en` = `hecho_en`). */
+export const fichasDelLote = (ps: readonly Propuesta[], l: Pick<Lote, 'hechoEn'>): Propuesta[] =>
+  ps.filter(p => p.estado === 'publicada' && p.actualizadoEn === l.hechoEn)
+/** «Plato A, Plato B, Plato C y 4 más»: para reconocer un lote. */
+export const nombresTexto = (ns: readonly string[]): string => (ns.length > 4 ? `${ns.slice(0, 3).join(', ')} y ${ns.length - 3} más` : ns.join(', '))
+
 /**
  * Por qué no se puede deshacer un toque; null = se puede. Deshacer saca lo que el toque publicó y vuelve a valer lo de antes: no
  * puede quedar publicada una ficha que lleva una preparación sin publicar. `receta` = la ficha para ir a mirar.
- * Qué fichas son del lote: la base las publica en la misma transacción, con la misma hora (`actualizado_en` = `hecho_en`). Si no
- * dan las que el lote dice, no se sabe, y no se deshace. Un lote que ya no está en la lista lo contesta la base («ya deshecho»).
+ *   · Si las fichas de un lote no dan las que el lote dice, no se sabe, y no se deshace. Un lote que ya no está en la lista lo
+ *     contesta la base («ya deshecho»).
+ *   · Si una ficha se volvió a publicar después, primero va ese lote. Reenviada IGUAL, la base contesta «sin_cambios» y las dos
+ *     revisiones apuntan a la misma versión: deshacer la primera la saca aunque la segunda siga diciendo «publicada».
  */
 export function trabaDeshacer(d: Pick<ListaPropuestas, 'propuestas' | 'lotes'>, ids: readonly string[]): { texto: string; receta: string | null } | null {
   const publicadas = d.propuestas.filter(p => p.estado === 'publicada')
+  const primero = (p: Propuesta) => (d.lotes.some(l => l.hechoEn === p.actualizadoEn)
+    ? `Deshacé primero el lote del ${cuando(p.actualizadoEn)} («${p.nombre}»).`
+    : `«${p.nombre}» se publicó el ${cuando(p.actualizadoEn)} y ese lote ya no se puede deshacer.`)
   const salen = new Set<Propuesta>()
   for (const l of d.lotes.filter(x => ids.includes(x.id))) {
-    const suyas = publicadas.filter(p => p.actualizadoEn === l.hechoEn)
+    const suyas = fichasDelLote(publicadas, l)
     if (suyas.length !== l.publicadas) return { texto: 'No se pudo leer qué fichas quedarían incompletas, y sin eso no se deshace.', receta: null }
     for (const p of suyas) salen.add(p)
   }
   const queda = new Map<string, Propuesta>()   // por ficha, la última que sigue publicada
   for (const p of publicadas) if (!salen.has(p) && (p.actualizadoEn ?? '') >= (queda.get(p.recetaId)?.actualizadoEn ?? '')) queda.set(p.recetaId, p)
+  for (const p of salen) {
+    const otra = queda.get(p.recetaId)
+    if (otra && (otra.actualizadoEn ?? '') > (p.actualizadoEn ?? '')) return { texto: `No se puede deshacer: «${p.nombre}» se volvió a publicar después. ${primero(otra)}`, receta: p.recetaId }
+  }
   const fuera = new Set([...salen].map(p => p.recetaId))
   for (const p of queda.values()) {
     const suya = p.ahora.find(l => l.subId !== null && fuera.has(l.subId) && !queda.has(l.subId))
-    if (suya) return { texto: `No se puede deshacer: «${p.nombre}» está publicada y lleva «${suya.nombre}». Deshacé primero el lote de «${p.nombre}».`, receta: p.recetaId }
+    if (suya) return { texto: `No se puede deshacer: «${p.nombre}» está publicada y lleva «${suya.nombre}». ${primero(p)}`, receta: p.recetaId }
     if (!fuera.has(p.recetaId)) continue       // ya estaba publicada y sigue igual: no se toca
     if (p.ilegible) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes y no se pudo leer si está completa.`, receta: null }
     const falta = p.ahora.find(l => l.subSinPublicar)

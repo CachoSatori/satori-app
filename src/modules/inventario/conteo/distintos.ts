@@ -17,3 +17,13 @@ export function conDistintos(valores: Readonly<Record<string, ValorLinea>>, ds: 
   for (const [id, d] of Object.entries(ds)) if (esDistinto(out[id], d) && !out[id].fuera) out[id] = { ...out[id], fuera: true }
   return out
 }
+
+/** En un reconteo no se dice qué número era raro: los valores, sin la marca. Lo decide el envío. */
+export const sinMarcas = (valores: Readonly<Record<string, ValorLinea>>): Record<string, ValorLinea> =>
+  Object.fromEntries(Object.entries(valores).map(([id, v]) => [id, v.fuera && !v.fuera_confirmado ? { ...v, fuera: false } : v]))
+
+/** Una pregunta a la base que todavía no volvió. */
+export interface Consulta {
+  lugar: string; fecha: string; producto: string; cantidad: number
+  respuesta: Promise<{ ok: true; data: { fuera: boolean; fecha: string | null; cantidad: number | null } } | { ok: false }>
+}

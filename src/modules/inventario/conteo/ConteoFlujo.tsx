@@ -11,7 +11,7 @@
 // devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
@@ -34,7 +34,7 @@ import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
 import { CerrarConteo, EstadoCierreArea, NumerosQueNoEntraron, type FuenteCierre } from './CerrarConteo'
 import { cerrado, noEntraron, sinMandar, type SinMandar } from './cierreLogica'
 import { useCierre } from './useCierre'
-import { conDistintos, esDistinto, type Distintos } from './distintos'
+import { conDistintos, esDistinto, sinMarcas, type Consulta, type Distintos } from './distintos'
 import { useAlLado } from './useAlLado'
 import './conteo.css'
 
@@ -195,6 +195,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const aConfirmar = cola.filter(i => i.estado === 'confirmar')
   const lugar = catalogo?.lugares.find(l => l.id === lugarId) ?? null
   const alLado = useAlLado(fuente.modo === 'aparato')
+  /** Consultas de «muy distinto» sin contestar, de todos los lugares: si se sale de uno y se vuelve, la respuesta igual llega a su fila. */
+  const consultas = useRef(new Set<Consulta>())
   const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
   // 307: donde hay cierre del jefe, lo que traba el área es el CIERRE (de la base, para todos los aparatos), no «terminada»
@@ -216,7 +218,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     ...cola.filter(i => i.envio.lugar_id === l && i.fecha_catalogo === fecha && i.local === catalogo?.local
       && (soloCola ? i.estado === 'pendiente' : i.estado !== 'rechazado')).map(i => respuestasDe(i.envio)),
   ]
-  const borradorDe = (l: LugarConteo) => (catalogo ? leerBorradorVigente(fuente.modo, catalogo.local, l, catalogo.fecha_conteo) : null)
+  const borradorDe = (l: LugarConteo) => {
+    const b = catalogo ? leerBorradorVigente(fuente.modo, catalogo.local, l, catalogo.fecha_conteo) : null
+    return b && l.envio?.reconteo ? { ...b, valores: sinMarcas(b.valores) } : b      // en un reconteo, ni «Terminar» da la pista
+  }
   // 254: aprobado y sin reconteo pedido = cerrado (la base rechazaría un envío nuevo). B3: área terminada en este
   // aparato = solo se entra a lo que el encargado mandó a volver a contar.
   // 302 · ronda 3: también a un lugar que en la base quedó a medias (un reconteo que se mandó por partes, o un producto que
@@ -487,7 +492,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
         </section>
       ) : (
-        <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
+        <PantallaLugar key={lugar.id} consultas={consultas} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           enCamino={enCamino(lugar.id, catalogo.fecha_conteo)} borrador={borradorDe(lugar)?.valores ?? null}
           proximo={catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(sePuedeEntrar) ?? null}
@@ -720,7 +725,8 @@ export const NO_SE_GUARDO_EN_APARATO = 'No se pudo guardar en este aparato (memo
 
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo con «Terminar conteo». Hasta entonces sigue valiendo el conteo aprobado.'
 
-function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
+function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
+  consultas: RefObject<Set<Consulta>>
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date
   enCamino: Respuesta[][]; borrador: Readonly<Record<string, ValorLinea>> | null; proximo: LugarConteo | null; abrirEn: string | null
@@ -734,9 +740,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const [anotados, setValores] = useState<Record<string, ValorLinea>>(() => valoresIniciales(lugar, borrador, enCamino))
   /** Lo que la base contestó de fondo que es muy distinto. La marca sale de comparar, no se escribe sobre lo tecleado. */
   const [distintos, setDistintos] = useState<Distintos>({})
-  const valores = useMemo(() => conDistintos(anotados, distintos), [anotados, distintos])
-  // Reconteo pedido: se cuenta sin pistas. No se pregunta ni se dice «muy distinto» mientras cuenta; lo revisa el envío.
+  // Reconteo pedido (también si el pedido llega con el lugar abierto): se cuenta sin pistas. No se pregunta, no se marca ni se
+  // muestra «la vez pasada»; lo revisa el envío.
   const sinPistas = !!lugar.envio?.reconteo
+  const valores = useMemo(() => (sinPistas ? sinMarcas(anotados) : conDistintos(anotados, distintos)), [anotados, distintos, sinPistas])
   // 267 · A1: lo TOCADO en este aparato desde el último «Guardar». Solo eso va al borrador y al envío: lo que vino de la
   // base no se vuelve a mandar (si otro aparato lo corrige, 12 → 3, este no lo pisa con su 12 viejo).
   const [tocados, setTocados] = useState<ReadonlySet<string>>(() =>
@@ -752,7 +759,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     return p ? alAbrir(p, valores[p.id]) : null
   })
   const activo = teclado?.producto ?? null
-  const [pregunta, setPregunta] = useState<Pregunta | null>(null)
+  const [preguntaDe, setPregunta] = useState<Pregunta | null>(null)
+  const pregunta = sinPistas && preguntaDe?.tipo === 'fuera' ? null : preguntaDe
   const [aviso, setAviso] = useState<{ texto: string; productos: string[] } | null>(null)
   const [enviando, setEnviando] = useState(false)
   // 302: la lista «falta responder» que se abre al tocar «Guardar y seguir»
@@ -808,15 +816,14 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     window.addEventListener('resize', medir)
     return () => { ro?.disconnect(); window.removeEventListener('resize', medir) }
   }, [])
-  // lado a lado: al abrir el lugar, la lista usa todo el alto (lo de arriba de la pantalla queda subiendo)
+  // lado a lado: al abrir el lugar se arranca desde arriba, con los avisos (p. ej. números «a confirmar» del lugar anterior) a la vista
   const alLado = useAlLado(fuente.modo === 'aparato')
-  const pantalla = useRef<HTMLElement>(null)
-  useEffect(() => { if (alLado && !preguntando) pantalla.current?.scrollIntoView?.({ block: 'start' }) }, [alLado, preguntando])
+  useEffect(() => { if (alLado) window.scrollTo(0, 0) }, [alLado])
   // el producto activo queda a la vista: arriba de la hoja (scroll-margin-bottom = --cnt-hoja-alto) o, lado a lado, con los dos que siguen
   useEffect(() => {
     if (!activo) return
     filas.current.get(activo)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-  }, [activo, altoHoja, saltar])
+  }, [activo, altoHoja, saltar, preguntando])      // también al volver de «falta responder»
 
   const abrir = (p: ProductoConteo, sumando = false) => {
     if (producto && teclado?.tecleado) consultar(producto, valores[producto.id] ?? VACIO)      // se fue sin «Listo»: también se pregunta
@@ -895,20 +902,34 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const consultar = (p: ProductoConteo, v: ValorLinea) => {
     const cantidad = v.cantidad
     if (sinPistas || cantidad === null || v.fuera_confirmado || pendienteDe(v, p) !== null || preguntado.current.get(p.id) === cantidad) return
-    preguntado.current.set(p.id, cantidad)
-    const olvidar = () => { if (preguntado.current.get(p.id) === cantidad) preguntado.current.delete(p.id) }
+    const c: Consulta = { lugar: lugar.id, fecha, producto: p.id, cantidad, respuesta: fuente.vezPasada(lugar.id, p.id, cantidad).catch(() => ({ ok: false as const })) }
+    consultas.current.add(c)
+    void c.respuesta.then(() => { consultas.current.delete(c) })
+    atender(c)
+  }
+  /** Espera la respuesta de una consulta. Solo vale la del ÚLTIMO número que se preguntó de ese producto: una vieja no pisa a la nueva. */
+  const atender = (c: Consulta) => {
+    preguntado.current.set(c.producto, c.cantidad)
     let tope = 0
     const demasiado = new Promise<void>(ya => { tope = window.setTimeout(ya, fuente.esperaVezMs ?? 2500) })
-    const consulta = fuente.vezPasada(lugar.id, p.id, cantidad).then(r => {
-      if (!r.ok) { olvidar(); return }
-      if (!r.data.fuera) return
-      if (abierta.current) setDistintos(ds => ({ ...ds, [p.id]: { cantidad, fecha: r.data.fecha, vez: r.data.cantidad } }))
-      else marcarDistintoEnBorrador(fuente.modo, fuente.local, lugar.id, fecha, p.id, cantidad)
-    }).catch(olvidar)
+    const llego = c.respuesta.then(r => {
+      const fuera = r.ok && r.data.fuera
+      if (!abierta.current) { if (fuera) marcarDistintoEnBorrador(fuente.modo, fuente.local, c.lugar, c.fecha, c.producto, c.cantidad); return }
+      if (preguntado.current.get(c.producto) !== c.cantidad) return
+      if (!r.ok) preguntado.current.delete(c.producto)
+      else if (fuera) setDistintos(ds => ({ ...ds, [c.producto]: { cantidad: c.cantidad, fecha: r.data.fecha, vez: r.data.cantidad } }))
+    })
     // «Guardar» la espera hasta el tope; si contesta después, la marca llega igual mientras siga en el lugar
-    const espera: Promise<void> = Promise.race([consulta, demasiado]).then(() => { window.clearTimeout(tope); enVuelo.current.delete(espera) })
+    const espera: Promise<void> = Promise.race([llego, demasiado]).then(() => { window.clearTimeout(tope); enVuelo.current.delete(espera) })
     enVuelo.current.add(espera)
   }
+  // Se volvió a entrar antes de que la base contestara: se retoman las consultas de lo tecleado acá que sigue siendo ese número
+  const retomar = useRef(() => {})
+  useEffect(() => { retomar.current = () => {
+    if (sinPistas) return
+    for (const c of consultas.current) if (c.lugar === lugar.id && c.fecha === fecha && tocados.has(c.producto) && valores[c.producto]?.cantidad === c.cantidad) atender(c)
+  } })
+  useEffect(() => { retomar.current() }, [])
 
   /**
    * Revisa una línea recién tecleada: «¿Son gramos?» (lo sabe el aparato) se pregunta ya; «muy distinto» se consulta de fondo y
@@ -1019,7 +1040,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     )
   }
   return (
-    <section ref={pantalla} className={`cnt-paso cnt-lugar-pantalla${alLado ? ' cnt-al-lado' : ''}`} data-testid="pantalla-lugar" data-apurado={apurado || undefined} {...toques}
+    <section className={`cnt-paso cnt-lugar-pantalla${alLado ? ' cnt-al-lado' : ''}`} data-testid="pantalla-lugar" data-apurado={apurado || undefined} {...toques}
       style={{ paddingBottom: buscando || alLado ? '1rem' : altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
       <div className="cnt-lugar-lista">
       <header className="cnt-encabezado">
@@ -1048,7 +1069,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             <button type="button" className="cnt-accion texto" onClick={cerrarBusqueda}>Cerrar</button>
           </>
         ) : (
-          <button type="button" className="cnt-buscar-abrir" onClick={() => setBuscando(true)}>
+          <button type="button" className="cnt-buscar-abrir" onClick={() => { setPorGuardar(null); setBuscando(true) }}>
             <span aria-hidden="true">🔍</span> Buscar producto
           </button>
         )}
@@ -1064,7 +1085,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
           const v = valores[p.id] ?? VACIO
           const pend = p.id === activo && teclado?.tecleado && !pregunta ? null : pendienteDe(v, p)   // mientras teclea, todavía no
           return (
-            <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
+            <li key={p.id} className={`cnt-producto-fila${p.id === activo ? ' cnt-fila-activa' : ''}`} data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
               <button type="button" data-testid={`prod-${p.id}`}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
                 onClick={() => { if (buscando) elegir(p); else mirar(p) }}>

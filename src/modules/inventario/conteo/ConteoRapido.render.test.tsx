@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Contar más rápido (27-dic): «Listo» no espera a la base, «muy distinto» aparece después en su fila y sin confirmar no se manda, y
 // «Guardar a medias» siempre a la vista con cuántos faltan. Con señal, sin señal y con respuesta tardía. Datos e ids ficticios.
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import './sinFrenoToques.testutil'
@@ -117,6 +118,45 @@ describe('«Muy distinto» llega después, en su fila', () => {
     expect(marcadas()).toEqual([])
   })
 
+  it('la respuesta de un número viejo no borra la marca del actual: 40, después 50, y contestan 50 y 40', async () => {
+    await entrar()
+    teclear('40'); toca('Listo ›'); toca(id('prod-a1')); teclear('50'); toca('Listo ›')
+    await consultas[1].contestar(FUERA); await consultas[0].contestar(FUERA)
+    expect([marcadas(), valor('a1')]).toEqual([['prod-a1: Muy distinto: mirar'], '50 botella'])
+    toca(id('guardar-a-medias-ya')); await pasa(3000)
+    expect([enviados.length, screen.getByRole('dialog').textContent]).toEqual([0, expect.stringContaining('Anotaste 50 botella')])
+  })
+
+  it('salir del lugar y volver antes de que conteste: la marca llega igual, con la vez pasada', async () => {
+    await entrar()
+    teclear('40'); toca('Listo ›'); toca('‹ Lugares'); toca(screen.getByRole('button', { name: /^Heladera/ })); await pasa(0)
+    await consultas[0].contestar(FUERA)
+    expect([consultas.length, marcadas()]).toEqual([1, ['prod-a1: Muy distinto: mirar']])
+    toca(id('prod-a1')); expect(id('vez-pasada').textContent).toContain('6 botella')
+  })
+
+  it('salir y volver con otro número en ese producto: la respuesta vieja no marca', async () => {
+    await entrar()
+    teclear('40'); toca('Listo ›'); toca(id('prod-a1')); teclear('5'); toca('‹ Lugares'); toca(screen.getByRole('button', { name: /^Heladera/ })); await pasa(0)
+    await consultas[0].contestar(FUERA)
+    expect(marcadas()).toEqual([])
+  })
+
+  it('salir con otro número en ese producto: la respuesta vieja tampoco marca lo guardado en el aparato', async () => {
+    await entrar()
+    teclear('40'); toca('Listo ›'); toca(id('prod-a1')); teclear('5'); toca('‹ Lugares')
+    await consultas[0].contestar(FUERA)
+    expect(borrador()!.a1).toMatchObject({ cantidad: 5, fuera: false })
+  })
+
+  it('desde el buscador, tocar uno marcado abre la pregunta', async () => {
+    await entrar()
+    teclear('40'); toca('Listo ›'); await consultas[0].contestar(FUERA)
+    toca(screen.getByRole('button', { name: /Buscar producto/ })); fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'a1' } })
+    toca(id('prod-a1'))
+    expect([screen.queryByRole('searchbox'), !!screen.getByRole('dialog', { name: 'Muy distinto' })]).toEqual([null, true])
+  })
+
   it('confirmado, no se vuelve a preguntar; «Corregir» lleva al teclado con el número', async () => {
     await entrar()
     teclear('40'); toca('Listo ›'); await consultas[0].contestar(FUERA)
@@ -187,6 +227,14 @@ describe('sin confirmar no se manda ni se termina', () => {
     expect([enviados.length, activo(), valor('a3')]).toEqual([0, 'prod-a3', '9 botella'])
   })
 
+  it.each([['abrir «Buscar»', () => toca(screen.getByRole('button', { name: /Buscar producto/ }))], ['contestar una fila', () => toca(id('no-esta-a3'))]])('%s mientras «Guardar» espera lo anula', async (_n, hacer) => {
+    await entrar()
+    teclear('5'); toca('Listo ›'); toca(id('guardar-a-medias-ya')); hacer()
+    for (const c of consultas) await c.contestar(BIEN)
+    await pasa(3000)
+    expect([enviados.length, !!id('pantalla-lugar'), borrador()!.a1.cantidad]).toEqual([0, true, 5])
+  })
+
   it('lo que se contesta mientras «Guardar» espera también viaja: se guarda lo que se ve', async () => {
     await entrar()
     for (const x of ['1', '2', '3', '4']) { teclear(x); toca('Listo ›') }
@@ -229,6 +277,36 @@ describe('reconteo pedido: sin pistas', () => {
   })
 })
 
+describe('el reconteo se pide con el lugar abierto', () => {
+  it('se van la marca, la pregunta y «la vez pasada»; tampoco aparece con una respuesta tardía ni al terminar', async () => {
+    n = 2; await entrar()
+    teclear('40'); toca('Listo ›'); teclear('41'); toca('Listo ›'); await consultas[0].contestar(FUERA)
+    toca(id('prod-a1')); expect(id('vez-pasada')).toBeTruthy()
+    // sale algo que estaba en la cola y baja la lista nueva, con el pedido
+    envio = { tipo: 'parcial', aprobado: false, reconteo: true, reconteo_motivo: 'no cierra' }
+    almacen.guardar([{ id: 'v0', modo: 'aparato', local: 'l', area: 'barra', fecha_catalogo: HOY, creado_en: 'x', intentos: 0, estado: 'pendiente',
+      envio: { id: 'v0', lugar_id: 'B', empleado_id: 'e1', tipo: 'parcial', enviado_en: 'x', lineas: [{ producto_id: 'b1', cantidad: 1, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false }] } }])
+    act(() => { window.dispatchEvent(new Event('online')) }); await pasa(0)
+    const limpio = () => { expect(document.body.textContent).not.toMatch(/Muy distinto|vez pasada/); expect(marcadas()).toEqual([]) }
+    limpio(); expect(screen.queryByRole('dialog')).toBeNull()
+    await consultas[1].contestar(FUERA); limpio()
+    expect([valor('a1'), valor('a2')]).toEqual(['40 botella', '41 botella'])
+    toca('‹ Lugares'); toca('Terminar conteo de Barra')
+    toca('Sí, terminé'); await pasa(0)
+    expect(document.body.textContent).not.toMatch(/para revisar/)
+    expect(enviados.at(-1)!.envio.lineas.map(l => l.cantidad)).toEqual([40, 41])
+  })
+  it('lo marcado quedó en el aparato y después piden el reconteo: «Terminar» no frena con «para revisar»', async () => {
+    n = 1; await entrar()
+    teclear('40'); toca('Listo ›'); toca('‹ Lugares'); await consultas[0].contestar(FUERA)
+    expect(borrador()!.a1.fuera).toBe(true)
+    envio = { tipo: 'parcial', aprobado: false, reconteo: true, reconteo_motivo: 'no cierra' }
+    toca(screen.getByRole('button', { name: /^Bodega/ })); await pasa(0); toca('7'); toca(id('guardar-a-medias-ya')); await pasa(3000)
+    toca('Terminar conteo de Barra'); toca('Sí, terminé'); await pasa(0)
+    expect(document.body.textContent).not.toMatch(/para revisar/)
+  })
+})
+
 describe('«Guardar a medias» a la vista, con cuántos faltan', () => {
   it.each([[2, '1', 'falta 1', 'Falta 1 producto'], [35, '34', 'faltan 34', 'Faltan 34 productos']])('de %i productos falta(n) %s: en el teclado, en «falta responder» y en «Terminar»', async (cuantos, _f, corto, largo) => {
     n = cuantos as number; await entrar({ vezPasada: async () => BIEN })
@@ -267,6 +345,20 @@ describe('tablet horizontal: lista y teclado lado a lado', () => {
     teclear('12'); expect(lado()).toBe(true)
     girar(false); expect([lado(), id('tecleado').textContent, valor('a1')]).toEqual([false, '12', '12 botella'])
     girar(true); teclear('3'); expect([lado(), valor('a1')]).toEqual([true, '123 botella'])
+  })
+  it('al abrir arranca desde arriba, con los avisos a la vista; en vertical no se mueve', async () => {
+    const subir = vi.fn(); vi.stubGlobal('scrollTo', subir)
+    pantalla(true); await entrar(); expect(subir).toHaveBeenCalledWith(0, 0)
+    cleanup(); subir.mockClear(); pantalla(false); await entrar(); expect(subir).not.toHaveBeenCalled()
+  })
+  it('lado a lado, «No hay (0)» y «No está en este lugar» se ven solo en la fila activa; en vertical, en todas', async () => {
+    const css = document.createElement('style'); css.textContent = readFileSync('src/modules/inventario/conteo/conteo.css', 'utf8'); document.head.append(css)
+    const seVen = () => ['a1', 'a2', 'a3', 'a4'].filter(p => getComputedStyle(id(`no-esta-${p}`).parentElement!).display !== 'none')
+    pantalla(true); await entrar()
+    expect(seVen()).toEqual(['a1'])
+    toca(id('prod-a3')); expect(seVen()).toEqual(['a3'])
+    cleanup(); pantalla(false); await entrar(); expect(seVen()).toEqual(['a1', 'a2', 'a3', 'a4'])
+    css.remove()
   })
   it('en vertical o en el celular, y con sesión (tiene menú lateral), queda como estaba', async () => {
     pantalla(false); await entrar(); expect(lado()).toBe(false)

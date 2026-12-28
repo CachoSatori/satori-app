@@ -358,11 +358,14 @@
 
 /* Tablet horizontal (useAlLado): la lista a la izquierda y el teclado a la derecha, que acompaña al bajar. */
 .cnt-lugar-lista { display: contents; }
-.cnt.cnt-ancho { max-width: 1240px; }
-.cnt-ancho > .cnt-paso:not(.cnt-al-lado) { width: 100%; max-width: 616px; margin: 0 auto; }
-.cnt-al-lado { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 33vw, 400px); gap: 1rem; align-items: start; }
-.cnt-al-lado .cnt-lugar-lista { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
-.cnt-al-lado .cnt-hoja { position: sticky; top: 0; bottom: auto; z-index: 1; max-height: 100vh; box-shadow: none; border-top: none; padding: 0.6rem 0; }
+/* los avisos (números «a confirmar», sin señal…) van arriba de la lista, en su columna: no empujan el teclado fuera de la pantalla */
+.cnt.cnt-ancho { max-width: 1240px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 33vw, 400px); gap: 0 1rem; align-items: start; }
+.cnt-ancho > * { grid-column: 1; min-width: 0; }
+.cnt-ancho > .cnt-cola { margin: 0 0 0.6rem; padding: 0; max-width: none; }
+.cnt-ancho > .cnt-paso:not(.cnt-al-lado) { grid-column: 1 / -1; width: 100%; max-width: 616px; margin: 0 auto; }
+.cnt-ancho > .cnt-al-lado { display: contents; }
+.cnt-al-lado .cnt-lugar-lista { grid-column: 1; display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.cnt-al-lado .cnt-hoja { grid-column: 2; grid-row: 1 / span 8; position: sticky; top: 0; bottom: auto; z-index: 1; max-height: 100vh; box-shadow: none; border-top: none; padding: 0.6rem 0; }
 /* alto fijo: con una pregunta en vez del teclado, «Guardar» no sube a donde estaban las teclas */
 .cnt-al-lado .cnt-hoja-cuerpo { gap: 0.5rem; min-height: 30.5rem; }
 .cnt-al-lado .cnt-hoja .cnt-teclado { gap: 0.45rem; }
@@ -374,10 +377,15 @@
 .cnt-al-lado .cnt-hoja .cnt-pie-guardar { margin-top: auto; padding-top: 0.5rem; }
 .cnt-al-lado .cnt-hoja .cnt-pie-guardar .cnt-accion { min-height: 52px; }
 .cnt-al-lado .cnt-buscador { padding: 0.35rem 0; }
-/* una fila = un renglón: «No hay (0)» y «No está en este lugar» al costado, así contestar no corre la lista y entran más productos */
+/* Una fila = un renglón. «No hay (0)» y «No está en este lugar», solo en la fila activa y separados entre sí: en columna en todas las
+   filas, un toque corrido dejaba un cero falso o sacaba el producto del lugar. */
+.cnt-al-lado .cnt-producto-fila:not(.cnt-fila-activa) > .cnt-salidas { display: none; }
+.cnt-al-lado .cnt-producto-fila > .cnt-salidas .cnt-salida + .cnt-salida { margin-left: 1.25rem; }
 .cnt-al-lado .cnt-producto-fila, .cnt-al-lado .cnt-producto-fila:has(> .cnt-salidas) { flex-wrap: nowrap; }
 .cnt-al-lado .cnt-producto-fila > .cnt-salidas { flex: none; flex-wrap: nowrap; }
 .cnt-al-lado .cnt-producto-fila .cnt-salida { flex: none; width: 5.6rem; min-height: 52px; padding: 0.2rem 0.3rem; font-size: 0.78rem; line-height: 1.15; }
 /* el activo, con los dos que siguen a la vista */
 .cnt-al-lado .cnt-producto-fila { scroll-margin-bottom: 8.5rem; }
 @media (max-height: 699px) { .cnt-al-lado .cnt-hoja .cnt-tecla { min-height: 46px; } .cnt-al-lado .cnt-hoja-cuerpo { min-height: 28.5rem; } }
+/* «‹ Lugares»: 44 px para el dedo */
+.cnt-encabezado > .cnt-link { min-height: 44px; padding: 0 0.75rem 0 0; }

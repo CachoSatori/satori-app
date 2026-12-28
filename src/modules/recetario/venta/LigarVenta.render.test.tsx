@@ -29,7 +29,10 @@ const B = vi.hoisted(() => ({
   rechazar: new Map<string, string>(),
   n: 0,
   deshacer: vi.fn(),
+  ventas: null as unknown,
+  orden: vi.fn(async () => true),
 }))
+vi.mock('../salud/ordenTablet', () => ({ guardarOrden: B.orden }))
 vi.mock('../../../shared/api/recetarioVinculos', () => {
   const red = { ok: false, error: 'Sin señal: probá de nuevo cuando vuelva.', red: true }
   return {
@@ -40,7 +43,7 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
       await B.esperas.shift()
       return { ok: true, dato: parsearSalud(saludCruda({ sin_decidir: { codigos: sin.length, frena: 1 - con, items: sin } }, { con_decision: con })) }
     },
-    leerVendidos: async () => null,
+    leerVendidos: async () => B.ventas,
     leerVinculos: async () => { if (B.antesDeLeer && --B.antesDeLeer.en === 0) B.antesDeLeer.f(); return { ok: true, dato: parsearVinculos({
       local: 'l', hoy: '2026-12-23', codigos: [...[...B.vinculos].map(([codigo, x]) => ({ id: x.id, codigo, destino: x.destino, desde: null as string | null, lote: x.lote })),
         ...[...B.futuros].map(([codigo, desde]) => ({ id: `futuro-${codigo}`, codigo, destino: 'receta', desde, lote: 'otro' }))]
@@ -124,7 +127,7 @@ beforeEach(() => {
     { codigo: '1', nombre: 'PLATO A', pct: 0.4, vendidos: 10 }, { codigo: '2', nombre: 'PLATO BONITO GRANDE', pct: 0.3, vendidos: 5 },
     { codigo: '3', nombre: 'GASEOSA FICTICIA', pct: 0.2, vendidos: 9 }, { codigo: '4', nombre: 'PERSONAS', pct: 0, vendidos: 99 }, { codigo: '5', nombre: 'ALGO NUEVO', pct: 0.1, vendidos: 1 },
   ]
-  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.antesDeLeer = null; B.tarda = null; olvidarBorradores()
+  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.antesDeLeer = null; B.tarda = null; B.ventas = null; B.orden.mockClear(); olvidarBorradores()
   B.fichas = [{ id: 'fa', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }, { id: 'fb', nombre: 'Plato Bonito', area: 'cocina', tipo: 'plato' }]; B.n = 0; B.deshacer.mockReset()
 })
 afterEach(cleanup)
@@ -773,4 +776,24 @@ it('250 filas: se dibujan y marcar una responde', async () => {
   expect(screen.getAllByTestId(/^fila-/).length).toBe(250)
   fireEvent.click(marca('c249'))
   expect(boton().textContent).toContain('Ligar el marcado')
+})
+
+describe('el orden de la tablet del jefe', () => {
+  const VENTAS = { productos: [], catalogo: [], netaCts: 0 }
+  it('al ligar, el dueño lo guarda con los vínculos recién releídos', async () => {
+    B.ventas = VENTAS
+    await abrir()
+    expect(B.orden).toHaveBeenCalledTimes(1)
+    fireEvent.click(boton())
+    await waitFor(() => expect(B.orden).toHaveBeenCalledTimes(2))
+    const leido = (B.orden.mock.calls as unknown as [string, string, string, { vinculos: { codigos: { codigo: string }[] } }][])[1][3]
+    expect(leido.vinculos.codigos.map(x => x.codigo)).toEqual(['1', '4'])
+  })
+  it('el contador liga igual, sin intentarlo (la base solo se lo acepta al dueño)', async () => {
+    B.ventas = VENTAS
+    await abrir('contador')
+    fireEvent.click(boton())
+    await waitFor(() => expect(screen.getByTestId('aviso').textContent).toContain('2 ligados'))
+    expect(B.orden).not.toHaveBeenCalled()
+  })
 })

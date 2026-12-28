@@ -404,9 +404,12 @@ export function estadoTexto(f: FichaJefe, faltanN: number | null, pendiente: Pen
     default: return textoFaltan(faltanN ?? 0)
   }
 }
-/** Orden de la lista: lo devuelto primero; después por lo que se vende (la base ya ordena así; esto lo mantiene). */
+/** Orden de la lista: lo devuelto primero; después por la venta que destraba (la base ya ordena así; esto lo mantiene). A igual
+ *  venta, la preparación antes que el plato que la lleva: así, cuando se llega al plato, lo suyo ya está. */
 export function ordenar(fichas: readonly FichaJefe[]): FichaJefe[] {
-  return [...fichas].sort((x, y) => Number(y.estado === 'devuelta') - Number(x.estado === 'devuelta') || y.ventaPct - x.ventaPct || x.nombre.localeCompare(y.nombre))
+  const prep = (f: FichaJefe) => Number(f.ventaPct > 0 && f.tipo === 'preparacion')
+  return [...fichas].sort((x, y) => Number(y.estado === 'devuelta') - Number(x.estado === 'devuelta') || y.ventaPct - x.ventaPct
+    || prep(y) - prep(x) || x.nombre.localeCompare(y.nombre))
 }
 export type Pestana = 'por_revisar' | 'enviadas' | 'publicadas'
 export function dePestana(f: FichaJefe, p: Pestana): boolean {

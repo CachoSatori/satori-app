@@ -3,6 +3,7 @@
  *
  *  · La venta es la neta de los últimos 30 días del PoS por código (`pos_ventas_productos`, la misma fuente de Ventas
  *    v2): solo líneas cuya familia es venta (`esLineaDeVenta`, la firmada), sobre la neta del período (`neta_cts`).
+ *  · Con códigos ya ligados a su ficha (298) manda eso (`parejasLigadas`); el nombre queda para un local sin nada ligado.
  *  · Cada código se empareja con UNA ficha de plato o reventa por nombre, con la similitud que ya existe
  *    (`similitud` de src/shared/fe/sugerencias.ts, Dice sobre palabras). Por debajo del umbral no hay pareja.
  *  · El emparejamiento SOLO ORDENA la encuesta: no liga la ficha al código del PoS (eso es otro paso).
@@ -52,6 +53,11 @@ export function emparejar(codigos: readonly CodigoVenta[], recetas: readonly Rec
     return { ...c, recetaId: mejor && s >= UMBRAL_PAREJA ? mejor.id : null, similitud: Math.round(s * 1000) / 1000 }
   })
 }
+
+/** Las parejas de lo ya ligado (298): nada se adivina por el nombre. Un código sin ligar o que «no gasta producto» queda sin
+ *  ficha, pero su venta sigue en la base. */
+export const parejasLigadas = (codigos: readonly CodigoVenta[], ligado: ReadonlyMap<string, string | null>): Pareja[] =>
+  codigos.map(c => { const id = ligado.get(c.codigo) ?? null; return { ...c, recetaId: id, similitud: id ? 1 : 0 } })
 
 /** Base de las partes: la suma de las ventas POSITIVAS por código. Un código con venta neta negativa (devoluciones,
  *  ajustes) no entra ni achica la base: no puede dar partes negativas ni hacer que la suma pase de 1. */

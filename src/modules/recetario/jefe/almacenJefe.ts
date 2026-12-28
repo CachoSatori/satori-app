@@ -8,6 +8,7 @@
  * Al revocar el aparato o cerrar sesión se borra lo suyo (§3.6); lo que estaba sin enviar se informa, nunca en silencio.
  */
 import type { AccionJefe, DatosJefe, FichaJefe, Revision } from './jefeLogica'
+import type { Tanda } from './tandaHoy'
 
 const PREFIJO = 'rec.jefe.'
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
@@ -93,6 +94,13 @@ export const guardarUltimoJefe = (d: Donde, jefe: string) => { if (jefe) escribi
 export const leerUltimoJefe = (d: Donde): string | null => {
   const j = leer<unknown>(clave('ultimo', d))
   return typeof j === 'string' && j ? j : null
+}
+
+/** «Hoy: 5 recetas»: las de este jefe para hoy (solo ids). Se borra con lo demás al revocar el aparato o cerrar sesión. */
+export const guardarTanda = (d: Donde, jefe: string, t: Tanda) => { escribir(`${clave('hoy', d)}:${jefe}`, t) }
+export const leerTanda = (d: Donde, jefe: string): Tanda | null => {
+  const t = leer<Partial<Tanda>>(`${clave('hoy', d)}:${jefe}`)
+  return typeof t?.dia === 'string' && Array.isArray(t.ids) && t.ids.every(x => typeof x === 'string') ? t as Tanda : null
 }
 
 /** Los puestos de jefe del usuario (para llegar a la lista guardada sin señal). */

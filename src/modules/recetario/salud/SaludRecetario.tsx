@@ -9,6 +9,7 @@ import { guardarContenido } from '../../../shared/api/invCompras'
 import { leerSalud } from '../../../shared/api/recetarioVinculos'
 import LigarVenta from '../venta/LigarVenta'
 import { leerNumero, pct } from '../venta/ventaLogica'
+import { guardarOrden } from './ordenTablet'
 import { elQueMasDestraba, type ClaveGrupo, type Grupo, type Renglon, type Salud } from './saludLogica'
 import './salud.css'
 
@@ -51,7 +52,7 @@ export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
       )}
       {vista === 'venta'
         ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
-        : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v) }} />}
+        : <SaludLocal key={local} local={local} rol={rol} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v) }} />}
     </div>
   )
 }
@@ -65,10 +66,11 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
 }
 const hora = (d: Date) => new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', hour: '2-digit', minute: '2-digit' }).format(d)
 
-function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly string[]; onIr: (v: string, grupo: ClaveGrupo) => void }) {
+function SaludLocal({ local, rol, vistas, onIr }: { local: string; rol: string; vistas: readonly string[]; onIr: (v: string, grupo: ClaveGrupo) => void }) {
   const [salud, setSalud] = useState<{ dato: Salud; leida: Date } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [abierto, setAbierto] = useState<string | null>(null)
+  const [sinOrden, setSinOrden] = useState(false)   // no se pudo pasar a la tablet del jefe el orden por venta
   const vivo = useRef(true)
   const pedido = useRef(0)   // gana la última lectura pedida
 
@@ -85,6 +87,11 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
     void cargar()
     return () => { vivo.current = false }
   }, [cargar])
+  // Al abrir, el dueño deja la lista de la tablet del jefe ordenada por la venta de hoy (la base solo se lo acepta a él).
+  const { desde, hasta } = salud?.dato ?? {}
+  useEffect(() => {
+    if (rol === 'owner' && desde && hasta) void guardarOrden(local, desde, hasta).then(ok => { if (vivo.current) setSinOrden(!ok) })
+  }, [rol, local, desde, hasta])
 
   if (!salud) return error ? <Fallo texto={error} onReintentar={() => { setError(null); void cargar() }} /> : <Cargando />
   const s = salud.dato
@@ -107,6 +114,7 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
         </p>
         {siguiente && <button type="button" className="sal-btn fuerte" onClick={() => { if (puede(siguiente)) onIr(siguiente.vista!, siguiente.clave); else setAbierto(siguiente.clave) }}>Seguir con lo que más destraba ›</button>}
       </section>
+      {sinOrden && <p role="status" data-testid="sin-orden" className="sal-gris">No se pudo actualizar el orden de las recetas en la tablet del jefe: sigue el de antes. Se intenta otra vez cuando vuelvas a entrar.</p>}
       {s.vendidos === 0 && <p className="sal-gris">No hay ventas del PoS en este local en los últimos {s.dias} días.</p>}
       {s.vendidos > 0 && s.grupos.length === 0 && <p>No falta nada: todo lo que se vende tiene su decisión y sus datos.</p>}
       <ul className="sal-lista" data-testid="grupos">

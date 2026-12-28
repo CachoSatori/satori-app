@@ -96,7 +96,7 @@ export function EnviadasGerencia({ perfil, rol }: { perfil: string | null; rol: 
                 <li key={p.id} data-testid="enviada" style={{ border: '1px solid var(--c-linea)', borderRadius: 8, padding: '0.6rem 0.75rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <b>{p.receta}</b>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>{String(Math.round(p.ventaPct * 10) / 10).replace('.', ',')} % de la venta</span>
+                    {p.ventaPct > 0 && <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>{String(Math.round(p.ventaPct * 10) / 10).replace('.', ',')} % de la venta</span>}
                   </div>
                   <div style={{ fontSize: '0.85rem' }}>
                     {p.quien ? `Revisó ${p.quien}` : 'Revisó un jefe'} · {fechaHora(p.enviadoEn)} · <span data-testid="procedencia">{pr.texto}</span> · {ACCION[p.accion] ?? p.accion}

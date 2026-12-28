@@ -5,7 +5,8 @@
  * sobre lo que le falta a cada ficha. Acá el owner:
  *   · prende o apaga la lista en Satori Conteo de este local (interruptor de la base, inv_receta_encuesta_config);
  *   · «Actualizar preguntas y prioridad»: arma las preguntas desde las dudas del importador (repetible) y ordena por la
- *     venta neta de los últimos 30 días del PoS (código ↔ ficha por similitud de nombre; solo ordena, no liga nada);
+ *     venta neta de los últimos 30 días del PoS (código ↔ ficha: lo ya ligado en Recetario; si no hay nada ligado, por
+ *     similitud de nombre). Solo ordena, no liga nada;
  *   · ve las respuestas. Pasarlas a las fichas NO se hace acá: lo hace el coordinador con la firma del dueño.
  * Sin montos en pantalla: solo porcentajes de la venta.
  */
@@ -15,7 +16,9 @@ import {
   recetasActivar, recetasGenerar, recetasParaPareja, recetasPrioridad, recetasRespuestas,
   type RespuestasGerencia,
 } from '../../shared/api/recetasEncuesta'
-import { emparejar, itemsPrioridad, resumenParejas, ventaPorCodigo } from '../recetario/encuesta/prioridad'
+import { leerVinculos } from '../../shared/api/recetarioVinculos'
+import { emparejar, itemsPrioridad, parejasLigadas, resumenParejas, ventaPorCodigo } from '../recetario/encuesta/prioridad'
+import { ligadoHoy } from '../recetario/salud/ordenTablet'
 import { textoPct, textoRespuestaGerencia } from '../recetario/encuesta/encuestaRecetasLogica'
 import { dateCR, horaCR, todayCR } from '../../shared/utils'
 import { diasAtrasCR } from '../ventas/rangosPorDefecto'
@@ -46,15 +49,19 @@ export default function RecetasLoQueFalta({ local, nombreLocal }: { local: strin
       if (!g.ok) { setError(g.error); return }
       const rec = await recetasParaPareja()
       if (!rec.ok) { setError(rec.error); return }
+      const lig = await leerVinculos(local)
+      if (!lig.ok) { setError(lig.error); return }
+      const ligado = ligadoHoy(lig.dato)
+      const conLigado = [...ligado.values()].some(id => id !== null)
       const hoy = todayCR()
       const v = ventaPorCodigo(await getVentasProductos(local, diasAtrasCR(29, hoy), hoy))
-      const parejas = emparejar(v.codigos, rec.data)
+      const parejas = conLigado ? parejasLigadas(v.codigos, ligado) : emparejar(v.codigos, rec.data)
       const p = await recetasPrioridad(local, itemsPrioridad(parejas))
       if (!p.ok) { setError(p.error); return }
       const res = resumenParejas(parejas)
       setAviso(`Listo: ${g.data.abiertas} preguntas abiertas (${g.data.nuevas} nuevas, ${g.data.anuladas} ya no hacen falta). `
-        + `${res.codigos80} códigos del PoS hacen el 80 % de la venta de 30 días; ${p.data} fichas tienen pareja `
-        + `(${textoPct(res.conFichaPct)} de la venta). ${res.sinPareja80} de esos ${res.codigos80} no tienen ficha parecida.`)
+        + `${res.codigos80} códigos del PoS hacen el 80 % de la venta de 30 días; ${p.data} fichas ${conLigado ? 'están ligadas' : 'tienen pareja'} `
+        + `(${textoPct(res.conFichaPct)} de la venta). ${res.sinPareja80} de esos ${res.codigos80} no tienen ${conLigado ? 'ficha ligada' : 'ficha parecida'}.`)
       await leer()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo actualizar.')

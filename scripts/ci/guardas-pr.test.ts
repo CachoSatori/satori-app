@@ -9,6 +9,8 @@ import { evaluar, parsearNameStatus } from './guardas-pr.mjs'
 
 const SCRIPT = resolve(__dirname, 'guardas-pr.mjs')
 let raiz: string
+// Tope propio para las pruebas que lanzan decenas de procesos (node, git, bash): en 2 núcleos con carga pasan los 5 s de vitest.
+const LENTA = 30_000
 
 const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@ejemplo.test', ...a], { cwd: raiz, encoding: 'utf8' })
 function escribir(ruta: string, texto: string) { mkdirSync(dirname(join(raiz, ruta)), { recursive: true }); writeFileSync(join(raiz, ruta), texto) }
@@ -114,7 +116,7 @@ describe('guardas-pr: R04 con supabase/config.toml presente (ítem 11)', () => {
     })
     escribir('supabase/config.toml', 'project_id = "satori-app"\n' + OK); commit('project_id')
     expect(correr().status).toBe(0)
-  })
+  }, LENTA)
   it('mutación: [remotes.*] → cae (aplicaría [auth]/[api] a otro proyecto)', () => {
     escribir('supabase/config.toml', OK + '[remotes.prod]\nproject_id = "ref-ficticio"\n'); commit('remotes')
     const r = correr()

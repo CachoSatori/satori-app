@@ -1,4 +1,4 @@
-// «Ligar ingredientes» y «Preguntas de gerencia» (Recetario PR 8) · contrato con la 298 y la 208 (estático: lee la migración y
+// «Confirmar con qué producto se hace cada ingrediente» y «Preguntas de gerencia» (Recetario PR 8) · contrato con la 298 y la 208 (estático: lee la migración y
 // los clientes): cada rpc existe con esos argumentos, los motivos de rechazo tienen su frase, los topes del aviso son los de
 // la base, y ninguna columna de plata ni de proveedor se pide.
 import fs from 'node:fs'

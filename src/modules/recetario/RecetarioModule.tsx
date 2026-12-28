@@ -5,8 +5,9 @@
  *  · «Para publicar» (PR 5): los tres roles la ven; publican dueño y contador, el manager mira (lo decide la base).
  *  · «Por revisar» (PR 4, la misma pantalla de la tablet): solo si quien entra es jefe vigente de un área, tenga el rol
  *    que tenga. No quita ninguna de las otras.
- *  · «Ligar ingredientes» (PR 8): los tres roles; «se aprovecha» lo cambian dueño y contador (lo decide la base).
- *  · «Salud» (PR 7): qué falta para saber cuánto cuesta lo que se vende; adentro, «Ligar lo que se vende» (`?vista=venta`).
+ *  · «Salud» (PR 7): qué falta para saber cuánto cuesta lo que se vende; adentro, «Ligar lo que se vende» (`?vista=venta`) y
+ *    «Confirmar con qué producto se hace cada ingrediente» (PR 8, `?vista=ingredientes`): los tres roles; «se aprovecha» lo
+ *    cambian dueño y contador (lo decide la base).
  * `?vista=` abre cada una (`publicar` lo usa el renglón del Inicio). «Costos» se suma con su PR (9).
  */
 import { useEffect, useState } from 'react'
@@ -34,8 +35,8 @@ export default function RecetarioModule() {
   const esJefe = puestos.length > 0
   const pedida = params.get('vista')
   const vista: Vista = pedida === 'publicar' || pedida === 'enviadas' || pedida === 'salud' || pedida === 'venta' || pedida === 'ingredientes' || (pedida === 'revisar' && esJefe) ? pedida : 'fichas'
-  const ir = (v: Vista, local?: string) => setParams(v === 'fichas' ? {} : { vista: v, ...(local && v === 'ingredientes' ? { local } : {}) }, { replace: true })
-  const enTab: Vista = vista === 'venta' ? 'salud' : vista
+  const ir = (v: Vista, local?: string) => setParams(v === 'fichas' ? {} : { vista: v, ...(local && (v === 'ingredientes' || v === 'salud') ? { local } : {}) }, { replace: true })
+  const enTab: Vista = vista === 'venta' || vista === 'ingredientes' ? 'salud' : vista
   const tab = (v: Vista, txt: string) => (
     <button type="button" className={`vt-nav-tab${enTab === v ? ' active' : ''}`} aria-pressed={enTab === v} onClick={() => ir(v)}
       style={{ background: 'none', border: 0, borderBottom: '2px solid transparent', fontFamily: 'inherit',
@@ -59,14 +60,13 @@ export default function RecetarioModule() {
         {tab('enviadas', '📨 Enviadas por los jefes')}
         {tab('publicar', `✅ Para publicar${cuantas ? ` · ${cuantas}` : ''}`)}
         {tab('salud', '🩺 Salud')}
-        {tab('ingredientes', '🔗 Ligar ingredientes')}
         {esJefe && tab('revisar', '✍️ Por revisar')}
       </div>
       {role && vista === 'fichas' && <FichasVista rol={role} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
       {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
-      {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} localInicial={params.get('local')} />}
-      {role && profile && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} usuario={profile.id} vistas={DESDE_SALUD} onIr={(v, local) => ir(v as Vista, local)} />}
+      {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} localInicial={params.get('local')} onVolver={local => ir('salud', local)} />}
+      {role && profile && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} usuario={profile.id} localInicial={params.get('local')} vistas={DESDE_SALUD} onIr={(v, local) => ir(v as Vista, local)} />}
       {vista === 'revisar' && profile && <PorRevisarSesion puestos={puestos} usuario={profile.id} />}
     </div>
   )

@@ -1,7 +1,10 @@
-/** Una fila de «Ligar ingredientes» (§2.5): el ingrediente, con qué producto, cuánto se aprovecha y, si hace falta, el dato. */
+/**
+ * Una línea (§2.5): el ingrediente, con qué producto, cuánto se aprovecha y, si hace falta, el dato. Con una propuesta, el único
+ * botón fuerte es «Sí»; cambiar el producto y «No se compra» van al lado, sin borde, y lo menos usado, en «Más…».
+ */
 import { useState } from 'react'
 import {
-  aprovechaActual, avisoAprovecha, avisoRaro, buscarNombre, comoSeCompra, comprasTexto, datoActual, datoQueFalta, eco, elegidoCon, NOMBRE_AREA, numero,
+  aprovechaActual, avisoAprovecha, avisoRaro, buscarNombre, comoSeCompra, comprasTexto, datoActual, datoQueFalta, eco, elegidoCon, llevaSi, NOMBRE_AREA, numero,
   revisar, textoPregunta, unidadDato,
   type AreaPregunta, type Edicion, type FilaIngrediente, type Producto, type ProductoElegido, type TipoPregunta,
 } from './ingredientesLogica'
@@ -10,32 +13,35 @@ const RAPIDOS = ['100', '90', '80', '75', '70', '60']
 const NOMBRE_TIPO: Record<TipoPregunta, string> = { con_que_producto: 'con qué lo hacen', peso_litro: 'cuánto pesa 1 litro', peso_unidad: 'cuánto pesa 1 unidad', ml_unidad: 'cuántos ml tiene 1 unidad' }
 const BASE_TXT = { g: 'gramos', ml: 'mililitros', ud: 'unidades' } as const
 
-export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marcada, puedeAprovecha, ocupado, sinSenal, onMarcar, onEditar, onPreguntar, onRetirar, onCancelar }: {
+export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, lista, puedeAprovecha, ocupado, sinSenal, onConfirmar, onEditar, onPreguntar, onRetirar, onCancelar }: {
   f: FilaIngrediente; e: Edicion | null; productos: ReadonlyMap<string, Producto>; lista: readonly Producto[]
-  /** Venía marcada sola y la sugerencia cambió al releer. */
+  /** Nadie la tocó y la sugerencia cambió al releer. */
   cambio: boolean
   /** Se mandó y todavía no se sabe si entró: no se toca. */
   enDuda: boolean
-  marcada: boolean; puedeAprovecha: boolean; ocupado: boolean; sinSenal: boolean
-  onMarcar: (si: boolean) => void
-  /** `marca`: true = además marcarla; false = desmarcarla; sin él, queda como estaba (salvo que el número no sirva). */
-  onEditar: (e: Edicion, marca?: boolean) => void
+  /** Es la que se está guardando ahora. */
+  mandando: boolean
+  puedeAprovecha: boolean; ocupado: boolean; sinSenal: boolean
+  /** Guarda lo que se ve en la línea. */
+  onConfirmar: () => void
+  onEditar: (e: Edicion) => void
   onPreguntar: (area: AreaPregunta, tipo: TipoPregunta, producto: string | null) => void
   onRetirar: (id: string) => void
-  /** Un ya ligado que se está cambiando: volver a dejarlo como estaba. */
+  /** Uno ya confirmado que se está cambiando: volver a dejarlo como estaba. */
   onCancelar?: () => void
 }) {
   const { ing } = f
   // «Otro…» cambia el producto; «Sumar otro» es para cuando lo hacen con varios
   const [buscando, setBuscando] = useState<'cambiar' | 'sumar' | null>(null)
   const [busca, setBusca] = useState('')
+  const [mas, setMas] = useState(false)
   const r = revisar(ing, e, productos)
   const base: Edicion = e ?? { destino: 'producto', productos: [], sugerencia: 'manual', preguntaId: null, desde: null }
   const elegidos = base.destino === 'producto' ? base.productos : []
   const noSeCompra = base.destino === 'no_se_compra'
   const poner = (p: ProductoElegido) => onEditar({ ...base, productos: base.productos.map(x => (x.id === p.id ? p : x)) })
   const nuevo = (id: string) => f.propuesta?.productos.find(x => x.id === id) ?? elegidoCon(ing, productos.get(id)!, f.revisados)
-  const conProductos = (ps: ProductoElegido[]) => onEditar({ ...base, destino: 'producto', productos: ps }, ps.length === 0 ? false : undefined)
+  const conProductos = (ps: ProductoElegido[]) => onEditar({ ...base, destino: 'producto', productos: ps })
   /** Las casillas suman o sacan, porque ahí se ven todos los elegidos. */
   const alternar = (id: string) => conProductos(elegidos.some(x => x.id === id) ? elegidos.filter(x => x.id !== id) : [...elegidos, nuevo(id)])
   function traer(id: string) {
@@ -55,13 +61,22 @@ export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marc
     ))
   }
   const hallados = buscarNombre(lista, busca, 8)
-  const listo = r.ok && !marcada
+  const boton = enDuda || buscando ? null :   // buscando otro, un «Sí» guardaría el que se está por cambiar
+     llevaSi(f, e)
+  const nombres = elegidos.map(x => productos.get(x.id)?.nombre ?? '').join(' y ')
+  const textoBoton = mandando ? 'Guardando…' : r.raro ? (boton === 'si' ? 'Sí, está bien así' : 'Confirmar así') : boton === 'si' ? 'Sí' : 'Confirmar'
+  // con una propuesta para aceptar, lo demás no compite con el «Sí»
+  const todas = boton !== 'si' || mas
+  // lo que no sirve ya lo dice cada producto al lado de su número; acá, solo lo que no dijo nadie
+  const yaDicho = elegidos.some(x => {
+    const p = productos.get(x.id)
+    if (!p || !aprovechaActual(x).ok) return true
+    const d = datoQueFalta(ing.base, p.base) ? datoActual(ing, p, x) : null
+    return !!d && !d.ok && !d.vacio
+  })
 
   return (
-    <li className={`ing-fila${marcada ? ' marcada' : ''}`} data-testid="ing-fila" data-insumo={ing.id}>
-      <label className="ing-marca">
-        <input type="checkbox" aria-label={`Marcar ${ing.nombre}`} checked={marcada} disabled={ocupado || (!r.ok && !marcada)} onChange={x => onMarcar(x.target.checked)} />
-      </label>
+    <li className="ing-fila" data-testid="ing-fila" data-insumo={ing.id}>
       <div className="ing-cuerpo">
         <div className="ing-nombre">
           <b>{ing.nombre}</b> <span className="ing-gris">({ing.base})</span>
@@ -71,10 +86,10 @@ export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marc
         {f.dijo && (
           <div className="ing-dijo" data-testid="ing-dijo">{f.dijo}{delJefe && (
             <>: {delJefe.productos.map(x => `${productos.get(x.id)?.nombre ?? ''}${x.datoDelJefe && x.dato ? ` (${x.dato})` : ''}`).join(' + ')}. Elegiste otra cosa.{' '}
-              <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onEditar(delJefe, false)}>Usar lo que dijo</button></>
+              <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onEditar(delJefe)}>Usar lo que dijo</button></>
           )}</div>
         )}
-        {cambio && <div className="ing-falta" data-testid="ing-cambio">La sugerencia cambió al releer la lista: mirala antes de marcarla.</div>}
+        {cambio && <div className="ing-falta" data-testid="ing-cambio">La sugerencia cambió al releer la lista: mirala antes de tocar «Sí».</div>}
         {f.pendientes.map(q => (
           <div key={q.id} className="ing-espera" data-testid="ing-espera">
             <span>Se le preguntó al jefe de {NOMBRE_AREA[q.area]} {NOMBRE_TIPO[q.tipo]}{q.productoId && productos.get(q.productoId) ? ` de «${productos.get(q.productoId)!.nombre}»` : ''}. Falta que conteste.</span>
@@ -108,21 +123,21 @@ export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marc
           </div>
         )}
 
-        {!r.ok && r.error && marcada && <p className="field-error" role="alert">{r.error}</p>}
+        {!r.ok && r.error && elegidos.length > 0 && !yaDicho && <p className="field-error" role="alert">{r.error}</p>}
         <div className="ing-botones">
-          {listo && (elegidos.length > 0 || noSeCompra) && (
-            <button type="button" className="ing-btn si" disabled={ocupado} onClick={() => onMarcar(true)}>{f.seccion === 'parece' ? 'Sí' : 'Listo'}</button>
+          {boton && (
+            <button type="button" className="ing-btn fuerte ing-si" data-testid="ing-si" disabled={ocupado || sinSenal || !r.ok} onClick={onConfirmar}
+              aria-label={mandando ? undefined : `${textoBoton}: ${ing.nombre} ${noSeCompra ? 'no se compra' : `se hace con ${nombres}`}`}>{textoBoton}</button>
           )}
-          {!buscando && !noSeCompra && opciones.length > 0 && <button type="button" className="ing-btn" disabled={ocupado} onClick={() => setBuscando('cambiar')}>Otro…</button>}
-          {!buscando && !noSeCompra && elegidos.length > 0 && elegidos.length < 10 && <button type="button" className="ing-btn" disabled={ocupado} onClick={() => setBuscando('sumar')}>+ Sumar otro producto</button>}
-          {buscando && <button type="button" className="ing-btn" disabled={ocupado} onClick={() => { setBuscando(null); setBusca('') }}>No buscar</button>}
-          {!noSeCompra && preguntas('con_que_producto', null, 'Que lo diga')}
-          {!noSeCompra ? (
-            <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onEditar({ ...base, destino: 'no_se_compra', productos: [] }, true)}>No se compra: agua, hielo</button>
-          ) : (
-            <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onEditar({ ...(f.propuesta?.destino === 'producto' ? f.propuesta : base), destino: 'producto' }, false)}>Sí se compra</button>
-          )}
-          {onCancelar && <button type="button" className="ing-btn" disabled={ocupado} onClick={onCancelar}>Dejarlo como estaba</button>}
+          {!buscando && !noSeCompra && opciones.length > 0 && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => setBuscando('cambiar')}>Otro producto…</button>}
+          {noSeCompra
+            ? <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => onEditar({ ...(f.propuesta?.destino === 'producto' ? f.propuesta : base), destino: 'producto' })}>Volver: se compra</button>
+            : <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => onEditar({ ...base, destino: 'no_se_compra', productos: [] })}>No se compra</button>}
+          {!todas && <button type="button" className="ing-btn quieto" aria-expanded={false} disabled={ocupado} onClick={() => setMas(true)}>Más…</button>}
+          {todas && !buscando && !noSeCompra && elegidos.length > 0 && elegidos.length < 10 && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => setBuscando('sumar')}>+ Sumar otro producto</button>}
+          {buscando && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => { setBuscando(null); setBusca('') }}>No buscar</button>}
+          {todas && !noSeCompra && preguntas('con_que_producto', null, 'Que lo diga')}
+          {onCancelar && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={onCancelar}>Dejarlo como estaba</button>}
         </div>
       </div>
     </li>
@@ -130,7 +145,7 @@ export default function FilaLigar({ f, e, cambio, enDuda, productos, lista, marc
 }
 
 const DeQue = ({ p }: { p: Producto }) => (
-  <span><b>{p.nombre}</b><span className="ing-gris"> · {comoSeCompra(p)}{p.compras !== null && ` · ${comprasTexto(p.compras)}`}</span></span>
+  <span><b>{p.nombre}</b><span className="ing-gris"> · {comoSeCompra(p)} · {comprasTexto(p.compras)}</span></span>
 )
 
 function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
@@ -150,7 +165,7 @@ function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
   return (
     <div className="ing-detalle">
       {(!p.base || p.contenido === null) && (
-        <p className="ing-falta">A este producto le falta el contenido en el catálogo (Inventario → «🧮 Líneas y costos» → «Productos»). Se puede ligar igual; no va a tener costo hasta cargarlo.</p>
+        <p className="ing-falta">A este producto le falta el contenido en el catálogo (Inventario → «🧮 Líneas y costos» → «Productos»). Se puede confirmar igual; no va a tener costo hasta cargarlo.</p>
       )}
       {tipo && (
         <div className="ing-dato">
@@ -162,13 +177,13 @@ function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
             </span>
           </label>
           {d && !d.ok && !d.vacio && <p className="field-error" role="alert">{d.error}</p>}
-          {d && !d.ok && d.vacio && <p className="ing-falta" data-testid="ing-falta-dato">Sin este dato se liga igual y queda «falta un dato»: todavía no va a tener costo.</p>}
-          {raro && <p className="ing-falta" role="alert" data-testid="ing-raro">{raro} Si está bien, marcalo.</p>}
+          {d && !d.ok && d.vacio && <p className="ing-falta" data-testid="ing-falta-dato">Sin este dato se confirma igual y queda «falta un dato»: todavía no va a tener costo.</p>}
+          {raro && <p className="ing-falta" role="alert" data-testid="ing-raro">{raro} </p>}
           {!(d?.ok) && <div className="ing-botones">{preguntar(tipo, p.id)}</div>}
         </div>
       )}
       {!puedeAprovecha ? <p className="ing-gris" data-testid="aprovecha-gris">Se aprovecha {cuanto} · lo carga el contador</p>
-        : !abierto ? <button type="button" className="ing-btn" disabled={ocupado} onClick={() => setAbierto(true)}>Se aprovecha {cuanto} ✎</button>
+        : !abierto ? <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => setAbierto(true)}>Se aprovecha {cuanto} ✎</button>
           : (
             <div className="ing-aprovecha" role="group" aria-label={`Se aprovecha de ${p.nombre}`}>
               <span>De 1 {p.base === 'ml' ? 'litro' : p.base === 'ud' ? 'unidad' : 'kilo'} comprad{p.base === 'ud' ? 'a' : 'o'}, ¿cuánto llega al plato ya limpio?</span>
@@ -180,8 +195,8 @@ function Detalle({ ing, p, x, puedeAprovecha, ocupado, onCambio, preguntar }: {
               {!a.ok && <p className="field-error" role="alert">{a.error}</p>}
               {poco && (
                 <div className="ing-botones" data-testid="ing-poco">
-                  <span className="ing-falta" role="alert">{poco.texto} Si está bien, marcalo.</span>
-                  {poco.quiso && <button type="button" className="ing-btn si" disabled={ocupado} onClick={() => onCambio({ ...x, aprovecha: poco.quiso })}>Sí, {poco.quiso} %</button>}
+                  <span className="ing-falta" role="alert">{poco.texto}</span>
+                  {poco.quiso && <button type="button" className="ing-btn si" disabled={ocupado} onClick={() => onCambio({ ...x, aprovecha: poco.quiso })}>Poner {poco.quiso} %</button>}
                 </div>
               )}
             </div>

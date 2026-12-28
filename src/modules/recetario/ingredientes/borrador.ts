@@ -1,5 +1,5 @@
 /**
- * «Ligar ingredientes»: lo elegido y todavía no ligado, y los envíos de los que no se sabe el final, por usuario y local.
+ * Confirmar con qué producto se hace cada ingrediente: lo elegido y todavía no confirmado, y los envíos de los que no se sabe el final, por usuario y local.
  *  · Lo elegido vive en memoria (igual que en «Ligar lo que se vende»): cambiar de local, de pestaña o de módulo no lo pierde;
  *    cerrar o recargar la app sí, y ahí pregunta el navegador. Al entrar otro usuario se olvida lo de los demás.
  *  · Los envíos en duda y los cancelados se anotan además en el aparato (`envio/enElAparato.ts`), antes de mandarlos: sobreviven
@@ -37,7 +37,7 @@ const idsDe = (x: Pick<Envio, 'filas'>) => x.filas.map(f => f.insumo_id)
 
 const pares = <T>(x: unknown, sirve: (v: unknown) => boolean): [string, T][] =>
   (Array.isArray(x) ? x : []).filter((p): p is [string, T] => Array.isArray(p) && typeof p[0] === 'string' && sirve(p[1]))
-/** Lo que quedó anotado: lo que está en duda vuelve como se veía al mandarlo, marcado. */
+/** Lo que quedó anotado: lo que está en duda vuelve como se veía al mandarlo. */
 function delAparato(usuario: string, local: string): Borrador {
   const dudas: Envio[] = [], cancelados: Envio[] = []
   const elecciones = new Map<string, Eleccion>(), visto = new Map<string, string>()
@@ -47,7 +47,7 @@ function delAparato(usuario: string, local: string): Borrador {
     const x: Envio = { lote, en, filas, ediciones: new Map(pares<Edicion>(v.ediciones, e => Array.isArray((e as Edicion | null)?.productos))) }
     if (v.cancelado === true) { cancelados.push(x); continue }
     dudas.push(x)
-    for (const id of idsDe(x)) elecciones.set(id, { marca: true, edicion: x.ediciones.get(id) ?? null })
+    for (const id of idsDe(x)) elecciones.set(id, { edicion: x.ediciones.get(id) ?? null })
     for (const [id, h] of pares<string>(v.visto, h => typeof h === 'string')) visto.set(id, h)
   }
   // los que ya estaban ligados se estaban cambiando: siguen a la vista aunque se cancele
@@ -70,7 +70,7 @@ export function guardarBorrador(usuario: string, local: string, x: Partial<Borra
   for (const l of [...lotes(antes), ...cancelados(antes)]) if (!quedan.includes(l)) borrarEnvio(PANTALLA, usuario, local, l)
 }
 export const fijasDe = (b: Pick<Borrador, 'envio' | 'enCola'>): ReadonlySet<string> => new Set([...(b.envio ? [b.envio] : []), ...b.enCola].flatMap(idsDe))
-/** Lo que la persona decidió y no mandó. Lo que viene marcado solo no cuenta (vuelve igual); lo del envío en duda, tampoco. */
+/** Lo que la persona decidió y no mandó. Una propuesta sin tocar no cuenta (vuelve igual); lo del envío en duda, tampoco. */
 export function sinMandar(b: Pick<Borrador, 'elecciones' | 'envio' | 'enCola'>): string[] {
   const fijas = fijasDe(b)
   return [...b.elecciones].filter(([id, x]) => x.edicion !== null && !fijas.has(id)).map(([id]) => id)

@@ -1,10 +1,9 @@
 /**
- * Recetario → «Ligar ingredientes» (PR 8 de SPEC-recetario-consumo-por-producto §2.5, §3.3): lógica pura. Con qué producto
+ * Recetario → Salud → «Confirmar con qué producto se hace cada ingrediente» (PR 8 de SPEC-recetario-consumo-por-producto §2.5, §3.3): lógica pura. Con qué producto
  * comprado se hace cada ingrediente de las fichas, cuánto se aprovecha y, si las medidas no son la misma, el dato que falta.
  *
- *  · Nunca se asume «1» en una conversión (RC-6): sin el dato, la fila se liga igual y queda «falta un dato».
- *  · Nada se liga solo (RC-3): viene marcado únicamente lo de MISMO nombre y MISMA medida, y lo que contestó el jefe; todo
- *    espera el toque de «Ligar los N marcados».
+ *  · Nunca se asume «1» en una conversión (RC-6): sin el dato, la fila se confirma igual y queda «falta un dato».
+ *  · Nada se confirma solo (RC-3) ni en lote: cada línea espera su «Sí» (`llevaSi`).
  *  · «Se aprovecha» se manda solo si alguien lo tocó: lo que no se tocó sigue «sin revisar» en la base.
  * La base (mig 298) vuelve a validar cada fila; acá se arma lo que se manda y se explica en palabras. Sin plata (RC-1).
  */
@@ -170,6 +169,11 @@ export function ingredientesDe(e: EntradaFichas, local: string, frena: ReadonlyM
       ejemplo: caso ? { cantidad: caso.cantidad, ficha: caso.ficha } : null }
   }).sort(porLoQueFrena)
 }
+/** Cuántos no tienen producto (ni «no se compra»). Lo usan la pantalla y su renglón de «Salud»: siempre el mismo número. */
+export function cuentaDe(ings: readonly Pick<Ingrediente, 'id'>[], v: Pick<Vinculos, 'ingredientes'>): { sinProducto: number; total: number } {
+  const ya = new Set(v.ingredientes.map(x => x.insumoId))
+  return { sinProducto: ings.filter(i => !ya.has(i.id)).length, total: ings.length }
+}
 export const porLoQueFrena = (a: Ingrediente, b: Ingrediente) =>
   (b.frena ?? 0) - (a.frena ?? 0) || b.fichas - a.fichas || a.nombre.localeCompare(b.nombre, 'es')
 
@@ -264,7 +268,7 @@ export function comoSeCompra(p: Pick<Producto, 'unidad' | 'base' | 'contenido'>)
   const u = p.unidad === 'ud' ? 'unidad' : p.unidad
   return `${u} de ${conUnidad(numero(p.contenido), p.base)}`
 }
-export const comprasTexto = (n: number | null) => (n === null ? '' : n === 0 ? 'sin compras en 90 días' : n === 1 ? '1 compra en 90 días' : `${n} compras en 90 días`)
+export const comprasTexto = (n: number | null) => (n === null ? 'compras sin comprobar' : n === 0 ? 'sin compras en 90 días' : n === 1 ? '1 compra en 90 días' : `${n} compras en 90 días`)
 
 // ── Lo que se va a mandar de una fila ────────────────────────────────────────────────────────────────────────────────
 export interface ProductoElegido {
@@ -368,13 +372,13 @@ export function filaEnvio(ing: Ingrediente, e: Edicion, productos: ReadonlyMap<s
 // ── Las filas de la pantalla y sus secciones ─────────────────────────────────────────────────────────────────────────
 export type Seccion = 'cambiar' | 'jefe' | 'mismo' | 'falta' | 'parece' | 'varios' | 'dato' | 'sin'
 export const SECCIONES: { id: Seccion; titulo: string; nota: string }[] = [
-  { id: 'cambiar', titulo: 'Los que estás cambiando', nota: 'Siguen como están hasta que los ligues de nuevo.' },
-  { id: 'jefe', titulo: 'Lo contestó el jefe', nota: 'Es una sugerencia: mirala y aceptala con el resto.' },
-  { id: 'mismo', titulo: 'Mismo nombre y misma medida', nota: 'Vienen marcados. Desmarcá el que no sea.' },
-  { id: 'falta', titulo: 'Ya ligados, falta un dato para costear', nota: 'Se sabe qué producto es, pero no cómo pasar de una medida a la otra.' },
+  { id: 'cambiar', titulo: 'Los que estás cambiando', nota: 'Siguen como están hasta que los confirmes de nuevo.' },
+  { id: 'jefe', titulo: 'Lo contestó el jefe', nota: 'Es una sugerencia: tocá «Sí» si está bien.' },
+  { id: 'mismo', titulo: 'Mismo nombre y misma medida', nota: 'Tocá «Sí» si es ese producto.' },
+  { id: 'falta', titulo: 'Ya confirmados, falta un dato para costear', nota: 'Se sabe qué producto es, pero no cómo pasar de una medida a la otra.' },
   { id: 'parece', titulo: 'Se parece', nota: 'Tocá «Sí» si es ese producto.' },
-  { id: 'varios', titulo: 'Hay varios productos', nota: '¿Con cuáles lo hacen? Marcá uno o más.' },
-  { id: 'dato', titulo: 'Falta un dato para convertir', nota: 'La ficha y la compra usan medidas distintas. Sin el dato se liga igual y queda «falta un dato».' },
+  { id: 'varios', titulo: 'Hay varios productos', nota: '¿Con cuáles lo hacen? Marcá uno o más y tocá «Confirmar».' },
+  { id: 'dato', titulo: 'Falta un dato para convertir', nota: 'La ficha y la compra usan medidas distintas. Sin el dato se confirma igual y queda «falta un dato».' },
   { id: 'sin', titulo: 'Sin sugerencia', nota: 'Si todavía no se compró, dejalo así: el producto aparece cuando se carga su primera factura.' },
 ]
 export interface FilaIngrediente {
@@ -383,7 +387,6 @@ export interface FilaIngrediente {
   propuesta: Edicion | null
   /** Los productos entre los que se elige (los parecidos), del más al menos parecido. */
   candidatos: string[]
-  marcadaDeEntrada: boolean
   pendientes: Pregunta[]
   /** El «Se aprovecha» revisado que tuvo cada producto con este ingrediente (lo visto en esta sesión). */
   revisados: ReadonlyMap<string, number>
@@ -465,11 +468,8 @@ function filaDe(ing: Ingrediente, productos: ReadonlyMap<string, Producto>, jueg
   }
   const noSabe = [...ultima.values()].find(q => q.respuesta?.noSe)
   const fila = (seccion: Seccion, propuesta: Edicion | null, candidatos: string[], q: Pregunta | null = null): FilaIngrediente => {
-    const r = revisar(ing, propuesta, productos)
     return {
       ing, seccion, propuesta, candidatos, pendientes, revisados,
-      // si el jefe nombró un producto que está de baja, falta parte de lo que dijo: hay que mirarla
-      marcadaDeEntrada: (seccion === 'mismo' || seccion === 'jefe') && r.ok && !r.raro && pendientes.length === 0 && deBaja.length === 0,
       dijo: q ? `Lo dijo ${quienDijo(q)}${q === conQue && tambien ? `${/\.$/.test(quienDijo(q)) ? '' : '.'}${tambien}` : ''}` : deBaja.length > 0 ? `${quienDijo(conQue!)} dijo ${deBaja.join(' y ')}, que está${deBaja.length > 1 ? 'n' : ''} de baja` : noSabe ? `${NOMBRE_AREA[noSabe.area]} contestó «No sé»` : null,
     }
   }
@@ -504,12 +504,19 @@ function filaDe(ing: Ingrediente, productos: ReadonlyMap<string, Producto>, jueg
 }
 
 // ── Lo que la persona decide, y qué sigue valiendo al releer ─────────────────────────────────────────────────────────
-/** `edicion`: lo que se estaba viendo al marcar o editar. Queda fija: releer la lista no la cambia por otra sugerencia.
- *  `cambio`: venía marcada sola y al releer proponía otra cosa. */
-export interface Eleccion { marca: boolean; edicion: Edicion | null; cambio?: boolean }
+/** `edicion`: lo que se estaba viendo al tocar «Sí» o editar. Queda fija: releer la lista no la cambia por otra sugerencia.
+ *  `cambio`: nadie la tocó y al releer propone otra cosa. */
+export interface Eleccion { edicion: Edicion | null; cambio?: boolean }
 export type Elecciones = ReadonlyMap<string, Eleccion>
 export const edicionDe = (f: FilaIngrediente, e: Eleccion | undefined): Edicion | null => e?.edicion ?? f.propuesta
-export const estaMarcada = (f: FilaIngrediente, e: Eleccion | undefined): boolean => (e ? e.marca : f.marcadaDeEntrada)
+export const mismaEdicion = (a: Edicion | null, b: Edicion | null) => JSON.stringify(a) === JSON.stringify(b)
+/** Una propuesta para aceptar. Lo ya confirmado (falta un dato, o se está cambiando) no propone nada: es lo que ya vale. */
+const propone = (f: FilaIngrediente) => f.seccion !== 'falta' && f.seccion !== 'cambiar' && (f.propuesta?.productos.length ?? 0) > 0
+/** Qué botón lleva la línea: «si» = aceptar la propuesta tal cual; «confirmar» = lo que eligió la persona; null = nada que guardar. */
+export function llevaSi(f: FilaIngrediente, e: Edicion | null): 'si' | 'confirmar' | null {
+  if (!e || (e.destino === 'producto' && e.productos.length === 0)) return null
+  return !mismaEdicion(e, f.propuesta) ? 'confirmar' : propone(f) ? 'si' : null
+}
 
 /** De dónde salió lo elegido: sigue siendo del jefe, o de la app, solo si quedó como lo propuso. */
 export function conOrigen(e: Edicion, f: Pick<FilaIngrediente, 'propuesta' | 'candidatos'>): Edicion {
@@ -534,7 +541,7 @@ export function listaDe(d: Lectura, cambiando: ReadonlySet<string>): FilaIngredi
     const ing: Ingrediente = d.ingredientes.find(i => i.id === id)
       ?? { id, nombre: vs[0].insumo, base: vs[0].insumoBase, fichas: 0, areas: [], ejemplo: null, frena: null }
     const propuesta = edicionDeJuego(ing, juegoDeHoy(vs, d.vinculos.hoy), productos)
-    return [{ ing, seccion: 'cambiar', propuesta, candidatos: propuesta.productos.map(p => p.id), marcadaDeEntrada: false, dijo: null, revisados: revisadosDe(d.revisados ?? new Map(), id),
+    return [{ ing, seccion: 'cambiar', propuesta, candidatos: propuesta.productos.map(p => p.id), dijo: null, revisados: revisadosDe(d.revisados ?? new Map(), id),
       pendientes: d.preguntas.filter(q => q.insumoId === id && q.estado === 'pendiente') }]
   })
   return [...extra, ...base]
@@ -544,8 +551,8 @@ export interface Reconciliado { elecciones: Elecciones; cambiando: ReadonlySet<s
 /**
  * Al releer: qué decisiones siguen valiendo.
  *  · Lo que otra persona ligó, cambió o deshizo pierde la decisión (si no, se pisaría lo suyo sin avisar).
- *  · Si cambió la medida de un producto elegido, su número se borra, la fila se desmarca y se vuelve a preguntar.
- *  · Lo que venía marcado solo y ya no propone lo mismo queda sin marcar.
+ *  · Si cambió la medida de un producto elegido, su número se borra y se vuelve a preguntar.
+ *  · Una propuesta que nadie tocó y ya no es la misma lleva un aviso en su línea.
  * `antes.visto` null = primera lectura. `fijas`: las del envío en duda, no se tocan. `nuestros`: lo que cambió un envío propio.
  */
 export function reconciliar(antes: { filas: readonly FilaIngrediente[]; visto: ReadonlyMap<string, string> | null }, ahora: Lectura,
@@ -556,7 +563,7 @@ export function reconciliar(antes: { filas: readonly FilaIngrediente[]; visto: R
   const quedan = new Map<string, Eleccion>()
   for (const [id, x] of e) {
     if (!tocado(id)) quedan.set(id, x)
-    else if (x.edicion || x.marca) deOtro.add(id)
+    else if (x.edicion) deOtro.add(id)
   }
   const siguen = new Set([...cambiando].filter(id => { if (tocado(id)) deOtro.add(id); return !tocado(id) }))
   const productos = new Map(ahora.productos.map(p => [p.id, p]))
@@ -573,11 +580,10 @@ export function reconciliar(antes: { filas: readonly FilaIngrediente[]; visto: R
         otra = true
         return { ...y, dato: null, conversionAntes: null, datoDelJefe: false, medida: m }
       })
-      if (otra) { quedan.set(id, { marca: false, edicion: { ...x.edicion, productos: ps } }); medida.push(id) }
-    } else if (!x) {
+      if (otra) { quedan.set(id, { edicion: { ...x.edicion, productos: ps } }); medida.push(id) }
+    } else if (!x && !nuestros.has(id)) {
       const v = vieja.get(id)
-      const propone = (y: FilaIngrediente) => (y.marcadaDeEntrada ? JSON.stringify(y.propuesta) : '')
-      if (v && f.marcadaDeEntrada && (propone(v) !== propone(f) || tocado(id))) { quedan.set(id, { marca: false, edicion: null, cambio: true }); cambiaron.push(id) }
+      if (v && propone(v) && propone(f) && !mismaEdicion(v.propuesta, f.propuesta)) { quedan.set(id, { edicion: null, cambio: true }); cambiaron.push(id) }
     }
   }
   return { elecciones: quedan, cambiando: siguen, deOtro: [...deOtro], medida, cambiaron }
@@ -634,10 +640,10 @@ export const motivoTexto = (m: string | null) => MOTIVO[m ?? ''] ?? 'la base no 
 const n1 = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 
 export function fraseLote(r: Pick<ResultadoLote, 'ligados' | 'yaEstaban' | 'rechazados' | 'faltaUnDato'>): string {
-  const p = [r.ligados === 0 ? 'No se ligó ninguno.' : `${n1(r.ligados, 'ingrediente ligado', 'ingredientes ligados')}.`]
+  const p = [r.ligados === 0 ? 'No se confirmó ninguno.' : `${n1(r.ligados, 'ingrediente confirmado', 'ingredientes confirmados')}.`]
   if (r.yaEstaban > 0) p.push(`${n1(r.yaEstaban, 'ya estaba igual', 'ya estaban igual')}.`)
   if (r.faltaUnDato > 0) p.push(`A ${r.faltaUnDato} le${r.faltaUnDato === 1 ? '' : 's'} falta un dato para tener costo.`)
-  if (r.rechazados > 0) p.push(`${n1(r.rechazados, 'no se pudo ligar', 'no se pudieron ligar')}:`)
+  if (r.rechazados > 0) p.push(`${n1(r.rechazados, 'no se pudo confirmar', 'no se pudieron confirmar')}:`)
   return p.join(' ')
 }
 const QUEDO: Record<string, string> = {

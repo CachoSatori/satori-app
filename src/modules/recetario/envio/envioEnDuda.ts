@@ -20,7 +20,7 @@ export async function comprobarEnvio<R>(e: Envio<R>): Promise<Resuelto<R>> {
   if (!ids) return { que: 'sin_saber' }
   if (!ids.includes(e.lote)) return { que: 'no_entro' }
   const r = await e.mandar()   // ya entró: no liga de nuevo, contesta qué pasó con cada fila
-  return r.ok ? { que: 'entro', r: r.dato } : r.red ? { que: 'sin_saber' } : { que: 'rechazado', error: `Lo que mandaste llegó, pero no se pudo leer qué pasó: mirá «Últimos lotes». ${r.error}` }
+  return r.ok ? { que: 'entro', r: r.dato } : r.red ? { que: 'sin_saber' } : { que: 'rechazado', error: `Lo que mandaste llegó, pero no se pudo leer qué pasó: mirá los últimos, abajo. ${r.error}` }
 }
 export async function mandarEnvio<R>(e: Envio<R>): Promise<Resuelto<R>> {
   const r = await e.mandar()

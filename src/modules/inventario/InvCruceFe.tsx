@@ -395,7 +395,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
                     {leyendoPagos ? 'Leyendo sus pagos en Caja…' : hechos === null ? '⚠ No se pudieron leer los pagos a este proveedor.' : <>
                       <span data-sumas>Vencido {plata(g.vencido)} · pagos sin unir {plata(g.pagado)}. </span>
                       {hechos === 0 ? <strong>⚠ No hay ningún pago desde entonces. </strong> : <strong>
-                        {g.sinCubrir > 0 && `⚠ No alcanzan para ${g.sinCubrir === g.vencidas ? 'ninguna' : `${g.sinCubrir} de las ${g.vencidas}`}. `}
+                        {g.tono === 'rojo' && '⚠ No alcanzan para todo lo vencido. '}
                         Hay {hechos} {hechos === 1 ? 'pago' : 'pagos'} sin unir a sus facturas. </strong>}
                       {hechos > 0 && 'La app no sabe cuáles cubren. Uno ya pagado todavía no se puede unir a varias facturas desde la app. '}
                       {porPagar > 0 && <>Además, {porPagar} por pagar sin unir: si cubren varias facturas, se unen en <Link to="/caja?vista=pendientes">Caja → Pendientes</Link>.</>}

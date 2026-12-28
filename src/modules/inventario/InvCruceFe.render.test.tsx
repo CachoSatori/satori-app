@@ -788,15 +788,24 @@ describe('InvCruceFe', () => {
         expect(screen.getByRole('link', { name: 'Caja → Pendientes' }).getAttribute('href')).toBe('/caja?vista=pendientes')
         expect(api.getPagosSinUnir).toHaveBeenCalledWith(expect.arrayContaining(['sup-fer']), '2026-11-03', expect.any(Set))
       })
-      it('pagos chicos no bajan el rojo: dice las dos sumas y para cuántas no alcanzan', async () => {
+      it('pagos chicos no bajan el rojo: dice las dos sumas y que no alcanzan', async () => {
         await montar('contador', 30, [pago('2026-12-01', { monto: 1 }), pago('2026-12-15', { monto: 3647 })])   // 1,9 % de lo vencido
         expect(renglon().dataset.tono).toBe('rojo')
-        expect(renglon().textContent).toContain('Vencido ₡192.000 · pagos sin unir ₡3.648. ⚠ No alcanzan para ninguna. Hay 2 pagos sin unir')
+        expect(renglon().textContent).toContain('Vencido ₡192.000 · pagos sin unir ₡3.648. ⚠ No alcanzan para todo lo vencido. Hay 2 pagos sin unir')
       })
-      it('si alguna es posterior al último pago, sigue en rojo y dice cuántas', async () => {
+      it('un pago de ₡80 contra facturas de ₡150 y ₡80: rojo, las dos sumas y ningún conteo (cubre una de las dos)', async () => {
+        marcas.m = new Map([['sup-fer', 30]]); api.getPagosSinUnir.mockResolvedValue([pago('2026-12-01', { monto: 80 })])
+        H.conc = conc({ hoy: '2026-12-27', recepciones: [], comprobantes: [['a', 3, 150], ['b', 4, 80]].map(([id, d, esperado]) =>
+          fe({ id: `${id}`, estado: 'fe_sin_recepcion', supplier_id: 'sup-fer', fecha_emision: `2026-11-0${d}`, esperado: Number(esperado) })) })
+        render(<MemoryRouter><InvCruceFe rol="contador" /></MemoryRouter>)
+        await waitFor(() => expect(renglon()?.dataset.tono).toBe('rojo'))
+        expect(renglon().textContent).toContain('Vencido ₡230 · pagos sin unir ₡80. ⚠ No alcanzan para todo lo vencido. Hay 1 pago sin unir a sus facturas.')
+        expect(renglon().textContent).not.toMatch(/ninguna|\d+ de las/)
+      })
+      it('si alguna es posterior al último pago, sigue en rojo', async () => {
         await montar('contador', 30, [pago('2026-11-10')])
         expect(renglon().dataset.tono).toBe('rojo')
-        expect(renglon().textContent).toContain('No alcanzan para 16 de las 24. Hay 1 pago sin unir a sus facturas.')
+        expect(renglon().textContent).toContain('No alcanzan para todo lo vencido. Hay 1 pago sin unir a sus facturas.')
       })
       it('si los pagos del proveedor no se leyeron: rojo y lo dice, sin afirmar que no hubo', async () => {
         await montar('contador', 30, null)

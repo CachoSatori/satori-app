@@ -714,10 +714,9 @@ export interface ProveedorSinPapel {
   facturas: ComprobanteCruce[]
   totales: TotalMoneda[]
   sinMonto: number
-  /** Cuántas pasaron el plazo de la marca, cuánto suman y, de esas, a cuántas NO alcanzan a cubrir los pagos sin unir. */
+  /** Cuántas pasaron el plazo de la marca, y cuánto suman. */
   vencidas: number
   vencido: TotalMoneda[]
-  sinCubrir: number
   /** Lo que suman esos pagos sin unir (los hechos). */
   pagado: TotalMoneda[]
   /** Pagos hechos (aprobados) y por pagar (pendientes), sin unir, desde la vencida más vieja. null = no se pudieron leer. */
@@ -732,24 +731,23 @@ const sumar = (xs: readonly { moneda: string; monto: number | null }[]): TotalMo
   return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([moneda, total]) => ({ moneda, total }))
 }
 const montoFe = (c: ComprobanteCruce) => c.esperado ?? c.total
-/** A cuántas NO alcanzan los pagos: de la factura más vieja a la más nueva, cada una toma de los pagos hechos desde su fecha, en su
- *  moneda y su local, primero del más viejo (el nuevo queda para las nuevas). Cada colón se usa una sola vez; la que queda a medias
- *  no está cubierta y lo que tomó no vuelve. Sin monto o sin fecha, no se puede cubrir. */
-function sinCubrir(vencidas: readonly ComprobanteCruce[], pagos: readonly PagoSinUnir[]): number {
+/** ¿Alcanzan los pagos para TODO lo vencido? De la factura más vieja a la más nueva, cada una toma de los pagos hechos desde su fecha, en su
+ *  moneda y su local, primero del más viejo (el nuevo queda para las nuevas). Cada colón se usa una sola vez. Sin monto o sin
+ *  fecha, no se puede cubrir. Solo sí o no: decir a cuántas alcanza sería inventar cuáles se pagaron. */
+function alcanzan(vencidas: readonly ComprobanteCruce[], pagos: readonly PagoSinUnir[]): boolean {
   const queda = pagos.map(p => ({ p, resto: p.monto })).sort((a, b) => a.p.fecha.localeCompare(b.p.fecha))
-  let n = 0
   for (const c of vencidas) {
     const debe = montoFe(c)
-    if (debe === null || c.fecha_emision === null) { n++; continue }
+    if (debe === null || c.fecha_emision === null) return false
     let falta = debe
     for (const q of queda) {
       if (q.p.moneda !== c.moneda || q.p.location_id === null || q.p.location_id !== c.location_id || q.p.fecha < c.fecha_emision) continue
       const toma = Math.min(q.resto, Math.max(falta, 0))
       q.resto -= toma; falta -= toma
     }
-    if (falta > (c.moneda === 'CRC' ? 1 : 0.01)) n++
+    if (falta > (c.moneda === 'CRC' ? 1 : 0.01)) return false
   }
-  return n
+  return true
 }
 /** Un pago sin unir NO dice qué cubre: si alcanza para todo lo vencido deja de ser rojo, pero nunca es «pagada». Uno pendiente no es un
  *  pago hecho: no baja el rojo. Un pago de otro local, o sin local, tampoco. Con `pagos` null queda en rojo. */
@@ -764,14 +762,14 @@ export function agruparSinPapel(r: Pick<SinFotoConMarca, 'sinPago' | 'enPlazo'>,
     const cubre = (p: PagoSinUnir, c: ComprobanteCruce) => p.supplier_id === supplier_id && p.location_id !== null && p.location_id === c.location_id
       && c.fecha_emision !== null && p.fecha >= c.fecha_emision
     const suyos = (estado: PagoSinUnir['estado']) => pagos?.filter(p => p.estado === estado && v.some(c => cubre(p, c))) ?? null
-    const hechos = suyos('aprobado'), faltan = sinCubrir(v, hechos ?? [])
+    const hechos = suyos('aprobado')
     const deFe = (cs: readonly ComprobanteCruce[]) => sumar(cs.map(c => ({ moneda: c.moneda, monto: montoFe(c) })))
     return {
       supplier_id, nombre: nombres.get(supplier_id) ?? facturas[0].emisor_nombre ?? 'Proveedor sin nombre', facturas,
       totales: deFe(facturas), sinMonto: facturas.filter(c => montoFe(c) === null).length,
-      vencidas: v.length, vencido: deFe(v), sinCubrir: faltan, pagado: sumar(hechos ?? []),
+      vencidas: v.length, vencido: deFe(v), pagado: sumar(hechos ?? []),
       pagosSinUnir: hechos && hechos.length, porPagarSinUnir: suyos('pendiente')?.length ?? null,
-      tono: v.length === 0 ? 'gris' : hechos === null || faltan > 0 ? 'rojo' : 'ambar',
+      tono: v.length === 0 ? 'gris' : hechos === null || !alcanzan(v, hechos) ? 'rojo' : 'ambar',
     }
   }).sort((a, b) => peso[a.tono] - peso[b.tono] || a.nombre.localeCompare(b.nombre) || a.supplier_id.localeCompare(b.supplier_id))
 }

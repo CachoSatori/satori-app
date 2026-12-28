@@ -442,12 +442,12 @@ describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
     it('un renglón por proveedor (aunque facture con dos cédulas); solo un pago hecho, del mismo local y desde la fecha baja el rojo', () => {
       const v = [sf('a', { supplier_id: 's', emisor_cedula: '1', fecha_emision: '2026-11-01', location_id: 'l1', esperado: 100 }), sf('b', { supplier_id: 's', emisor_cedula: '2', fecha_emision: '2026-11-20', location_id: 'l1', esperado: 50 })]
       const p = (fecha: string, o: Partial<PagoSinUnir> = {}): PagoSinUnir => ({ supplier_id: 's', location_id: 'l1', fecha, estado: 'aprobado', moneda: 'CRC', monto: 1000, ...o })
-      const ver = (pagos: PagoSinUnir[] | null) => { const g = agruparSinPapel({ sinPago: v, enPlazo: [] }, pagos, new Map([['s', 'Prov']])); expect(g).toHaveLength(1); return [g[0].tono, g[0].sinCubrir, g[0].pagosSinUnir] }
-      expect(ver([p('2026-11-20')])).toEqual(['ambar', 0, 1])
-      expect(ver([p('2026-11-19')])).toEqual(['rojo', 1, 1])
-      expect(ver([p('2026-10-31')])).toEqual(['rojo', 2, 0])
-      for (const o of [{ estado: 'pendiente' as const }, { location_id: 'l2' }, { location_id: null }, { supplier_id: 'otro' }] as Partial<PagoSinUnir>[]) expect(ver([p('2026-12-01', o)])).toEqual(['rojo', 2, 0])
-      expect(ver(null)).toEqual(['rojo', 2, null])
+      const ver = (pagos: PagoSinUnir[] | null) => { const g = agruparSinPapel({ sinPago: v, enPlazo: [] }, pagos, new Map([['s', 'Prov']])); expect(g).toHaveLength(1); return [g[0].tono, g[0].pagosSinUnir] }
+      expect(ver([p('2026-11-20')])).toEqual(['ambar', 1])
+      expect(ver([p('2026-11-19')])).toEqual(['rojo', 1])
+      expect(ver([p('2026-10-31')])).toEqual(['rojo', 0])
+      for (const o of [{ estado: 'pendiente' as const }, { location_id: 'l2' }, { location_id: null }, { supplier_id: 'otro' }] as Partial<PagoSinUnir>[]) expect(ver([p('2026-12-01', o)])).toEqual(['rojo', 0])
+      expect(ver(null)).toEqual(['rojo', null])
       const g = agruparSinPapel({ sinPago: [], enPlazo: [v[0], { ...v[1], esperado: null, total: null }] }, null, new Map())[0]
       expect([g.tono, g.totales, g.sinMonto, g.vencidas]).toEqual(['gris', [{ moneda: 'CRC', total: 100 }], 1, 0])
     })
@@ -455,17 +455,17 @@ describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
       const f3 = (id: string, fecha_emision: string | null, esperado: number | null, moneda = 'CRC') => sf(id, { supplier_id: 's', location_id: 'l1', fecha_emision, esperado, total: esperado, moneda })
       const v = [f3('a', '2026-11-01', 100), f3('b', '2026-11-10', 100), f3('c', '2026-11-20', 100)]
       const p = (fecha: string, monto: number, moneda = 'CRC'): PagoSinUnir => ({ supplier_id: 's', location_id: 'l1', fecha, estado: 'aprobado', moneda, monto })
-      const ver = (pagos: PagoSinUnir[], fs = v) => { const g = agruparSinPapel({ sinPago: fs, enPlazo: [] }, pagos, new Map())[0]; return [g.tono, g.sinCubrir] }
-      expect(ver([p('2026-12-01', 1)])).toEqual(['rojo', 3])
-      expect(ver([p('2026-12-01', 100)])).toEqual(['rojo', 2])                                 // uno solo no vale para las tres
-      expect(ver([p('2026-12-01', 250)])).toEqual(['rojo', 1])
-      expect(ver([p('2026-12-01', 300)])).toEqual(['ambar', 0])
-      expect(ver([p('2026-12-01', 100), p('2026-11-12', 200)])).toEqual(['ambar', 0])          // el viejo se gasta en las viejas
-      expect(ver([p('2026-11-12', 300)])).toEqual(['rojo', 1])                                 // le sobra, pero la «c» es posterior
-      expect(ver([p('2026-12-01', 300, 'USD')])).toEqual(['rojo', 3])
-      expect(ver([p('2026-12-01', 100), p('2026-12-01', 20, 'USD')], [v[0], f3('d', '2026-11-05', 20, 'USD')])).toEqual(['ambar', 0])
-      expect(ver([p('2026-12-01', 9999)], [v[0], f3('x', '2026-11-05', null)])).toEqual(['rojo', 1])
-      expect(ver([p('2026-12-01', 9999)], [v[0], f3('x', null, 5)])).toEqual(['rojo', 1])
+      const ver = (pagos: PagoSinUnir[], fs = v) => { const g = agruparSinPapel({ sinPago: fs, enPlazo: [] }, pagos, new Map())[0]; return g.tono }
+      expect(ver([p('2026-12-01', 1)])).toBe('rojo')
+      expect(ver([p('2026-12-01', 100)])).toBe('rojo')                                 // uno solo no vale para las tres
+      expect(ver([p('2026-12-01', 250)])).toBe('rojo')
+      expect(ver([p('2026-12-01', 300)])).toBe('ambar')
+      expect(ver([p('2026-12-01', 100), p('2026-11-12', 200)])).toBe('ambar')          // el viejo se gasta en las viejas
+      expect(ver([p('2026-11-12', 300)])).toBe('rojo')                                 // le sobra, pero la «c» es posterior
+      expect(ver([p('2026-12-01', 300, 'USD')])).toBe('rojo')
+      expect(ver([p('2026-12-01', 100), p('2026-12-01', 20, 'USD')], [v[0], f3('d', '2026-11-05', 20, 'USD')])).toBe('ambar')
+      expect(ver([p('2026-12-01', 9999)], [v[0], f3('x', '2026-11-05', null)])).toBe('rojo')
+      expect(ver([p('2026-12-01', 9999)], [v[0], f3('x', null, 5)])).toBe('rojo')
       const g = agruparSinPapel({ sinPago: v, enPlazo: [f3('e', '2026-12-20', 7)] }, [p('2026-12-01', 60), p('2026-10-01', 500)], new Map())[0]
       expect([g.vencido, g.pagado, g.totales]).toEqual([[{ moneda: 'CRC', total: 300 }], [{ moneda: 'CRC', total: 60 }], [{ moneda: 'CRC', total: 307 }]])
     })

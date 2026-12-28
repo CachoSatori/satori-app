@@ -1,7 +1,7 @@
 // 287 · contenido del paquete, «¿Son N paquetes?» y «Lo pesé» (lógica pura). Datos ficticios.
 import { describe, expect, it } from 'vitest'
 import {
-  PISO_PAQUETE, VACIO, enPaquetes, medidasDe, propuestaPeso, sumarValores, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
+  PISO_PAQUETE, VACIO, enPaquetes, medidaSola, medidasDe, propuestasPeso, sumarValores, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
   umbralPaquete, unidadTexto, type LugarConteo, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 
@@ -64,21 +64,21 @@ describe('287 · aviso «¿Son N paquetes?»', () => {
     expect(pidePaquete(val(299), lata)).toBe(false)
   })
   it.each([
-    ['paquete', 'g', 2268, 235], ['ud', 'g', 1000, 540], ['cubeta', 'ml', 20000, 12.5], ['ud', 'g', 1000, 100],
+    ['paquete', 'g', 2268, 235], ['ud', 'g', 1000, 540], ['cubeta', 'ml', 20000, 12.5], ['ud', 'g', 1000, 100], ['ud', 'g', 56, 182],
   ] as const)('28-dic: bajo un paquete pero imposible: %s de %s %d con %d pregunta', (unidad, unidad_base, contenido_base, n) => {
     expect(pendienteDe(val(n), prod({ unidad, unidad_base, contenido_base }))).toBe('paquete')
   })
   it.each([
     ['botella', 'ml', 330, 57], ['botella', 'ml', 350, 127], ['botella', 'ml', 350, 24], ['litro', 'ml', 1000, 10.5], ['ud', 'ml', 1000, 13],
-    ['ud', 'ml', 750, 65], ['cubeta', 'ml', 17000, 4.6], ['ud', 'g', 5000, 8], ['ud', 'g', 70, 78], ['ud', 'ud', 1, 190], ['ud', 'g', 1000, 99],
+    ['ud', 'ml', 750, 65], ['cubeta', 'ml', 17000, 4.6], ['ud', 'g', 5000, 8], ['ud', 'g', 70, 78], ['ud', 'g', 70, 140], ['ud', 'ud', 1, 190], ['ud', 'g', 1000, 99],
   ] as const)('normal, no pregunta: %s de %s %d con %d', (unidad, unidad_base, contenido_base, n) => {
     expect(pendienteDe(val(n), prod({ unidad, unidad_base, contenido_base }))).toBeNull()
   })
-  it('paquete chico: el piso de 100 manda (sobres de 10 g: 99 no pregunta, 100 sí)', () => {
-    const sobre = prod({ unidad_base: 'g', contenido_base: 10 })
+  it('paquete chico: el piso de 150 manda (bolsas de 70 g: 149 no pregunta, 150 sí)', () => {
+    const sobre = prod({ unidad_base: 'g', contenido_base: 70 })
     expect(umbralPaquete(sobre)).toBe(PISO_PAQUETE)
-    expect(pidePaquete(val(99), sobre)).toBe(false)
-    expect(pidePaquete(val(100), sobre)).toBe(true)
+    expect(pidePaquete(val(149), sobre)).toBe(false)
+    expect(pidePaquete(val(150), sobre)).toBe(true)
   })
   it('botella de 750 ml: 750 pregunta (en mililitros)', () => {
     const b = prod({ nombre: 'Ron ficticio', unidad: 'botella', unidad_base: 'ml', contenido_base: 750 })
@@ -118,13 +118,16 @@ describe('287 · aviso «¿Son N paquetes?»', () => {
 describe('28-dic · lo pesado se convierte a paquetes', () => {
   const KILO = prod({ unidad_base: 'g', contenido_base: 1000 })
   const CUBETA = prod({ unidad: 'cubeta', unidad_base: 'ml', contenido_base: 20000 })
-  it('en qué se puede decir; la primera es la propuesta', () => {
+  it('en qué se puede decir', () => {
     expect(medidasDe(KILO)).toEqual(['g', 'kg'])
-    expect(medidasDe(CUBETA)).toEqual(['L', 'ml'])
-    expect(medidasDe(prod({ unidad: 'litro', unidad_base: 'ml', contenido_base: 1000 }))).toEqual(['ml'])
+    expect(medidasDe(CUBETA)).toEqual(['ml', 'L'])
     expect(medidasDe(prod({ unidad: 'g', unidad_base: 'g', contenido_base: 1 }))).toEqual([])
     expect(medidasDe(prod({ unidad_base: 'ud', contenido_base: 24 }))).toEqual([])
     expect(medidasDe(prod({}))).toEqual([])
+  })
+  it('la medida se elige sola: gramos, salvo que así sea casi nada', () => {
+    expect([1500, 90, 10, 1.5, 9].map(n => medidaSola(n, KILO))).toEqual(['g', 'g', 'g', 'kg', 'kg'])
+    expect([12.5, 4, 1500].map(n => medidaSola(n, CUBETA))).toEqual(['L', 'L', 'ml'])
   })
   it('tres decimales; algo que hay nunca queda en 0; lo que no entra en la base, null', () => {
     expect(enPaquetes(1500, 'g', KILO)).toBe(1.5)
@@ -135,18 +138,43 @@ describe('28-dic · lo pesado se convierte a paquetes', () => {
     expect(enPaquetes(0, 'g', KILO)).toBe(0)
     expect(enPaquetes(999999, 'kg', prod({ unidad_base: 'g', contenido_base: 56 }))).toBeNull()
   })
+  const lee = (v: ValorLinea, p: ProductoConteo) => propuestasPeso(v, p).map(x => [x.texto, x.valor.cantidad, x.probable])
   it('propuesta del aviso: gramos; en una cubeta, litros; y el resultado ya no pregunta', () => {
-    const a = propuestaPeso(val(1500), KILO)!
-    expect(a).toMatchObject({ texto: '1500 g', valor: { cantidad: 1.5, gramos_confirmado: false } })   // «Ver conteos» no dice «¿paquetes? confirmó»
+    expect(lee(val(1500), KILO)).toEqual([['1500 g', 1.5, true]])
+    const a = propuestasPeso(val(1500), KILO)[0]
+    expect(a.valor.gramos_confirmado).toBe(false)      // «Ver conteos» no dice «¿paquetes? confirmó»
     expect(pendienteDe(a.valor, KILO)).toBeNull()
-    expect(propuestaPeso(val(12.5), CUBETA)).toMatchObject({ texto: '12,5 L', valor: { cantidad: 0.625 } })
+    expect(lee(val(12.5), CUBETA)).toEqual([['12,5 L', 0.625, true]])
+    expect(lee(val(235), prod({ unidad_base: 'g', contenido_base: 2268 }))).toEqual([['235 g', 0.104, true]])
+  })
+  it('si ninguna lectura es creíble, se ofrecen sin destacar: 40 galones, 50 paquetes de 5 kg', () => {
+    expect(lee(val(40), prod({ unidad: 'galon', unidad_base: 'ml', contenido_base: 3785 }))).toEqual([['40 L', 10.568, false], ['40 ml', 0.011, false]])
+    expect(lee(val(50), QUESO)).toEqual([['50 kg', 10, false], ['50 g', 0.01, false]])
+    expect(lee(val(50), prod({ unidad_base: 'g', contenido_base: 9000 }))).toEqual([['50 kg', 5.556, false]])
   })
   it('sumando: se convierte solo lo sumado (3 + 1500 g = 4,5, no 1,503)', () => {
-    expect(propuestaPeso(val(1503, { de: { n: 1500, antes: val(3) } }), KILO)).toMatchObject({ texto: '1500 g', valor: { cantidad: 4.5 } })
+    expect(lee(val(1503, { de: { n: 1500, antes: val(3) } }), KILO)).toEqual([['1500 g', 4.5, true]])
   })
   it('sin lectura que sirva no se propone nada: lo sumado era normal, o seguiría siendo imposible', () => {
-    expect(propuestaPeso(val(6002, { de: { n: 2, antes: val(6000, { gramos_confirmado: true }) } }), KILO)).toBeNull()
-    expect(propuestaPeso(val(500000), KILO)).toBeNull()
+    expect(propuestasPeso(val(6002, { de: { n: 2, antes: val(6000, { gramos_confirmado: true }) } }), KILO)).toEqual([])
+    expect(propuestasPeso(val(500000), KILO)).toEqual([])
+  })
+  it('casi nada: 1,5 «gramos» de 1 kg pregunta por los kilos; 12 g también, sin destacar; 90 g y 50 g de 5 kg no', () => {
+    const g = (n: number, p: ProductoConteo) => val(enPaquetes(n, 'g', p), { de: { n, antes: null, medida: 'g' } })
+    expect(pendienteDe(g(1.5, KILO), KILO)).toBe('paquete')
+    expect(textoPaquete(KILO, g(1.5, KILO))).toEqual({ titulo: '¿Eran 1,5 kilos?', cuerpo: '1,5 g es muy poco: cada unidad es de 1 kg.', si: 'No, son 1,5 g' })
+    expect(lee(g(1.5, KILO), KILO)).toEqual([['1,5 kg', 1.5, true]])
+    expect(pendienteDe(g(12, KILO), KILO)).toBe('paquete')
+    expect(lee(g(12, KILO), KILO)).toEqual([['12 kg', 12, false]])
+    expect(pendienteDe(g(90, KILO), KILO)).toBeNull()
+    expect(pendienteDe(g(50, QUESO), QUESO)).toBeNull()
+    expect(pendienteDe({ ...g(1.5, KILO), gramos_confirmado: true }, KILO)).toBeNull()
+  })
+  it('casi nada también sin saber de dónde salió (borrador viejo): 0,002 pregunta; 0,01 y 0 no', () => {
+    expect(pendienteDe(val(0.002), KILO)).toBe('paquete')
+    expect(propuestasPeso(val(0.002), KILO)).toEqual([])
+    expect(pendienteDe(val(0.01), KILO)).toBeNull()
+    expect(pendienteDe(val(0), KILO)).toBeNull()
   })
   it('de dónde salió el número no viaja', () => {
     const lugar: LugarConteo = { id: 'L', nombre: 'Estante ficticio', orden: 1, envio: null, productos: [KILO] }

@@ -16,7 +16,7 @@ import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
   admiteFraccion, eranKilos, pendienteDe, textoEstado, valorTexto, valoresIniciales, buscarEnLugar, buscarEnOtros,
-  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, medidasDe, propuestaPeso,
+  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, medidasDe, propuestasPeso, nombreUnidad,
   type Area, type CatalogoConteo, type EstadoLugar, type LugarConteo, type Respuesta, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -28,7 +28,7 @@ import {
   leerDescartes, leerTerminada,
 } from './almacenAparato'
 import { Teclado } from './Teclado'
-import { alAbrir, conFraccion, conMedida, conTecla, numeroQueSeVe, tecleadoEnPaquetes, type Tecleo } from './tecleo'
+import { alAbrir, conFraccion, conMedida, conTecla, medidaEnUso, numeroQueSeVe, tecleadoEnPaquetes, type Tecleo } from './tecleo'
 import { useFrenoToques } from './frenoToques'
 import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
 import { CerrarConteo, EstadoCierreArea, NumerosQueNoEntraron, type FuenteCierre } from './CerrarConteo'
@@ -1017,7 +1017,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
   useEffect(() => { if (porGuardar?.listo) void Promise.resolve().then(() => guardarYa.current()) }, [porGuardar])
 
   const marcados = new Set(aviso?.productos ?? [])
-  const peso = pregunta?.tipo === 'paquete' ? propuestaPeso(pregunta.valor, pregunta.producto) : null
+  const pesos = pregunta?.tipo === 'paquete' ? propuestasPeso(pregunta.valor, pregunta.producto) : []
   const deLaPregunta = pregunta ? distintos[pregunta.producto.id] : undefined
   const vez = pregunta && esDistinto(pregunta.valor, deLaPregunta) ? deLaPregunta : undefined
   // empezado y con productos sin responder: se puede guardar a medias desde acá, sin pasar por la lista de los que faltan
@@ -1174,9 +1174,9 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
             <div className="cnt-pregunta" role="dialog" aria-label={textoPaquete(pregunta.producto, pregunta.valor).titulo} data-testid="pregunta-paquete">
               <p><strong>{textoPaquete(pregunta.producto, pregunta.valor).titulo}</strong> {pregunta.producto.nombre}. {textoPaquete(pregunta.producto, pregunta.valor).cuerpo}</p>
               <div className="cnt-pie">
-                {peso && <button type="button" className="cnt-accion primaria" data-testid="guardar-peso" onClick={() => revisar(pregunta.producto, peso.valor)}>
+                {pesos.map(peso => <button key={peso.texto} type="button" className={`cnt-accion${peso.probable ? ' primaria' : ''}`} data-testid="guardar-peso" onClick={() => revisar(pregunta.producto, peso.valor)}>
                   Son {peso.texto}: guardar {valorTexto(peso.valor)}
-                </button>}
+                </button>)}
                 <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
                   {textoPaquete(pregunta.producto, pregunta.valor).si}
                 </button>
@@ -1214,10 +1214,14 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
               )}
               </div>
               <Teclado texto={teclado.texto} fraccion={teclado.fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
-                intacto={teclado.cargado && !teclado.tecleado && !revisando}
-                medidas={medidasDe(enTeclado)} medida={teclado.medida}
-                equivale={`${teclado.tecleado ? valorTexto(tecleadoEnPaquetes(teclado, enTeclado)) : '…'} ${enTeclado.unidad}`}
-                onMedida={m => escribir(enTeclado, conMedida(teclado, enTeclado, m))}
+                intacto={teclado.cargado && (!teclado.tecleado || !!teclado.pesado) && !revisando}
+                medidas={medidasDe(enTeclado)} pesando={teclado.medida !== null} medida={medidaEnUso(teclado, enTeclado)}
+                equivale={teclado.tecleado ? `= ${valorTexto(tecleadoEnPaquetes(teclado, enTeclado))} ${nombreUnidad(enTeclado.unidad, tecleadoEnPaquetes(teclado, enTeclado).cantidad)}`
+                  : teclado.antes.cantidad !== null && !teclado.sumando ? `hay ${valorTexto(teclado.antes)} ${nombreUnidad(enTeclado.unidad, teclado.antes.cantidad)}` : enTeclado.unidad_base === 'g' ? 'poné el peso' : 'poné la medida'}
+                onMedida={m => {
+                  if (teclado.tecleado && teclado.medida === null) consultar(enTeclado, valores[enTeclado.id] ?? VACIO)      // lo que ya estaba tecleado queda anotado: se pregunta igual que al irse sin «Listo»
+                  escribir(enTeclado, conMedida(teclado, enTeclado, m))
+                }}
                 onTecla={k => escribir(enTeclado, conTecla(teclado, k))} onFraccion={f => escribir(enTeclado, conFraccion(teclado, f))}
                 // A2: sumando, «No hay (0)» dejaría el producto en 0 (no suma nada): no se ofrece
                 onNoHay={teclado.sumando ? undefined : () => { setTeclado(alAbrir(enTeclado, NO_HAY)); revisar(enTeclado, conNuevoValor(valores[enTeclado.id] ?? VACIO, NO_HAY)) }}

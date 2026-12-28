@@ -2,14 +2,13 @@
 // Botella abierta: lo tecleado son las cerradas y ¼ ½ ¾ suman la abierta (solo envases: `admiteFraccion`). «No hay (0)» es el único cero explícito.
 // Orden de teléfono (1-2-3 arriba, «, 0 ⌫» abajo), no de calculadora: pedido del dueño, 14-dic.
 // Solo muestra y avisa qué se tocó: qué número queda lo decide `tecleo.ts`.
-import { FRACCIONES, type Fraccion, type Medida } from './conteoLogica'
+import { FRACCIONES, nombreMedida, type Fraccion, type Medida } from './conteoLogica'
 import type { Tecla } from './tecleo'
 
 /** Teclas del bloque numérico en el orden en que se ven (grilla de 3 columnas); el ⌫ cierra la última fila. */
-const NOMBRE_MEDIDA: Readonly<Record<Medida, string>> = { g: 'gramos', kg: 'kilos', ml: 'ml', L: 'litros' }
 const TECLAS_TELEFONO = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0'] as const
 
-export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad, medidas = [], medida = null, equivale, onMedida, onTecla, onFraccion, onNoHay, onListo, onVaciar }: {
+export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad, medidas = [], pesando = false, medida = null, equivale, onMedida, onTecla, onFraccion, onNoHay, onListo, onVaciar }: {
   texto: string
   fraccion: Fraccion | null
   /** ¿Se ofrecen ¼ ½ ¾? Sin ellos la fila queda del mismo alto: las teclas no se mueven al pasar de un producto a otro. */
@@ -17,12 +16,13 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
   /** Lo que se ve es lo que ya había y nadie tocó nada: se marca, porque la primera tecla de número lo reemplaza. */
   intacto?: boolean
   unidad: string
-  /** En qué se puede decir lo pesado o medido (`medidasDe`; la primera es la propuesta). Vacío: no se ofrece «Lo pesé». */
+  /** En qué se puede decir lo pesado o medido (`medidasDe`). Vacío: no se ofrece «Lo pesé». */
   medidas?: readonly Medida[]
-  /** Se está tecleando un peso o volumen; `equivale`: cuántos paquetes son («1,5 ud»). */
+  /** Se está tecleando un peso o volumen, en `medida` (null: se elige sola al teclear); `equivale`: «= 1,5 ud». */
+  pesando?: boolean
   medida?: Medida | null
   equivale?: string
-  onMedida?: (m: Medida | null) => void
+  onMedida?: (m: Medida | 'sola' | null) => void
   onTecla: (k: Tecla) => void
   onFraccion: (f: Fraccion) => void
   /** Sin él no aparece «No hay (0)» (A2: en «+ Sumar» no tiene sentido); su lugar queda vacío: los otros botones no se corren. */
@@ -36,7 +36,7 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
   return (
     <div className="cnt-teclado" data-testid="teclado">
       <div className="cnt-pantallita" aria-live="polite">
-        <span data-testid="tecleado" className={intacto && muestra !== '—' ? 'cnt-cargado' : undefined}>{muestra}</span> <small>{medida ?? unidad}</small>{medida && <span className="cnt-equivale" data-testid="equivale"> = {equivale}</span>}
+        <span data-testid="tecleado" className={intacto && muestra !== '—' ? 'cnt-cargado' : undefined}>{muestra}</span> {pesando ? <span className="cnt-equivale" data-testid="equivale">{medida && nombreMedida(medida)} {equivale}</span> : <small>{unidad}</small>}
       </div>
       <div className="cnt-teclas">
         {TECLAS_TELEFONO.map(d => (
@@ -45,13 +45,12 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
         ))}
         <button type="button" className="cnt-tecla" aria-label="borrar" onClick={() => onTecla('borrar')}>⌫</button>
       </div>
-      {medida ? (
-        // mismo alto y «g» donde estaba «Lo pesé»: un doble toque repite lo mismo
+      {pesando ? (
         <div className="cnt-fila-fracciones" role="group" aria-label="En qué lo mediste">
           <button type="button" className="cnt-tecla chica" onClick={() => onMedida?.(null)}>‹ Contar</button>
           {[...medidas].reverse().map(m => (
             <button key={m} type="button" aria-pressed={medida === m} className={`cnt-tecla chica${medida === m ? ' activa' : ''}`}
-              onClick={() => onMedida?.(m)}>{NOMBRE_MEDIDA[m]}</button>
+              onClick={() => onMedida?.(m)}>{nombreMedida(m)}</button>
           ))}
         </div>
       ) : (
@@ -65,7 +64,7 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
                 onClick={() => onFraccion(f.valor)}>{f.texto}</button>
             ))}
           </div>}
-          {medidas.length > 0 && <button type="button" className="cnt-tecla chica cnt-lo-pese" onClick={() => onMedida?.(medidas[0])}>
+          {medidas.length > 0 && <button type="button" className="cnt-tecla chica cnt-lo-pese" onClick={() => onMedida?.('sola')}>
             {medidas.includes('g') ? 'Lo pesé' : 'Lo medí'}</button>}
         </div>
       )}

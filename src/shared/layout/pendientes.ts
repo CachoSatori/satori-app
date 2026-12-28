@@ -25,6 +25,8 @@ export interface Pendiente {
   /** Texto corto de la píldora de estado. */
   estado:  string
   tono:    Tono
+  /** Un pedido copiado que falta confirmar: el Inicio pone «Sí, lo mandé» y «No, volver a pedir» debajo. */
+  confirmar?: { local: string; proveedor: string }
 }
 
 /**
@@ -55,6 +57,16 @@ export interface ConteoPendiente { clave: string; area: string; local: string; f
 /** Inventario → «🗂 Ver conteos». */
 export const RUTA_VER_CONTEOS = '/inventario?vista=dashboard'
 
+/** Proveedores → «Qué pedir hoy», en ese local. */
+export const rutaPedir = (local?: string | null, proveedor?: string): string =>
+  (local ? `/proveedores?${new URLSearchParams({ local, ...(proveedor ? { pedir: proveedor } : {}) }).toString()}` : '/proveedores')
+export const ID_PEDIR_SIN_COMPROBAR = 'pedir-sin-comprobar'
+/** A quién toca pedirle hoy en un local (310). `faltan`: sus nombres · `copiados`: copiados en este aparato, sin confirmar que se
+ *  mandaron (`hora`, ya escrita): siguen en la lista · `mandados`: los que una persona dio por mandados acá. */
+export interface PedidosPendientes {
+  local: string; nombreLocal: string | null; faltan: readonly string[]; copiados: readonly { id: string; nombre: string; hora: string }[]; mandados: number
+}
+
 /** Las señales que ya trae el Inicio. `null` = el rol no la ve: no se muestra. */
 export interface SenalesInicio {
   cashOpen:       boolean
@@ -72,6 +84,8 @@ export interface SenalesInicio {
   turnosViejos:   number | null
   /** 307: áreas que el jefe no cerró (desde la noche del día del conteo) y cierres cuyo correo no salió. */
   conteos?:       readonly ConteoPendiente[]
+  /** «Qué pedir» de hoy, por local; 'fallo' = no se pudo leer (se dice: nunca «no hay que pedir»). Solo viene si el rol lo ve. */
+  pedidos?:       readonly PedidosPendientes[] | 'fallo' | null
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
   /** Facturas electrónicas sueltas en rojo. «sinPago» (mig 308): las de proveedores que se pagan sin factura física, que no
@@ -174,6 +188,24 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
       detalle: `${c.local}, conteo del ${c.fecha}`, estado: c.que === 'correo' ? 'correo sin enviar' : 'sin cerrar' })
   }
 
+  // ── Qué pedir hoy (310) ──
+  if (s.pedidos === 'fallo') {
+    add({ id: ID_PEDIR_SIN_COMPROBAR, modulo: 'proveedores', path: rutaPedir(), tono: 'pendiente',
+      texto: 'Ver a quién toca pedirle hoy: no se pudo leer', estado: 'sin comprobar' })
+  } else for (const p of s.pedidos ?? []) {
+    for (const c of p.copiados) {
+      add({ id: `copiado-${p.local}-${c.id}`, modulo: 'proveedores', path: rutaPedir(p.local, c.id), tono: 'pendiente',
+        texto: `Pedido de ${c.nombre}: copiado a las ${c.hora} · ¿lo mandaste?`, detalle: [p.nombreLocal, 'Se ve solo en este teléfono'].filter(Boolean).join(' · '),
+        estado: 'sin confirmar', confirmar: { local: p.local, proveedor: c.id } })
+    }
+    const n = p.faltan.length
+    if (n === 0) continue
+    const nombres = n <= 3 ? p.faltan.join(', ') : `${p.faltan.slice(0, 2).join(', ')} y ${n - 2} más`
+    add({ id: `pedir-${p.local}`, modulo: 'proveedores', path: rutaPedir(p.local), tono: 'pendiente',
+      texto: `Pedir a ${plural(n, 'proveedor', 'proveedores')}`,
+      detalle: [p.nombreLocal, nombres, p.mandados > 0 ? plural(p.mandados, 'dado por mandado en este teléfono', 'dados por mandados en este teléfono') : ''].filter(Boolean).join(' · '), estado: 'Hoy' })
+  }
+
   // ── Semana (los lunes) ──
   if (s.esLunes) {
     add({ id: 'semana', modulo: 'semana', path: '/semana', tono: 'pendiente',
@@ -194,8 +226,9 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
 export function fraseEstado(pendientes: readonly Pendiente[]): string {
   const n = pendientes.length
   // B5: si algo no se pudo comprobar, nunca «Todo en orden».
-  const sinComprobar = pendientes.some(p => p.id === ID_SIN_COMPROBAR)
-  if (sinComprobar && n === 1) return 'No se pudo comprobar todo — revisá Caja.'
+  const sinPedir = pendientes.some(p => p.id === ID_PEDIR_SIN_COMPROBAR)
+  const sinComprobar = sinPedir || pendientes.some(p => p.id === ID_SIN_COMPROBAR)
+  if (sinComprobar && n === 1) return sinPedir ? 'No se pudo comprobar a quién toca pedirle hoy.' : 'No se pudo comprobar todo — revisá Caja.'
   if (n === 0) return 'Todo en orden.'
   return `${n === 1 ? 'Hay una cosa' : `Hay ${n} cosas`} para resolver hoy${sinComprobar ? ' y algo sin comprobar' : ''}.`
 }
@@ -208,7 +241,7 @@ export interface FilasInicio { temas: number; fallo: boolean }
 export function fraseInicio(pendientes: readonly Pendiente[], f: FilasInicio): string {
   if (pendientes.length > 0) {
     const frase = fraseEstado(pendientes)
-    return f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase
+    return f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR || p.id === ID_PEDIR_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase
   }
   if (f.fallo) return 'No se pudo comprobar todo — mirá los avisos de abajo.'
   if (f.temas > 0) return `Sin pendientes urgentes. Hay ${f.temas} ${f.temas === 1 ? 'tema' : 'temas'} para ver abajo.`

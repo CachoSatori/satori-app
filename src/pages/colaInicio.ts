@@ -5,7 +5,7 @@
  * Lo del día sale siempre en el acto. Las pesadas esperan a que termine y a la anterior, también a la que quedó en vuelo de
  * una visita abandonada (salir de la pantalla no la corta en la base). Lo que no salió de una visita cerrada no se pide.
  */
-export const ORDEN = { cierres: 1, club: 2, alertasClub: 3, sueltas: 4, cumples: 5 } as const
+export const ORDEN = { pedidos: 0, cierres: 1, club: 2, alertasClub: 3, sueltas: 4, cumples: 5 } as const
 
 /** Pasado este tiempo la lectura se da por fallada («sin comprobar») y sigue la próxima. La base corta cada consulta a los 8 s. */
 export const TOPE_MS = 45_000

@@ -78,11 +78,21 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
   })
 
   it.each(['cajero', 'salonero', 'barman', 'cocina'])('%s: no ve «Ver conteos» ni la descarga', async rol => {
-    render(<InvConteos rol={rol} usuario="u-x" soloRevision />)
+    render(<InvConteos rol={rol} usuario="u-x" soloRevision irAPedir={vi.fn()} />)
     expect(await screen.findByText('«Ver conteos» es para owner, manager y contador.')).toBeTruthy()
     expect(screen.queryByTestId('inv-revision-conteos')).toBeNull()
     expect(screen.queryByText('Descargar para el contador')).toBeNull()
     expect(H.conteoRevision).not.toHaveBeenCalled()
+    expect(screen.queryByRole('link', { name: /Qué pedir/ })).toBeNull()   // 310
+  })
+
+  it.each(['owner', 'manager', 'contador'])('310 · %s: al lado de «Ver conteos» queda el enlace a Proveedores, con su local', async rol => {
+    const u = userEvent.setup()
+    const irAPedir = vi.fn()
+    render(<InvConteos rol={rol} usuario="u-otro" soloRevision irAPedir={irAPedir} />)
+    await u.click(await screen.findByRole('link', { name: 'Qué pedir →' }))
+    expect(irAPedir).toHaveBeenCalledWith('local-ficticio')
+    expect(screen.queryByTestId('que-pedir')).toBeNull()   // la pantalla vive en un solo lugar
   })
 
   it('sin soloRevision (la pestaña en pausa) todo sigue como antes: Contar, Lugares y Stock anterior', async () => {

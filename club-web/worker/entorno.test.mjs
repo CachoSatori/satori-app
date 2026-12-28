@@ -1,9 +1,10 @@
 // (28-dic) El portal de PRUEBA no puede terminar en prod, ni el de verdad en staging: la configuración, el Worker, la Pages Function y el build.
 //   npx vitest run club-web/worker/entorno.test.mjs   (desde la raíz del repo)
-import { test, expect, vi, beforeEach } from 'vitest'
+import { test, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import worker from './index.js'
 import { baseCorrecta, ENCABEZADO_ENTORNO, entornoDe, esSitioDePrueba, REF_STAGING } from './entorno.js'
+import { motivoSinAcceso } from './acceso.js'
 import { onRequest } from '../functions/api/[[path]].js'
 import { errorDeSitio, esUrlDePrueba, marcarPrueba } from '../src/clubUrl.ts'
 
@@ -15,18 +16,39 @@ const tope = { limit: async () => ({ success: true }) }
 const comun = { SUPABASE_ANON_KEY: 'anon', CLUB_WEB_KEY: 'k'.repeat(40), CLUB_PASE_SYNC_KEY: 's'.repeat(40), TURNSTILE_SECRET: 't', RL_CREAR: tope, RL_LEER: tope, RL_EQUIPO: tope }
 const URL_PROD = 'https://abcdefghijklmnopqrst.supabase.co'
 /** El Worker de prueba con lo que dice SU archivo; el de verdad, como está en el panel. */
-const envStg = { ...comun, CLUB_ENTORNO: valor(STG, 'CLUB_ENTORNO'), SUPABASE_URL: valor(STG, 'SUPABASE_URL') }
+const EQUIPO = 'https://equipo-falso.cloudflareaccess.com', AUD = 'a1'.repeat(32)
+const envStg = { ...comun, TEAM_DOMAIN: EQUIPO, POLICY_AUD: AUD, CLUB_ENTORNO: valor(STG, 'CLUB_ENTORNO'), SUPABASE_URL: valor(STG, 'SUPABASE_URL') }
 const envProd = { ...comun, SUPABASE_URL: URL_PROD }
 
-let salidas = []
+// Un equipo de Access FALSO: claves generadas acá, tokens firmados como los firma Cloudflare
+const b64 = x => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url')
+const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }
+const par = () => crypto.subtle.generateKey({ ...RSA, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ['sign', 'verify'])
+const S = () => Math.floor(Date.now() / 1000)
+let suya, ajena, jwks, certs, ACCESO
+async function token(datos = {}, { clave = suya, cabeza = {} } = {}) {
+  const t = `${b64({ alg: 'RS256', kid: 'k1', typ: 'JWT', ...cabeza })}.${b64({ type: 'app', iss: EQUIPO, aud: [AUD], iat: S(), nbf: S(), exp: S() + 600, sub: 'persona', ...datos })}`
+  return `${t}.${Buffer.from(await crypto.subtle.sign(RSA.name, clave.privateKey, new TextEncoder().encode(t))).toString('base64url')}`
+}
+const conToken = t => ({ 'Cf-Access-Jwt-Assertion': t })
+beforeAll(async () => {
+  suya = await par(); ajena = await par()
+  jwks = async k => ({ keys: [{ ...await crypto.subtle.exportKey('jwk', k.publicKey), kid: 'k1' }] })
+  ACCESO = conToken(await token())
+})
+
+let salidas = [], lecturas = 0
 beforeEach(() => {
-  salidas = []
+  salidas = []; lecturas = 0
+  certs = async () => new Response(JSON.stringify(await jwks(suya)))
   vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {})
-  globalThis.fetch = vi.fn(async u => { salidas.push(new URL(String(u)).hostname); return new Response('{}') })
+  globalThis.fetch = vi.fn(async u => {
+    if (String(u) === `${EQUIPO}/cdn-cgi/access/certs`) { lecturas++; return certs() }
+    salidas.push(new URL(String(u)).hostname); return new Response('{}')
+  })
 })
 const pedir = (sitio, env, h = {}) => onRequest({ request: new Request(`${sitio}/api/portal/${'a'.repeat(64)}`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...h } }), params: { path: [] },
-  env: env && { CLUB_API: { fetch: r => worker.fetch(r, env) } } })
-const ACCESO = { 'Cf-Access-Jwt-Assertion': 'x' }
+  env: env ? { CLUB_API: { fetch: r => worker.fetch(r, env) } } : {} })
 
 test('la configuración de prueba: otro nombre, base de staging escrita en el archivo, sin URL pública y con topes propios', () => {
   expect(valor(STG, 'name')).toBe('satori-club-api-staging')
@@ -92,11 +114,62 @@ test('el sitio de verdad ignora el encabezado del cliente y sigue igual', async 
   expect((await pedir(VERDAD, envProd, { [ENCABEZADO_ENTORNO]: 'staging' })).status).toBe(200)
 })
 
-test('sin Cloudflare Access, el sitio de prueba no entrega ningún dato', async () => {
-  const r = await pedir(PRUEBA, envStg)
-  expect([r.status, await r.json()]).toEqual([403, { error: 'falta_cloudflare_access' }])
-  expect(r.headers.get('X-Robots-Tag')).toContain('noindex')
+// Cada caso usa un equipo o una hora distinta cuando le importa que las claves NO estén guardadas de antes.
+const intento = async (h, env = envStg, ruta = 'locales') => {
+  const r = await onRequest({ request: new Request(`${PRUEBA}/api/${ruta}`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...h } }), params: { path: [ruta] }, env: { CLUB_API: { fetch: q => worker.fetch(q, env) } } })
+  return [r.status, (await r.json()).error]
+}
+test('Access: un encabezado inventado no abre nada, en ninguna ruta', async () => {
+  const [c, d, f] = (await token()).split('.')
+  const malos = {
+    'sin encabezado': {}, '«x»': conToken('x'), 'tres partes sin sentido': conToken('a.b.c'), 'sin firma': conToken(`${c}.${d}.`),
+    'firmado por otro': conToken(await token({}, { clave: ajena })), 'datos cambiados': conToken(`${c}.${b64({ iss: EQUIPO, aud: [AUD], exp: S() + 600 })}.${f}`),
+    'alg none': conToken(`${b64({ alg: 'none', kid: 'k1' })}.${d}.`), 'alg HS256': conToken(await token({}, { cabeza: { alg: 'HS256' } })),
+    'clave desconocida': conToken(await token({}, { cabeza: { kid: 'otra' } })),
+    'otro equipo': conToken(await token({ iss: 'https://otro.cloudflareaccess.com' })), 'otra aplicación': conToken(await token({ aud: ['b2'.repeat(32)] })), 'sin audiencia': conToken(await token({ aud: undefined })),
+    'vencido': conToken(await token({ exp: S() - 1 })), 'sin vencimiento': conToken(await token({ exp: undefined })), 'todavía no vale': conToken(await token({ nbf: S() + 600 })),
+  }
+  for (const [n, h] of Object.entries(malos)) for (const ruta of ['locales', 'salud', `portal/${'a'.repeat(64)}`]) expect([n, ...await intento(h, envStg, ruta)]).toEqual([n, 403, 'sin_acceso'])
   expect(salidas).toEqual([])
+  expect((await intento(ACCESO))[0]).toBe(200)
+  expect((await intento(conToken(await token({ aud: AUD }))))[0]).toBe(200)   // audiencia como texto suelto
+})
+test('Access sin configurar o con algo raro en el panel: 403', async () => {
+  for (const x of [{ TEAM_DOMAIN: undefined }, { POLICY_AUD: undefined }, { POLICY_AUD: 'corta' }, { TEAM_DOMAIN: 'https://ejemplo.test' }, { TEAM_DOMAIN: 'https://cloudflareaccess.com.ejemplo.test' }, { TEAM_DOMAIN: 'http://equipo-falso.cloudflareaccess.com' }]) {
+    expect(await intento(ACCESO, { ...envStg, ...x }), JSON.stringify(x)).toEqual([403, 'falta_configurar_access'])
+  }
+  expect([salidas, lecturas]).toEqual([[], 0])
+})
+test('Access: si las claves del equipo no se pueden leer, 403; se guardan 10 minutos y una rotación se toma sola', async () => {
+  const equipo = 'https://equipo-dos.cloudflareaccess.com', env = { ...envStg, TEAM_DOMAIN: equipo }
+  let resp = () => { throw new TypeError('red') }, n = 0
+  globalThis.fetch = vi.fn(async u => { expect(String(u)).toBe(`${equipo}/cdn-cgi/access/certs`); n++; return resp() })
+  const t0 = Date.now(), ver = async (ms, h) => motivoSinAcceso(new Request('https://x.test', { headers: conToken(h) }), env, t0 + ms)
+  const largo = { iss: equipo, exp: S() + 7200 }, t = await token(largo)
+  for (const f of [() => { throw new TypeError('red') }, () => new Response('no', { status: 500 }), () => new Response('no json'), () => new Response('{}')]) {
+    resp = f
+    expect(await ver(n * 40_000, t)).toBe('sin_acceso')
+  }
+  const buenas = JSON.stringify(await jwks(suya)); resp = () => new Response(buenas); n = 0
+  expect(await ver(200_000, t)).toBeNull(); expect(await ver(210_000, t)).toBeNull()
+  expect(n).toBe(1)
+  const otraClave = await token(largo, { cabeza: { kid: 'k2' } })
+  for (let i = 0; i < 5; i++) expect(await ver(215_000, otraClave)).toBe('sin_acceso')   // una clave inventada no hace leer cada vez
+  expect(n).toBe(1)
+  resp = async () => new Response(JSON.stringify({ keys: [{ ...await crypto.subtle.exportKey('jwk', suya.publicKey), kid: 'k2' }] }))
+  expect(await ver(240_000, otraClave)).toBeNull()
+  resp = () => new Response(buenas)                                                      // retirada: a los 10 minutos deja de valer
+  expect(await ver(839_000, otraClave)).toBeNull()
+  expect(await ver(840_001, otraClave)).toBe('sin_acceso')
+})
+test('el sitio de verdad no pide Access ni lee claves', async () => {
+  expect((await pedir(VERDAD, envProd)).status).toBe(200)
+  expect(lecturas).toBe(0)
+})
+test('en el sitio de prueba, cada respuesta de la API dice «no me indexes»; la del de verdad no cambia', async () => {
+  const con = (sitio, env, h) => pedir(sitio, env, h).then(r => r.headers.get('X-Robots-Tag'))
+  expect([await con(PRUEBA, envStg, ACCESO), await con(PRUEBA, envStg), await con(PRUEBA, undefined)]).toEqual(Array(3).fill('noindex, nofollow'))
+  expect(await con(VERDAD, envProd)).toBeNull()
 })
 
 test('cron: con la base equivocada no llama a nadie', async () => {

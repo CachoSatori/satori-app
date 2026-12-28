@@ -14,6 +14,7 @@
 import { manejar } from '../functions/_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from './interno.js'
 import { baseCorrecta, entornoDe, ENCABEZADO_ENTORNO } from './entorno.js'
+import { motivoSinAcceso } from './acceso.js'
 import { rutaApi, marcar } from './ruta.js'
 import { vencerBajasProgramado } from './programado.js'
 
@@ -30,6 +31,11 @@ export default {
     if (!baseCorrecta(env) || (request.headers.get(ENCABEZADO_ENTORNO) || 'prod') !== entornoDe(env)) {
       console.error(JSON.stringify({ alerta: 'club-web-entorno', entorno: entornoDe(env) }))
       return marcar(json(503, { error: 'entorno_equivocado' }), ORIGEN)
+    }
+    // El de prueba, antes de mirar la ruta: TODO (también /api/salud y /api/locales) va detrás de Cloudflare Access
+    if (entornoDe(env) === 'staging') {
+      const motivo = await motivoSinAcceso(request, env)
+      if (motivo) return marcar(json(403, { error: motivo }), ORIGEN)
     }
     const ruta = rutaApi(url.pathname)
     if (ruta === null) return marcar(new Response('no encontrado', { status: 404 }), ORIGEN)

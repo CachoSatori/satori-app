@@ -4,7 +4,8 @@
 # · Va en su propia carpeta para que Workers Builds encuentre un wrangler.toml con el nombre de ESTE Worker (root: club-web/worker-staging). Con la
 #   carpeta del otro, Cloudflare propone un PR que le cambiaría el nombre al de verdad: no se acepta.
 # · CLUB_ENTORNO y SUPABASE_URL van ACÁ y no en el panel: si alguien las cambia ahí, el próximo deploy las pisa, y con otra base responde 503.
-# · En el panel del Worker: SUPABASE_ANON_KEY (texto), CLUB_WEB_KEY y CLUB_PASE_SYNC_KEY (Secret). Las de STAGING.
+# · En el panel del Worker: TEAM_DOMAIN y POLICY_AUD (texto, de Cloudflare Access: sin ellas todo responde 403), SUPABASE_ANON_KEY (texto),
+#   CLUB_WEB_KEY y CLUB_PASE_SYNC_KEY (Secret). Las de STAGING.
 name = "satori-club-api-staging"
 main = "../worker/index.js"
 compatibility_date = "2025-10-01"

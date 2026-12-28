@@ -13,14 +13,16 @@ import { manejar } from '../_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from '../../worker/interno.js'
 import { ENCABEZADO_ENTORNO, esSitioDePrueba } from '../../worker/entorno.js'
 
-const no = (status, error) => new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' } })
+/** Las respuestas de una función no llevan `_headers`: en el sitio de prueba, el «no me indexes» se pone acá. */
+const sinIndexar = r => { const h = new Headers(r.headers); h.set('X-Robots-Tag', 'noindex, nofollow'); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }) }
 
 export async function onRequest({ request, env, params }) {
-  // (28-dic) Sitio de PRUEBA: solo detrás de Cloudflare Access (la base de staging tiene datos de personas) y solo por su Worker. Mirar que venga el
-  // encabezado de Access es para que olvidarse de prenderlo no deje el sitio abierto; quien decide si alguien entra es Access.
+  // (28-dic) Sitio de PRUEBA: contesta SOLO su Worker, que valida el token de Cloudflare Access (worker/acceso.js) antes de mirar nada. Sin el
+  // binding no se responde con las variables de Pages: esta función no valida, así que no puede dar datos.
   const prueba = esSitioDePrueba(new URL(request.url).hostname)
-  if (prueba && !request.headers.get('Cf-Access-Jwt-Assertion')) return no(403, 'falta_cloudflare_access')
-  if (prueba && !env.CLUB_API) return no(503, 'falta_el_binding_club_api')
+  if (prueba && typeof env.CLUB_API?.fetch !== 'function') {
+    return sinIndexar(new Response('{"error":"falta_el_binding_club_api"}', { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }))
+  }
   if (env.CLUB_API && typeof env.CLUB_API.fetch === 'function') {
     const ip = request.headers.get('CF-Connecting-IP') || ''
     const origen = new URL(request.url)
@@ -29,7 +31,8 @@ export async function onRequest({ request, env, params }) {
     if (prueba) h.set(ENCABEZADO_ENTORNO, 'staging'); else h.delete(ENCABEZADO_ENTORNO)   // lo pone el sitio, nunca el cliente
     const pedido = new Request(`https://${HOST_INTERNO}${origen.pathname}${origen.search}`,
       { method: request.method, headers: h, body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer() })
-    return env.CLUB_API.fetch(pedido)
+    const r = await env.CLUB_API.fetch(pedido)
+    return prueba ? sinIndexar(r) : r
   }
   const path = Array.isArray(params.path) ? params.path.join('/') : String(params.path || '')
   const r = await manejar(request, env, path)

@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import RecetasRevisar from './RecetasRevisar'
 import { RESPUESTA_292 } from './fixture292.testutil'
-import { servidor292, tablet } from './servidor292.testutil'
+import { servidor292, tablet, yaEligio } from './servidor292.testutil'
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const A = ID(10); const B = ID(30); const P = ID(40); const Q = ID(41)
@@ -16,7 +16,7 @@ let u: U
 beforeEach(() => { localStorage.clear(); u = userEvent.setup() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-const montar = (t: T) => render(<RecetasRevisar fuente={t.fuente} area="cocina" onSalir={() => {}} />)
+const montar = (t: T) => { yaEligio(t.fuente); return render(<RecetasRevisar fuente={t.fuente} area="cocina" onSalir={() => {}} />) }
 /** Cierra la app y la vuelve a abrir (la misma tablet). */
 const reabrir = (t: T) => { cleanup(); montar(t) }
 /** La memoria de cada tablet va aparte. */

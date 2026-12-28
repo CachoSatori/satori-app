@@ -312,6 +312,16 @@ describe('ConteoAparato · «Recetas por revisar» (Recetario PR 4) dentro de «
     expect(await screen.findByTestId('rj-lista')).toBeTruthy()
     expect(screen.getAllByTestId('rj-fila')).toHaveLength(2)
   })
+  it('en Cocina el número dice que es de las dos estaciones', async () => {
+    localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify({ ...VIEJA, areas: ['cocina'] }))
+    const D = { ...CON_JEFE, area: 'cocina' }
+    RJ.jefeFichas.mockImplementation(async (_l: unknown, _a: unknown, emp: string | null) => ({ ok: true,
+      data: emp ? { ...D, fichas: [FICHA, { ...FICHA, id: 'r2', nombre: 'Otro ficticio', area: 'sushi' }] } : D }))
+    const u = userEvent.setup()
+    render(<ConteoAparato propia />)
+    await u.click(await screen.findByRole('button', { name: 'Pendientes del jefe (2)' }))
+    expect(await screen.findByRole('button', { name: 'Recetas por revisar (2 entre Cocina y Sushi)' })).toBeTruthy()
+  })
   it('con varios jefes: la entrada aparece sin número (no se reciben recetas hasta elegir quién revisa)', async () => {
     localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA))
     RJ.jefeFichas.mockResolvedValue({ ok: true, data: { ...CON_JEFE, jefes: [{ id: 'e1', nombre: 'Ana P.' }, { id: 'e2', nombre: 'Beto R.' }] } })

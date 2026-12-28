@@ -9,6 +9,7 @@
  */
 import type { AccionJefe, DatosJefe, FichaJefe, Revision } from './jefeLogica'
 import type { Tanda } from './tandaHoy'
+import type { Estacion } from './estaciones'
 
 const PREFIJO = 'rec.jefe.'
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
@@ -49,6 +50,8 @@ export interface RevGuardada {
   /** Lo que confirmó: el reintento manda ESTA acción. */
   accion: AccionJefe
   rev: Revision
+  /** Quién la corrigió o la mandó por última vez (tablet): si quedó sin enviar, el reintento sale a su nombre. Lo guardado antes no lo trae. */
+  por?: string
   /** Sobre qué estado de la base se hizo (`sello`): si la base cambió, no se pisa sin mostrarlo. */
   base: string
   /** Huellas de lo que esta tablet ya mandó con este id: si se perdió la respuesta, reconoce lo suyo. */
@@ -101,6 +104,13 @@ export const guardarTanda = (d: Donde, jefe: string, t: Tanda) => { escribir(`${
 export const leerTanda = (d: Donde, jefe: string): Tanda | null => {
   const t = leer<Partial<Tanda>>(`${clave('hoy', d)}:${jefe}`)
   return typeof t?.dia === 'string' && Array.isArray(t.ids) && t.ids.every(x => typeof x === 'string') ? { dia: t.dia, ids: t.ids, porVenta: t.porVenta === true } : null
+}
+
+/** Qué estación de Cocina se revisa en este aparato (la tablet la comparten dos personas). Vacío o ilegible = se pregunta. */
+export const guardarEstacion = (d: Donde, e: Estacion) => { escribir(clave('estacion', d), e) }
+export const leerEstacion = (d: Donde): Estacion | null => {
+  const e = leer<unknown>(clave('estacion', d))
+  return e === 'cocina' || e === 'sushi' ? e : null
 }
 
 /** Los puestos de jefe del usuario (para llegar a la lista guardada sin señal). */

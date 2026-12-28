@@ -112,7 +112,7 @@ export function PendientesJefe({ fuenteRecetas, fuenteEncuesta, fuenteRevisar = 
           <div className="pend-lista">
             {c.revisar !== 0 && onRevisar && (
               <button type="button" className="cnt-accion rec-boton" data-testid="pendiente-revisar" onClick={onRevisar}>
-                Recetas por revisar{c.revisar === 'varios' ? '' : ` (${c.revisar})`}
+                Recetas por revisar{c.revisar === 'varios' ? '' : ` (${c.revisar}${area === 'cocina' ? ' entre Cocina y Sushi' : ''})`}
               </button>
             )}
             {c.recetas > 0 && (

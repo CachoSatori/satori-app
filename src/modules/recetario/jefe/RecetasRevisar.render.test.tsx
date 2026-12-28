@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event'
 import RecetasRevisar, { type FuenteJefe } from './RecetasRevisar'
 import { parsearDatosJefe } from './jefeLogica'
 import { RESPUESTA_292 } from './fixture292.testutil'
+import { yaEligio } from './servidor292.testutil'
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ok = <T,>(data: T, crudo?: unknown) => ({ ok: true as const, data, crudo })
@@ -31,7 +32,7 @@ function contarToques() {
   return { get n() { return n }, fin: () => document.removeEventListener('click', h, true) }
 }
 
-beforeEach(() => { localStorage.clear() })
+beforeEach(() => { localStorage.clear(); yaEligio({ modo: 'aparato', quien: 'tablet', local: 'local-ficticio' }) })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 async function abrirFicha(u: ReturnType<typeof userEvent.setup>, nombre: RegExp) {

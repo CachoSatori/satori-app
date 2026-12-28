@@ -4,7 +4,7 @@ export type Relacion = 'planilla' | 'servicios' | 'socio'
 
 export interface PersonaLista {
   ficha: string | null; empleado: string; nombre: string; rol: string; roles: string[]
-  activa: boolean; ingreso: string | null; salida: string | null; faltan: string[]; /** El encargado pidió la baja y nadie la resolvió: sigue activa. */ baja_pedida: boolean
+  activa: boolean; ingreso: string | null; salida: string | null; faltan: string[]; /** Pedida o ya confirmada (`programada`): hasta el último día inclusive, y hasta que alguien la cierre, sigue activa. */ baja: { id: string; estado: 'pedida' | 'programada'; salida: string } | null
 }
 export interface Lista { local: string; acceso: Acceso; hoy: string; personas: PersonaLista[] }
 
@@ -18,7 +18,7 @@ export interface Cuenta { id: string; banco: string; cuenta: string; titular: st
 export interface FilaEmpleado { id: string; nombre: string; rol: string; activo: boolean; principal?: boolean; otro_local?: string | null }
 export interface Cambio { accion: string; detalle: Record<string, unknown>; motivo: string | null; por: string | null; en: string }
 
-export interface BajaPedida { id: string; estado: 'pedida' | 'rechazada'; salida: string; motivo: string; mia: boolean; por: string | null; en: string; respuesta: string | null; resuelta_por: string | null; resuelta_en: string | null }
+export interface BajaPedida { id: string; estado: 'pedida' | 'programada' | 'rechazada'; salida: string; motivo: string; mia: boolean; por: string | null; en: string; confirmada_por: string | null; respuesta: string | null; resuelta_por: string | null; resuelta_en: string | null }
 
 export interface FichaPersona {
   id: string; local: string; acceso: Acceso; version: number; hoy: string; nombre: string; rol: string; faltan: string[]

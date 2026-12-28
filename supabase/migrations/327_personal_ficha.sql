@@ -10,7 +10,8 @@
 --   · per_contratos: ingreso, salida y motivo, tipo de relación, avisos al seguro y a la Caja. Uno vigente por persona y local.
 --   · per_tarifas: por hora y/o fijo por quincena, con «desde» y opcional por puesto. Solo inserta. La primera rige desde el ingreso.
 --   · per_banco: banco, cuenta y titular. Una cuenta nueva queda «por confirmar»; no la confirma quien la cargó, ni nadie la suya.
---   · per_bajas_pedidas: el encargado pide la baja; la da el dueño o el contador. Una sola pedida por persona. Queda quién pidió y quién resolvió.
+--   · per_bajas_pedidas: el encargado pide la baja (el último día puede ser futuro: preaviso); la confirma el dueño o el contador. Hasta ese
+--     día inclusive la persona sigue activa. Después alguien la cierra con un toque: no hay cron, y mientras no se cierre queda a la vista de los dos.
 --   · salarios_minimos: por decreto, puesto y vigencia. Solo inserta. Los carga el contador o el dueño; acá no va ningún valor.
 --   · per_cambios: solo inserta. Quién, cuándo, qué y por qué. De los datos personales y del banco guarda QUÉ cambió, nunca el valor.
 -- Quién: owner y contador ('todo'); manager de su local ('encargado'): teléfono, emergencia, ingreso, tarifa (solo ver) y pedir una baja. Nombre completo,
@@ -136,18 +137,22 @@ create table public.per_bajas_pedidas (
   id             uuid        primary key default gen_random_uuid(),
   ficha_id       uuid        not null references public.per_fichas (id),
   location_id    text        not null references public.locations (id),
-  salida         date        not null,
+  salida         date        not null,                                   -- el último día que trabaja, inclusive
   motivo         text        not null check (length(motivo) between 3 and 300),
-  estado         text        not null default 'pedida' check (estado in ('pedida', 'confirmada', 'rechazada', 'retirada')),
-  por            uuid        not null,
+  -- pedida → programada (confirmada, trabaja hasta ese día) → hecha. Corregir deja la vieja como «corregida» y crea otra: nadie confirma algo que cambió
+  estado         text        not null default 'pedida' check (estado in ('pedida', 'programada', 'hecha', 'rechazada', 'retirada', 'corregida')),
+  por            uuid        not null,                                   -- quien la pidió (o la dio directo)
   en             timestamptz not null default clock_timestamp(),
-  resuelta_por   uuid,
+  confirmada_por uuid,
+  confirmada_en  timestamptz,
+  resuelta_por   uuid,                                                   -- quien la cerró, rechazó, retiró o corrigió
   resuelta_en    timestamptz,
   respuesta      text        check (length(respuesta) between 3 and 300),
-  check ((estado = 'pedida') = (resuelta_en is null)),
+  check ((estado in ('pedida', 'programada')) = (resuelta_en is null)),
+  check (estado not in ('programada', 'hecha') or confirmada_en is not null),
   check (estado <> 'rechazada' or respuesta is not null)
 );
-create unique index per_bajas_pedidas_una_uq on public.per_bajas_pedidas (ficha_id) where estado = 'pedida';
+create unique index per_bajas_pedidas_una_uq on public.per_bajas_pedidas (ficha_id) where estado in ('pedida', 'programada');
 create index per_bajas_pedidas_ficha_idx on public.per_bajas_pedidas (ficha_id, location_id, en desc);
 
 create table public.salarios_minimos (
@@ -166,7 +171,7 @@ create table public.per_cambios (
   n            bigint      generated always as identity primary key,
   ficha_id     uuid        not null references public.per_fichas (id),
   location_id  text        not null references public.locations (id),
-  accion       text        not null check (accion in ('alta', 'datos', 'contrato', 'tarifa', 'banco', 'banco_confirmar', 'banco_descartar', 'confirmar', 'baja', 'baja_pedir', 'baja_rechazar', 'baja_retirar', 'vuelta', 'unir')),
+  accion       text        not null check (accion in ('alta', 'datos', 'contrato', 'tarifa', 'banco', 'banco_confirmar', 'banco_descartar', 'confirmar', 'baja', 'baja_pedir', 'baja_confirmar', 'baja_corregir', 'baja_rechazar', 'baja_retirar', 'vuelta', 'unir')),
   detalle      jsonb       not null default '{}',        -- qué cambió; nunca un dato personal ni una cuenta
   motivo       text,
   por          uuid        not null,
@@ -296,6 +301,8 @@ language sql stable security definer set search_path = public, pg_temp as $$
       (12, 'aviso_caja', p_todo and c.relacion = 'planilla' and c.aviso_caja_en is null),
       (13, 'telefono', f.telefono is null),
       (14, 'emergencia', f.emergencia_nombre is null or f.emergencia_telefono is null),
+      -- pasó el último día y nadie la cerró: lo ven el dueño, el contador y el encargado
+      (-1, 'baja_vencida', exists (select 1 from public.per_bajas_pedidas x where x.ficha_id = f.id and x.location_id = p_local and x.estado = 'programada' and x.salida < public._per_hoy())),
       (0, 'baja_pedida', p_todo and exists (select 1 from public.per_bajas_pedidas x where x.ficha_id = f.id and x.location_id = p_local and x.estado = 'pedida')),
       (15, 'reactivada', act.si)) x(i, que, falta)
    where f.id = p_ficha and x.falta and (x.que = 'reactivada') = (c.salida is not null) $$;
@@ -310,7 +317,7 @@ begin
     select jsonb_agg(p order by p->>'nombre', p->>'empleado') from (
       select jsonb_build_object('ficha', f.ficha_id, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role,
                'roles', (select jsonb_agg(distinct e2.role) from public.per_ficha_empleados x2 join public.employees e2 on e2.id = x2.empleado_id where x2.ficha_id = f.ficha_id and (e2.is_active or e2.id = e.id)),
-               'activa', c.salida is null, 'baja_pedida', exists (select 1 from public.per_bajas_pedidas b where b.ficha_id = f.ficha_id and b.location_id = p_local and b.estado = 'pedida'), 'ingreso', c.ingreso, 'salida', c.salida, 'faltan', to_jsonb(public._per_faltan(f.ficha_id, p_local, v_acc = 'todo'))) as p
+               'activa', c.salida is null, 'baja', (select jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida) from public.per_bajas_pedidas b where b.ficha_id = f.ficha_id and b.location_id = p_local and b.estado in ('pedida', 'programada')), 'ingreso', c.ingreso, 'salida', c.salida, 'faltan', to_jsonb(public._per_faltan(f.ficha_id, p_local, v_acc = 'todo'))) as p
         from (select distinct ficha_id from public.per_contratos where location_id = p_local) f
         join public.per_ficha_empleados x on x.ficha_id = f.ficha_id and x.principal
         join public.employees e on e.id = x.empleado_id
@@ -318,7 +325,7 @@ begin
        where v_acc = 'todo' or public._per_de_aca(f.ficha_id, p_local)   -- rol y local ya se miraron una vez, arriba
       union all
       select jsonb_build_object('ficha', null, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role, 'roles', jsonb_build_array(e.role),
-               'activa', e.is_active, 'baja_pedida', false, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
+               'activa', e.is_active, 'baja', null, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
         from public.employees e where e.location_id = p_local and not exists (select 1 from public.per_ficha_empleados x where x.empleado_id = e.id)) q), '[]'::jsonb));
 end $$;
 
@@ -342,10 +349,10 @@ begin
                     'rige', t.n in (select r.n from public._per_tarifa_en(p_ficha, p_local, public._per_hoy(), t.puesto_id) r), 'por', (select full_name from public.profiles where id = t.por), 'en', t.en) order by t.desde desc, t.n desc)
                     from public.per_tarifas t where t.ficha_id = p_ficha and t.location_id = p_local), '[]'::jsonb),
     -- la baja que espera, o la última que se rechazó en este contrato (para que quien la pidió sepa por qué)
-    'baja', (select case when b.estado in ('pedida', 'rechazada') then jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida, 'motivo', b.motivo, 'mia', b.por = auth.uid(), 'por', (select full_name from public.profiles where id = b.por), 'en', b.en,
-                                'respuesta', b.respuesta, 'resuelta_por', (select full_name from public.profiles where id = b.resuelta_por), 'resuelta_en', b.resuelta_en) end
+    'baja', (select case when b.estado in ('pedida', 'programada', 'rechazada') then jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida, 'motivo', b.motivo, 'mia', b.por = auth.uid(), 'por', (select full_name from public.profiles where id = b.por), 'en', b.en,
+                                'confirmada_por', (select full_name from public.profiles where id = b.confirmada_por), 'respuesta', b.respuesta, 'resuelta_por', (select full_name from public.profiles where id = b.resuelta_por), 'resuelta_en', b.resuelta_en) end
                from public.per_bajas_pedidas b join public.per_contratos c on c.ficha_id = b.ficha_id and c.location_id = b.location_id and c.salida is null and b.en >= c.en
-              where b.ficha_id = p_ficha and b.location_id = p_local order by b.estado = 'pedida' desc, b.en desc limit 1),
+              where b.ficha_id = p_ficha and b.location_id = p_local order by b.estado in ('pedida', 'programada') desc, b.en desc limit 1),
     'minimo', (select jsonb_build_object('por_mes', m.por_mes_crc, 'decreto', m.decreto, 'desde', m.desde) from public.salarios_minimos m
                 where m.location_id = p_local and m.rol = v_rol and m.desde <= public._per_hoy() order by m.desde desc, m.n desc limit 1));
   if v_acc is distinct from 'todo' then return v; end if;
@@ -548,33 +555,58 @@ exception when integrity_constraint_violation then raise exception 'no se pudo g
 end $$;
 
 -- ── 10. Baja y vuelta: la ficha no se borra. La cuenta para entrar a la app se corta aparte (Admin → Usuarios) ──
--- La baja la da el dueño o el contador, directo o confirmando un pedido del encargado. Mientras está pedida no cambia nada: la persona sigue activa.
+-- La baja la confirma el dueño o el contador: directo, o sobre un pedido del encargado. Hasta el último día INCLUSIVE la persona sigue activa en
+-- todo. Pasado ese día la cierra cualquiera de los tres con un toque: is_active lo leen propinas, horarios y conteo, y no se cambia solo ni con cron.
 create function public._per_baja_revisar(p_ficha uuid, p_local text, p_salida date, p_motivo text) returns void
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare v_ingreso date;
 begin
   select ingreso into v_ingreso from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null;
   if not found then raise exception 'esta persona ya está de baja' using errcode = 'P0001', detail = 'de_baja'; end if;
-  if p_salida is null or p_salida < v_ingreso or p_salida > public._per_hoy() then raise exception 'revisá la fecha de salida: va del ingreso a hoy' using errcode = '22023'; end if;
+  if p_salida is null or p_salida < v_ingreso then raise exception 'revisá el último día: no puede ser antes del ingreso' using errcode = '22023'; end if;
+  if p_salida > public._per_hoy() + 90 then raise exception 'el último día puede ser hasta 90 días para adelante' using errcode = '22023'; end if;
   if p_motivo is null or length(p_motivo) not between 3 and 300 then raise exception 'escribí el motivo de la baja' using errcode = 'P0001', detail = 'falta_motivo'; end if;
 end $$;
 
-create function public._per_dar_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text) returns void
+-- La baja de verdad: cierra el contrato con el último día y desactiva. Solo sobre una programada.
+create function public._per_cerrar_baja(p_id uuid) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare b public.per_bajas_pedidas;
 begin
-  perform public._per_baja_revisar(p_ficha, p_local, p_salida, p_motivo);
-  update public.per_contratos set salida = p_salida, salida_motivo = p_motivo where ficha_id = p_ficha and location_id = p_local and salida is null;
-  update public.employees e set is_active = false from public.per_ficha_empleados x where x.ficha_id = p_ficha and e.id = x.empleado_id and e.location_id = p_local and e.is_active;
-  -- si había un pedido, queda resuelto por quien la dio
-  update public.per_bajas_pedidas set estado = 'confirmada', resuelta_por = auth.uid(), resuelta_en = now() where ficha_id = p_ficha and location_id = p_local and estado = 'pedida';
-  perform public._per_anotar(p_ficha, p_local, 'baja', jsonb_build_object('salida', p_salida), p_motivo);
+  select * into strict b from public.per_bajas_pedidas where id = p_id and estado = 'programada';
+  perform public._per_baja_revisar(b.ficha_id, b.location_id, b.salida, b.motivo);
+  update public.per_contratos set salida = b.salida, salida_motivo = b.motivo where ficha_id = b.ficha_id and location_id = b.location_id and salida is null;
+  update public.employees e set is_active = false from public.per_ficha_empleados x where x.ficha_id = b.ficha_id and e.id = x.empleado_id and e.location_id = b.location_id and e.is_active;
+  update public.per_bajas_pedidas set estado = 'hecha', resuelta_por = auth.uid(), resuelta_en = now() where id = b.id;
+  perform public._per_anotar(b.ficha_id, b.location_id, 'baja', jsonb_build_object('salida', b.salida), b.motivo);
+end $$;
+
+-- Deja confirmada una baja; si el último día ya pasó, la cierra en el acto
+create function public._per_confirmar_baja(p_id uuid) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare b public.per_bajas_pedidas;
+begin
+  update public.per_bajas_pedidas set estado = 'programada', confirmada_por = auth.uid(), confirmada_en = now() where id = p_id and estado = 'pedida' returning * into strict b;
+  perform public._per_anotar(b.ficha_id, b.location_id, 'baja_confirmar', jsonb_build_object('salida', b.salida), b.motivo);
+  if b.salida < public._per_hoy() then perform public._per_cerrar_baja(b.id); end if;
+end $$;
+
+create function public._per_baja_hay(p_ficha uuid) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if exists (select 1 from public.per_bajas_pedidas where ficha_id = p_ficha and estado in ('pedida', 'programada')) then
+    raise exception 'ya hay una baja pedida o confirmada para esta persona' using errcode = 'P0001', detail = 'ya_pedida';
+  end if;
 end $$;
 
 create function public.per_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare v uuid;
 begin
   perform public._per_porton(p_local, p_ficha, true);
-  perform public._per_dar_baja(p_ficha, p_local, p_salida, btrim(p_motivo));
+  perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
+  perform public._per_baja_hay(p_ficha);
+  insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid()) returning id into v;
+  perform public._per_confirmar_baja(v);
   return public.per_ficha(p_ficha, p_local);
 exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
@@ -584,29 +616,55 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 begin
   if public._per_porton(p_local, p_ficha, false) = 'todo' then raise exception 'vos podés darla directo: no hace falta pedirla' using errcode = '22023'; end if;
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
-  if exists (select 1 from public.per_bajas_pedidas where ficha_id = p_ficha and estado = 'pedida') then raise exception 'ya hay una baja pedida para esta persona' using errcode = 'P0001', detail = 'ya_pedida'; end if;
+  perform public._per_baja_hay(p_ficha);
   insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid());
   perform public._per_anotar(p_ficha, p_local, 'baja_pedir', jsonb_build_object('salida', p_salida), btrim(p_motivo));
   return public.per_ficha(p_ficha, p_local);
 exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
--- p_pedido = el que se vio en pantalla. confirmar y rechazar: dueño o contador. retirar: solo quien lo pidió.
+-- p_pedido = el que se vio en pantalla: si lo corrigieron, es otro. confirmar y rechazar una pedida: dueño o contador. retirar: una pedida, quien la
+-- pidió; una confirmada, el dueño o el contador. cerrar una confirmada: ellos desde el último día; el encargado, pasado ese día.
 create function public.per_baja_resolver(p_ficha uuid, p_local text, p_pedido uuid, p_que text, p_respuesta text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare b public.per_bajas_pedidas; v_resp text := nullif(btrim(p_respuesta), '');
+declare b public.per_bajas_pedidas; v_todo boolean; v_resp text := nullif(btrim(p_respuesta), '');
 begin
-  if p_que is null or p_que not in ('confirmar', 'rechazar', 'retirar') then raise exception 'falta decir qué se hace con el pedido' using errcode = '22023'; end if;
-  perform public._per_porton(p_local, p_ficha, p_que <> 'retirar');
-  select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local and estado = 'pedida' for update;
-  if not found then raise exception 'ese pedido ya no está: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
-  if p_que = 'confirmar' then perform public._per_dar_baja(p_ficha, p_local, b.salida, b.motivo);
+  if p_que is null or p_que not in ('confirmar', 'rechazar', 'retirar', 'cerrar') then raise exception 'falta decir qué se hace con la baja' using errcode = '22023'; end if;
+  v_todo := public._per_porton(p_local, p_ficha, p_que in ('confirmar', 'rechazar')) = 'todo';
+  select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local
+     and (estado = 'pedida' and p_que <> 'cerrar' or estado = 'programada' and p_que in ('retirar', 'cerrar')) for update;
+  if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
+  if p_que = 'confirmar' then perform public._per_confirmar_baja(b.id);
+  elsif p_que = 'cerrar' then
+    if public._per_hoy() < b.salida + (case when v_todo then 0 else 1 end) then raise exception 'todavía no pasó el último día' using errcode = '22023'; end if;
+    perform public._per_cerrar_baja(b.id);
   else
-    if p_que = 'retirar' and b.por is distinct from auth.uid() then raise exception 'el pedido lo retira quien lo hizo' using errcode = '42501'; end if;
+    if p_que = 'retirar' and b.estado = 'pedida' and b.por is distinct from auth.uid() then raise exception 'el pedido lo retira quien lo hizo' using errcode = '42501'; end if;
+    if p_que = 'retirar' and b.estado = 'programada' and v_todo is not true then raise exception 'ya está confirmada: la anula el dueño o el contador' using errcode = '42501'; end if;
     if p_que = 'rechazar' and (v_resp is null or length(v_resp) not between 3 and 300) then raise exception 'escribí por qué no' using errcode = 'P0001', detail = 'falta_motivo'; end if;
     update public.per_bajas_pedidas set estado = case p_que when 'rechazar' then 'rechazada' else 'retirada' end, respuesta = case when p_que = 'rechazar' then v_resp end, resuelta_por = auth.uid(), resuelta_en = now() where id = b.id;
-    perform public._per_anotar(p_ficha, p_local, case p_que when 'rechazar' then 'baja_rechazar' else 'baja_retirar' end, null, case when p_que = 'rechazar' then v_resp end);
+    perform public._per_anotar(p_ficha, p_local, case p_que when 'rechazar' then 'baja_rechazar' else 'baja_retirar' end, jsonb_build_object('salida', b.salida, 'confirmada', b.estado = 'programada'), case when p_que = 'rechazar' then v_resp end);
   end if;
+  return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
+end $$;
+
+-- Corregir el último día o el motivo. Una pedida: quien la pidió (sigue pedida), o el dueño o el contador (queda confirmada con lo nuevo). Una
+-- confirmada: solo ellos. Quien la pidió primero no se pierde.
+create function public.per_baja_corregir(p_ficha uuid, p_local text, p_pedido uuid, p_salida date, p_motivo text)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare b public.per_bajas_pedidas; v_todo boolean; v uuid;
+begin
+  v_todo := public._per_porton(p_local, p_ficha, false) = 'todo';
+  select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local and estado in ('pedida', 'programada') for update;
+  if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
+  if v_todo is not true and b.estado = 'programada' then raise exception 'ya está confirmada: la corrige el dueño o el contador' using errcode = '42501'; end if;
+  if v_todo is not true and b.por is distinct from auth.uid() then raise exception 'el pedido lo corrige quien lo hizo' using errcode = '42501'; end if;
+  perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
+  update public.per_bajas_pedidas set estado = 'corregida', resuelta_por = auth.uid(), resuelta_en = now() where id = b.id;
+  insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), b.por) returning id into v;
+  perform public._per_anotar(p_ficha, p_local, 'baja_corregir', jsonb_build_object('antes', b.salida, 'salida', p_salida), btrim(p_motivo));
+  if v_todo then perform public._per_confirmar_baja(v); end if;
   return public.per_ficha(p_ficha, p_local);
 exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
@@ -646,7 +704,7 @@ begin
     insert into public.per_ficha_empleados (empleado_id, ficha_id, location_id, por) values (p_empleado, p_ficha, v_loc, auth.uid());
   else
     if exists (select 1 from public.per_tarifas where ficha_id = v_otra) or exists (select 1 from public.per_banco where ficha_id = v_otra)
-       or exists (select 1 from public.per_contratos where ficha_id = v_otra and salida is not null) or exists (select 1 from public.per_bajas_pedidas where ficha_id = v_otra and estado = 'pedida') then
+       or exists (select 1 from public.per_contratos where ficha_id = v_otra and salida is not null) or exists (select 1 from public.per_bajas_pedidas where ficha_id = v_otra and estado in ('pedida', 'programada')) then
       raise exception 'la otra ficha ya tiene tarifa, cuenta o una baja: abrí esa y sumale esta' using errcode = 'P0001', detail = 'tiene_datos';
     end if;
     update public.per_fichas set unida_a = p_ficha, version = version + 1 where id = v_otra returning * into o;

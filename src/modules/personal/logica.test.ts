@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { cambioTxt, colones, compararMinimo, cuentaTxt, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, tarifaTxt } from './logica'
+import { cambioTxt, colones, compararMinimo, cuentaTxt, errorBaja, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, sumarDias, tarifaTxt, trabajoHasta } from './logica'
 import type { PersonaLista } from './tipos'
 
-const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], baja_pedida: false, ...x })
+const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], baja: null, ...x })
 /** Un IBAN inventado con el control bien calculado. */
 const iban = (resto: string) => { let r = 0; for (const x of `${resto}CR00`) for (const d of String(parseInt(x, 36))) r = (r * 10 + Number(d)) % 97; return `CR${String(98 - r).padStart(2, '0')}${resto}` }
 
@@ -76,6 +76,13 @@ describe('lista', () => {
   })
 })
 
+it('la baja: del ingreso a 90 días para adelante, con motivo', () => {
+  const e = (s: string, m = 'preaviso') => errorBaja(s, m, '2026-12-01', '2026-12-28')
+  expect(e('2027-01-15')).toBeNull(); expect(e('2026-12-28')).toBeNull(); expect(e(sumarDias('2026-12-28', 90))).toBeNull()
+  expect(e(sumarDias('2026-12-28', 91))).toMatch(/hasta 90 días/); expect(e('2026-11-30')).toMatch(/antes del ingreso/); expect(e('2027-01-15', ' x ')).toMatch(/motivo/); expect(e('')).toMatch(/último día/)
+  expect(sumarDias('2026-12-28', 90)).toBe('2027-03-28')
+  expect([trabajoHasta('2026-12-31', '2027-01-01'), trabajoHasta('2026-12-30', '2027-01-01')]).toEqual(['ayer', 'el 30 dic 2026'])
+})
 it('las fechas no se corren un día (son del calendario, sin hora)', () => { expect(fechaTxt('2026-12-01')).toBe('1 dic 2026') })
 it('el historial dice de qué a qué cambió la relación', () => {
   expect(cambioTxt({ accion: 'contrato', detalle: { antes: { ingreso: '2026-01-01', relacion: 'planilla' }, despues: { ingreso: '2026-01-01', relacion: 'servicios' } }, motivo: null, por: null, en: '' })).toBe('Relación: de «En planilla» a «Servicios profesionales»')

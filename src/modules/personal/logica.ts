@@ -8,7 +8,7 @@ export const puestoTxt = (rol: string) => ROLE_LABELS[rol] ?? rol
 
 /** Cada cosa que puede faltar (`_per_faltan` de la 327, más «ficha» de la lista). */
 export const FALTA: Record<string, string> = {
-  ficha: 'abrir la ficha', baja_pedida: 'resolver la baja pedida', inactiva: 'fecha de baja: en Empleados figura inactiva', banco_confirmar: 'confirmar la cuenta', relacion: 'tipo de relación', tarifa: 'tarifa', banco: 'cuenta del banco',
+  ficha: 'abrir la ficha', baja_vencida: 'cerrar la baja: ya pasó el último día', baja_pedida: 'resolver la baja pedida', inactiva: 'fecha de baja: en Empleados figura inactiva', banco_confirmar: 'confirmar la cuenta', relacion: 'tipo de relación', tarifa: 'tarifa', banco: 'cuenta del banco',
   nombre: 'nombre completo', documento: 'documento', documento_vencido: 'documento vencido', documento_visto: 'ver el documento', nacimiento: 'fecha de nacimiento',
   reactivada: 'desde cuándo volvió: en Empleados la activaron',
   aviso_seguro: 'aviso al seguro', aviso_caja: 'aviso a la Caja', telefono: 'teléfono', emergencia: 'contacto de emergencia',
@@ -83,11 +83,19 @@ export function errorCuenta(s: string): string | null {
 }
 export const cuentaTxt = (c: string) => (/^CR\d{20}$/.test(c) ? c.replace(/(.{4})(?=.)/g, '$1 ') : c)
 
+// ── Baja ──
+/** Tope del preaviso: el mismo de la base (`_per_baja_revisar`). */
+export const TOPE_PREAVISO = 90
+export const sumarDias = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+export const errorBaja = (salida: string, motivo: string, ingreso: string, hoy: string): string | null =>
+  !salida ? 'Elegí el último día.' : salida < ingreso ? 'El último día no puede ser antes del ingreso.' : salida > sumarDias(hoy, TOPE_PREAVISO) ? `El último día puede ser hasta ${TOPE_PREAVISO} días para adelante.` : motivo.trim().length < 3 ? 'Escribí el motivo.' : null
+export const trabajoHasta = (salida: string, hoy: string) => (salida === sumarDias(hoy, -1) ? 'ayer' : `el ${fechaTxt(salida)}`)
+
 // ── Historial ──
 const QUE: Record<string, string> = { telefono: 'el teléfono', emergencia: 'el contacto de emergencia', nombre: 'el nombre completo', documento: 'el documento', nacimiento: 'la fecha de nacimiento' }
 const CASILLA: Record<string, string> = { documento: 'documento visto', seguro: 'aviso al seguro', caja: 'aviso a la Caja' }
 export function cambioTxt(c: Cambio): string {
-  const d = c.detalle as { que?: string | string[]; ingreso?: string; salida?: string; desde?: string; fecha?: string | null; antes?: { ingreso: string; relacion: Relacion | null }; despues?: { ingreso: string; relacion: Relacion | null } }
+  const d = c.detalle as { que?: string | string[]; ingreso?: string; salida?: string; desde?: string; fecha?: string | null; confirmada?: boolean; antes?: string | { ingreso: string; relacion: Relacion | null }; despues?: { ingreso: string; relacion: Relacion | null } }
   switch (c.accion) {
     case 'alta': return `Abrió la ficha. Trabaja desde el ${fechaTxt(d.ingreso)}`
     case 'datos': return `Cambió ${(Array.isArray(d.que) ? d.que : []).map(x => QUE[x] ?? x).join(', ')}`
@@ -99,11 +107,13 @@ export function cambioTxt(c: Cambio): string {
     case 'baja': return `Dio la baja, con salida el ${fechaTxt(d.salida)}`
     case 'baja_pedir': return `Pidió la baja, con último día el ${fechaTxt(d.salida)}`
     case 'baja_rechazar': return 'Rechazó la baja pedida'
-    case 'baja_retirar': return 'Retiró su pedido de baja'
+    case 'baja_confirmar': return `Confirmó la baja, con último día el ${fechaTxt(d.salida)}`
+    case 'baja_corregir': return `Corrigió la baja: último día el ${fechaTxt(d.salida)}${typeof d.antes === 'string' && d.antes !== d.salida ? ` (antes, el ${fechaTxt(d.antes)})` : ''}`
+    case 'baja_retirar': return d.confirmada ? 'Anuló la baja confirmada' : 'Retiró su pedido de baja'
     case 'vuelta': return `La reactivó desde el ${fechaTxt(d.ingreso)}`
     case 'unir': return 'Juntó en esta ficha otra fila de la misma persona'
     case 'contrato': {
-      const a = d.antes, n = d.despues, r = (x: Relacion | null | undefined) => (x ? RELACION[x].txt : 'sin definir')
+      const a = typeof d.antes === 'object' ? d.antes : undefined, n = d.despues, r = (x: Relacion | null | undefined) => (x ? RELACION[x].txt : 'sin definir')
       return [a?.relacion !== n?.relacion && `Relación: de «${r(a?.relacion)}» a «${r(n?.relacion)}»`, a?.ingreso !== n?.ingreso && `Ingreso: del ${fechaTxt(a?.ingreso)} al ${fechaTxt(n?.ingreso)}`].filter(Boolean).join(' · ')
     }
     default: return c.accion

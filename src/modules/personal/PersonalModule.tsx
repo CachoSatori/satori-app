@@ -1,16 +1,16 @@
 // ── Personal · PR 1: la ficha interna ────────────────────────────────────────────────────────────────────────────────
 // Una persona, una ficha. Dueño y contador ven todo; el encargado, su local, sin banco ni documentos. Qué viene lo decide la base (mig 327):
 // acá solo se dibuja lo que mandó. Vive en /empleados; el dueño entra también desde Admin → Empleados.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { localesDeHorarios, type LocalHorario } from '../../shared/api/horarios'
-import { crearFicha, leerLista, type Alta } from '../../shared/api/personal'
+import { crearFicha, leerLista, resolverBaja, type Alta } from '../../shared/api/personal'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import Ficha from './Ficha'
 import Formulario, { type Campo } from './Formulario'
 import Minimos from './Minimos'
-import { errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, PUESTOS, puestoTxt } from './logica'
+import { errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, PUESTOS, puestoTxt, trabajoHasta } from './logica'
 import type { FichaOMisma, FichaPersona, Lista, PersonaLista } from './tipos'
 import '../horarios/horarios.css'
 import './personal.css'
@@ -48,17 +48,27 @@ export default function PersonalModule() {
 function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha: string) => void; onMinimos: () => void }) {
   const [d, setD] = useState<Lista | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cerrando, setCerrando] = useState(false)
+  const enVuelo = useRef(false)
   const [alta, setAlta] = useState<{ id: string; de: PersonaLista | null } | null>(null)
   const leer = useCallback(async () => { const r = await leerLista(local); if (r.ok) { setD(r.dato); setError(null) } else setError(r.error) }, [local])
   // eslint-disable-next-line react-hooks/set-state-in-effect -- lectura al entrar
   useEffect(() => { void leer() }, [leer])
   if (!d) return error ? <ErrorLectura titulo="No se pudo leer el equipo." onReintentar={() => void leer()}>{error}</ErrorLectura> : <p className="est-nota" role="status">Abriendo el equipo…</p>
   const { completar, listas, bajas } = partirLista(d.personas)
+  const vencidas = d.personas.filter(p => p.faltan.includes('baja_vencida'))
+  const cerrar = async (p: PersonaLista) => {
+    if (enVuelo.current) return
+    enVuelo.current = true; setCerrando(true)
+    const r = await resolverBaja(p.ficha!, local, p.baja!.id, 'cerrar', null)
+    if (r.ok || !r.red) await leer()
+    enVuelo.current = false; setCerrando(false); setError(r.ok ? null : r.error)
+  }
   const abrir = (p: PersonaLista) => { if (p.ficha) onAbrir(p.ficha); else if (p.activa) setAlta({ id: crypto.randomUUID(), de: p }) }
   const fila = (p: PersonaLista) => (
     <li key={p.ficha ?? p.empleado}>
       <button type="button" className="per-fila" disabled={!p.ficha && !p.activa} onClick={() => abrir(p)}>
-        <span><b>{p.nombre}</b> <em>{(p.roles ?? [p.rol]).map(puestoTxt).join(' y ')}</em>{p.baja_pedida && <> <Pildora estado="pendiente">Baja pedida</Pildora></>}
+        <span><b>{p.nombre}</b> <em>{(p.roles ?? [p.rol]).map(puestoTxt).join(' y ')}</em>{p.baja && <> <Pildora estado="pendiente">{p.baja.estado === 'pedida' ? 'Baja pedida' : `Hasta el ${fechaTxt(p.baja.salida)}`}</Pildora></>}
           <small data-falta={p.faltan.length > 0 ? '' : undefined}>{!p.activa && p.faltan.length === 0 ? (p.salida ? `Se fue el ${fechaTxt(p.salida)}` : 'Inactiva, sin ficha') : p.faltan.length ? `Falta: ${faltaTxt(p.faltan, 3)}` : `Desde el ${fechaTxt(p.ingreso)}`}</small></span>
         {(p.ficha || p.activa) && <span className="hor-flecha" aria-hidden>›</span>}
       </button>
@@ -70,6 +80,9 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
         <Boton variante="primario" onClick={() => setAlta({ id: crypto.randomUUID(), de: null })}>Agregar persona</Boton>
         {d.acceso === 'todo' && <Boton variante="texto" onClick={onMinimos}>Salarios mínimos</Boton>}
       </div>
+      {error && <Aviso tipo="error" titulo={error} />}
+      {vencidas.map(p => <Aviso key={p.ficha} tipo="atencion" titulo={`${p.nombre} trabajó hasta ${trabajoHasta(p.baja!.salida, d.hoy)}.`}>La baja está confirmada, pero sigue activa en Propinas, Horarios y Conteo hasta que la cierres.
+        <span className="hor-fila-botones"><Boton disabled={cerrando} onClick={() => void cerrar(p)}>Dar de baja: {p.nombre}</Boton></span></Aviso>)}
       {d.personas.length === 0 && <p>Todavía no hay nadie en este local.</p>}
       {completar.length > 0 && <section><h2 className="est-titulo-bloque">Por completar <span className="per-n">{completar.length}</span></h2><p className="est-nota">Nadie deja de trabajar por esto.</p><ul className="per-lista">{completar.map(fila)}</ul></section>}
       {listas.length > 0 && <section><h2 className="est-titulo-bloque">Al día <span className="per-n">{listas.length}</span></h2><ul className="per-lista">{listas.map(fila)}</ul></section>}

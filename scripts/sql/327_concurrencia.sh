@@ -51,5 +51,5 @@ echo "dos bajas pedidas a la vez: $(cat "$T/9") / $(grep -o 'ya hay una baja ped
 OW=$DUENO; B=$($P -c "select id from public.per_bajas_pedidas where ficha_id = '$A' and estado = 'pedida'")
 res() { echo "select 'resuelta' from public.per_baja_resolver('$A', 'c327', '$B', '$1', 'todavía no')"; }
 pedir "$(res confirmar)" 1 >"$T/11" & sleep 0.3; pedir "$(res rechazar)" 0 >"$T/12" 2>&1 || true; wait
-echo "uno confirma y otro rechaza: $(cat "$T/11") / $(grep -o 'ese pedido ya no está' "$T/12")"; [ "$(cat "$T/11")" = "resuelta" ] && grep -q 'ese pedido ya no está' "$T/12"
+echo "uno confirma y otro rechaza: $(cat "$T/11") / $(grep -o 'esa baja cambió' "$T/12")"; [ "$(cat "$T/11")" = "resuelta" ] && grep -q 'esa baja cambió' "$T/12"
 echo "327 concurrencia: OK"

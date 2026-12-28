@@ -10,15 +10,15 @@ const A = vi.hoisted(() => ({ lista: null as unknown, ficha: null as unknown, ll
 vi.mock('../../shared/api/horarios', () => ({ localesDeHorarios: async () => [{ id: 'uno', nombre: 'Local Uno' }] }))
 vi.mock('../../shared/api/personal', () => {
   const f = (n: string) => async (...a: unknown[]) => { A.llamadas.push([n, a]); if (A.pausa) await new Promise<void>(r => A.soltar.push(r)); return A.sigue[n]?.shift() ?? { ok: true, dato: A.ficha } }
-  return { leerLista: async () => ({ ok: true, dato: A.lista }), leerFicha: f('leerFicha'), ...Object.fromEntries(['crearFicha', 'guardarDatos', 'guardarContrato', 'guardarTarifa', 'guardarBanco', 'confirmarBanco', 'marcarCasilla', 'darBaja', 'pedirBaja', 'resolverBaja', 'reactivar', 'juntar', 'leerMinimos', 'guardarMinimo'].map(n => [n, f(n)])) }
+  return { leerLista: async () => ({ ok: true, dato: A.lista }), leerFicha: f('leerFicha'), ...Object.fromEntries(['crearFicha', 'guardarDatos', 'guardarContrato', 'guardarTarifa', 'guardarBanco', 'confirmarBanco', 'marcarCasilla', 'darBaja', 'pedirBaja', 'corregirBaja', 'resolverBaja', 'reactivar', 'juntar', 'leerMinimos', 'guardarMinimo'].map(n => [n, f(n)])) }
 })
 import PersonalModule from './PersonalModule'
 
 const lista = (x: Partial<Lista> = {}): Lista => ({
   local: 'uno', acceso: 'todo', hoy: '2026-12-28', personas: [
-    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja_pedida: true },
-    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, ingreso: null, salida: null, faltan: ['ficha'], baja_pedida: false },
-    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja_pedida: false }], ...x,
+    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja: { id: 'p1', estado: 'pedida', salida: '2027-01-15' } },
+    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, ingreso: null, salida: null, faltan: ['ficha'], baja: null },
+    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja: null }], ...x,
 })
 const base = { id: 'f1', local: 'uno', version: 3, hoy: '2026-12-28', nombre: 'ANA', rol: 'cocina', empleados: [{ id: 'e1', nombre: 'ANA', rol: 'cocina', activo: true, principal: true }], puestos: [], telefono: '8000-0001', emergencia_nombre: null, emergencia_telefono: null,
   baja: null, minimo: { por_mes: 240000, decreto: 'Decreto ficticio', desde: '2026-01-01' }, tarifas: [{ n: 1, por_hora: 1100, fijo: null, desde: '2026-01-10', puesto: null, rige: true, por: 'X', en: '2026-01-10T12:00:00Z' }] }
@@ -143,10 +143,10 @@ describe('la ficha', () => {
     abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Dar de baja')); llenar({ 'Último día': '2026-12-20', Motivo: 'temporada' })
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Dar de baja' })); await waitFor(() => expect(pedido('darBaja')).toEqual([['f1', 'uno', '2026-12-20', 'temporada']]))
   })
-  const PEDIDA = { id: 'p1', estado: 'pedida' as const, salida: '2026-12-20', motivo: 'se va', mia: true, por: 'Encargado', en: '2026-12-21T05:30:00Z', respuesta: null, resuelta_por: null, resuelta_en: null }
+  const PEDIDA = { id: 'p1', estado: 'pedida' as const, salida: '2026-12-20', motivo: 'se va', mia: true, por: 'Encargado', confirmada_por: null, en: '2026-12-21T05:30:00Z', respuesta: null, resuelta_por: null, resuelta_en: null }
   it('el encargado pide la baja con el día y el motivo; no la da', async () => {
-    A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir la baja')); llenar({ 'Último día': '2026-12-20', Motivo: 'se va' })
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' })); await waitFor(() => expect(pedido('pedirBaja')).toEqual([['f1', 'uno', '2026-12-20', 'se va']])); expect(pedido('darBaja')).toHaveLength(0)
+    A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir la baja')); llenar({ 'Último día': '2027-01-15', Motivo: 'se va' })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' })); await waitFor(() => expect(pedido('pedirBaja')).toEqual([['f1', 'uno', '2027-01-15', 'se va']])); expect(pedido('darBaja')).toHaveLength(0)
   })
   it('pedida: el encargado puede retirarla y nada más; si la pidió otro, ni eso', async () => {
     A.ficha = { ...ENCARGADO, baja: PEDIDA }; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Retirar el pedido'))
@@ -159,6 +159,30 @@ describe('la ficha', () => {
     fireEvent.click(screen.getByText('Confirmar la baja')); await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'confirmar', null]]))
     fireEvent.click(screen.getByText('Rechazar')); const h = within(screen.getByRole('dialog')); fireEvent.click(h.getByRole('button', { name: 'Rechazar' })); expect(await screen.findByText('Escribí por qué no.')).toBeTruthy()
     llenar({ 'Por qué no': 'falta gente' }); fireEvent.click(h.getByRole('button', { name: 'Rechazar' })); await waitFor(() => expect(pedido('resolverBaja')[1]).toEqual(['f1', 'uno', 'p1', 'rechazar', 'falta gente']))
+  })
+  const FIRME = { ...PEDIDA, estado: 'programada' as const, salida: '2027-01-15', mia: false, confirmada_por: 'Dueño' }
+  it('confirmada con el día por delante: dice hasta cuándo; el dueño corrige o anula; nadie la cierra antes', async () => {
+    A.ficha = { ...DUENO, baja: FIRME }; abrir('/empleados?ficha=f1'); expect((await screen.findByText('Baja confirmada, trabaja hasta el 15 ene 2027.')).parentElement!.textContent).toMatch(/La confirmó Dueño, la pidió Encargado/)
+    expect(screen.queryByText(/ar de baja$/)).toBeNull(); fireEvent.click(screen.getByText('Corregir')); llenar({ 'Último día': '2027-01-20' }); fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(pedido('corregirBaja')).toEqual([['f1', 'uno', 'p1', '2027-01-20', 'se va']]))
+    fireEvent.click(screen.getByText('Anular la baja')); await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'retirar', null]]))
+    cleanup(); A.ficha = { ...ENCARGADO, baja: FIRME }; abrir('/empleados?ficha=f1'); await screen.findByText('Baja confirmada, trabaja hasta el 15 ene 2027.')
+    for (const x of ['Corregir', 'Anular la baja', 'Retirar el pedido', 'Pedir la baja', 'Dar de baja']) expect(screen.queryByText(x), x).toBeNull()
+  })
+  it('el mismo último día la puede cerrar el dueño, no el encargado; al día siguiente, los dos', async () => {
+    A.ficha = { ...DUENO, baja: { ...FIRME, salida: '2026-12-28' } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Ya terminó: dar de baja')).toBeTruthy(); cleanup()
+    A.ficha = { ...ENCARGADO, baja: { ...FIRME, salida: '2026-12-28' } }; abrir('/empleados?ficha=f1'); await screen.findByText(/Baja confirmada, trabaja/); expect(screen.queryByText('Ya terminó: dar de baja')).toBeNull(); cleanup()
+    A.ficha = { ...ENCARGADO, baja: { ...FIRME, salida: '2026-12-27' } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Trabajó hasta ayer. Falta cerrar la baja.')).toBeTruthy(); fireEvent.click(screen.getByText('Dar de baja'))
+    await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'cerrar', null]]))
+  })
+  it('en la lista, la que venció va arriba y se cierra con un toque', async () => {
+    const l = lista({ acceso: 'encargado' }); l.personas[0] = { ...l.personas[0], baja: { id: 'p9', estado: 'programada', salida: '2026-12-27' }, faltan: ['baja_vencida'] }; A.lista = l; abrir()
+    expect(await screen.findByText('ANA trabajó hasta ayer.')).toBeTruthy(); const b = screen.getByRole('button', { name: 'Dar de baja: ANA' }); act(() => { b.click(); b.click() })
+    await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p9', 'cerrar', null]]))
+  })
+  it('una fecha a más de 90 días no sale', async () => {
+    A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir la baja')); llenar({ 'Último día': '2027-06-01', Motivo: 'se va' }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' }))
+    expect(await screen.findByText('El último día puede ser hasta 90 días para adelante.')).toBeTruthy(); expect(pedido('pedirBaja')).toHaveLength(0)
   })
   it('rechazada: el encargado lee por qué y puede volver a pedirla', async () => {
     A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, estado: 'rechazada', respuesta: 'falta gente', resuelta_por: 'Dueño' } }; abrir('/empleados?ficha=f1')

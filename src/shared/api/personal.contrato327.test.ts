@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 const R = vi.hoisted(() => ({ pedidos: [] as [string, Record<string, unknown>][] }))
 vi.mock('./supabase', () => ({ supabase: { rpc: (fn: string, args: Record<string, unknown>) => { R.pedidos.push([fn, args]); return { abortSignal: async () => ({ data: {}, error: null }) } } } }))
-import { confirmarBanco, crearFicha, guardarTarifa, marcarCasilla, resolverBaja } from './personal'
+import { confirmarBanco, corregirBaja, crearFicha, guardarTarifa, marcarCasilla, resolverBaja } from './personal'
 import { modulosPara } from '../layout/modulos'
 import { FALTA, PUESTOS } from '../../modules/personal/logica'
 
@@ -16,21 +16,21 @@ const cuerpo = (fn: string) => { const i = sql.indexOf(`function public.${fn}(`)
 
 describe('contrato 327 — personal', () => {
   const enSql = [...sql.matchAll(/create function public\.(per_\w+)\(([^)]*)\)/g)].map(x => ({ fn: x[1], args: x[2].split(',').map(a => a.trim().split(/\s+/)[0]) }))
-  it('cada rpc del cliente existe con esos argumentos, y están las dieciséis', () => {
+  it('cada rpc del cliente existe con esos argumentos, y están las diecisiete', () => {
     const llamadas = [...cliente.matchAll(/rpc<[^(]*>\('(\w+)',\s*\{([^}]*)\}/g)].map(x => ({ fn: x[1], args: [...x[2].matchAll(/(p_\w+)\s*:/g)].map(y => y[1]) }))
-    expect(enSql).toHaveLength(16)
+    expect(enSql).toHaveLength(17)
     expect(llamadas.map(x => x.fn).sort()).toEqual(enSql.map(x => x.fn).sort())
     for (const { fn, args } of llamadas) expect(args, fn).toEqual(enSql.find(x => x.fn === fn)!.args)
   })
   it('toda función que escribe pasa por el portón; lo del dueño lo pide así', () => {
-    const lecturas = ['per_lista', 'per_ficha', 'per_minimos'], abiertas = ['per_alta', 'per_datos_guardar', 'per_volver', 'per_baja_pedir']
-    expect(cuerpo('per_baja_resolver')).toContain("public._per_porton(p_local, p_ficha, p_que <> 'retirar')")
+    const lecturas = ['per_lista', 'per_ficha', 'per_minimos'], abiertas = ['per_alta', 'per_datos_guardar', 'per_volver', 'per_baja_pedir', 'per_baja_corregir']
+    expect(cuerpo('per_baja_resolver')).toContain("public._per_porton(p_local, p_ficha, p_que in ('confirmar', 'rechazar'))")
     for (const { fn } of enSql.filter(x => !lecturas.includes(x.fn) && x.fn !== 'per_baja_resolver')) {
       expect(cuerpo(fn), fn).toMatch(abiertas.includes(fn) ? /public\._per_porton\(p_local, (null|p_ficha), false\)/ : /public\._per_porton\(p_local, (null|p_ficha), true\)/)
     }
   })
   it('cada cosa que puede faltar y cada detalle tienen palabras', () => {
-    const faltan = [...cuerpo('_per_faltan').matchAll(/\(\d+, '(\w+)'/g)].map(x => x[1])
+    const faltan = [...cuerpo('_per_faltan').matchAll(/\(-?\d+, '(\w+)'/g)].map(x => x[1])
     expect([...faltan, 'ficha'].sort()).toEqual(Object.keys(FALTA).sort())
     for (const d of new Set([...sql.matchAll(/detail = '(\w+)'/g)].map(x => x[1]))) expect(cliente, d).toContain(`'${d}'`)
   })
@@ -49,8 +49,12 @@ describe('contrato 327 — personal', () => {
   })
   it('resolver una baja manda lo que se tocó', async () => {
     R.pedidos = []
-    for (const q of ['confirmar', 'rechazar', 'retirar'] as const) await resolverBaja('f', 'l', 'p', q, 'r')
-    expect(R.pedidos.map(x => x[1])).toEqual(['confirmar', 'rechazar', 'retirar'].map(q => ({ p_ficha: 'f', p_local: 'l', p_pedido: 'p', p_que: q, p_respuesta: 'r' })))
+    for (const q of ['confirmar', 'rechazar', 'retirar', 'cerrar'] as const) await resolverBaja('f', 'l', 'p', q, 'r')
+    expect(R.pedidos.map(x => x[1])).toEqual(['confirmar', 'rechazar', 'retirar', 'cerrar'].map(q => ({ p_ficha: 'f', p_local: 'l', p_pedido: 'p', p_que: q, p_respuesta: 'r' })))
+  })
+  it('corregir una baja manda la fecha y el motivo en su lugar', async () => {
+    R.pedidos = []; await corregirBaja('f', 'l', 'p', '2027-01-15', 'm')
+    expect(R.pedidos).toEqual([['per_baja_corregir', { p_ficha: 'f', p_local: 'l', p_pedido: 'p', p_salida: '2027-01-15', p_motivo: 'm' }]])
   })
   it('cada casilla marca la suya', async () => {
     R.pedidos = []

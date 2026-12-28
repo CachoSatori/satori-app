@@ -49,11 +49,13 @@ export const marcarCasilla = (ficha: string, local: string, que: 'documento' | '
   rpc<FichaPersona>('per_confirmar', { p_ficha: ficha, p_local: local, p_que: que, p_fecha: fecha }, NO)
 export const darBaja = (ficha: string, local: string, salida: string, motivo: string) =>
   rpc<FichaPersona>('per_baja', { p_ficha: ficha, p_local: local, p_salida: salida, p_motivo: motivo }, NO)
-/** El encargado la pide; mientras tanto la persona sigue activa. */
+/** El encargado la pide, también con el último día por delante; hasta ese día inclusive la persona sigue activa. */
 export const pedirBaja = (ficha: string, local: string, salida: string, motivo: string) =>
   rpc<FichaPersona>('per_baja_pedir', { p_ficha: ficha, p_local: local, p_salida: salida, p_motivo: motivo }, NO)
-export const resolverBaja = (ficha: string, local: string, pedido: string, que: 'confirmar' | 'rechazar' | 'retirar', respuesta: string | null) =>
+export const resolverBaja = (ficha: string, local: string, pedido: string, que: 'confirmar' | 'rechazar' | 'retirar' | 'cerrar', respuesta: string | null) =>
   rpc<FichaPersona>('per_baja_resolver', { p_ficha: ficha, p_local: local, p_pedido: pedido, p_que: que, p_respuesta: respuesta }, NO)
+export const corregirBaja = (ficha: string, local: string, pedido: string, salida: string, motivo: string) =>
+  rpc<FichaPersona>('per_baja_corregir', { p_ficha: ficha, p_local: local, p_pedido: pedido, p_salida: salida, p_motivo: motivo }, NO)
 export const reactivar = (ficha: string, local: string, ingreso: string) => rpc<FichaPersona>('per_volver', { p_ficha: ficha, p_local: local, p_ingreso: ingreso }, NO)
 export const juntar = (ficha: string, local: string, empleado: string) => rpc<FichaPersona>('per_unir', { p_ficha: ficha, p_local: local, p_empleado: empleado }, NO)
 export const leerMinimos = (local: string) => rpc<Minimos>('per_minimos', { p_local: local }, 'No se pudieron leer los mínimos.')

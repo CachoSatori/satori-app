@@ -54,6 +54,12 @@ export const MODULES: Module[] = [
     description: 'La semana del equipo', ready: true,
     roles: ['owner', 'manager', 'contador', 'cajero', 'salonero', 'barman', 'barback', 'runner', 'cocina'], grupo: 'equipo',
   },
+  {
+    // Personal PR 1 (mig 327): la ficha de cada persona. El encargado ve la de su local, sin banco ni documentos.
+    id: 'empleados', path: '/empleados', label: 'Empleados', kanji: '員',
+    description: 'La ficha de cada persona', ready: true,
+    roles: ['owner', 'manager', 'contador'], grupo: 'equipo',
+  },
   // "Mis Propinas" ya vive como pestaña dentro de Mi Rendimiento → card redundante removida.
   // La ruta /mis-propinas sigue redirigiendo a /mi-rendimiento?tab=propinas (App.tsx), sin romper links viejos.
   {
@@ -148,7 +154,7 @@ export const GRUPOS: { id: Grupo; label: string }[] = [
 const ORDEN_EN_GRUPO: Record<Grupo, string[]> = {
   operacion: ['cash', 'tips', 'club'],
   ventas:    ['pulso', 'dashboard'],
-  equipo:    ['horarios', 'mi-rendimiento', 'sops'],
+  equipo:    ['horarios', 'empleados', 'mi-rendimiento', 'sops'],
   gestion:   ['resumen', 'semana', 'reporte-mensual', 'finanzas', 'inventario', 'recetario', 'proveedores', 'clientes'],
   ajustes:   ['admin', 'prueba'],
 }
@@ -215,7 +221,7 @@ function itemDe(m: Module): ItemMenu {
 /** Qué módulos van primero en la barra inferior. Los que no entran quedan en «Más». */
 const PRIORIDAD_BARRA = [
   'cash', 'tips', 'dashboard', 'club', 'horarios', 'mi-rendimiento',
-  'resumen', 'sops', 'inventario', 'recetario', 'proveedores', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
+  'resumen', 'sops', 'empleados', 'inventario', 'recetario', 'proveedores', 'finanzas', 'clientes', 'semana', 'reporte-mensual',
   'pulso', 'admin', 'prueba',
 ]
 

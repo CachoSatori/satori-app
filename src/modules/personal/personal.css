@@ -1,0 +1,40 @@
+/* Personal · sobre el estándar `.est` y las piezas de Horarios (hojas, campos, cabecera). Teléfono primero (390 px). */
+.est.hor.per { max-width: none; padding-inline: max(var(--e-4), calc((100% - 760px) / 2)); }
+.per .per-lista + .est-btn { margin-top: var(--e-4); }
+.per .per-seccion .est-nota { margin-bottom: var(--e-3); }
+details.per-seccion { margin-top: var(--e-4); }
+.per input[type='date'], .per input[type='tel'] { min-height: 44px; border: 1px solid var(--c-linea); border-radius: var(--radio); padding: 0 var(--e-2); font: 400 16px var(--font-sans); color: var(--c-tinta); max-width: 100%; }
+.per section { margin-top: var(--e-4); }
+.per small { display: block; font-size: 13px; color: var(--c-gris); }
+.per summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 14px; color: var(--c-oro-texto); text-decoration: underline; text-underline-offset: 3px; }
+.per-acciones { display: flex; flex-wrap: wrap; align-items: center; gap: var(--e-2) var(--e-4); padding: var(--e-3) 0; border-top: 1px solid var(--c-oro); }
+.per-n { font: 500 15px var(--font-sans); color: var(--c-oro-texto); }
+.per-fila { width: 100%; min-height: 56px; display: flex; align-items: center; gap: var(--e-3); padding: var(--e-2) 0; border: 0; border-bottom: 1px solid var(--c-linea); background: none; color: var(--c-tinta); font-size: 16px; text-align: left; }
+.per-fila > span:first-child { flex: 1; min-width: 0; }
+.per-fila b { font-weight: 600; }
+.per-fila em { font-style: normal; font-size: 14px; color: var(--c-gris); }
+.per small[data-falta] { color: var(--c-oro-texto); }
+.per small[data-mal] { color: var(--c-laca); }
+.per-monto { font-variant-numeric: tabular-nums; }
+.per-quien { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--e-3); border-top: 1px solid var(--c-oro); padding-top: var(--e-3); }
+.per-quien p { flex-basis: 100%; margin: 0; }
+.per-seccion { border-top: 1px solid var(--c-linea); padding-top: var(--e-1); }
+.per-seccion > header { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.per-seccion h3 { font: 600 18px/1.2 var(--font-serif); margin: 0; }
+.per-dato { display: grid; grid-template-columns: 132px 1fr; gap: var(--e-2); padding: 6px 0; font-size: 16px; align-items: baseline; }
+.per-dato > span:last-child { overflow-wrap: anywhere; }
+.per-dato i, .per-vacio { font-style: normal; color: var(--c-oro-texto); }
+.per-vacio { margin: 6px 0; }
+.per-casilla { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--e-3); min-height: 48px; font-size: 16px; }
+.per-casilla label { display: flex; align-items: center; gap: var(--e-2); min-height: 44px; }
+.per-casilla input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--c-tinta); }
+.per-tarifa { margin: 6px 0; font-size: 18px; }
+.per-minimo { margin: var(--e-2) 0; }
+.per-minimo li { display: flex; justify-content: space-between; gap: var(--e-3); padding: 3px 0; font-size: 14px; }
+.per-minimo b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.per-minimo li[data-debajo] { color: var(--c-oro-texto); font-weight: 600; }
+.per-hist li { padding: 6px 0; font-size: 15px; }
+.per-cuenta { font-size: 16px; padding: 4px 0; }
+.per-cuenta b { display: block; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.per-pie { border-top: 1px solid var(--c-linea); margin-top: var(--e-5); padding: var(--e-3) 0; }
+.per-campo { padding: var(--e-2) 0; }

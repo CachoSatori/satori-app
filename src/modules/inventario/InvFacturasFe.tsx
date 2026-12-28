@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { getResumenIngesta } from '../../shared/api/feIngesta'
-import { haceCuanto, type ResumenIngesta } from '../../shared/fe/resumenIngesta'
+import { estadoIngesta, haceCuanto, type ResumenIngesta } from '../../shared/fe/resumenIngesta'
 import { dateCR, horaCR, todayCR } from '../../shared/utils'
 
 const MOTIVO_ESTADO: Record<string, string> = {
@@ -42,7 +42,8 @@ export default function InvFacturasFe({ children }: { children?: ReactNode }) {
 
   const ahora = new Date()
   const hoy = resumen.dias.find(d => d.dia === todayCR())
-  const ultima = haceCuanto(resumen.ultima, ahora)
+  // corre el script, no «llegó una factura»: un día sin facturas no es una falla
+  const ultima = estadoIngesta(resumen, ahora)
   const totalRevisar = resumen.revisar.reduce((a, r) => a + r.n, 0)
 
   return (
@@ -56,7 +57,7 @@ export default function InvFacturasFe({ children }: { children?: ReactNode }) {
         <div className={`vt-kpi${ultima.alerta ? ' red' : ''}`} data-testid="fe-ultima">
           <div className="vt-kpi-label">Última ingesta</div>
           <div className="vt-kpi-val">{ultima.texto}</div>
-          <div className="vt-kpi-sub">{ultima.alerta ? 'Revisar el script del correo' : 'Al día'}</div>
+          <div className="vt-kpi-sub">{ultima.alerta ? 'Revisar el script del correo' : 'Al día'} · último correo leído: {haceCuanto(resumen.ultima, ahora).texto}</div>
         </div>
         <div className="vt-kpi">
           <div className="vt-kpi-label">Hoy</div>

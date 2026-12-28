@@ -108,10 +108,10 @@ describe('ningún cero que mienta', () => {
     b.rpc.inv_conteo_cierres_pendientes = []; r.inv_que_pedir.proveedores = []
     return b
   }
-  it.each(['contador', 'manager'])('%s: sin nada y todo leído, «Estás al día»', async rol => {
+  it.each([['contador', 'Estás al día'], ['manager', 'Sin pendientes de lo que ya llegó']])('%s: sin nada y todo leído, «%s»', async (rol, frase) => {
     E.base = vacia(rol)
     abrir(rol); await listo()
-    await waitFor(() => expect(suma()).toBe('Estás al día'))
+    await waitFor(() => expect(suma()).toBe(frase))
     expect(screen.getByRole('button', { name: /Sin nada pendiente/ })).toBeTruthy()   // y lo hecho se puede abrir igual
   })
 
@@ -146,9 +146,36 @@ describe('ningún cero que mienta', () => {
     expect(renglon('sin-foto').textContent).toContain('No se pudieron leer los pagos unidos')
   })
 
+  it('un día sin facturas no es una ingesta caída: con el script corriendo no avisa, ni acá ni en «Facturas»', async () => {
+    E.base = vacia('contador')
+    ;(E.base.rpc.fe_ingesta_resumen as Record<string, unknown>).ultima = new Date(Date.now() - 11 * 3_600_000).toISOString()
+    abrir('contador'); await listo()
+    expect(document.querySelector('[data-bloque="ingesta-atrasada"]')).toBeNull()
+    expect(suma()).toBe('Estás al día')
+    cleanup()
+    render(<MemoryRouter><Facturas rol="contador" /></MemoryRouter>)
+    const cuadro = await screen.findByTestId('fe-ultima')
+    expect(cuadro.className).not.toContain('red')
+    expect(cuadro.textContent).toContain('último correo leído: hace 11 h')
+  })
+
+  it('el renglón de un proveedor sin factura física solo «en plazo» no suma: se ve adentro, y nada más', async () => {
+    E.base = vacia('manager')
+    const cruce = (E.base.rpc.fe_pago_exactas_unir as { cruce: { comprobantes: unknown[] } }).cruce
+    const una = (baseFicticia('manager').rpc.fe_pago_exactas_unir as { cruce: { comprobantes: { id: string }[] } }).cruce.comprobantes.find(x => x.id === 'sp0')
+    cruce.comprobantes = [{ ...una, estado: 'espera_recepcion', fecha_emision: todayCR() }]
+    abrir('manager'); await listo()
+    expect(suma()).toBe('Sin pendientes de lo que ya llegó')
+    fireEvent.click(screen.getByRole('button', { name: /Sin nada pendiente/ }))
+    expect(numero('sin-foto')).toBe('0')
+    fireEvent.click(boton('sin-foto'))
+    expect(renglon('sin-foto').querySelector('[data-sin-papel]')?.getAttribute('data-tono')).toBe('gris')
+  })
+
   it('«Última ingesta» atrasada: lo avisa y no dice «Estás al día»; al encargado, que no la puede leer, no se le pide', async () => {
     E.base = vacia('contador')
-    ;(E.base.rpc.fe_ingesta_resumen as Record<string, unknown>).ultima = new Date(Date.now() - 9 * 3_600_000).toISOString()
+    const hace = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+    ;(E.base.rpc.fe_ingesta_resumen as Record<string, unknown>).latidos = [['cuenta-a', hace(0)], ['cuenta-b', hace(9)]]   // una de dos se cayó
     abrir('contador'); await listo()
     expect(document.querySelector('[data-bloque="ingesta-atrasada"]')?.textContent).toContain('hace 9 h')
     expect(suma()).toBe('Sin pendientes de lo que ya llegó')

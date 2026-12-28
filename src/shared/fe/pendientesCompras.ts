@@ -80,7 +80,7 @@ export function textoSuma(rs: readonly Renglon[]): string {
     sin > 0 ? `${sin} sin comprobar` : ''].filter(Boolean).join(' · ')
 }
 
-/** `no-la-ve`: la base solo se la muestra al dueño y al contador (199). */
+/** `no-la-ve`: la base solo se la muestra al dueño y al contador (199). El encargado no puede saber si están entrando: no se le dice «al día». */
 export type Ingesta = 'leyendo' | 'al-dia' | 'atrasada' | 'fallo' | 'no-la-ve'
 export type Tono = 'musgo' | 'laca' | undefined
 
@@ -92,6 +92,6 @@ export function fraseArriba(rs: readonly Renglon[], rol: string, ingesta: Ingest
   if (rs.some(r => r.estado === 'sin-comprobar') || ingesta === 'fallo') return { texto: 'No se pudo comprobar todo', tono: 'laca' }
   if (rs.some(r => r.estado === 'leyendo') || ingesta === 'leyendo') return { texto: 'Leyendo…', tono: undefined }
   if (propios.length === 0) return { texto: 'Nada a tu cargo en esta lista', tono: undefined }
-  if (ingesta === 'atrasada') return { texto: 'Sin pendientes de lo que ya llegó', tono: undefined }
+  if (ingesta === 'atrasada' || ingesta === 'no-la-ve') return { texto: 'Sin pendientes de lo que ya llegó', tono: undefined }
   return { texto: 'Estás al día', tono: 'musgo' }
 }

@@ -52,7 +52,7 @@ describe('InvFacturasFe', () => {
   it('sin ingesta hace más de 6 h: en rojo, con el aviso', async () => {
     H.resultado = { ok: true, resumen: { latidos: [{ fuente: 'santa-teresa', ultimo_en: hace(7 * 60) }], dias: [], revisar: [], errores: [], ultima: hace(7 * 60) } }
     render(<InvFacturasFe />)
-    expect(await screen.findByText('Revisar el script del correo')).toBeTruthy()
+    expect(await screen.findByText(/Revisar el script del correo/)).toBeTruthy()
     expect(screen.getByTestId('fe-ultima').className).toContain('red')
   })
   it('sin permiso: muestra el mensaje y ningún número', async () => {

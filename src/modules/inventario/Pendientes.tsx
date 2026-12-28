@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom'
 import { cierresPendientes, type CierrePendiente } from '../../shared/api/invCierre'
 import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../../shared/api/invQuePedir'
 import { getResumenIngesta } from '../../shared/api/feIngesta'
-import { haceCuanto } from '../../shared/fe/resumenIngesta'
+import { estadoIngesta } from '../../shared/fe/resumenIngesta'
 import {
   armarRenglones, CARGO_TEXTO, deOtros, fraseArriba, partesConteo, partesContenido, partesDosFotos, partesLineas, partesPedidos, partesPedirFe, partesPrecios,
   partesSinFoto, suyos, textoSuma, type IdRenglon, type Ingesta, type Leido, type Renglon,
@@ -27,7 +27,7 @@ import './pendientes.css'
 const VEN_INGESTA = ['owner', 'contador']
 type Leyendo<T> = { d: T } | 'fallo' | null
 const leer = <T,>(p: Promise<T>): Promise<Leyendo<T>> => p.then(d => ({ d }), () => 'fallo' as const)
-const leerIngesta = () => leer(getResumenIngesta(14).then(r => { if (!r.ok) throw new Error(r.error); return haceCuanto(r.resumen.ultima, new Date()) }))
+const leerIngesta = () => leer(getResumenIngesta(14).then(r => { if (!r.ok) throw new Error(r.error); return estadoIngesta(r.resumen, new Date()) }))
 
 export default function Pendientes({ rol, usuario, verNuevo226 = false }: { rol: string; usuario: string; verNuevo226?: boolean }) {
   const l = useLineasCostos(rol)

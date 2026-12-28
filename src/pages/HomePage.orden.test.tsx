@@ -15,6 +15,8 @@ const H = vi.hoisted(() => ({
   resp: {} as Record<string, unknown>,   // una respuesta Error = falla
 }))
 // 307: sin conteos por cerrar (lo cubre HomePage.render.test.tsx)
+const PEDIR = vi.hoisted(() => ({ pedidosDeHoy: vi.fn(async (): Promise<unknown> => []), pedidosDeHoyGuardados: () => null }))
+vi.mock('../shared/api/invQuePedir', () => PEDIR)   // 310
 vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => [] }))
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({ profile: { id: H.id, role: H.rol, is_active: true, full_name: 'Persona Ficticia' }, signOut: vi.fn() }),

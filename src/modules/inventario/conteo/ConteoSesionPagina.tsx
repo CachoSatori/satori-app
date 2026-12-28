@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../shared/hooks/useAuth'
 import { getLocalesCorreo } from '../../../shared/api/locales'
 import { AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, puedeVerPausa } from '../../../shared/pantallasPausa'
+import { rutaPedir } from '../../../shared/layout/pendientes'
 import InvConteos from './InvConteos'
 import { conteoVisible } from './conteoVisible'
 
@@ -29,7 +30,7 @@ export default function ConteoSesionPagina() {
         <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.15rem', fontWeight: 600, color: 'var(--c-oro-texto)' }}>庫 Conteo</div>
         <button className="cash-back-btn" style={{ borderColor: 'var(--c-linea)', color: 'var(--c-gris)' }} onClick={() => navigate('/')}>← Inicio</button>
       </div>
-      {visible ? <InvConteos rol={rol} usuario={profile?.id ?? ''} /> : (
+      {visible ? <InvConteos rol={rol} usuario={profile?.id ?? ''} irAPedir={l => navigate(rutaPedir(l))} /> : (
         <div className="vt-content" role="status" data-testid="aviso-pausa" style={{ padding: '2rem 1.5rem', maxWidth: 560 }}>
           <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--c-oro-texto)', marginBottom: '0.5rem' }}>⏸ {AVISO_PAUSA_TITULO}</div>
           <p style={{ fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1rem' }}>{AVISO_PAUSA_TEXTO}</p>

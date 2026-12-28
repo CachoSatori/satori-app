@@ -34,7 +34,7 @@ describe('Días de pedido', () => {
     fireEvent.change(screen.getByLabelText('¿Cuánto tarda en llegar?'), { target: { value: '1' } }); fireEvent.click(guardar())
     expect(await screen.findByText('✓ Guardado')).toBeTruthy()
     expect(escrituras()).toEqual([['inv_que_pedir_dias', { p_local: 'local-a', p_supplier: 's1', p_dias: [2, 4], p_demora: 1 }]])
-    expect(screen.getByText(/✓ Sale en Inventario/)).toBeTruthy()
+    expect(screen.getByText(/✓ Sale en Proveedores → «Qué pedir hoy»/)).toBeTruthy()
   })
   it('sacar de «Qué pedir» pregunta y manda sin días', async () => {
     fila = { ...P, activado: true, dias: [2], demora: 0 }

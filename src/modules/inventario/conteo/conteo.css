@@ -359,3 +359,17 @@
 .qp-sin-activar { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px solid var(--c-linea); font-size: 0.9rem; }
 .qp-sin-activar .cnt-link { white-space: nowrap; min-height: 44px; display: flex; align-items: center; }
 .qp-sin-activar small { color: var(--c-gris); }
+/* «Qué pedir hoy», arriba en Proveedores (28-dic): reserva alto para que la lista de abajo no salte al llegar la lectura. */
+.qp-hoy { min-height: 9rem; margin-bottom: 1.25rem; }
+.qp-hoy .cnt { margin: 0; padding: 0; background: none; }
+.qp-hoy button, .qp-hoy select { font-family: inherit; }
+.qp-hoy .qp-resto summary::before { content: '▸'; margin-right: 0.4rem; }
+.qp-hoy .qp-resto[open] > summary::before { content: '▾'; }
+.qp-hoy-cabeza { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; max-width: 640px; }
+.qp-titular { margin: 0; font-size: 1rem; font-weight: 600; }
+.qp-todos { margin: 0 0 0.75rem; padding-top: 1rem; border-top: 1px solid var(--c-linea); font-family: var(--font-serif); font-size: 1.2rem; font-weight: 600; color: var(--c-oro-texto); }
+.qp-dias { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; }
+.qp-dias button { min-height: 44px; padding: 0; border: 1px solid var(--c-linea); border-radius: 6px; background: var(--c-papel); color: var(--c-tinta); font-size: 0.85rem; cursor: pointer; }
+.qp-dias button[aria-pressed="true"] { border-color: var(--c-oro); background: var(--c-oro-fondo-texto); color: var(--c-oro-texto); font-weight: 700; }
+.qp-activar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.qp-activar select { flex: 1 1 11rem; min-width: 0; min-height: 44px; }

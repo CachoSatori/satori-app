@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 const rpc = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc } }))
 import { QuePedir } from './QuePedir'
+import type { UltimoConteo } from './quePedirLogica'
 import { CASOS, cuentaBase, pedidoBase, productoBase } from './quePedir.testutil'
 
 const LISTA = { local: 'local-ficticio', hoy: '2026-12-14', semanas: 13, proveedores: [
@@ -35,16 +36,23 @@ const campo = (n: string) => screen.getByLabelText(n) as HTMLInputElement
 const escribir = (n: string, v: string) => fireEvent.change(campo(n), { target: { value: v } })
 
 describe('la lista', () => {
-  it('activados por día y, aparte, los que faltan con la propuesta y el enlace a su ficha', async () => {
+  it('arriba, a cuántos toca pedirles hoy y qué le falta a cada uno; plegados, los de otros días y los que faltan activar', async () => {
     montar()
-    expect(within(await screen.findByRole('region', { name: 'Para pedir hoy' })).getByRole('button').textContent).toContain('Se le pide lunes y martes · llega mañana martes 15 · 2 productos')
+    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy toca pedir a 1 proveedor.')
+    const hoy = within(screen.getByRole('region', { name: 'Para pedir hoy' })).getByRole('button').textContent
+    expect(hoy).toContain('Falta escribir cuánto hay'); expect(hoy).toContain('Se le pide lunes y martes · llega mañana martes 15 · 2 productos')
     expect(within(screen.getByRole('region', { name: 'Otros días' })).getByRole('button').textContent).toContain('próximo, el jueves 17')
-    expect(screen.getByText(/Según sus facturas: martes/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Cargar días' }).getAttribute('href')).toBe('/proveedores?p=s3')
+    expect(screen.getByText('Otros días (1)').closest('details')!.open).toBe(false)
+    expect(screen.getByText('Activar proveedores (1)').closest('details')!.open).toBe(false)
+  })
+  it('si hoy no toca ninguno habla solo de los activados, y no dice que no hace falta pedir', async () => {
+    lista = { ...LISTA, proveedores: LISTA.proveedores.slice(1) }
+    montar(); expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy no toca pedirle a ninguno de los activados.')
+    expect(document.body.textContent).not.toMatch(/no hace falta/)
   })
   it('sin activados lo dice; sin acceso, también', async () => {
     lista = { ...LISTA, proveedores: [LISTA.proveedores[2]] }
-    montar(); expect(await screen.findByText('Todavía no hay proveedores activados.')).toBeTruthy(); cleanup()
+    montar(); expect(await screen.findByText('Todavía no hay proveedores activados.')).toBeTruthy(); expect(screen.queryByTestId('qp-titular')).toBeNull(); cleanup()
     rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'sin acceso' } })
     montar(); expect(await screen.findByText('No tenés acceso a los pedidos de este local.')).toBeTruthy()
   })
@@ -204,5 +212,92 @@ describe('el pedido', () => {
     productos = () => [Z]; extra = { ventas_al_dia: false, vinos_afuera: 3, de_otro: ['Producto M'] }
     await abrir()
     expect(screen.getByText('Faltan ventas del PoS de estos días.')).toBeTruthy(); expect(screen.getByText(/Vinos y sakes todavía no salen acá \(3\)/)).toBeTruthy(); expect(screen.getByText(/a otro proveedor: Producto M/)).toBeTruthy()
+  })
+})
+
+describe('activar desde la lista (28-dic)', () => {
+  const nuevo = (id: string, propuesta: number[]) => ({ supplier_id: id, nombre: `Nuevo ${id}`, activado: false, dias: null as number[] | null, demora: null as number | null, pide: null as string | null, llega: null,
+    productos: 3, facturas: 20, propuesta, por_dia: propuesta.map(d => ({ dia: d, semanas: 9 })) })
+  const fila = (id: string) => document.querySelector(`[data-activar="${id}"]`) as HTMLElement
+  const boton = (id: string) => screen.getByRole('button', { name: `Activar Nuevo ${id}` }) as HTMLButtonElement
+  let falla = false
+  beforeEach(() => {
+    falla = false
+    let ps = [nuevo('a', [1, 4]), nuevo('b', [2]), nuevo('c', [])]
+    rpc.mockImplementation(async (f: string, a: { p_supplier: string; p_dias: number[]; p_demora: number }) => {
+      if (f === 'inv_que_pedir_dias') {
+        if (falla) return { data: null, error: { code: '42501', message: 'x' } }
+        ps = ps.map(p => p.supplier_id === a.p_supplier ? { ...p, activado: true, dias: a.p_dias, demora: a.p_demora, pide: '2026-12-14' } : p); return { data: {}, error: null }
+      }
+      return { data: { ...LISTA, proveedores: ps }, error: null }
+    })
+  })
+  const escrituras = () => rpc.mock.calls.filter(c => c[0] === 'inv_que_pedir_dias').map(c => c[1])
+  it('los días vienen propuestos, la demora no; con un toque queda activado sin salir de la lista y sin perder lo marcado en las otras', async () => {
+    montar(); fireEvent.click(await screen.findByText('Activar proveedores (3)'))
+    expect(within(fila('a')).getAllByRole('button', { pressed: true }).map(b => b.getAttribute('aria-label'))).toEqual(['lunes', 'jueves'])
+    expect(boton('a').disabled).toBe(true)
+    expect(within(fila('c')).queryAllByRole('button', { pressed: true })).toHaveLength(0)
+    fireEvent.click(within(fila('b')).getByRole('button', { name: 'viernes' }))
+    fireEvent.change(within(fila('a')).getByRole('combobox'), { target: { value: '0' } })
+    fireEvent.click(boton('a'))
+    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy toca pedir a 1 proveedor.')
+    expect(escrituras()).toEqual([{ p_local: 'local-ficticio', p_supplier: 'a', p_dias: [1, 4], p_demora: 0 }])
+    expect(fila('a')).toBeNull()
+    expect(within(fila('b')).getAllByRole('button', { pressed: true })).toHaveLength(2)
+    expect(screen.getByText('Activar proveedores (2)').closest('details')!.open).toBe(true)
+  })
+  it('sin ningún día no deja activar; si la base lo rechaza, lo dice en su fila', async () => {
+    falla = true
+    montar(); fireEvent.click(await screen.findByText('Activar proveedores (3)'))
+    fireEvent.change(within(fila('c')).getByRole('combobox'), { target: { value: '1' } }); expect(boton('c').disabled).toBe(true)
+    fireEvent.change(within(fila('b')).getByRole('combobox'), { target: { value: '1' } }); fireEvent.click(boton('b'))
+    expect((await within(fila('b')).findByRole('alert')).textContent).toBe('No tenés acceso a los pedidos de este local.')
+    expect(boton('b').disabled).toBe(false)
+  })
+  it('si después de activar no se puede releer, la lista queda y lo dice', async () => {
+    montar(); fireEvent.click(await screen.findByText('Activar proveedores (3)'))
+    fireEvent.change(within(fila('a')).getByRole('combobox'), { target: { value: '0' } })
+    rpc.mockResolvedValueOnce({ data: {}, error: null }).mockRejectedValueOnce(new Error('fetch failed'))
+    fireEvent.click(boton('a'))
+    expect(await screen.findByText(/La lista puede estar vieja/)).toBeTruthy(); expect(fila('b')).toBeTruthy()
+  })
+})
+
+describe('copiado y último conteo (28-dic)', () => {
+  const copiar = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Copiar para WhatsApp' }, { timeout: 2000 })); await screen.findByText(/✓ Copiado/) }
+  beforeEach(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} }, configurable: true }))
+  it('copiado: la lista lo dice y deja de contarlo; si se cambia el pedido, vuelve a faltar', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5'); await copiar()
+    fireEvent.click(screen.getByRole('button', { name: 'Listo: volver a Proveedores' }))
+    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy tocaba pedir a 1 proveedor: ya está copiado en este aparato.')
+    expect(document.querySelector('[data-estado-pedido="copiado"]')!.textContent).toMatch(/Pedido copiado a las/)
+    fireEvent.click(screen.getByRole('button', { name: /Proveedor de prueba 1/ })); await screen.findByTestId('que-pedir-pedido')
+    escribir('Pedir de Producto A', '9'); fireEvent.click(screen.getByRole('button', { name: '← Proveedores' }))
+    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy toca pedir a 1 proveedor.')
+    expect(document.querySelector('[data-estado-pedido="falta"]')!.textContent).toBe('Empezado: «Hay» en 1 producto')
+  })
+  it('después de copiar ofrece el próximo que toca hoy', async () => {
+    lista = { ...LISTA, proveedores: [LISTA.proveedores[0], { ...LISTA.proveedores[1], pide: '2026-12-14' }] }; productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5'); await copiar()
+    expect(screen.getByRole('button', { name: 'Seguir con Proveedor de prueba 2' })).toBeTruthy()
+  })
+  const conConteo = async (leer: () => Promise<Map<string, UltimoConteo> | null>) => {
+    render(<QuePedir local="local-ficticio" usuario="u1" ultimoConteo={leer} />); fireEvent.click(await screen.findByRole('button', { name: /Proveedor de prueba 1/ })); await screen.findByTestId('que-pedir-pedido')
+  }
+  it('el último conteo sale con su fecha y NO se escribe en «Hay»: sin contestar no hay número ni «no hace falta pedir»', async () => {
+    productos = h => [A(h), Z, productoBase({ producto_id: 'p-s', nombre: 'Producto S' }), productoBase({ producto_id: 'p-n', nombre: 'Producto N' })]
+    await conConteo(async () => new Map([['p-a', { cantidad: 90000, fecha: '2026-12-07', compartido: false }], ['p-z', { cantidad: 1, fecha: '2026-12-07', compartido: true }], ['p-s', { cantidad: null, fecha: null, compartido: false }]]))
+    const de = (id: string) => within(screen.getByTestId(`qp-${id}`)).getByTestId('qp-conteo').textContent
+    await waitFor(() => expect(de('p-a')).toBe('Último conteo: 90 kg, hace 7 días (lunes 7).'))
+    expect(de('p-z')).toContain('en Barra y en Cocina'); expect(de('p-s')).toContain('Todavía no se contó'); expect(de('p-n')).toContain('No está en ningún conteo')
+    expect(campo('Hay de Producto A').value).toBe(''); expect(document.body.textContent).not.toContain('no hace falta pedir')
+    expect(screen.getByTestId('qp-falta').textContent).toContain('Falta contestar «Hay»')
+  })
+  it('si el conteo no se pudo leer lo dice, y no inventa que falta contar', async () => {
+    productos = h => [A(h)]
+    await conConteo(async () => null)
+    expect(await screen.findByText(/No se pudo leer el último conteo/)).toBeTruthy(); expect(screen.queryByTestId('qp-conteo')).toBeNull()
   })
 })

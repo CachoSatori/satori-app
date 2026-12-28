@@ -12,7 +12,7 @@ import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
 import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
-import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES, type FilasInicio, type Pendiente, type Senal } from '../shared/layout/pendientes'
+import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
@@ -28,6 +28,8 @@ import { LugarInicio } from './LugarInicio'
 import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
 import { veSueltas } from '../shared/fe/sueltas'
 import { vePublicar } from './recetasParaPublicar'
+import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../shared/api/invQuePedir'
+import { leerCopiado, vePedidos } from '../modules/inventario/conteo/quePedirLogica'
 import { cierresPendientes, type CierrePendiente } from '../shared/api/invCierre'
 import { NOMBRE_AREA, fechaLarga } from '../modules/inventario/conteo/conteoLogica'
 import type { AlertaInicio } from '../shared/api/club'
@@ -357,6 +359,21 @@ function Inicio() {
       .catch(() => { if (vivo) setAlerta('fallo') })
     return () => { vivo = false; turno.soltar() }
   }, [mustLand, veAlerta, usuario])
+  // «Qué pedir» (310): a quién toca pedirle hoy, en cada local de la persona. Una lectura chica por local, de a una; guardada
+  // 5 minutos en memoria. Si falla, se dice: nunca se calla.
+  const vePedir = vePedidos(role)
+  const [pedidos, setPedidos] = useState<PedidosDeHoy[] | 'fallo' | null>(() => (vePedir ? pedidosDeHoyGuardados(usuario) : null))
+  useEffect(() => {
+    if (mustLand || !vePedir || pedidosDeHoyGuardados(usuario)) return
+    let vivo = true
+    const turno = pedirTurno(ORDEN.pedidos, () => pedidosDeHoy(usuario))
+    turno.lectura.then(p => { if (vivo) setPedidos(p) }).catch(() => { if (vivo) setPedidos('fallo') })
+    return () => { vivo = false; turno.soltar() }
+  }, [mustLand, vePedir, usuario])
+  const pedir = useMemo<PedidosPendientes[] | 'fallo' | null>(() => (pedidos === null || pedidos === 'fallo' ? pedidos : pedidos.map(l => {
+    const faltan = l.proveedores.filter(p => leerCopiado(usuario, l.local, p.id, l.hoy) === null)
+    return { local: l.local, nombreLocal: pedidos.length > 1 ? l.nombreLocal : null, faltan: faltan.map(p => p.nombre), copiados: l.proveedores.length - faltan.length }
+  })), [pedidos, usuario])
   // Mientras se lee la alerta, los otros pendientes ya se muestran (sin «Todo en orden» todavía).
   const alertaCargando = veAlerta && !alerta
 
@@ -393,7 +410,7 @@ function Inicio() {
     ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(veSueltas(role) ? ['sueltas' as const] : []),
     ...(vePublicar(role) ? ['recetas' as const] : []), ...(gestionaClub ? ['club' as const, 'cumples' as const] : []),
   ]
-  const falta = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || tarjetas.some(t => resumenDe(t).estado === 'cargando')
+  const falta = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || (vePedir && pedidos === null) || tarjetas.some(t => resumenDe(t).estado === 'cargando')
   // El Inicio terminó de leerse por primera vez: ahí se ajusta todo junto, una sola vez.
   const [listo, setListo] = useState(false)
   if (!falta && !listo) setListo(true)
@@ -411,7 +428,7 @@ function Inicio() {
     const esLunes = new Date(todayCR() + 'T12:00:00').getDay() === 1
     const viejas = sueltas?.estado === 'hay' && sueltas.rojas ? sueltas.rojas : 0
     const sueltasViejas = viejas > 0 ? { viejas, sinPago: sueltas?.rojasSinPago ?? 0, total: sueltas?.texto ?? '', detalle: sueltas?.detalle ?? '' } : null
-    if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas }, visibles)
+    if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas, pedidos: pedir }, visibles)
     if (!status) return null
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
     const sinComprobar = [...status.fallas]
@@ -432,8 +449,9 @@ function Inicio() {
       sinComprobar,
       conteos:       status.conteos.map(c => ({ clave: `${c.local}-${c.area}-${c.fecha}`, area: NOMBRE_AREA[c.area] ?? c.area, local: c.localNombre, fecha: fechaLarga(c.fecha), que: c.que, reabierto: c.reabierto })),
       sueltasViejas,
+      pedidos:       pedir,
     }, visibles)
-  }, [status, statusFallo, alerta, isManager, role, pasado, sueltas])
+  }, [status, statusFallo, alerta, isManager, role, pasado, sueltas, pedir])
 
   // «Para hacer hoy» reserva los renglones de la última vez en este aparato.
   const [reserva] = useState(() => leerRenglones(usuario))

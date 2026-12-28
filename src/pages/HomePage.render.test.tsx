@@ -13,6 +13,8 @@ let perfilId = 'p1'
 const pausa = vi.hoisted(() => ({ stock: false }))
 // 307: conteos sin cerrar por el jefe del área
 const conteos = vi.hoisted(() => ({ lista: [] as unknown[], falla: false }))
+const PEDIR = vi.hoisted(() => ({ pedidosDeHoy: vi.fn(async (): Promise<unknown> => []), pedidosDeHoyGuardados: () => null }))
+vi.mock('../shared/api/invQuePedir', () => PEDIR)   // 310
 vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => { if (conteos.falla) throw new Error('sin conexión'); return conteos.lista } }))
 vi.mock('../shared/pantallasPausa', async (orig) => {
   const real = await orig<typeof import('../shared/pantallasPausa')>()
@@ -165,6 +167,32 @@ beforeEach(() => {
   olvidarAlertaInicio()
   sessionStorage.clear()
   localStorage.clear()
+})
+
+describe('Inicio · qué pedir hoy (310)', () => {
+  const HOY = [{ local: 'l-1', nombreLocal: 'Local 1', hoy: '2026-11-17', proveedores: [{ id: 's1', nombre: 'Prov uno' }, { id: 's2', nombre: 'Prov dos' }] }]
+  it.each(['owner', 'manager', 'contador'])('%s: un renglón que lleva a Proveedores; lo copiado en este aparato no cuenta', async rol => {
+    role = rol; PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY)
+    localStorage.setItem('inv.quepedir.copiado.v1:p1:l-1:s1', JSON.stringify({ hoy: '2026-11-17', en: 1 }))
+    montar()
+    const r = (await screen.findByText('Pedir a 1 proveedor')).closest('button')!
+    expect(r.textContent).toContain('Prov dos · 1 ya copiado')
+    expect(screen.queryByText('Todo en orden.')).toBeNull()
+  })
+  it('mientras no se leyó no dice «Todo en orden»; si falla, lo dice', async () => {
+    let falla = () => {}
+    PEDIR.pedidosDeHoy.mockImplementationOnce(() => new Promise((_, ko) => { falla = () => ko(new Error('sin señal')) }))
+    role = 'contador'   // sin otras lecturas pesadas detrás en la fila: lo único que falta es esta
+    montar()
+    await waitFor(() => expect(PEDIR.pedidosDeHoy).toHaveBeenCalled()); await new Promise(r => setTimeout(r, 400))
+    expect(screen.queryByText('Todo en orden.')).toBeNull(); expect(screen.getByText('Revisando el día…')).toBeTruthy()
+    falla()
+    expect(await screen.findByText('No se pudo comprobar a quién toca pedirle hoy.')).toBeTruthy()
+  })
+  it('un rol sin gestión no lo pide', async () => {
+    role = 'barman'; PEDIR.pedidosDeHoy.mockClear(); montar()
+    await new Promise(r => setTimeout(r, 50)); expect(PEDIR.pedidosDeHoy).not.toHaveBeenCalled()
+  })
 })
 
 describe('Inicio (B4)', () => {

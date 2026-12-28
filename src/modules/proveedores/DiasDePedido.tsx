@@ -1,13 +1,12 @@
 // (mig 310) Ficha del proveedor → «Pedidos»: qué días se le pide y cuánto tarda en llegar, en el local elegido. Con días
-// cargados, el proveedor queda activado en Inventario → «Qué pedir». La app PROPONE los días según sus facturas; los confirma
+// cargados, el proveedor queda activado en Proveedores → «Qué pedir hoy». La app PROPONE los días según sus facturas; los confirma
 // una persona. Owner y contador, todos los locales; manager, el suyo (lo decide la base, `inv_que_pedir_dias`).
 // Quien la usa le pone key={proveedor + local}.
 import { useEffect, useState } from 'react'
 import { pedidoDiasGuardar, pedidosLista } from '../../shared/api/invQuePedir'
-import { DIAS_SEMANA, diasTexto, diaTexto, type ProveedorPedido } from '../inventario/conteo/quePedirLogica'
+import { DEMORAS, DIAS_SEMANA, diasTexto, diaTexto, type ProveedorPedido } from '../inventario/conteo/quePedirLogica'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' } as const
-const DEMORAS: readonly [number, string][] = [[0, 'El mismo día'], [1, 'Al día siguiente'], [2, '2 días'], [3, '3 días'], [4, '4 días'], [5, '5 días'], [7, '7 días'], [10, '10 días'], [15, '15 días'], [30, '30 días']]
 const iguales = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i])
 
 export default function DiasDePedido({ supplierId, local }: { supplierId: string; local: string }) {
@@ -43,7 +42,7 @@ export default function DiasDePedido({ supplierId, local }: { supplierId: string
   return (
     <div data-bloque="dias-de-pedido" data-activado={activado}>
       <p style={{ ...GRIS, margin: '0 0 0.5rem' }}>
-        {activado ? '✓ Sale en Inventario → «Ver conteos» → «Qué pedir».' : 'Con los días cargados, sale en Inventario → «Ver conteos» → «Qué pedir».'}
+        {activado ? '✓ Sale en Proveedores → «Qué pedir hoy».' : 'Con los días cargados, sale en Proveedores → «Qué pedir hoy».'}
       </p>
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
         <legend style={{ fontSize: '0.85rem', padding: 0 }}>¿Qué días se le pide?</legend>

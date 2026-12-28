@@ -1,6 +1,6 @@
 // «Qué pedir» (mig 310): lectura de lo que manda la base y textos. La cuenta la hace TODA la base (`inv_que_pedir`): acá no
 // se calcula ninguna cantidad, solo se pasa de unidad (gramos ↔ kilos) y se escribe. Módulo puro.
-import { fechaLarga, numeroTexto } from './conteoLogica'
+import { fechaLarga, numeroTexto, subsDeRol } from './conteoLogica'
 
 export type Palabra = 'aproximado' | 'a_ojo' | 'sin_datos'
 export type AvisoPedido = 'no_entra' | 'tope_corto' | 'hacia_abajo' | 'tope'
@@ -126,6 +126,8 @@ export const comoLoVende = (p: ProductoPedido, enUnidad: number): string => {
 
 // ── Fechas ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const DIAS_SEMANA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'] as const
+/** Las opciones de «¿Cuánto tarda en llegar?» (la base acepta de 0 a 60 días). */
+export const DEMORAS: readonly [number, string][] = [[0, 'El mismo día'], [1, 'Al día siguiente'], [2, '2 días'], [3, '3 días'], [4, '4 días'], [5, '5 días'], [7, '7 días'], [10, '10 días'], [15, '15 días'], [30, '30 días']]
 export const diaTexto = (iso: number): string => DIAS_SEMANA[iso - 1] ?? '?'
 export const diasTexto = (dias: readonly number[]): string =>
   dias.length === 7 ? 'todos los días' : dias.length <= 1 ? dias.map(diaTexto).join('') : `${dias.slice(0, -1).map(diaTexto).join(', ')} y ${diaTexto(dias[dias.length - 1])}`
@@ -274,4 +276,32 @@ export function leerBorrador(clave: string, hoy: string): Borrador {
 export function guardarBorrador(clave: string, hoy: string, b: Borrador): void {
   try { almacen()?.setItem(clave, JSON.stringify({ hoy, ...b })) } catch { /* sin lugar o modo privado: queda en pantalla */ }
 }
+// ── «Qué pedir hoy», arriba en Proveedores (28-dic) ───────────────────────────────────────────────────────────────────
+/** Quién lo ve: los mismos roles que la base deja leer (310). El cajero entra a Proveedores por Caja y no. */
+export const vePedidos = (rol: string): boolean => subsDeRol(rol).includes('pedir')
+export const deHoy = (l: ListaPedidos): ProveedorPedido[] => l.proveedores.filter(p => p.activado && p.pide === l.hoy)
+
+/** «Pedido copiado»: marca de este aparato y solo de hoy (la base no guarda pedidos). Devuelve cuándo, o null. */
+const claveCopiado = (usuario: string, local: string, proveedor: string) => `inv.quepedir.copiado.v1:${usuario}:${local}:${proveedor}`
+export function leerCopiado(usuario: string, local: string, proveedor: string, hoy: string): number | null {
+  try {
+    const d = o(JSON.parse(almacen()?.getItem(claveCopiado(usuario, local, proveedor)) ?? 'null'))
+    return d.hoy === hoy ? nn(d.en) : null
+  } catch { return null }
+}
+export function marcarCopiado(usuario: string, local: string, proveedor: string, hoy: string, en: number | null): void {
+  const clave = claveCopiado(usuario, local, proveedor)
+  try { if (en === null) almacen()?.removeItem(clave); else almacen()?.setItem(clave, JSON.stringify({ hoy, en })) } catch { /* sin lugar: sigue como «Hoy» */ }
+}
+
+/** El último conteo de un producto, solo de referencia: siempre con su fecha y nunca escrito en «Hay». */
+export interface UltimoConteo { cantidad: number | null; fecha: string | null; compartido: boolean }
+export function conteoTexto(p: { unidad: string }, c: UltimoConteo | undefined, hoy: string): string {
+  if (!c) return 'No está en ningún conteo: miralo antes de escribir «Hay».'
+  if (c.compartido) return 'Se cuenta en Barra y en Cocina: sumá lo de los dos lugares.'
+  if (c.cantidad === null || !c.fecha) return 'Todavía no se contó: miralo antes de escribir «Hay».'
+  const k = diasEntre(c.fecha, hoy)
+  return `Último conteo: ${cantidadTexto(p, c.cantidad)}, ${k === 0 ? 'hoy' : k === 1 ? 'ayer' : `hace ${k} días`} (${diaCorto(c.fecha, hoy)}).`
+}
+
 export function borrarBorrador(clave: string): void { try { almacen()?.removeItem(clave) } catch { /* nada */ } }

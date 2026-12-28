@@ -73,8 +73,10 @@ export function armarPassAnulado(serie: string, cfg: ConfigApple, tokenWs: strin
   const campo = motivo === 'reemplazada'
     ? { key: 'aviso', label: 'Tarjeta reemplazada', value: 'Agréguela de nuevo desde su portal' }
     : { key: 'aviso', label: 'Esta tarjeta ya no vale', value: 'Consulte en Satori' }
+  // Al regenerar el QR o pasar a anfitrión también cambia el link del portal: acá no se sabe cuál fue, así que se dicen las dos salidas.
+  const link = motivo === 'reemplazada' ? [{ key: 'link', label: '¿El link de su portal ya no abre?', value: 'Pida su link nuevo a Satori' }] : []
   return { ...sobre(serie, cfg, tokenWs), voided: true,
-           storeCard: { headerFields: [{ key: 'estado', label: 'Club Satori', value: 'Anulada' }], primaryFields: [], secondaryFields: [campo], backFields: [] } }
+           storeCard: { headerFields: [{ key: 'estado', label: 'Club Satori', value: 'Anulada' }], primaryFields: [], secondaryFields: [campo], auxiliaryFields: link, backFields: [] } }
 }
 
 /** El `pass.json` (storeCard). Mismos datos y textos que el objeto de Google. De baja o sin rol vigente, anulada (como el EXPIRED de Google). */

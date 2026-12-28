@@ -198,6 +198,7 @@ describe('regenerar o revocar: la tarjeta anterior deja de servir', () => {
       expect(status).toBe(200)
       expect(p).toMatchObject({ voided: true, serialNumber: S1, sharingProhibited: true })
       expect(p.storeCard.secondaryFields[0].value).toBe(texto)
+      expect(JSON.stringify(p).includes('Pida su link nuevo a Satori')).toBe(vigente !== null)
       expect(JSON.stringify(p)).not.toMatch(/₡|Beto|ABCD2345|\/w\/|\/r\/|d{64}/)
     }
     expect((await bajar(S2, S2)).p).toMatchObject({ serialNumber: S2, storeCard: { headerFields: [{ value: 'Beto' }] } })
@@ -303,13 +304,19 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
     expect(leido).toBeLessThan(100_000)
     expect(logs).toEqual([])
   })
-  it('tope por IP: 120 por minuto; otra IP y el minuto siguiente pasan', async () => {
-    const ir = async (ip: string, ahora = AHORA) => (await manejarApple(new Request('https://x.test/club-pase/apple/v1/nada', { headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } }),
-      { tipo: 'servicio', partes: ['v1', 'nada'] }, { env, rpc: base().rpc, abrirRed: sinRed, ahora })).status
-    for (let i = 0; i < 120; i++) expect(await ir('198.51.100.7')).toBe(404)
-    expect(await ir('198.51.100.7')).toBe(429)
-    expect(await ir('198.51.100.8')).toBe(404)
-    expect(await ir('198.51.100.7', new Date(AHORA.getTime() + 60_000))).toBe(404)
+  it('tope por IP: cuenta la de Cloudflare, no la que se inventa; con token válido, nunca; sin IP confiable no bloquea a nadie', async () => {
+    const lista = (h: Record<string, string>, ahora = AHORA) => manejarApple(new Request('https://x.test/club-pase/apple/v1/x', { headers: h }),
+      { tipo: 'servicio', partes: ['v1', 'devices', 'aparato-de-prueba', 'registrations', TIPO] }, { env, rpc: base().rpc, abrirRed: sinRed, ahora }).then(r => r.status)
+    const cf = { 'cf-connecting-ip': '198.51.100.7' }
+    for (let i = 0; i < 120; i++) expect(await lista({ ...cf, 'x-forwarded-for': `203.0.113.${i}` })).toBe(204)   // inventar otra no ayuda
+    expect(await lista({ ...cf, 'x-forwarded-for': '203.0.113.250' })).toBe(429)
+    expect((await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: cf }, base().rpc)).status).toBe(429)                     // sin token: el mismo tope
+    expect((await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: { ...cf, ...await auth() } }, base().rpc)).status).toBe(200)   // la tarjeta de verdad pasa
+    expect(await lista({ 'cf-connecting-ip': '198.51.100.8', 'x-forwarded-for': '198.51.100.7' })).toBe(204)
+    expect(await lista(cf, new Date(AHORA.getTime() + 60_000))).toBe(204)
+    for (const h of [{}, { 'x-forwarded-for': '198.51.100.9' }, { 'cf-connecting-ip': 'no es una ip' }, { 'cf-connecting-ip': '2a06:98c0:3600::103' }] as Record<string, string>[]) {
+      for (let i = 0; i < 130; i++) expect(await lista(h)).toBe(204)
+    }
   })
   it('log: 200, y al registro van pocas líneas sin ids ni tokens', async () => {
     const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${S1} con ${PUSH}\ninyectada de ana@ejemplo.test al 8000 0001`, ...Array(12).fill('palabra '.repeat(110)), 7] }) }, base().rpc)

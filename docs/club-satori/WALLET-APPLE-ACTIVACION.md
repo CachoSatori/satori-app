@@ -14,13 +14,14 @@
 4. **Baja** o sin ningún rol vigente: mismo camino, y la tarjeta vuelve anulada, sin nombre, código, créditos ni links.
 5. **«Regenerar» o «Revocar» el botón Canjear, «Regenerar QR» o pasar de socio a anfitrión:** la tarjeta anterior queda **reemplazada**. Su
    token deja de servir para bajar datos y para registrarse; el iPhone recibe un aviso más y baja su anulación: «Tarjeta reemplazada ·
-   Agréguela de nuevo desde su portal». La persona agrega otra (el portal se lo explica). Revocado: no hay tarjeta hasta que se regenere.
+   Agréguela de nuevo desde su portal», y que pida su link nuevo a Satori si el que tiene no abre (con el QR nuevo o al pasar a anfitrión
+   cambia; la app se lo recuerda al manager). La persona agrega otra (el portal se lo explica). Revocado: no hay tarjeta hasta que se regenere.
    Es así porque Apple no deja cambiar el token ni la serie de una tarjeta ya entregada: la serie lleva una huella de los tokens de la
    persona (`club_apple_serie`), sin columna nueva. Si el iPhone está sin señal, sigue mostrando lo último que bajó hasta que se conecte.
 
 Código: `src/shared/wallet/` (`applePase.ts` arma y firma, `appleIdentidad.ts` revisa los secretos, `edgeApple.ts` las rutas,
 `appleAvisos.ts` los avisos). La tarjeta no se puede compartir desde el iPhone (`sharingProhibited`). Hasta 20 iPhone por persona; después cede
-el lugar el que hace más que no se registra. El servicio tiene un tope de 120 pedidos por minuto y por IP. Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
+el lugar el que hace más que no se registra. El servicio tiene un tope de 120 pedidos por minuto y por IP para lo que no trae un token válido. Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
 nuevas; las ya agregadas **se siguen actualizando** (si no, quedarían con créditos viejos y una baja no se anularía).
 
 ## 2. Los avisos: certificado, no clave .p8
@@ -87,6 +88,11 @@ En los registros del Worker, cada 10 minutos: `club-pase-apple-avisar` con `marc
 - Que Apple acepte el certificado real y que el iPhone agregue la tarjeta y se actualice solo.
 - Si conviene mandar `apns-push-type`: la documentación no dice cuál es el de los pases, así que no se manda.
 - Que el iPhone cambie una tarjeta reemplazada por su anulación.
+- **La IP del tope.** Se usa `cf-connecting-ip`, la que pone Cloudflare; si no llega, no hay tope por IP (nunca bloquea a todos juntos). En staging, con
+  la función desplegada: (1) 130 `GET …/apple/v1/devices/aparato-de-prueba/registrations/<passTypeId>` en un minuto desde una red: los últimos dan 429 (el tope
+  es por instancia: puede hacer falta repetir); (2) enseguida, uno desde **otra red** (datos del celular): tiene que dar 204; (3) repetir (1) mandando un
+  `cf-connecting-ip` y un `x-forwarded-for` inventados y distintos en cada pedido: tiene que seguir dando 429. Si (2) da 429, la dirección es
+  compartida: se saca el tope. Si (3) pasa, la dirección se puede inventar: el tope no sirve, pero no bloquea a nadie.
 
 Ya comprobado por el coordinador en staging: la puerta de Supabase deja pasar `GET`, `DELETE` y `Authorization: ApplePass …` hasta la función.
 Icono: 38×38 puntos, la medida de la [guía de diseño vigente](https://developer.apple.com/design/human-interface-guidelines/wallet); los 29×29 son de la guía archivada de 2018.

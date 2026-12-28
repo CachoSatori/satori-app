@@ -78,7 +78,7 @@ async function leerJson(req: Request, tope: number): Promise<Record<string, unkn
 }
 
 // Tope del servicio, por IP y por minuto, en la memoria de esta instancia: no guarda nada en la base ni cuesta. No es exacto
-// (cada instancia cuenta lo suyo); lo caro ya está detrás del token de la tarjeta.
+// (cada instancia cuenta lo suyo); lo caro ya está detrás del token de la tarjeta. Solo cuenta lo que NO trae un token válido.
 const usos = new Map<string, number>()
 let minuto = 0
 function pasa(clave: string, tope: number, ahora: Date): boolean {
@@ -87,6 +87,16 @@ function pasa(clave: string, tope: number, ahora: Date): boolean {
   const n = (usos.get(clave) ?? 0) + 1
   usos.set(clave, n)
   return n <= tope
+}
+
+/**
+ * La IP de quien llama: SOLO la que pone Cloudflare (`cf-connecting-ip`; pisa la que mande el cliente). `x-forwarded-for` se inventa.
+ * Sin ella, o si es la que Cloudflare usa para TODOS los pedidos que salen de un Worker, null: no hay tope por IP. Es a propósito:
+ * con una dirección compartida, uno solo dejaría a todos sin servicio. Qué mirar en staging: WALLET-APPLE-ACTIVACION.md §6.
+ */
+function ipDe(req: Request): string | null {
+  const ip = (req.headers.get('cf-connecting-ip') ?? '').trim().toLowerCase()
+  return /^[0-9a-f:.]{3,45}$/.test(ip) && ip !== '2a06:98c0:3600::103' ? ip : null
 }
 
 /** Arma y firma el .pkpass. `pase` recibe la configuración y el token de esa serie. */
@@ -106,7 +116,7 @@ export async function manejarApple(req: Request, ruta: RutaApple, d: DepsApple):
     const [clave, header] = ruta.tipo === 'avisar' ? [env.CLUB_PASE_SYNC_KEY, 'x-club-pase-sync'] : [env.CLUB_WEB_KEY, 'x-club-web']
     if (!clave || clave.length < 32) return noDisponible()
     if (!igualSeguro(req.headers.get(header) ?? '', clave)) return noAutorizado()
-  } else if (!pasa(`ip:${(req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim()}`, TOPE_IP, ahora)) return json(429, { error: 'demasiados_pedidos' })
+  }
   if (sinConfigurar(env)) return ruta.tipo === 'estado' ? json(200, { activo: false }) : ruta.tipo === 'avisar' ? json(200, { configurado: false }) : noDisponible()
   const entorno = entornoValido(env.WALLET_ENTORNO)
   if (!configurarBaseClub(env.CLUB_WEB_ORIGIN) || !entorno || !/^https:\/\//.test(env.SUPABASE_URL ?? '')) return noDisponible()
@@ -166,6 +176,9 @@ async function servicio(req: Request, x: string[], id: IdentidadApple, supabaseU
   if (x[0] !== 'v1') return noEsta()
   const autorizado = async (serie: string) => RE_SERIE.test(serie)
     && igualSeguro(req.headers.get('authorization') ?? '', `ApplePass ${await tokenWebService(id.secretoWs, serie)}`)
+  const sinTope = () => { const ip = ipDe(req); return ip === null || pasa(`ip:${ip}`, TOPE_IP, ahora) }
+  const muchos = () => json(429, { error: 'demasiados_pedidos' })
+  const rechazo = () => (sinTope() ? noAutorizado() : muchos())
 
   if (x[1] === 'log' && x.length === 2) {
     if (req.method !== 'POST') return json(405, { error: 'metodo' })
@@ -181,7 +194,7 @@ async function servicio(req: Request, x: string[], id: IdentidadApple, supabaseU
   if (x[1] === 'passes' && x.length === 4) {
     if (req.method !== 'GET') return json(405, { error: 'metodo' })
     if (x[2] !== id.passTypeId) return noEsta()
-    if (!await autorizado(x[3])) return noAutorizado()
+    if (!await autorizado(x[3])) return rechazo()
     const desde = Date.parse(req.headers.get('if-modified-since') ?? '')
     if (Number.isFinite(desde) && desde <= ahora.getTime() && diaCR(desde) === diaCR(ahora.getTime())) {
       // 304 solo si es seguro: mismo día en Costa Rica (el mes y los vencimientos cambian sin evento) y último cambio con 2
@@ -208,13 +221,14 @@ async function servicio(req: Request, x: string[], id: IdentidadApple, supabaseU
   if (!RE_APARATO.test(aparato) || x[4] !== id.passTypeId) return noEsta()
   if (x.length === 5) {
     if (req.method !== 'GET') return json(405, { error: 'metodo' })
+    if (!sinTope()) return muchos()   // Apple la pide sin token: es la única que consulta la base así
     const marca = new URL(req.url).searchParams.get('passesUpdatedSince') ?? ''
     const r = await rpc('club_apple_cambiados', { p_aparato: aparato, p_tipo: id.passTypeId, p_desde: /^\d{1,18}$/.test(marca) ? marca : null })
     if (r.error) return json(502, { error: 'servicio' })
     return r.data === null ? vacio(204) : json(200, r.data)
   }
   if (req.method !== 'POST' && req.method !== 'DELETE') return json(405, { error: 'metodo' })
-  if (!await autorizado(x[5])) return noAutorizado()
+  if (!await autorizado(x[5])) return rechazo()
   if (req.method === 'DELETE') {
     const r = await rpc('club_apple_borrar', { p_aparato: aparato, p_tipo: id.passTypeId, p_serie: x[5] })
     return r.error ? json(502, { error: 'servicio' }) : vacio(200)

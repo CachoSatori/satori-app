@@ -316,12 +316,12 @@ function Detalle({ f, onVolver, onEditar, onCambio }: { f: Fila; onVolver: () =>
   }
 
   async function regenerar() {
-    if (!window.confirm(`¿Regenerar el QR de ${f.nombre}? El QR y el link anteriores dejan de funcionar.`)) return
+    if (!window.confirm(`¿Regenerar el QR de ${f.nombre}? El QR y el link anteriores dejan de funcionar. ${AVISO_LINK_NUEVO}`)) return
     setOcupado(true)
     try {
       const r = await regenerarCodigo(f.id)
       await onCambio(); setRecarga(n => n + 1)
-      setAviso({ tono: 'ok', t: `QR regenerado. Código nuevo: ${r.codigo}` })
+      setAviso({ tono: 'ok', t: `QR regenerado. Código nuevo: ${r.codigo}. ${AVISO_LINK_NUEVO}` })
     } catch (e) { setAviso({ tono: 'error', t: aClubError(e).message }) }
     finally { setOcupado(false) }
   }
@@ -516,6 +516,9 @@ function PortalSocio({ f, tel, onEditar, onAviso }: {
   )
 }
 
+/** El link del portal cambió (QR nuevo, o socio que pasa a anfitrión): el manager lo tiene que mandar en el momento. */
+export const AVISO_LINK_NUEVO = 'Mandale ahora el link nuevo de su portal («⎘ Link del portal»): el anterior ya no abre. Si tiene la tarjeta en Apple Wallet, tiene que agregarla de nuevo desde ese link.'
+
 /** LC-A1: activar a un socio como anfitrión (owner o manager, con nota; queda en la auditoría). */
 function ActivarAnfitrion({ f, onHecho }: { f: Fila; onHecho: (texto: string) => Promise<void> }) {
   const [rol, setRol] = useState<'referente' | 'concierge_pm' | 'equipo'>('referente')
@@ -523,9 +526,9 @@ function ActivarAnfitrion({ f, onHecho }: { f: Fila; onHecho: (texto: string) =>
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   async function activar() {
-    if (!window.confirm(`¿Activar a ${f.nombre} como anfitrión (${TIPO_MIEMBRO_LABEL[rol]})? Va a poder compartir cupones y ganar créditos.`)) return
+    if (!window.confirm(`¿Activar a ${f.nombre} como anfitrión (${TIPO_MIEMBRO_LABEL[rol]})? Va a poder compartir cupones y ganar créditos. El link que tenía deja de funcionar. ${AVISO_LINK_NUEVO}`)) return
     setEnviando(true); setError(null)
-    try { await activarAnfitrion(f.id, rol, nota.trim()); setNota(''); await onHecho(`${f.nombre} ahora también es anfitrión.`) }
+    try { await activarAnfitrion(f.id, rol, nota.trim()); setNota(''); await onHecho(`${f.nombre} ahora también es anfitrión. ${AVISO_LINK_NUEVO}`) }
     catch (e) { setError(aClubError(e).message) }
     finally { setEnviando(false) }
   }
@@ -624,6 +627,9 @@ export function FormMiembro({ inicial, tipoPorDefecto, negocios, saldoPersonas, 
     // La baja vence el saldo en el momento (decisión del dueño); volver a activo no lo restituye.
     if (inicial?.estado === 'activo' && estado === 'baja' && saldoPersonas > 0 &&
         !window.confirm(`Dar de baja a ${inicial.nombre} vence su saldo (${saldoPersonas} personas). Volver a activarlo no lo restituye: eso solo lo hace el owner con un ajuste. ¿Seguir?`)) return
+    // 156/171: un socio que pasa a anfitrión desde «Editar» también recibe link nuevo
+    if (inicial?.tipo === 'socio' && tipo !== 'socio' &&
+        !window.confirm(`¿Pasar a ${inicial.nombre} a ${TIPO_MIEMBRO_LABEL[tipo]}? El link que tenía deja de funcionar. ${AVISO_LINK_NUEVO}`)) return
     setGuardando(true); setError(null)
     if (altaRef) {
       if (!cumple.ok) { setError(cumple.error === 'falta' ? MSG_CUMPLE_FALTA_REF : MSG_CUMPLE_INVALIDO_REF); setGuardando(false); return }
@@ -760,11 +766,11 @@ function TokenPase({ f, onHecho }: { f: Fila; onHecho: (texto: string) => void }
   const [error, setError] = useState<string | null>(null)
   async function hacer(accion: 'regenerar' | 'revocar') {
     const q = accion === 'revocar'
-      ? `¿Revocar el botón «Canjear» del pase de ${f.nombre}? Deja de generar códigos hasta que lo regeneres.`
-      : `¿Regenerar el botón «Canjear» del pase de ${f.nombre}? El link anterior deja de servir.`
+      ? `¿Revocar el botón «Canjear» del pase de ${f.nombre}? Deja de generar códigos hasta que lo regeneres. Si tiene la tarjeta en Apple Wallet, también deja de valer.`
+      : `¿Regenerar el botón «Canjear» del pase de ${f.nombre}? El link anterior deja de servir. Si tiene la tarjeta en Apple Wallet, tiene que agregarla de nuevo desde su portal.`
     if (!window.confirm(q)) return
     setEnviando(true); setError(null)
-    try { await paseToken(f.id, accion); onHecho(accion === 'revocar' ? 'Botón «Canjear» del pase revocado.' : 'Botón «Canjear» del pase regenerado: el pase se actualiza solo.') }
+    try { await paseToken(f.id, accion); onHecho(accion === 'revocar' ? 'Botón «Canjear» del pase revocado. En Apple Wallet, la tarjeta ya no vale.' : 'Botón «Canjear» del pase regenerado: el pase de Google Wallet se actualiza solo; la tarjeta de Apple Wallet hay que agregarla de nuevo desde el portal.') }
     catch (e) { setError(aClubError(e).message) }
     finally { setEnviando(false) }
   }

@@ -1285,6 +1285,12 @@
       "bloque": "operacion4",
       "rama": "claude/personal-ficha",
       "destino": "Personal, PR 1 «Ficha interna» (spec v2 del 28-dic): una ficha por persona, ligada a una o varias filas de employees. Tablas nuevas (RLS sin políticas ni grants, todas con local): per_fichas, per_ficha_empleados, per_contratos, per_tarifas (solo inserta), per_banco, per_bajas_pedidas, salarios_minimos (solo inserta) y per_cambios (solo inserta). Diecisiete funciones per_* para authenticated; anon nada. Owner y contador ven todo; el manager, su local, sin banco, documentos ni relación; los demás, nada. Una cuenta la confirma el dueño o el contador, nunca quien la cargó. El encargado pide la baja (también con el último día futuro), la confirma el dueño o el contador, y pasado ese día alguien la cierra con un toque; sin cron. Ningún error lleva datos de la ficha. El alta inserta en employees y la baja o la vuelta cambian is_active. No reemplaza ninguna función ni altera tablas; no toca cash_movements (I5), propinas ni sagrados; no siembra datos ni valores de decreto; sin pg_net. Va después de la 326 y necesita la 324. PR en borrador con firma."
+    },
+    "330": {
+      "nombre": "employees_por_local",
+      "bloque": "operacion4",
+      "rama": "claude/employees-por-local",
+      "destino": "employees por local: el encargado lee, agrega y cambia solo a la gente de sus locales (mis_locales_estricto, 244) y lee su propia fila; el dueño, igual; contador, cajero y personal leen a los activos, igual; borrar por la API, nadie; anon pierde la escritura que RLS ya frenaba. Solo políticas y permisos de employees: sin datos, columnas ni funciones; no toca cash_movements (I5), propinas ni sagrados; sin pg_net. Va después de la 327 (la guarda lo exige) y antes de sumar el segundo local; 328 (club-apple-wallet) y 329 son de otros PR: si entran después, toman número nuevo (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -5,6 +5,8 @@ import { parsearDatosJefe, type AccionJefe, type DatosJefe } from './jefeLogica'
 import type { FuenteJefe } from './RecetasRevisar'
 import type { Guardado, ResultadoJefe } from '../../../shared/api/recetarioJefe'
 import { RESPUESTA_292 } from './fixture292.testutil'
+import { guardarEstacion, type Modo } from './almacenJefe'
+import type { Estacion } from './estaciones'
 
 type Cont = { lineas?: Record<string, unknown>[]; rinde?: unknown; dudas?: unknown[] }
 interface Propuesta { id: string; receta: string; estado: string; accion: AccionJefe; cont: Cont; motivo: string | null; empezo: string; en: number }
@@ -95,3 +97,7 @@ export function tablet(S: ReturnType<typeof servidor292>, modo: 'aparato' | 'ses
   }
   return Object.assign(T, { fuente })
 }
+
+/** Este equipo ya eligió su estación de Cocina (la pregunta tiene sus pruebas en `estaciones.render.test.tsx`). */
+export const yaEligio = (f: { modo: Modo; quien: string; local: string }, e: Estacion = 'cocina') =>
+  guardarEstacion({ modo: f.modo, quien: f.quien, local: f.local, area: 'cocina' }, e)

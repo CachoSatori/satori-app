@@ -11,6 +11,8 @@
  *    versiones y el jefe elige. Nunca se pisa lo de otro sin mostrarlo.
  *  · La lista abre en «Hoy: 5 recetas», por plato, del que más vende al que menos (`tandaHoy.ts`); la entera está a un toque y las que no
  *    están escritas van aparte, al final.
+ *  · En Cocina se elige una vez la estación (Cocina o Sushi, `estaciones.ts`): la lista, la tanda y el avance son de esa. El
+ *    orden y los platos completos miran todas las fichas, porque un rollo puede llevar una salsa de Cocina.
  *  · Nunca costos, precios ni montos (la respuesta pasa por la lista blanca; el texto libre con montos no se muestra).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -24,14 +26,15 @@ import {
   type Ref, type Revision,
 } from './jefeLogica'
 import {
-  borrarAparato, borrarRev, guardarLista, guardarRev, guardarTanda, guardarUltimoJefe, leerLista, leerRev, leerTanda, leerUltimoJefe,
-  revsGuardadas, soloEnMemoria, type Donde, type Modo, type RevGuardada,
+  borrarAparato, borrarRev, guardarEstacion, guardarLista, guardarRev, guardarTanda, guardarUltimoJefe, leerEstacion, leerLista, leerRev,
+  leerTanda, leerUltimoJefe, revsGuardadas, soloEnMemoria, type Donde, type Modo, type RevGuardada,
 } from './almacenJefe'
 import {
   contenidoDe, efectiva, estadoDe, huella, idParaMandar, motivoConflicto, nombreLinea, rebasar, renglones, renglonesServidor, resolver,
   sello, textoCantidad, TEXTO_ACCION, vaEn,
 } from './revisionLocal'
 import { hayPrioridad, minutos, ordenPorPlato, platosCompletos, POR_TANDA, sumar, tandaDe } from './tandaHoy'
+import { deEstacion, ESTACIONES, NOMBRE_ESTACION, otraEstacion, sinEstacion, type Estacion } from './estaciones'
 import type { BaseInsumo, UnidadReceta } from '../logica/unidades'
 import './recetasJefe.css'
 
@@ -82,6 +85,13 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
 
   const donde = useMemo<Donde>(() => ({ modo: fuente.modo, quien: fuente.quien, local: fuente.local, area }), [fuente.modo, fuente.quien, fuente.local, area])
 
+  // si el aparato no guarda, vale mientras la pantalla esté abierta y la próxima vez se vuelve a preguntar
+  const [estacion, setEstacion] = useState<Estacion | null>(() => (area === 'cocina' ? leerEstacion(donde) : null))
+  const elegirEstacion = (e: Estacion) => {
+    guardarEstacion(donde, e); setEstacion(e)
+    setNota(null); setToda(false); setVerAparte(false); setBusca(''); setPestana('por_revisar')
+  }
+
   /** Una lectura fresca de la base: se guarda (ya filtrada) y se limpia lo local que la base ya refleja. */
   const leer = useCallback(async (emp: string | null) => {
     // lo ya enviado ANTES de empezar a leer viene en esta lectura; lo que se envíe mientras tanto, no
@@ -131,17 +141,18 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     void cargar(fuente.modo === 'sesion' ? null : jefe)
   }, [cargar, jefe, fuente.modo, vuelta])
 
-  const fichas = useMemo(() => (datos?.fichas ? ordenar(datos.fichas) : []), [datos])
+  const todas = useMemo(() => (datos?.fichas ? ordenar(datos.fichas) : []), [datos])
+  const fichas = useMemo(() => deEstacion(todas, area, estacion), [todas, area, estacion])
   // se lee del aparato en cada vuelta (cambia al corregir, al enviar o al perder la señal)
   const guardadas = revsGuardadas(donde)
   const res = (f: FichaJefe) => resolver(f, guardadas.get(f.id) ?? null)
   // por revisar, en el orden en que se trabajan: lo que no está escrito, al final
-  const estados = new Map(fichas.map(f => [f.id, estadoDe(f, res(f))]))
-  const falta = ordenPorPlato(fichas, id => estados.get(id)).filter(f => estados.get(f.id)!.falta)
+  const estados = new Map(todas.map(f => [f.id, estadoDe(f, res(f))]))
+  const falta = deEstacion(ordenPorPlato(todas, id => estados.get(id)), area, estacion).filter(f => estados.get(f.id)!.falta)
     .map(f => ({ f, id: f.id, empezada: f.estado === 'devuelta' || res(f).tipo !== 'servidor', aparte: estados.get(f.id)!.sinEscribir }))
   const porHacer = [...falta.filter(x => !x.aparte), ...falta.filter(x => x.aparte)]
-  const deQuien = fuente.modo === 'sesion' ? 'sesion' : jefe ?? ''
-  const tanda = tandaDe(leerTanda(donde, deQuien), todayCR(), porHacer, new Set(fichas.map(f => f.id)), hayPrioridad(fichas))
+  const deQuien = `${fuente.modo === 'sesion' ? 'sesion' : jefe ?? ''}${estacion ? `:${estacion}` : ''}`
+  const tanda = tandaDe(leerTanda(donde, deQuien), todayCR(), porHacer, new Set(fichas.map(f => f.id)), hayPrioridad(todas))
   const tandaTxt = JSON.stringify(tanda)
   useEffect(() => { if (tanda.ids.length > 0) guardarTanda(donde, deQuien, JSON.parse(tandaTxt)) }, [donde, deQuien, tandaTxt, tanda.ids.length])
 
@@ -181,7 +192,19 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     )
   }
 
-  const ficha = abierta ? fichas.find(f => f.id === abierta) ?? null : null
+  if (area === 'cocina' && !estacion) return (
+    <section className="cnt est cnt-paso rj" data-testid="rj-estacion">
+      <h2 className="cnt-titulo">{titulo}</h2>
+      <h3 className="cnt-subtitulo">¿Qué estación revisás?</h3>
+      <div className="cnt-opciones nombres">
+        {ESTACIONES.map(e => <button key={e} type="button" className="cnt-opcion" onClick={() => elegirEstacion(e)}>{NOMBRE_ESTACION[e]}</button>)}
+      </div>
+      <p className="cnt-nota">Cada estación tiene sus 5 recetas de hoy. Queda elegida en este equipo y se cambia arriba de la lista.</p>
+      <div className="cnt-pie"><button type="button" className="cnt-accion texto" onClick={onSalir}>Volver</button></div>
+    </section>
+  )
+
+  const ficha = abierta ? todas.find(f => f.id === abierta) ?? null : null
   if (ficha) return (
     <FichaRevisar key={ficha.id} f={ficha} datos={datos} fuente={fuente} donde={donde} area={area} empleado={fuente.modo === 'sesion' ? null : jefe}
       notaInicial={nota} releer={leer} onRevocado={revocado}
@@ -190,12 +213,13 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         // «Enviada al dueño. Sigue: Plato B.» y abre sola la siguiente: de las de hoy o, desde la lista entera, de todas
         const quedan = porHacer.filter(x => x.id !== ficha.id)
         const sig = quedan.find(x => toda || tanda.ids.includes(x.id))?.f ?? null
-        setNota({ tipo: 'exito', texto: sig ? `${texto} Sigue: ${sig.nombre}.` : quedan.length > 0 ? texto : `${texto} No quedan más por revisar.` })
+        setNota({ tipo: 'exito', texto: sig ? `${texto} Sigue: ${sig.nombre}.` : quedan.length > 0 ? texto : `${texto} No quedan más por revisar${estacion ? ` en ${NOMBRE_ESTACION[estacion]}` : ''}.` })
         setAbierta(sig ? sig.id : null)
       }} />
   )
 
   const quien = datos.jefes.find(j => j.id === jefe)?.nombre
+  const lugar = estacion ? NOMBRE_ESTACION[estacion] : NOMBRE_AREA[area]
   const revisadas = fichas.length - falta.length
   const platos = platosCompletos(fichas, id => estados.get(id))
   const buscada = busca.trim().toLowerCase()
@@ -210,7 +234,15 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   const hechas = tanda.ids.length - deHoy.length
   const cuenta = (p: Pestana) => fichas.filter(f => vaEn(f, res(f), p)).length
   // algo corregido de una ficha que ya no está en la lista: se dice, no desaparece en silencio
-  const sueltas = guardadoEn ? [] : [...guardadas].filter(([id, g]) => g.estado !== 'enviada' && !fichas.some(f => f.id === id))
+  const sueltas = guardadoEn ? [] : [...guardadas].filter(([id, g]) => g.estado !== 'enviada' && !todas.some(f => f.id === id))
+
+  // la otra estación: cuántas le quedan, y si tiene algo hecho acá sin enviar (se avisa en su botón: en esta lista no se ve)
+  const otra = estacion ? otraEstacion(estacion) : null
+  const deOtra = otra ? deEstacion(todas, area, otra) : []
+  const quedanOtra = deOtra.filter(f => estados.get(f.id)!.falta).length
+  const sinEnviar = (e: Estacion) => (e === otra ? deOtra.filter(f => ['local', 'conflicto'].includes(res(f).tipo)).length : 0)
+  const sinUbicar = estacion === 'cocina' ? porHacer.filter(x => sinEstacion(x.f)).length : 0
+  const enOtra = buscada ? deOtra.filter(f => vaEn(f, res(f), pestana) && f.nombre.toLowerCase().includes(buscada)).length : 0
 
   const datosQueFaltan = (f0: FichaJefe) => {
     const r = res(f0); const f = efectiva(f0, r)
@@ -223,7 +255,8 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     const pendiente: Pendiente = r.tipo === 'conflicto' ? 'conflicto' : r.tipo !== 'local' ? null
       : g?.estado === 'sin_enviar' ? (g.porSenal ? 'sin_senal' : 'sin_enviar') : 'corregida'
     const est = estadoTexto(f, n, pendiente)
-    const sub = f.ventaPct > 0 ? `${TIPO[f.tipo]} · destraba el ${pct(f.ventaPct)} de la venta` : TIPO[f.tipo]
+    const tipo = estacion && sinEstacion(f) ? `${TIPO[f.tipo]} · sin estación` : TIPO[f.tipo]
+    const sub = f.ventaPct > 0 ? `${tipo} · destraba el ${pct(f.ventaPct)} de la venta` : tipo
     return (
       <button key={f.id} type="button" className="rj-fila" data-testid="rj-fila" onClick={() => { setNota(null); setAbierta(f.id) }}>
         <span aria-hidden="true">{f.estado === 'devuelta' ? '↩' : ''}</span>
@@ -237,9 +270,20 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     <section className="cnt est cnt-paso rj" data-testid="rj-lista">
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onSalir}>{volver}</button>
-        <h2 className="cnt-titulo">{titulo}</h2>
+        <h2 className="cnt-titulo">Recetas de {lugar}</h2>
         {quien && <span className="cnt-quien">Revisa: <strong>{quien}</strong>{datos.jefes.length > 1 && <> <button type="button" className="cnt-link" onClick={() => { setJefe(null); setDatos(null); setVuelta(v => v + 1) }}>Cambiar</button></>}</span>}
       </header>
+      {estacion && (
+        <div className="rj-pestanas" role="group" aria-label="Estación" data-testid="rj-estaciones">
+          <span className="rj-etq rj-estacion">Estación</span>
+          {ESTACIONES.map(e => (
+            <button key={e} type="button" className={`rj-pestana${estacion === e ? ' activa' : ''}`} aria-pressed={estacion === e}
+              onClick={() => { if (e !== estacion) elegirEstacion(e) }}>
+              {NOMBRE_ESTACION[e]}{sinEnviar(e) > 0 ? ` · ${sinEnviar(e)} sin enviar` : ''}
+            </button>
+          ))}
+        </div>
+      )}
       <p className="rj-resumen" data-testid="rj-avance">
         Revisaste {revisadas} de {fichas.length}{platos.total > 0 ? ` · ${platos.hechos} de ${platos.total} platos completos, con todo lo que llevan` : ''}
       </p>
@@ -262,6 +306,11 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         ))}
         <input type="search" className="cnt-buscar-campo" aria-label="Buscar receta" placeholder="🔍 Buscar" value={busca} onChange={e => setBusca(e.target.value)} />
       </div>
+      {sinUbicar > 0 && pestana === 'por_revisar' && (
+        <p className="cnt-nota" data-testid="rj-sin-estacion">
+          {sinUbicar === 1 ? 'Una receta no dice de qué estación es: sale acá, en Cocina.' : `${sinUbicar} recetas no dicen de qué estación son: salen acá, en Cocina.`}
+        </p>
+      )}
       {enHoy ? (
         <div className="rj-hoy" data-testid="rj-hoy">
           {deHoy.length > 0 ? (
@@ -294,8 +343,21 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
             </div>
           )}
         </div>
+      ) : lista.length === 0 && otra && enOtra > 0 ? (
+        <p className="cnt-nota">Acá no hay ninguna con ese nombre. En {NOMBRE_ESTACION[otra]} sí.</p>
+      ) : lista.length === 0 && otra && pestana === 'por_revisar' && porHacer.length === 0 ? (
+        <div className="rj-hoy" data-testid="rj-estacion-lista">
+          <p className="cnt-nota">No quedan recetas por revisar en {lugar}. ¡Gracias!{quedanOtra === 0 ? ` En ${NOMBRE_ESTACION[otra]} tampoco.` : ''}</p>
+          {quedanOtra > 0 && (
+            <div className="rj-pie">
+              <button type="button" className="cnt-accion primaria" data-testid="rj-pasar" onClick={() => elegirEstacion(otra)}>
+                Pasar a {NOMBRE_ESTACION[otra]} ({quedanOtra} por revisar)
+              </button>
+            </div>
+          )}
+        </div>
       ) : lista.length === 0 ? (
-        <p className="cnt-nota">{pestana === 'por_revisar' ? `No quedan recetas por revisar en ${NOMBRE_AREA[area]}. ¡Gracias!` : 'Nada por acá todavía.'}</p>
+        <p className="cnt-nota">{pestana === 'por_revisar' ? `No quedan recetas por revisar en ${lugar}. ¡Gracias!` : 'Nada por acá todavía.'}</p>
       ) : (
         <>
           {pestana === 'por_revisar' && !buscada && <button type="button" className="cnt-accion" data-testid="rj-solo-hoy" onClick={() => setToda(false)}>‹ Volver a las de hoy</button>}

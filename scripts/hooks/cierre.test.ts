@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 const TESTS = resolve(__dirname, 'tests-tarea.mjs')
 const STOP = resolve(__dirname, 'gate-stop.mjs')
 let raiz: string
+// Tope propio para las pruebas que lanzan decenas de procesos (node, git, bash): en 2 núcleos con carga pasan los 5 s de vitest.
+const LENTA = 30_000
 const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@ejemplo.test', ...a], { cwd: raiz, encoding: 'utf8' })
 function ejecutable(ruta: string, cuerpo: string) {
   mkdirSync(join(raiz, ruta, '..'), { recursive: true })
@@ -100,7 +102,7 @@ describe('Stop: gate si hay trabajo sin entregar', () => {
     expect(corridas()).toBe(3)
     // un turno nuevo (sin stop_hook_active) vuelve a contar desde cero
     expect(correr(STOP, { stop_hook_active: false }).status).toBe(2)
-  })
+  }, LENTA)
   it('solo .md: camino rápido (guardas de docs), no el gate completo; si caen, exit 2', () => {
     ejecutable('node_modules/.bin/vitest', 'echo "$@" >> corridas-docs; if [ -f resultado ]; then echo " FAIL  src/privacidadRepo.test.ts > correo"; exit 1; fi; echo " Tests  3 passed (3)"')
     writeFileSync(join(raiz, 'notas.md'), '# notas\n')
@@ -118,7 +120,7 @@ describe('Stop: gate si hay trabajo sin entregar', () => {
     writeFileSync(join(raiz, 'a.ts'), 'export const a = 5\n')
     expect(correr(STOP, {}).status).toBe(2)
     expect(corridas()).toBe(1)
-  })
+  }, LENTA)
   it('gate verde se recuerda para el mismo árbol; si cambia, se vuelve a correr', () => {
     writeFileSync(join(raiz, 'a.ts'), 'export const a = 9\n')
     expect(correr(STOP, {}).status).toBe(0)
@@ -128,5 +130,5 @@ describe('Stop: gate si hay trabajo sin entregar', () => {
     writeFileSync(join(raiz, 'resultado'), 'x')
     expect(correr(STOP, {}).status).toBe(2)
     expect(corridas()).toBe(2)
-  })
+  }, LENTA)
 })

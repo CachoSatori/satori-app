@@ -60,6 +60,24 @@ export async function leerMarcaSinPapel(supplierId: string): Promise<LecturaMarc
   } catch { return { estado: 'error' } }
 }
 
+/** Todas las marcas puestas (proveedor → días de espera), para «Cruce de compras». null = no se pudieron leer, o vino una que
+ *  no se entiende: quien llama no aparta ninguna factura y lo dice. */
+export async function leerMarcasSinPapel(): Promise<Map<string, number> | null> {
+  try {
+    const sb = await cliente() as unknown as { from: (t: string) => { select: (c: string) => { eq: (k: string, v: unknown) => {
+      eq: (k: string, v: unknown) => PromiseLike<{ data: unknown; error: ErrorBase | null }> } } } }
+    const { data, error } = await sb.from('proveedor_sin_factura_fisica').select('supplier_id, dias').eq('vigente', true).eq('activo', true)
+    if (error || !Array.isArray(data)) return null
+    const m = new Map<string, number>()
+    for (const x of data as { supplier_id?: unknown; dias?: unknown }[]) {
+      const dias = diasValidos(x.dias)
+      if (typeof x.supplier_id !== 'string' || dias === null) return null
+      m.set(x.supplier_id, dias)
+    }
+    return m
+  } catch { return null }
+}
+
 /** Lo que dice la base en español (con su código delante, o «No existe ese proveedor»); lo técnico, traducido. */
 function mensajeAlGuardar(e: ErrorBase): string {
   if (faltaLa308(e)) return TEXTO_NO_DISPONIBLE
@@ -84,7 +102,7 @@ export async function cambiarMarcaSinPapel(supplierId: string, activo: boolean, 
 // Las confirmaciones de la ficha (las prueba MarcaSinFacturaFisica.test.tsx).
 export const textoConfirmarSinPapel = (dias: number) =>
   `Las facturas electrónicas de este proveedor dejan de aparecer en «Facturas sueltas» como «sin foto». Aparecen solo si pasan ` +
-  `${dias} días desde la emisión sin un pago unido en Caja. Vale también para las que ya llegaron. ¿Marcar?`
+  `${dias} días desde la emisión sin un pago unido en Caja. «Cruce de compras» tampoco pregunta si llegó el producto. Vale también para las que ya llegaron. ¿Marcar?`
 export const textoConfirmarDias = (dias: number) =>
   `Facturas sueltas va a esperar ${dias} días sin pago unido antes de avisar las facturas de este proveedor. ¿Cambiar?`
 

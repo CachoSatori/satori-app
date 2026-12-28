@@ -682,6 +682,28 @@ export function diasDesde(fecha: string | null, hoy: string | null): number | nu
   return Number.isFinite(d) ? d : null
 }
 
+/** «Se paga sin factura física» (mig 308): proveedor → días que se le espera el pago. */
+export type MarcasSinPapel = ReadonlyMap<string, number>
+export interface SinFotoConMarca extends SinFoto {
+  /** De proveedores marcados: `sinPago` (se cumplieron los días de la marca y no hay pago: hay que mirarlas) y `enPlazo`. */
+  sinPago: ComprobanteCruce[]
+  enPlazo: ComprobanteCruce[]
+}
+/** La marca explica que falta la FOTO, no que falta el PAGO: las facturas de un proveedor marcado salen de `faltan` y de
+ *  `enEspera` (nadie va a traer ese papel), pero al cumplirse los días de la marca (desde la emisión, el mismo corte que
+ *  «Facturas sueltas») quedan en `sinPago`, vencidas o no para el cruce. Sin fecha, también: no se puede decir que está en plazo.
+ *  No aparta ninguna si la marca (`marcas` null) o los pagos no se pudieron leer. */
+export function apartarSinPapel(r: SinFoto, marcas: MarcasSinPapel | null, pagosLeidos: boolean, hoy: string | null): SinFotoConMarca {
+  const dias = (c: ComprobanteCruce) => (pagosLeidos && c.supplier_id ? marcas?.get(c.supplier_id) : undefined)
+  const marcadas = [...r.faltan, ...r.enEspera].filter(c => dias(c) !== undefined)
+    .sort((a, b) => (a.fecha_emision ?? '').localeCompare(b.fecha_emision ?? '') || a.id.localeCompare(b.id))
+  const vencida = (c: ComprobanteCruce) => (diasDesde(c.fecha_emision, hoy) ?? Infinity) >= (dias(c) ?? 0)
+  return {
+    faltan: r.faltan.filter(c => dias(c) === undefined), conPago: r.conPago, enEspera: r.enEspera.filter(c => dias(c) === undefined),
+    sinPago: marcadas.filter(vencida), enPlazo: marcadas.filter(c => !vencida(c)),
+  }
+}
+
 /** Un pago con las facturas que cubre (vínculos vigentes), leído de Caja. */
 export interface PagoConFacturas { crc: number | null; usd: number | null; comprobantes: string[] }
 /** Si el pago unido no da el monto de lo que cubre, el texto que lo dice; '' si coincide (₡1, o 0,01 en otra moneda).

@@ -4,7 +4,7 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  agruparPorEmisor, avisosCompras, diasDesde, textoPagoDistinto, type PagoConFacturas, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
+  agruparPorEmisor, apartarSinPapel, avisosCompras, diasDesde, textoPagoDistinto, type PagoConFacturas, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
   senalPendiente,
   sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
@@ -417,6 +417,37 @@ describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
     expect(ids(repartirSinFoto(fs, true).enEspera)).toEqual(['vieja', 'nueva'])
     expect(ids(repartirSinFoto(fs, false).enEspera)).toEqual(['paga', 'vieja', 'nueva'])
     expect([diasDesde('2026-12-03', '2026-12-27'), diasDesde(null, '2026-12-27'), diasDesde('2026-12-03', null)]).toEqual([24, null, null])
+  })
+  describe('apartarSinPapel · la marca explica que falta la foto, no el pago (308)', () => {
+    const hoy = '2026-12-27', M = new Map([['s30', 30], ['s15', 15], ['s60', 60]])
+    const f = (id: string, supplier_id: string | null, fecha_emision: string | null, o = {}) => comp({ id, supplier_id, fecha_emision, ...o })
+    const fs = [
+      sf('de-30', { supplier_id: 's30', fecha_emision: '2026-11-27' }),          // justo 30 días: ya avisa, como en Facturas sueltas
+      sf('de-60', { supplier_id: 's60', fecha_emision: '2026-11-20' }),          // vencida para el cruce, en plazo para la marca
+      f('de-15', 's15', '2026-12-10'), f('en-plazo', 's30', '2026-11-28'),       // el cruce todavía las espera
+      sf('rechazada', { supplier_id: 's30', fecha_emision: '2026-11-01', ...unida('rechazado') }),
+      sf('sin-fecha', { supplier_id: 's30', fecha_emision: null }),
+      sf('pagada', { supplier_id: 's30', fecha_emision: '2026-11-01', ...unida('aprobado') }),
+      sf('sin-marca', { supplier_id: 'otro' }), sf('sin-proveedor', { supplier_id: null }), f('espera-comun', 'otro', '2026-12-20'),
+    ]
+    it('ya no preguntan por la foto; las que cumplieron su plazo sin pago quedan como «sin pago», las demás en plazo', () => {
+      const r = apartarSinPapel(repartirSinFoto(fs, true), M, true, hoy)
+      expect(ids(r.faltan)).toEqual(['sin-marca', 'sin-proveedor'])
+      expect(ids(r.enEspera)).toEqual(['espera-comun'])
+      expect(ids(r.sinPago).sort()).toEqual(['de-15', 'de-30', 'rechazada', 'sin-fecha'])
+      expect(ids(r.enPlazo).sort()).toEqual(['de-60', 'en-plazo'])
+      expect(ids(r.conPago)).toEqual(['pagada'])
+      expect(Object.values(r).flat()).toHaveLength(fs.length)   // ninguna se pierde
+    })
+    it('sin saber qué día es hoy no se da ninguna por «en plazo»', () => {
+      expect(apartarSinPapel(repartirSinFoto(fs, true), M, true, null).enPlazo).toEqual([])
+    })
+    it('marca sin leer, pagos sin leer o nadie marcado: no se aparta ninguna', () => {
+      for (const [marcas, leidos] of [[null, true], [M, false], [new Map<string, number>(), true]] as const) {
+        const base = repartirSinFoto(fs, leidos)
+        expect(apartarSinPapel(base, marcas, leidos, hoy)).toEqual({ ...base, sinPago: [], enPlazo: [] })
+      }
+    })
   })
   it('pago que no da el monto: compara con la suma de lo que cubre; sin todos los datos dice que no pudo, nunca que coincide', () => {
     const a = sf('a', { ...unida('aprobado'), esperado: 1000 }), b = sf('b', { ...unida('aprobado'), esperado: 500 })

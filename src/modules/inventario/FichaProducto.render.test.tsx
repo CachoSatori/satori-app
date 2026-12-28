@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { CostoProducto } from '../../shared/fe/costos'
 import { abrirSeccion, encabezado, seccion } from './ficha.testutil'
 
-const F = vi.hoisted(() => ({ leerCompras: vi.fn(), leerLugares: vi.fn(), leerSeCuenta: vi.fn(), leerConteo: vi.fn(), leerContadoPorLugar: vi.fn(), leerUsos: vi.fn() }))
+const F = vi.hoisted(() => ({ leerCompras: vi.fn(), leerLugares: vi.fn(), leerSeCuenta: vi.fn(), leerConteo: vi.fn(), leerContados: vi.fn(), leerUsos: vi.fn() }))
 const C = vi.hoisted(() => ({ getDetalleProducto: vi.fn(), getReasignaciones: vi.fn(), activarProducto: vi.fn(), costoManual: vi.fn(), getCostos: vi.fn(), getContenidoPendientes: vi.fn() }))
 vi.mock('../../shared/api/fichaProducto', () => F)
 vi.mock('../../shared/api/invCompras', () => C)
@@ -26,11 +26,11 @@ const compra = (o = {}) => ({ fecha: '2026-12-20', dia: '2026-12-22', proveedor:
 const ok = <T,>(data: T) => ({ ok: true, data })
 const mal = (error: string) => ({ ok: false, error })
 beforeEach(() => {
-  F.leerCompras.mockResolvedValue(ok({ compras: [compra(), compra({ costo: 8000, dia: '2026-12-10' }), compra({ proveedor: 'B', proveedorNombre: 'Pescados de Ejemplo', dia: '2026-12-01' })], cortada: false, aConfirmar: 0 }))
-  F.leerLugares.mockResolvedValue(ok([{ id: 'c1', nombre: 'Cámara fría', area: 'cocina' }, { id: 'c2', nombre: 'Heladera', area: 'cocina' }]))
+  F.leerCompras.mockResolvedValue(ok({ compras: [compra(), compra({ costo: 8000, dia: '2026-12-10' }), compra({ proveedor: 'B', proveedorNombre: 'Pescados de Ejemplo', dia: '2026-12-01' })], cortada: false, aConfirmar: 0, habia: false }))
+  F.leerLugares.mockResolvedValue(ok([{ id: 'c1', nombre: 'Cámara fría', area: 'cocina', desde: null }, { id: 'c2', nombre: 'Heladera', area: 'cocina', desde: null }]))
   F.leerSeCuenta.mockResolvedValue(ok(true))
-  F.leerConteo.mockResolvedValue(ok({ hay: { cantidad: 6.4, fecha: '2026-12-21' }, pendiente: null, periodo: { desde: '2026-12-14', hasta: '2026-12-21', seGasto: 21.6, colones: 200000, negativo: false }, sinPeriodo: null }))
-  F.leerContadoPorLugar.mockResolvedValue(ok([{ lugar: 'c1', fecha: '2026-12-21', cantidad: 6.4 }]))
+  F.leerConteo.mockResolvedValue(ok({ hay: { cantidad: 6.4, fecha: '2026-12-21', area: 'cocina', faltan: [] }, pendiente: null, periodo: { desde: '2026-12-14', hasta: '2026-12-21', seGasto: 21.6, colones: 200000, negativo: false }, sinPeriodo: null }))
+  F.leerContados.mockResolvedValue(ok([{ lugar: 'c1', nombre: 'Cámara fría', area: 'cocina', fecha: '2026-12-21', cantidad: 6.4 }]))
   F.leerUsos.mockResolvedValue(ok({ ingredientes: [{ insumoId: 'i', insumo: 'Salmón limpio', base: 'g', productoId: 'p1', rendimiento: 0.82, revisado: false, faltaDato: false, desde: null }],
     recetas: [{ id: 'r1', nombre: 'Roll Aurora', area: 'sushi', tipo: 'plato', publicada: true, lleva: [{ cantidad: 60, unidad: 'g' }], por: null },
       { id: 'r2', nombre: 'Tabla Coral', area: 'sushi', tipo: 'plato', publicada: false, lleva: [], por: 'Salmón curado' }] }))
@@ -42,7 +42,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 const cifra = (c: string) => document.querySelector(`[data-cifra="${c}"]`)?.textContent ?? ''
 const montar = async (rol = 'contador', p = costo(), pendiente: boolean | null = true) => {
   render(<FichaProducto p={p} catalogo={[p]} productos={[]} cuentas={[]} rol={rol} pendiente={pendiente} local={() => ''} onVolver={vi.fn()} onHecho={vi.fn()} />)
-  await waitFor(() => expect(encabezado('falta').textContent).not.toContain('…'))
+  await waitFor(() => { expect(encabezado('falta').textContent).not.toContain('…'); expect(cifra('diferencia')).not.toContain('…') })
 }
 
 describe('de un vistazo', () => {
@@ -58,7 +58,7 @@ describe('de un vistazo', () => {
     await montar()
     expect(['compra', 'cuenta', 'usan', 'falta'].map(c => [encabezado(c).textContent, encabezado(c).getAttribute('aria-expanded')])).toEqual([
       ['Se compra aMariscos Muestra y 1 más', 'false'], ['Se cuenta enCámara fría (Cocina) y 1 más', 'false'], ['Lo usan2 recetas', 'false'], ['Qué le falta2 cosas', 'false']])
-    for (const f of [C.getDetalleProducto, C.getReasignaciones, F.leerContadoPorLugar]) expect(f).not.toHaveBeenCalled()
+    for (const f of [C.getDetalleProducto, C.getReasignaciones]) expect(f).not.toHaveBeenCalled()
     expect(F.leerUsos).toHaveBeenCalledTimes(1)
   })
   it('adentro: cada lugar con su conteo (sin número es «—»), las recetas con lo que llevan, y qué falta', async () => {
@@ -73,22 +73,52 @@ describe('de un vistazo', () => {
     expect([...abrirSeccion('falta').querySelectorAll('[data-falta]')].map(x => x.getAttribute('data-falta'))).toEqual(['contenido', 'aprovecha:i'])
   })
   it('sin conteo, sin precio, sin ligar: «—» o su nombre, nunca un cero', async () => {
-    F.leerCompras.mockResolvedValue(ok({ compras: [], cortada: false, aConfirmar: 0 }))
+    F.leerCompras.mockResolvedValue(ok({ compras: [], cortada: false, aConfirmar: 0, habia: false }))
     F.leerLugares.mockResolvedValue(ok([]))
+    F.leerConteo.mockResolvedValue(ok({ hay: null, pendiente: null, periodo: null, sinPeriodo: 'Todavía no se contó.' }))
     F.leerUsos.mockResolvedValue(ok({ ingredientes: [], recetas: [] }))
     await montar('contador', costo({ ultimo: null, ultimo_fecha: null, referencia: null, fuente: null, sin_precio: true }))
-    expect(F.leerConteo).not.toHaveBeenCalled()
-    expect(cifra('hay')).toBe('Cuánto hay—Hoy no tiene lugar de conteo.')
-    expect(cifra('cuesta')).toBe('Último costosin precioNunca se compró.')
-    expect([encabezado('compra').textContent, encabezado('cuenta').textContent, encabezado('usan').textContent]).toEqual(['Se compra asin compras', 'Se cuenta enningún lugar', 'Lo usanningún ingrediente ligado'])
+    await waitFor(() => expect(cifra('hay')).toBe('Cuánto hay—Hoy no tiene lugar de conteo.'))
+    expect(cifra('cuesta')).toBe('Último costosin precioNo hay compras registradas.')
+    expect([encabezado('compra').textContent, encabezado('cuenta').textContent, encabezado('usan').textContent]).toEqual(['Se compra aninguna compra que cuente', 'Se cuenta enningún lugar', 'Lo usanningún ingrediente ligado'])
     expect(document.querySelector('.est-cifras')?.textContent).not.toMatch(/(^|[^\d,.])0([^\d,.]|$)/)
   })
   it('un conteo viejo dice cuándo fue, marcado; y qué faltó en el último', async () => {
-    F.leerConteo.mockResolvedValue(ok({ hay: { cantidad: 5, fecha: '2025-12-01' }, pendiente: 'El 21 de diciembre: «Cámara fría» no se contó.', periodo: null, sinPeriodo: 'falta el conteo anterior' }))
+    F.leerConteo.mockResolvedValue(ok({ hay: { cantidad: 5, fecha: '2025-12-01', area: 'cocina', faltan: [] }, pendiente: 'El 21 de diciembre: «Cámara fría» no se contó.', periodo: null, sinPeriodo: 'falta el conteo anterior' }))
     await montar()
     expect(cifra('hay')).toMatch(/Conteo del 1 de diciembre de 2025, hace 391 días.*El 21 de diciembre: «Cámara fría» no se contó/)
     expect(document.querySelector('[data-cifra="hay"] [data-tono="laca"]')?.textContent).toContain('hace 391 días')
     expect(cifra('diferencia')).toContain('Falta el conteo anterior.')
+  })
+})
+
+describe('ronda 2', () => {
+  it('en dos lugares y falta uno: no lo da por total, y dice cuál con su último número', async () => {
+    F.leerConteo.mockResolvedValue(ok({ hay: { cantidad: 6.4, fecha: '2026-12-21', area: 'cocina', faltan: [{ nombre: 'Heladera', area: 'cocina', ultimo: { cantidad: 3, fecha: '2026-12-14' } }] }, pendiente: null, periodo: null, sinPeriodo: 'x' }))
+    await montar()
+    expect(cifra('hay')).toMatch(/^Contado en parte de sus lugares6,4 kg.*Falta Heladera \(Cocina\): su último número es 3 kg, del 14 de diciembre\./)
+  })
+  it('un producto unido a otro: dice que sus compras ya no cuentan, no «nunca se compró»', async () => {
+    F.leerCompras.mockResolvedValue(ok({ compras: [], cortada: false, aConfirmar: 0, habia: true }))
+    await montar('contador', costo({ ultimo: null, ultimo_fecha: null, referencia: null, fuente: null, sin_precio: true }))
+    expect(cifra('cuesta')).toContain('Tuvo compras, pero hoy ninguna cuenta')
+    expect(document.body.textContent).not.toMatch(/nunca se compró/i)
+  })
+  it('«Lo usan» no espera a las otras lecturas; después de guardar se vuelve a leer lo compartido', async () => {
+    F.leerCompras.mockReturnValue(new Promise(() => {}))
+    render(<FichaProducto p={costo()} catalogo={[]} productos={[]} cuentas={[]} rol="contador" pendiente={false} local={() => ''} onVolver={vi.fn()} onHecho={vi.fn()} />)
+    await waitFor(() => expect(encabezado('usan').textContent).toContain('2 recetas'))
+    const compartido = F.leerUsos.mock.calls[0][0] as Map<string, unknown>
+    compartido.set('x', 1)
+    abrirSeccion('cambiar')
+    fireEvent.click(screen.getByText('Desactivar'))
+    await waitFor(() => expect(compartido.size).toBe(0))
+  })
+  it.each([['Desactivar', true], ['Activar', false]] as const)('activo o no: ofrece «%s»', async (texto, activo) => {
+    await montar('contador', costo({ activo }))
+    fireEvent.click(abrirSeccion('cambiar').querySelector('[data-bloque="costo-y-estado"] button:last-child') as HTMLElement)
+    expect(screen.queryByText(texto)).toBeTruthy()
+    await waitFor(() => expect(C.activarProducto).toHaveBeenCalledWith('p1', !activo))
   })
 })
 

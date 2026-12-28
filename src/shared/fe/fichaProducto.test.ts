@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { parsearConsumo } from '../../modules/inventario/conteo/consumoLogica'
 import {
-  armarConteo, conMas, diaTexto, ingredientesDe, llegoDesde, proveedoresDe, queLeFalta, resumenFalta, resumenUsos, saltoDeCosto, ultimoPorLugar, versionesQueValen,
+  armarConteo, conMas, diaTexto, ingredientesDe, llegoDesde, proveedoresDe, queLeFalta, resumenFalta, resumenUsos, saltoDeCosto, porQueSinPrecio, ultimoConteo, ultimoPorLugar, versionesQueValen,
   type CompraCorta, type EntradaFalta, type VinculoIngrediente,
 } from './fichaProducto'
 
@@ -30,6 +30,12 @@ describe('último costo: si saltó 15 % o más', () => {
     expect(saltoDeCosto([compra()])).toBeNull()
     expect(saltoDeCosto([])).toBeNull()
   })
+  it('sin costo: se dice lo que se sabe, nunca «nunca se compró»', () => {
+    expect(porQueSinPrecio({ aConfirmar: 0, habia: true })).toBe('Tuvo compras, pero hoy ninguna cuenta: pasaron a otro producto o se anularon.')
+    expect(porQueSinPrecio({ aConfirmar: 1, habia: false })).toBe('Tiene 1 compra a confirmar: todavía no cuenta.')
+    expect(porQueSinPrecio({ aConfirmar: 0, habia: false })).toBe('No hay compras registradas.')
+    expect(porQueSinPrecio(undefined)).toBe('Hoy ninguna compra le da costo.')
+  })
   it('proveedores: sin repetir, del más reciente; «X y N más»', () => {
     expect(proveedoresDe([compra(), compra({ proveedor: 'B', proveedorNombre: null }), compra(), compra({ proveedor: 'C', estado: 'a_confirmar' })])).toEqual(['Mariscos Muestra', 'B'])
     expect([conMas([]), conMas(['A']), conMas(['A', 'B', 'C'])]).toEqual(['', 'A', 'A y 2 más'])
@@ -41,30 +47,39 @@ const fila = (o: Record<string, unknown> = {}) => ({ producto_id: 'p1', nombre: 
 const consumo = (desde: string | null, hasta: string | null, f: Record<string, unknown> | null) =>
   parsearConsumo({ local: 'x', area: 'cocina', desde, hasta, dias: 7, cobertura: {}, fechas: [], productos: f ? [f] : [] })
 
-describe('cuánto hay y el último período', () => {
-  it('lo contado, con su día; y lo que se gastó', () => {
-    expect(armarConteo([consumo('2026-12-14', '2026-12-21', fila())], 'p1', HOY)).toEqual({
-      hay: { cantidad: 6, fecha: '2026-12-21' }, pendiente: null, sinPeriodo: null,
-      periodo: { desde: '2026-12-14', hasta: '2026-12-21', seGasto: 2, colones: 2000, negativo: false } })
+const lug = (id: string, desde: string | null = null, o = {}) => ({ id, nombre: `Lugar ${id}`, area: 'cocina' as const, desde, ...o })
+const con = (lugar: string, fecha: string, cantidad: number, area: 'barra' | 'cocina' = 'cocina') => ({ lugar, nombre: `Lugar ${lugar}`, area, fecha, cantidad })
+describe('cuánto hay: el último conteo aprobado de ESE producto', () => {
+  it('no se saltea ninguno: contado el 14 y el 21, y el área volvió a cerrar a medias el 27 sin él → el 21', () => {
+    expect(ultimoConteo([con('a', '2026-12-21', 6), con('a', '2026-12-14', 9)], [lug('a')])).toEqual({ fecha: '2026-12-21', area: 'cocina', cantidad: 6, faltan: [] })
   })
-  it('contado en cero ES cero; sin número NO es cero: vale el conteo anterior con SU fecha y se dice qué faltó', () => {
-    expect(armarConteo([consumo('2026-12-14', '2026-12-21', fila({ quedo: 0 }))], 'p1', HOY).hay).toEqual({ cantidad: 0, fecha: '2026-12-21' })
-    const c = armarConteo([consumo('2026-12-14', '2026-12-21', fila({ quedo: null, se_gasto: null, colones: null, motivo: 'falta_b',
-      faltan_hasta: [{ lugar: 'Cámara', estado: 'sin_contar' }] }))], 'p1', HOY)
-    expect(c.hay).toEqual({ cantidad: 5, fecha: '2026-12-14' })
-    expect(c.pendiente).toBe('El 21 de diciembre: «Cámara» no se contó.')
-    expect(c.periodo).toBeNull()
-    expect(c.sinPeriodo).toContain('sin dato el 21 de diciembre')
+  it('en dos lugares suma los dos; si ese día faltó uno, lo dice con su último número y no lo da por total', () => {
+    const cs = [con('a', '2026-12-21', 6), con('b', '2026-12-14', 3), con('a', '2026-12-14', 9)]
+    expect(ultimoConteo([...cs, con('b', '2026-12-21', 0.5)], [lug('a'), lug('b')])).toMatchObject({ cantidad: 6.5, faltan: [] })
+    expect(ultimoConteo(cs, [lug('a'), lug('b')])).toMatchObject({ cantidad: 6, fecha: '2026-12-21', faltan: [{ nombre: 'Lugar b', area: 'cocina', ultimo: { cantidad: 3, fecha: '2026-12-14' } }] })
+    expect(ultimoConteo(cs, [lug('a'), lug('z')])?.faltan).toEqual([{ nombre: 'Lugar z', area: 'cocina', ultimo: null }])
   })
-  it('una fecha más nueva aprobada a medias que sí lo tiene manda sobre la de por defecto', () => {
-    const c = armarConteo([consumo('2026-12-07', '2026-12-14', fila({ quedo: 9 })), consumo('2026-12-14', '2026-12-21', fila({ habia: 9, quedo: 4, se_gasto: 8 }))], 'p1', HOY)
-    expect(c.hay).toEqual({ cantidad: 4, fecha: '2026-12-21' })
-    expect(c.periodo?.seGasto).toBe(8)
+  it('un lugar agregado después de ese conteo no falta; uno del que ya salió cuenta igual ese día', () => {
+    expect(ultimoConteo([con('a', '2026-12-21', 6)], [lug('b', '2026-12-23')])).toMatchObject({ cantidad: 6, faltan: [] })
+    expect(ultimoConteo([con('a', '2026-12-21', 6)], [lug('a'), lug('b', '2026-12-21')])?.faltan).toHaveLength(1)
   })
-  it('primer conteo, o ninguno: no hay período y se dice por qué', () => {
-    const p = armarConteo([consumo(null, '2026-12-21', fila({ habia: null, se_gasto: null, motivo: 'primer_conteo' }))], 'p1', HOY)
-    expect([p.hay?.cantidad, p.periodo, p.sinPeriodo]).toEqual([6, null, 'sin dato: primer conteo, falta el anterior'])
-    expect(armarConteo([consumo('2026-12-14', '2026-12-21', null)], 'p1', HOY)).toEqual({ hay: null, pendiente: null, periodo: null, sinPeriodo: 'Todavía no se contó.' })
+  it('contado en cero ES cero; nunca contado NO es cero', () => {
+    expect(ultimoConteo([con('a', '2026-12-21', 0)], [lug('a')])?.cantidad).toBe(0)
+    expect(ultimoConteo([], [lug('a')])).toBeNull()
+  })
+})
+describe('el período que termina en ese conteo', () => {
+  const hay = ultimoConteo([con('a', '2026-12-21', 6)], [lug('a')])
+  it('lo que se gastó; y si hubo un conteo más nuevo sin número de este producto, se dice', () => {
+    const c = armarConteo(hay, { ...consumo('2026-12-14', '2026-12-21', fila()), fechas: [{ fecha: '2026-12-27', lugares: 4, sirven: 2 }, { fecha: '2026-12-28', lugares: 4, sirven: 0 }] }, 'p1', HOY)
+    expect(c.periodo).toEqual({ desde: '2026-12-14', hasta: '2026-12-21', seGasto: 2, colones: 2000, negativo: false })
+    expect(c.pendiente).toBe('El conteo del 27 de diciembre no tiene número aprobado de este producto.')
+    expect(armarConteo(hay, consumo('2026-12-14', '2026-12-21', fila()), 'p1', HOY).pendiente).toBeNull()
+  })
+  it('sin los dos conteos no hay período, y se dice por qué', () => {
+    const c = armarConteo(hay, consumo(null, '2026-12-21', fila({ habia: null, se_gasto: null, motivo: 'primer_conteo' })), 'p1', HOY)
+    expect([c.periodo, c.sinPeriodo]).toEqual([null, 'sin dato: primer conteo, falta el anterior'])
+    expect(armarConteo(null, null, 'p1', HOY)).toEqual({ hay: null, pendiente: null, periodo: null, sinPeriodo: 'Todavía no se contó.' })
   })
   it('lo que llegó desde el conteo: compras menos devoluciones, desde ese día; si la lista viene cortada antes, no se sabe', () => {
     const cs = [compra({ dia: '2026-12-22', cantidad: 4 }), compra({ dia: '2026-12-21', cantidad: 1 }), compra({ dia: '2026-12-22', cantidad: -2, tipo: 'nc' }),
@@ -75,7 +90,7 @@ describe('cuánto hay y el último período', () => {
   })
   it('un conteo de otro año lo dice; por lugar vale el más nuevo', () => {
     expect([diaTexto('2026-12-21', HOY), diaTexto('2025-12-29', HOY)]).toEqual(['21 de diciembre', '29 de diciembre de 2025'])
-    expect(ultimoPorLugar([{ lugar: 'a', fecha: '2026-12-14', cantidad: 1 }, { lugar: 'a', fecha: '2026-12-21', cantidad: 2 }]).get('a')?.cantidad).toBe(2)
+    expect(ultimoPorLugar([con('a', '2026-12-14', 1), con('a', '2026-12-21', 2)]).get('a')?.cantidad).toBe(2)
   })
 })
 
@@ -102,7 +117,7 @@ describe('quién lo usa', () => {
 
 describe('qué le falta', () => {
   const ok: EntradaFalta = { activo: true, sinPrecio: false, categoria: 'alimentos', contenido: false, noVaEnRecetas: false, inventariable: true,
-    lugares: [{ id: 'l', nombre: 'Cámara', area: 'cocina' }], comprasAConfirmar: 0, usos: { ingredientes: [v()], recetas: [] } }
+    lugares: [{ id: 'l', nombre: 'Cámara', area: 'cocina', desde: null }], comprasAConfirmar: 0, usos: { ingredientes: [v()], recetas: [] } }
   const claves = (o: Partial<EntradaFalta>) => queLeFalta({ ...ok, ...o }).map(f => `${f.clave}:${f.estado}`)
   it('todo comprobado y bien: «nada»', () => { expect(claves({})).toEqual([]); expect(resumenFalta([])).toBe('nada') })
   it('cada cosa que falta', () => {

@@ -195,6 +195,26 @@ describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
     expect(chico(1100)).toBe('ninguna')
     expect(chico(1101)).toBe('una')
   })
+  it.each([
+    ['para_revisar', null], ['exacta_por_confirmar', null], ['servicio_por_confirmar', null], ['descartada', null],
+    ['servicio_sin_recepcion', 'banco'],
+  ] as const)('regla 3: una sola «%s» que calza → nada; si no calza, propone y no la cuenta entre las libres', (estado, pago_via) => {
+    const otra = (id: string, esperado: number) => fe(id, esperado, { estado, pago_via })
+    expect(con(fe('a', 10000), fe('bb', 15000), otra('ccc', 24999))).toBe('ninguna')
+    // 7 que no calzan solas: ni suman para el tope de 8 ni arman otra combinación (10.000 + 15.000)
+    const lejos = Array.from({ length: 7 }, (_, i) => otra(`r${i}`, 15000))
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), ...lejos] }))).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
+  })
+  it('regla 3: no bloquean las que no se le deben: anulada, rechazada por Hacienda, fuera del P&L, o ya pagada', () => {
+    const o: Partial<ComprobanteCruce>[] = [{ estado: 'anulada_nc' }, { estado: 'rechazada_hacienda' }, { estado: 'excluida' },
+      { estado: 'para_revisar', pago_via: 'grupo', pago_movimiento: 'm8' }]
+    for (const x of o) expect(con(fe('a', 10000), fe('bb', 15000), fe('ccc', 24999, x))).toBe('una')
+  })
+  it('regla 3: una «Para revisar» que calza no tapa la pareja exacta ni el aviso de empate', () => {
+    const c = conc({ comprobantes: [fe('z', 24999.6), fe('q', 24999, { estado: 'para_revisar' })] })
+    expect(sugerirPagoAgrupado(pago, c, new Map([['m1', ex('m1', 'z')]])).tipo).toBe('exacta')
+    expect(sugerirPagoAgrupado(pago, c, new Map([['m1', ex('m1', 'z', { tipo: 'empate', n_pagos: 2 })]])).tipo).toBe('empate')
+  })
   it('regla 4: todas de la fecha del pago o anteriores; una posterior o sin fecha → nada', () => {
     const b = (fecha_emision: string | null) => con(fe('a', 10000), fe('bb', 15000, { fecha_emision }))
     expect(b('2026-11-25')).toBe('una')

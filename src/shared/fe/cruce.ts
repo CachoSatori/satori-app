@@ -489,6 +489,13 @@ export function textoPagoSuelto(s: PagoSuelto): string {
   return `⚠ La app soltó este pago de su factura electrónica: ${por}. ${s.pagado ? 'Ya está pagado: revisalo.' : 'Revisalo antes de pagar.'}`
 }
 
+/** Facturas sin pago que pueden entrar a un grupo. */
+const ESTADOS_LIBRES: readonly EstadoCruce[] = ['conciliada', 'espera_recepcion', 'fe_sin_recepcion', 'montos_distintos']
+/** Facturas sin pago que no entran a un grupo pero podrían ser, solas, la de este pago (regla 3). Un servicio «sin
+ *  recepción» viene con `pago_via` = 'banco', pero sin un pago registrado: también cuenta. Quedan afuera las que no se
+ *  le deben a este proveedor (anulada, rechazada por Hacienda, fuera del P&L) y las notas. */
+const ESTADOS_SOLA: readonly EstadoCruce[] = [...ESTADOS_LIBRES, 'para_revisar', 'exacta_por_confirmar', 'servicio_por_confirmar',
+  'servicio_sin_recepcion', 'descartada']
 /** Con más facturas libres que estas no se propone un grupo: hay tantas sumas posibles que una calza por azar. */
 export const MAX_LIBRES_GRUPO = 8
 
@@ -501,7 +508,8 @@ export const MAX_LIBRES_GRUPO = 8
  * entre las FE del mismo proveedor, local y moneda, sin pago, las que SUMAN (factura − NC + ND) el monto. Se propone solo si:
  *  1. una sola combinación de 2 o más da el monto con ±₡1 (±US$0,01);
  *  2. hay `MAX_LIBRES_GRUPO` facturas libres o menos;
- *  3. ninguna factura sola calza con el pago (1 % o ₡100 / US$1), tampoco una que sea pareja de otro pago;
+ *  3. ninguna factura sola calza con el pago (1 % o ₡100 / US$1), tampoco una que sea pareja de otro pago ni una
+ *     sin pago que no entra a los grupos (`ESTADOS_SOLA`: para revisar, calza exacta sin confirmar, servicio, descartada);
  *  4. todas las de la combinación son de la fecha del pago o anteriores (sin fecha, de la factura o del pago: no).
  * La unicidad se mide contra TODAS las libres, también las posteriores al pago. Si algo no se cumple: nada.
  * Orden fijo (R06): por fecha y id.
@@ -527,13 +535,13 @@ export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null,
   if (!objetivo) return { tipo: 'ninguna' }
   const sinPago = c.comprobantes
     .filter(x => ['factura', 'tiquete', 'factura_compra'].includes(x.tipo) && x.supplier_id === p.supplier_id
-      && (p.location_id == null || x.location_id === p.location_id) && x.moneda === moneda && x.pago_via === null
-      && ['conciliada', 'espera_recepcion', 'fe_sin_recepcion', 'montos_distintos'].includes(x.estado)
+      && (p.location_id == null || x.location_id === p.location_id) && x.moneda === moneda
+      && (x.pago_via === null || x.pago_via === 'banco') && ESTADOS_SOLA.includes(x.estado)
       && x.esperado !== null && x.esperado > 0)
     .sort((a, b) => (a.fecha_emision ?? '').localeCompare(b.fecha_emision ?? '') || a.id.localeCompare(b.id))
   const minimo = moneda === 'CRC' ? 100 : 1
   if (sinPago.some(x => Math.abs(objetivo - (x.esperado as number)) <= Math.max((x.esperado as number) * 0.01, minimo))) return { tipo: 'ninguna' }
-  const libres = sinPago.filter(x => !deOtros.has(x.id))
+  const libres = sinPago.filter(x => x.pago_via === null && ESTADOS_LIBRES.includes(x.estado) && !deOtros.has(x.id))
   if (libres.length < 2 || libres.length > MAX_LIBRES_GRUPO) return { tipo: 'ninguna' }
   const tolerancia = (moneda === 'CRC' ? 1 : 0.01) + 1e-6   // 1e-6: el redondeo de sumar decimales, no plata
   const encontradas: number[] = []

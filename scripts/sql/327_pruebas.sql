@@ -235,7 +235,7 @@ select pg_temp.r('U05 la misma persona en dos locales: una ficha, un contrato vi
 -- el atajo: ficha inventada, cuenta confirmada por otro, y después se le suma la fila propia
 insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_co2'), 'CONTA DOS', 'manager', 'p327a', pg_temp.k('CO')), (pg_temp.k('e_sin'), 'SIN LOCAL', 'cocina', null, null), (pg_temp.k('e_b2'), 'BRISA B', 'cocina', 'p327b', null);
 select pg_temp.alta('CO', 'fan', 'fantasma', pg_temp.hoy() - 3); select pg_temp.banco('CO', 'fan', '00000-00077'); select pg_temp.conf('OW', 'fan');
-select pg_temp.unir('CO', 'fan', 'e_co2');
+select pg_temp.unir('OW', 'fan', 'e_co2');   -- la fila del contador la suma otra persona
 select pg_temp.r('U06 al juntar, la cuenta confirmada vuelve a esperar, y quien la cargó sigue sin poder', pg_temp.cuenta('fan', 'confirmada') is null and pg_temp.cuenta('fan', 'por_confirmar') is not null and pg_temp.err(pg_temp.conf('CO', 'fan')) = '42501');
 select pg_temp.conf('OW', 'fan'); select pg_temp.banco('CO', 'fan', '00000-00078');
 insert into public.employees (id, full_name, role, location_id) values (pg_temp.k('e_f3'), 'FANTASMA TRES', 'cocina', 'p327a');
@@ -379,12 +379,28 @@ create function pg_temp.pide_otro(p_que text) returns text language plpgsql as $
   v := pg_temp.resolver('OW', 'due', p_que, 'me quedo')->>'error'; delete from public.per_bajas_pedidas where ficha_id = pg_temp.k('due') and estado in ('pedida', 'rechazada'); return v; end $f$;
 create temp table _v8 on commit drop as select pg_temp.pide_otro('rechazar') v;
 select pg_temp.r('V08 el dueño no rechaza la baja que le pidió un encargado', v = '42501:en tu propia ficha esto lo hace otra persona', v) from _v8;
+-- volver a quedar activo sin que otra persona lo haga: por juntar o por abrir otra ficha
+select pg_temp.resolver('OW', 'con', 'retirar');
+create function pg_temp.con_de_baja() returns void language plpgsql as $f$ begin perform pg_temp.dar('OW', 'con', pg_temp.hoy() + 1, 'se fue'); perform pg_temp.reloj(pg_temp.hoy() + 1, '12:00'); perform pg_temp.resolver('OW', 'con', 'cerrar'); perform pg_temp.reloj(null, null); end $f$;
+select pg_temp.con_de_baja();
+create function pg_temp.trabaja(p_f text) returns boolean language sql as $f$ select exists (select 1 from public.per_contratos where ficha_id = pg_temp.k(p_f) and salida is null) $f$;
+insert into public.employees (id, full_name, role, location_id) values (pg_temp.k('e_gho'), 'GHOST', 'cocina', 'p327a'), (pg_temp.k('e_gh2'), 'GHOST DOS', 'cocina', 'p327a');
+select pg_temp.alta('CO', 'gho', null, pg_temp.hoy() - 3, format(', %L', pg_temp.k('e_gho')));
+create temp table _v9 on commit drop as select pg_temp.trabaja('con') antes, pg_temp.unir('CO', 'con', 'e_gho')->>'error' a, pg_temp.unir('CO', 'gho', 'e_con')->>'error' b, pg_temp.unir('CO', 'con', 'e_gh2')->>'error' c, pg_temp.unir('MA', 'jefe', 'e_gho')->>'error' d, pg_temp.unir('OW', 'due', 'e_gho')->>'error' e;
+select pg_temp.r('V09 nadie se junta a una ficha que trabaja, de ningún lado: su ficha o su fila, con cualquier rol', not antes and a = '42501:en tu propia ficha esto lo hace otra persona' and b = a and c = a and d ~ '^42501' and e = a and not pg_temp.trabaja('con'), concat_ws(' | ', antes, a, b, c, d, e)) from _v9;
+select pg_temp.r('V10 el texto es el mismo trabajando o de baja, y sus filas no se ofrecen', pg_temp.unir('OW', 'due', 'e_gh2')->>'error' = '42501:en tu propia ficha esto lo hace otra persona' and pg_temp.ver('CO', 'con')->'sumables' = '[]' and not exists (select 1 from jsonb_array_elements(pg_temp.ver('CO', 'gho')->'sumables') x where x->>'nombre' = 'CONTADORA'));
+insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_con3'), 'CONTADORA TRES', 'manager', 'p327a', pg_temp.k('CO'));
+create temp table _v11 on commit drop as select pg_temp.alta('CO', 'con3', null, pg_temp.hoy(), format(', %L', pg_temp.k('e_con3'))) v;
+select pg_temp.r('V11 con su ficha de baja, no se abre otra sobre otra fila suya; otra persona, sí', v->>'error' = '42501:en tu propia ficha esto lo hace otra persona' and pg_temp.err(pg_temp.alta('OW', 'con4', null, pg_temp.hoy(), format(', %L', pg_temp.k('e_con3')))) is null, v::text) from _v11;
+insert into auth.users (id, raw_user_meta_data) values (pg_temp.k('C2'), '{"full_name": "Ficticio 327 C2"}'); update public.profiles set role = 'contador', is_active = true where id = pg_temp.k('C2');
+insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_c2'), 'CONTADORA NUEVA', 'manager', 'p327a', pg_temp.k('C2'));
+select pg_temp.r('V12 quien todavía no tiene ficha sí abre la primera: no estaba de baja', pg_temp.err(pg_temp.alta('C2', 'c2f', null, pg_temp.hoy() - 5, format(', %L', pg_temp.k('e_c2')))) is null);
 -- N2: puede entrar
 insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_ent'), 'ENTRA', 'cajero', 'p327a', pg_temp.k('CA')); select pg_temp.alta('OW', 'ent', null, pg_temp.hoy() - 9, format(', %L', pg_temp.k('e_ent')));
-select pg_temp.r('N11 mientras trabaja no avisa nada del acceso', pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false'); select pg_temp.dar('OW', 'ent', pg_temp.hoy() - 1, 'se fue');
-select pg_temp.r('N12 de baja y con la cuenta activa: lo dice al dueño y al contador, no al encargado, y no la corta', pg_temp.ver('OW', 'ent')->'puede_entrar' = 'true' and pg_temp.ver('CO', 'ent')->'puede_entrar' = 'true' and not pg_temp.ver('MA', 'ent') ? 'puede_entrar' and (select is_active from public.profiles where id = pg_temp.k('CA')));
-update public.profiles set is_active = false where id = pg_temp.k('CA'); select pg_temp.r('N13 con la cuenta cortada, o sin cuenta, no avisa', pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false' and pg_temp.ver('OW', 'otr')->'puede_entrar' = 'false'); update public.profiles set is_active = true where id = pg_temp.k('CA');
-insert into public.per_contratos (ficha_id, location_id, ingreso) values (pg_temp.k('ent'), 'p327b', pg_temp.hoy()); select pg_temp.r('N14 si trabaja en otro local, tampoco', pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false');
+select pg_temp.r('N11 mientras trabaja no avisa nada del acceso', pg_temp.ver('OW', 'ent')->'acceso_app' = 'null' and pg_temp.en_lista(pg_temp.lista('OW'), 'ENTRA')->'acceso_app' = 'null'); select pg_temp.dar('OW', 'ent', pg_temp.hoy() - 1, 'se fue');
+select pg_temp.r('N12 de baja y con la cuenta activa: lo dice al dueño y al contador, no al encargado, y no la corta', pg_temp.ver('OW', 'ent')->>'acceso_app' = 'si' and pg_temp.ver('CO', 'ent')->>'acceso_app' = 'si' and not pg_temp.ver('MA', 'ent') ? 'acceso_app' and pg_temp.en_lista(pg_temp.lista('CO'), 'ENTRA')->>'acceso_app' = 'si' and pg_temp.en_lista(pg_temp.lista('MA'), 'ENTRA')->'acceso_app' = 'null' and (select is_active from public.profiles where id = pg_temp.k('CA')));
+update public.profiles set is_active = false where id = pg_temp.k('CA'); select pg_temp.r('N13 con la cuenta cortada, no; sin cuenta vinculada, no se sabe y se dice', pg_temp.ver('OW', 'ent')->>'acceso_app' = 'no' and pg_temp.ver('OW', 'otr')->>'acceso_app' = 'no_se' and pg_temp.en_lista(pg_temp.lista('OW'), 'OTRO')->>'acceso_app' = 'no_se'); update public.profiles set is_active = true where id = pg_temp.k('CA');
+insert into public.per_contratos (ficha_id, location_id, ingreso) values (pg_temp.k('ent'), 'p327b', pg_temp.hoy()); select pg_temp.r('N14 si trabaja en otro local, tampoco', pg_temp.ver('OW', 'ent')->'acceso_app' = 'null' and pg_temp.en_lista(pg_temp.lista('OW'), 'ENTRA')->'acceso_app' = 'null');
 -- N3 y N4: por persona y local
 insert into public.per_contratos (ficha_id, location_id, ingreso) values (pg_temp.k('cor'), 'p327b', pg_temp.hoy() - 9);
 select pg_temp.r('N15 la baja de un local no sale en la lista ni en la ficha del otro, ni la frena', pg_temp.en_lista(pg_temp.lista('OW', 'p327b'), 'CORIN')->'baja' = 'null' and pg_temp.en_lista(pg_temp.lista('MB', 'p327b'), 'CORIN')->'baja' = 'null' and pg_temp.ver('OW', 'cor', 'p327b')->'baja' = 'null'
@@ -517,9 +533,11 @@ create function pg_temp.dos_locales() returns boolean language plpgsql as $f$ de
   v := pg_temp.en_lista(pg_temp.lista('MB', 'p327b'), 'CORIN')->'baja' = 'null'; return v and pg_temp.err(pg_temp.pedir_en('OW', 'cor', 'p327b', pg_temp.hoy() + 30, 'deja el otro')) is null; end $f$;
 select pg_temp.mutar('X65 per_lista: la baja de un local sale en el otro', 'public.per_lista(text)', 'where b.ficha_id = f.ficha_id and b.location_id = p_local and', 'where b.ficha_id = f.ficha_id and', 'pg_temp.dos_locales()');
 select pg_temp.mutar('X66 una sola por persona frena al otro local', '_per_baja_hay(uuid,text)', 'and location_id = p_local', '', 'pg_temp.dos_locales()');
-create function pg_temp.entra() returns boolean language plpgsql as $f$ begin delete from public.per_contratos where ficha_id = pg_temp.k('ent') and location_id = 'p327b'; return pg_temp.ver('OW', 'ent')->'puede_entrar' = 'true'; end $f$;
-select pg_temp.mutar('X67 no avisa que todavía puede entrar', 'public.per_ficha(uuid,text)', 'where x.ficha_id = p_ficha and p.is_active)', 'where x.ficha_id = p_ficha and not p.is_active)', $$pg_temp.entra()$$);
-select pg_temp.mutar('X68 avisa aunque trabaje en otro local', 'public.per_ficha(uuid,text)', $$'puede_entrar', not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null)$$, $$'puede_entrar', true$$, $$pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false'$$);
+create function pg_temp.entra() returns boolean language plpgsql as $f$ begin delete from public.per_contratos where ficha_id = pg_temp.k('ent') and location_id = 'p327b'; return pg_temp.ver('OW', 'ent')->>'acceso_app' = 'si'; end $f$;
+select pg_temp.mutar('X67 no avisa que todavía puede entrar', '_per_acceso_app(uuid)', $$when bool_or(p.is_active) then 'si'$$, $$when false then 'si'$$, $$pg_temp.entra()$$);
+select pg_temp.mutar('X68 avisa aunque trabaje en otro local', '_per_acceso_app(uuid)', 'when exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null) then null', '', $$pg_temp.ver('OW', 'ent')->'acceso_app' = 'null'$$);
+select pg_temp.mutar('X76 sin cuenta vinculada dice que no entra', '_per_acceso_app(uuid)', $$when count(p.id) > 0 then 'no' else 'no_se'$$, $$else 'no'$$, $$pg_temp.ver('OW', 'otr')->>'acceso_app' = 'no_se'$$);
+select pg_temp.mutar('X77 per_lista: el encargado se entera del acceso', 'public.per_lista(text)', $$case when v_acc = 'todo' and c.salida is not null$$, 'case when c.salida is not null', $$pg_temp.en_lista(pg_temp.lista('MA'), 'OTRO')->'acceso_app' = 'null'$$);
 select pg_temp.mutar('X69 el ingreso pasa el último día de la baja', 'public.per_contrato_guardar(uuid,text,integer,date,text,text)', 'b.salida < p_ingreso', 'false', $$pg_temp.err(pg_temp.contrato('OW', 'cor', pg_temp.hoy() + 8, null, 'motivo')) = '22023'$$);
 create function pg_temp.la_mia() returns void language plpgsql as $f$ begin perform pg_temp.dar('CO', 'due', pg_temp.hoy() + 9, 'pendiente'); end $f$;
 create function pg_temp.mia_firme(p_que int) returns boolean language plpgsql as $f$ declare v jsonb; begin perform pg_temp.la_mia(); if pg_temp.pedida('due') is null then return null; end if;
@@ -531,6 +549,11 @@ select pg_temp.mutar('X72 per_volver: primero mira el estado y lo cuenta', 'publ
 select pg_temp.mutar('X73 per_baja_resolver: anula la suya', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$if p_que in ('retirar', 'rechazar') and b.por$$, $$if false and b.por$$, 'pg_temp.mia_firme(1)');
 select pg_temp.mutar('X74 per_baja_resolver: rechaza la que le pidieron', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$p_que in ('retirar', 'rechazar') and b.por$$, $$p_que = 'retirar' and b.por$$, $$pg_temp.pide_otro('rechazar') ~ 'lo hace otra persona'$$);
 select pg_temp.mutar('X75 per_baja_corregir: se corre la fecha', 'public.per_baja_corregir(uuid,text,uuid,date,text)', 'if b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;', '', 'pg_temp.mia_firme(2)');
+create function pg_temp.junta(p_f text, p_e text) returns boolean language sql as $f$ select pg_temp.unir('CO', p_f, p_e)->>'error' ~ 'lo hace otra persona' $f$;
+create function pg_temp.abre_otra() returns boolean language plpgsql as $f$ begin insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_con5'), 'CONTADORA CINCO', 'manager', 'p327a', pg_temp.k('CO')); return pg_temp.alta('CO', 'con5', null, pg_temp.hoy(), format(', %L', pg_temp.k('e_con5')))->>'error' ~ 'lo hace otra persona'; end $f$;
+select pg_temp.mutar('X78 per_unir: suma una activa a su ficha', 'public.per_unir(uuid,text,uuid)', 'if public._per_es_mia(p_ficha) or public._per_fila_es_mia(p_empleado) then', 'if public._per_fila_es_mia(p_empleado) then', $$pg_temp.junta('con', 'e_gho')$$);
+select pg_temp.mutar('X79 per_unir: se suma a una activa', 'public.per_unir(uuid,text,uuid)', 'if public._per_es_mia(p_ficha) or public._per_fila_es_mia(p_empleado) then', 'if public._per_es_mia(p_ficha) then', $$pg_temp.junta('gho', 'e_con')$$);
+select pg_temp.mutar('X80 per_alta: se abre otra ficha', 'public.per_alta(text,uuid,text,text,date,uuid,text,text,numeric,numeric,boolean)', 'if p_empleado is not null and public._per_fila_es_mia(p_empleado) and', 'if false and', 'pg_temp.abre_otra()');
 insert into _r327 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m327;
 
 -- ── vuelta atrás ──

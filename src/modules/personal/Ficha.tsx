@@ -5,7 +5,7 @@ import { dateCR } from '../../shared/utils'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import ComparaMinimo from './ComparaMinimo'
 import Formulario, { type Campo } from './Formulario'
-import { cambioTxt, cuentaTxt, errorBaja, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, puestoTxt, RELACION, sumarDias, tarifaTxt, TOPE_PREAVISO, trabajoHasta } from './logica'
+import { cambioTxt, cuentaTxt, errorBaja, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, NO_SE_SABE, puestoTxt, RELACION, sumarDias, tarifaTxt, TOPE_PREAVISO, trabajoHasta } from './logica'
 import type { FichaOMisma, FichaPersona, Relacion } from './tipos'
 
 type Abierta = 'contacto' | 'datos' | 'trabajo' | 'tarifa' | 'banco' | 'juntar' | 'baja' | 'pedir' | 'corregir' | 'rechazar' | 'volver'
@@ -67,7 +67,8 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         </span>}
       </Aviso>}
       {rechazada && <Aviso titulo={`${rechazada.resuelta_por ?? 'El dueño'} no confirmó la baja que ${rechazada.mia ? 'pediste' : `pidió ${rechazada.por ?? 'el encargado'}`}.`}>«{rechazada.respuesta}»</Aviso>}
-      {!activa && f.puede_entrar && <Aviso tipo="atencion" titulo="Todavía puede entrar a la app.">Su cuenta sigue activa. Se corta en Admin → Usuarios.</Aviso>}
+      {!activa && f.acceso_app === 'no_se' && <Aviso titulo={NO_SE_SABE} />}
+      {!activa && f.acceso_app === 'si' && <Aviso tipo="atencion" titulo="Todavía puede entrar a la app.">Su cuenta sigue activa. Se corta en Admin → Usuarios.</Aviso>}
       {f.faltan.includes('reactivada') && <Aviso tipo="atencion" titulo="En Empleados figura activa, pero acá está de baja.">{f.es_mia ? 'Es tu ficha: la reactiva otra persona.' : 'Si volvió a trabajar, tocá «Volvió a trabajar».'} Si no, hay que desactivarla en Admin → Empleados.</Aviso>}
       {activa && dormidas.length > 0 && <Aviso titulo={`${dormidas.map(e => `${e.nombre} (${puestoTxt(e.rol)})`).join(', ')} sigue inactiva en Empleados.`}>Es otra fila de la misma persona. Si también trabaja en ese puesto, hay que activarla en Admin → Empleados.</Aviso>}
       {activa && f.faltan.length > 0 && <Aviso tipo="atencion" titulo="Por completar:">{faltaTxt(f.faltan)}.</Aviso>}

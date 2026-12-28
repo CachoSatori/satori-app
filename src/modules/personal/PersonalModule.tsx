@@ -10,7 +10,7 @@ import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import Ficha from './Ficha'
 import Formulario, { type Campo } from './Formulario'
 import Minimos from './Minimos'
-import { errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, PUESTOS, puestoTxt, trabajoHasta } from './logica'
+import { errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, NO_SE_SABE, parecida, partirLista, PUESTOS, puestoTxt, trabajoHasta } from './logica'
 import type { FichaOMisma, FichaPersona, Lista, PersonaLista } from './tipos'
 import '../horarios/horarios.css'
 import './personal.css'
@@ -50,6 +50,7 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
   const [error, setError] = useState<string | null>(null)
   const [cerrando, setCerrando] = useState(false)
   const enVuelo = useRef(false)
+  const [cerrada, setCerrada] = useState<string | null>(null)   // la que se acaba de cerrar desde acá
   const [alta, setAlta] = useState<{ id: string; de: PersonaLista | null } | null>(null)
   const leer = useCallback(async () => { const r = await leerLista(local); if (r.ok) { setD(r.dato); setError(null) } else setError(r.error) }, [local])
   // eslint-disable-next-line react-hooks/set-state-in-effect -- lectura al entrar
@@ -57,10 +58,12 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
   if (!d) return error ? <ErrorLectura titulo="No se pudo leer el equipo." onReintentar={() => void leer()}>{error}</ErrorLectura> : <p className="est-nota" role="status">Abriendo el equipo…</p>
   const { completar, listas, bajas } = partirLista(d.personas)
   const vencidas = d.personas.filter(p => p.faltan.includes('baja_vencida'))
+  const entran = d.personas.filter(p => p.acceso_app === 'si'), sinSaber = d.personas.find(p => p.ficha === cerrada && p.acceso_app === 'no_se')
   const cerrar = async (p: PersonaLista) => {
     if (enVuelo.current) return
     enVuelo.current = true; setCerrando(true)
     const r = await resolverBaja(p.ficha!, local, p.baja!.id, 'cerrar', null)
+    if (r.ok) setCerrada(p.ficha)
     if (r.ok || !r.red) await leer()
     enVuelo.current = false; setCerrando(false); setError(r.ok ? null : r.error)
   }
@@ -83,6 +86,8 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
       {error && <Aviso tipo="error" titulo={error} />}
       {vencidas.map(p => <Aviso key={p.ficha} tipo="atencion" titulo={`${p.nombre} trabajó hasta ${trabajoHasta(p.baja!.salida, d.hoy)}.`}>La baja está confirmada, pero sigue activa en Propinas, Horarios y Conteo hasta que la cierres.
         <span className="hor-fila-botones"><Boton disabled={cerrando} onClick={() => void cerrar(p)}>Dar de baja: {p.nombre}</Boton></span></Aviso>)}
+      {entran.length > 0 && <Aviso tipo="atencion" titulo={`${entran.length === 1 ? 'Todavía puede' : 'Todavía pueden'} entrar a la app: ${entran.map(p => p.nombre).join(', ')}.`}>De baja, pero con la cuenta activa. Se corta en Admin → Usuarios.</Aviso>}
+      {sinSaber && <Aviso titulo={`${sinSaber.nombre} quedó de baja.`}>{NO_SE_SABE}</Aviso>}
       {d.personas.length === 0 && <p>Todavía no hay nadie en este local.</p>}
       {completar.length > 0 && <section><h2 className="est-titulo-bloque">Por completar <span className="per-n">{completar.length}</span></h2><p className="est-nota">Nadie deja de trabajar por esto.</p><ul className="per-lista">{completar.map(fila)}</ul></section>}
       {listas.length > 0 && <section><h2 className="est-titulo-bloque">Al día <span className="per-n">{listas.length}</span></h2><ul className="per-lista">{listas.map(fila)}</ul></section>}

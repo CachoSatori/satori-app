@@ -2,9 +2,12 @@
 export type Acceso = 'todo' | 'encargado'
 export type Relacion = 'planilla' | 'servicios' | 'socio'
 
+/** De quien se fue: su cuenta sigue activa, está deshabilitada, o no hay ninguna vinculada. null = todavía trabaja, o quien mira es el encargado. */
+export type AccesoApp = 'si' | 'no' | 'no_se' | null
+
 export interface PersonaLista {
   ficha: string | null; empleado: string; nombre: string; rol: string; roles: string[]
-  activa: boolean; ingreso: string | null; salida: string | null; faltan: string[]; /** Pedida o ya confirmada (`programada`): hasta el último día inclusive, y hasta que alguien la cierre, sigue activa. */ baja: { id: string; estado: 'pedida' | 'programada'; salida: string } | null
+  activa: boolean; ingreso: string | null; salida: string | null; faltan: string[]; acceso_app: AccesoApp; /** Pedida o ya confirmada (`programada`): hasta el último día inclusive, y hasta que alguien la cierre, sigue activa. */ baja: { id: string; estado: 'pedida' | 'programada'; salida: string } | null
 }
 export interface Lista { local: string; acceso: Acceso; hoy: string; personas: PersonaLista[] }
 
@@ -27,7 +30,7 @@ export interface FichaPersona {
   telefono: string | null; emergencia_nombre: string | null; emergencia_telefono: string | null
   contratos: Contrato[]; tarifas: Tarifa[]; minimo: Minimo | null; baja: BajaPedida | null
   // solo dueño y contador
-  /** Está de baja y su cuenta sigue activa. */ puede_entrar?: boolean; nombre_completo?: string | null; documento?: string | null; documento_vence?: string | null; nacimiento?: string | null; documento_visto_en?: string | null
+  acceso_app?: AccesoApp; nombre_completo?: string | null; documento?: string | null; documento_vence?: string | null; nacimiento?: string | null; documento_visto_en?: string | null
   banco?: Cuenta[]; sumables?: FilaEmpleado[]; cambios?: Cambio[]
 }
 /** El documento o el teléfono ya están en otra ficha. Sin nombre: es de un local que esta sesión no ve. */

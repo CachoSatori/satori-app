@@ -84,6 +84,7 @@ export function errorCuenta(s: string): string | null {
 export const cuentaTxt = (c: string) => (/^CR\d{20}$/.test(c) ? c.replace(/(.{4})(?=.)/g, '$1 ') : c)
 
 // ── Baja ──
+export const NO_SE_SABE = 'No sabemos si tiene usuario en la app: revisalo en Admin → Usuarios.'
 /** Tope del preaviso: el mismo de la base (`_per_baja_revisar`). */
 export const TOPE_PREAVISO = 90
 export const sumarDias = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)

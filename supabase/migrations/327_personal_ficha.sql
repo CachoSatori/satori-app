@@ -253,6 +253,18 @@ create function public._per_nombre(p_ficha uuid) returns text language sql stabl
 create function public._per_es_mia(p_ficha uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where x.ficha_id = p_ficha and e.profile_id = auth.uid()) $$;
 
+-- ¿Esta fila de Empleados es de quien pregunta? La suya, o una que ya está en su ficha
+create function public._per_fila_es_mia(p_empleado uuid) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.employees e where e.id = p_empleado and e.profile_id = auth.uid())
+      or exists (select 1 from public.per_ficha_empleados x where x.empleado_id = p_empleado and public._per_es_mia(x.ficha_id)) $$;
+
+-- De quien ya no trabaja en ningún local, ¿puede entrar a la app? 'si' · 'no' (su cuenta está deshabilitada) · 'no_se' (ninguna cuenta vinculada).
+-- null = todavía trabaja. Solo avisa: el acceso se corta en Admin → Usuarios
+create function public._per_acceso_app(p_ficha uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select case when exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null) then null
+              when bool_or(p.is_active) then 'si' when count(p.id) > 0 then 'no' else 'no_se' end
+    from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id left join public.profiles p on p.id = e.profile_id where x.ficha_id = p_ficha $$;
+
 -- La tarifa que rige un día: la última con «desde» hasta ese día; la del puesto gana a la general. Si el ingreso se corrigió para atrás,
 -- esos días usan la primera que hubo: nunca ₡0. Sin tarifa, o fuera del contrato, no devuelve nada (no es cero).
 create function public._per_tarifa_en(p_ficha uuid, p_local text, p_dia date, p_puesto uuid default null) returns setof public.per_tarifas
@@ -319,7 +331,7 @@ begin
     select jsonb_agg(p order by p->>'nombre', p->>'empleado') from (
       select jsonb_build_object('ficha', f.ficha_id, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role,
                'roles', (select jsonb_agg(distinct e2.role) from public.per_ficha_empleados x2 join public.employees e2 on e2.id = x2.empleado_id where x2.ficha_id = f.ficha_id and (e2.is_active or e2.id = e.id)),
-               'activa', c.salida is null, -- sin el motivo; y al encargado, nada de la suya
+               'activa', c.salida is null, 'acceso_app', case when v_acc = 'todo' and c.salida is not null then public._per_acceso_app(f.ficha_id) end, -- sin el motivo; y al encargado, nada de la suya
                'baja', (select jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida) from public.per_bajas_pedidas b where b.ficha_id = f.ficha_id and b.location_id = p_local and b.estado in ('pedida', 'programada')
                            and (v_acc = 'todo' or not public._per_es_mia(f.ficha_id))), 'ingreso', c.ingreso, 'salida', c.salida, 'faltan', to_jsonb(public._per_faltan(f.ficha_id, p_local, v_acc = 'todo'))) as p
         from (select distinct ficha_id from public.per_contratos where location_id = p_local) f
@@ -329,7 +341,7 @@ begin
        where v_acc = 'todo' or public._per_de_aca(f.ficha_id, p_local)   -- rol y local ya se miraron una vez, arriba
       union all
       select jsonb_build_object('ficha', null, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role, 'roles', jsonb_build_array(e.role),
-               'activa', e.is_active, 'baja', null, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
+               'activa', e.is_active, 'acceso_app', null, 'baja', null, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
         from public.employees e where e.location_id = p_local and not exists (select 1 from public.per_ficha_empleados x where x.empleado_id = e.id)) q), '[]'::jsonb));
 end $$;
 
@@ -366,9 +378,7 @@ begin
                 where m.location_id = p_local and m.rol = v_rol and m.desde <= public._per_hoy() order by m.desde desc, m.n desc limit 1));
   if v_acc is distinct from 'todo' then return v; end if;
   return v || jsonb_build_object(
-    -- se fue de todos lados y una cuenta suya sigue activa. Solo avisa: el acceso se corta en Admin → Usuarios
-    'puede_entrar', not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null)
-                    and exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id join public.profiles p on p.id = e.profile_id where x.ficha_id = p_ficha and p.is_active),
+    'acceso_app', public._per_acceso_app(p_ficha),
     'nombre_completo', f.nombre_completo, 'documento', f.documento, 'documento_vence', f.documento_vence, 'nacimiento', f.nacimiento, 'documento_visto_en', f.documento_visto_en,
     'consentimiento_version', f.consentimiento_version, 'consentimiento_en', f.consentimiento_en,
     'banco', coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'banco', b.banco, 'cuenta', b.cuenta, 'titular', b.titular, 'estado', b.estado, 'la_cargue', b.por = auth.uid(), 'por', (select full_name from public.profiles where id = b.por), 'en', b.en)
@@ -376,7 +386,7 @@ begin
     -- las otras filas de Empleados que se le pueden sumar: de este local, o de otro si allá ya tiene ficha
     'sumables', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.full_name, 'rol', e.role, 'activo', e.is_active, 'otro_local', case when e.location_id <> p_local then e.location_id end)
                  order by e.is_active desc, e.full_name, e.id) from public.employees e left join public.per_ficha_empleados x on x.empleado_id = e.id
-                 where x.ficha_id is distinct from p_ficha and (e.location_id = p_local or (x.ficha_id is not null and e.location_id = any (v_locales)))), '[]'::jsonb),
+                 where x.ficha_id is distinct from p_ficha and not v_mia and not public._per_fila_es_mia(e.id) and (e.location_id = p_local or (x.ficha_id is not null and e.location_id = any (v_locales)))), '[]'::jsonb),
     'cambios', coalesce((select jsonb_agg(jsonb_build_object('accion', q.accion, 'detalle', q.detalle, 'motivo', q.motivo, 'por', (select full_name from public.profiles where id = q.por), 'en', q.en) order by q.n desc)
                  from (select * from public.per_cambios where ficha_id = p_ficha order by n desc limit 50) q), '[]'::jsonb));
 end $$;
@@ -405,6 +415,10 @@ begin
     raise exception 'esa persona no está activa en este local' using errcode = '22023';
   elsif exists (select 1 from public.per_ficha_empleados where empleado_id = v_emp) then
     raise exception 'esa persona ya tiene ficha' using errcode = 'P0001', detail = 'ya_tiene';
+  end if;
+  -- con una ficha propia ya hecha no se abre otra para uno mismo: sería volver a trabajar sin que lo haga otra persona
+  if p_empleado is not null and public._per_fila_es_mia(p_empleado) and exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where e.profile_id = auth.uid()) then
+    raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501';
   end if;
   v_misma := public._per_misma(p_local, null, v_doc, v_tel);
   if v_misma is not null and (v_misma->>'por' = 'documento' or p_otra_persona is not true) then return jsonb_build_object('misma', v_misma); end if;
@@ -724,6 +738,8 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare v_otra uuid; v_loc text; o public.per_fichas;
 begin
   perform public._per_porton(p_local, p_ficha, true);
+  -- juntarse a una ficha que trabaja es reactivarse. Con cualquier rol, del lado que sea, y antes de mirar nada
+  if public._per_es_mia(p_ficha) or public._per_fila_es_mia(p_empleado) then raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501'; end if;
   select location_id into v_loc from public.employees where id = p_empleado;
   if v_loc is null or public._per_acceso(v_loc) is distinct from 'todo' then raise exception 'esa persona no es de un local que veas' using errcode = '22023'; end if;
   select ficha_id into v_otra from public.per_ficha_empleados where empleado_id = p_empleado;

@@ -7,7 +7,7 @@
 ## Qué pasa y qué no
 
 - **Pasa:** módulo nuevo «Empleados» (`/empleados`) para owner, contador y manager. Tarjeta nueva en el Inicio de esos tres roles y un botón en «Admin → Empleados».
-- **Esquema:** 8 tablas nuevas (RLS sin políticas ni permisos), 35 funciones (17 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
+- **Esquema:** 8 tablas nuevas (RLS sin políticas ni permisos), 37 funciones (17 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
 - **Datos personales y de pago:** viven solo en esas tablas y salen solo por funciones que miran rol y local. Nada sensible va a `employees`.
 - **Escribe en `employees`** cuando una persona lo pide: el alta inserta una fila (como «+ Agregar») y la baja o la vuelta cambian `is_active`.
 - **No siembra** personas ni valores de decreto. **No toca** caja (I5), propinas, sagrados ni Edge. Sin `pg_net`, sin cron.
@@ -17,10 +17,11 @@
   persona sigue activa. Después alguien la cierra con un toque: sin cron, y mientras no se cierre queda a la vista en «Empleados».
 - **Qué sabe el encargado de una baja:** la que pidió él, con su motivo; la de otro, solo la fecha; la suya, nada hasta que se cierre. **Para reconocer «la suya», su cuenta
   tiene que estar vinculada a su fila** en Admin → Empleados. Sin ese vínculo la ve como la de otro: solo la fecha, nunca el motivo.
-- **Nadie resuelve lo suyo:** en la propia ficha, con cualquier rol, no se reactiva ni se frena una baja que cargó otra persona. Un dueño sin ficha vinculada puede todo.
+- **Nadie resuelve lo suyo:** en la propia ficha, con cualquier rol, no se reactiva, no se junta con otra, no se abre una segunda y no se frena una
+  baja que cargó otra persona. Un dueño sin ficha vinculada puede todo.
 - **Cambia algo que ya se podía hacer:** una fila de `employees` con ficha no se puede **borrar** (23503); se desactiva, como hoy se hace.
 
-`sha256` de `supabase/migrations/327_personal_ficha.sql`: `5f4fee6b5ac0d1c83e9736f0bc8983f59238a68cf35c0c00014d37fcadacf110`
+`sha256` de `supabase/migrations/327_personal_ficha.sql`: `acb28b501f32bb4ec704a75f1eba7517c63746b4869a6aee36e911e47ad9cf12`
 
 ## Responsables
 
@@ -47,6 +48,7 @@ commit;
 | Función | Huella |
 |---|---|
 | `_per_acceso` | `…c53e10c1a575` |
+| `_per_acceso_app` | `…61e1eea9669c` |
 | `_per_acceso_ficha` | `…e7668d5c8efc` |
 | `_per_anotar` | `…89798a773451` |
 | `_per_baja_hay` | `…e1345a1f6968` |
@@ -56,6 +58,7 @@ commit;
 | `_per_de_aca` | `…6534c956229e` |
 | `_per_es_mia` | `…707821631515` |
 | `_per_faltan` | `…af778e1c5144` |
+| `_per_fila_es_mia` | `…ac0510879f15` |
 | `_per_hoy` | `…fc220fa1dd65` |
 | `_per_misma` | `…baba7c27069a` |
 | `_per_no_propia` | `…491e9d71be1f` |
@@ -64,7 +67,7 @@ commit;
 | `_per_revisar` | `…57a8e6ea69ce` |
 | `_per_solo_inserta` | `…268a10ea5789` |
 | `_per_tarifa_en` | `…aae65c3b0ee0` |
-| `per_alta` | `…03a375c7b67f` |
+| `per_alta` | `…f7bb2778b414` |
 | `per_baja` | `…89b24738c62c` |
 | `per_baja_corregir` | `…b448d01c3762` |
 | `per_baja_pedir` | `…5c0bccd602b4` |
@@ -74,17 +77,17 @@ commit;
 | `per_confirmar` | `…664a6b512d57` |
 | `per_contrato_guardar` | `…62f9e5b6949f` |
 | `per_datos_guardar` | `…4e2e2ec89400` |
-| `per_ficha` | `…54e69dd3c7f7` |
-| `per_lista` | `…d16f9c065d0a` |
+| `per_ficha` | `…41a20442716a` |
+| `per_lista` | `…39f7b0ca8f5d` |
 | `per_minimo_guardar` | `…b77cfd835888` |
 | `per_minimos` | `…d4f91d6db24a` |
 | `per_tarifa_guardar` | `…d63fc9e49ff9` |
-| `per_unir` | `…9cb8399a91bf` |
+| `per_unir` | `…0e9818d661f8` |
 | `per_volver` | `…fa2451c05305` |
 
 ## Pruebas (28-dic)
 
-- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 220 casos (75 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
+- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 229 casos (80 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
   JWT de una cuenta del rol: salonero, cajero, cocina, encargado, encargado de otro local, encargado sin local, cuenta inactiva y `anon`.
 - **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar; dos tarifas a la vez,
   entra una; dos bajas pedidas a la vez, queda una; uno confirma y otro rechaza, vale el primero.

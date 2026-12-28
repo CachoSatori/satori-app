@@ -16,9 +16,9 @@ import PersonalModule from './PersonalModule'
 
 const lista = (x: Partial<Lista> = {}): Lista => ({
   local: 'uno', acceso: 'todo', hoy: '2026-12-28', personas: [
-    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja: { id: 'p1', estado: 'pedida', salida: '2027-01-15' } },
-    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, ingreso: null, salida: null, faltan: ['ficha'], baja: null },
-    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja: null }], ...x,
+    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, acceso_app: null, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja: { id: 'p1', estado: 'pedida', salida: '2027-01-15' } },
+    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, acceso_app: null, ingreso: null, salida: null, faltan: ['ficha'], baja: null },
+    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, acceso_app: 'no', ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja: null }], ...x,
 })
 const base = { es_mia: false, id: 'f1', local: 'uno', version: 3, hoy: '2026-12-28', nombre: 'ANA', rol: 'cocina', empleados: [{ id: 'e1', nombre: 'ANA', rol: 'cocina', activo: true, principal: true }], puestos: [], telefono: '8000-0001', emergencia_nombre: null, emergencia_telefono: null,
   baja: null, minimo: { por_mes: 240000, decreto: 'Decreto ficticio', desde: '2026-01-01' }, tarifas: [{ n: 1, por_hora: 1100, fijo: null, desde: '2026-01-10', puesto: null, rige: true, por: 'X', en: '2026-01-10T12:00:00Z' }] }
@@ -180,6 +180,12 @@ describe('la ficha', () => {
     expect(await screen.findByText('ANA trabajó hasta ayer.')).toBeTruthy(); const b = screen.getByRole('button', { name: 'Dar de baja: ANA' }); act(() => { b.click(); b.click() })
     await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p9', 'cerrar', null]]))
   })
+  it.each([['si', 'Todavía puede entrar a la app: ANA.', /No sabemos/], ['no_se', 'ANA quedó de baja.', /Todavía puede/], ['no', null, /No sabemos|Todavía puede/]] as const)('al cerrar desde la lista dice si todavía entra a la app (%s)', async (acceso, dice, noDice) => {
+    const l = lista(); l.personas[0] = { ...l.personas[0], baja: { id: 'p9', estado: 'programada', salida: '2026-12-27' }, faltan: ['baja_vencida'] }; A.lista = l; abrir()
+    const b = await screen.findByRole('button', { name: 'Dar de baja: ANA' }); const n = structuredClone(l); n.personas[0] = { ...n.personas[0], activa: false, salida: '2026-12-27', baja: null, faltan: [], acceso_app: acceso }; A.lista = n
+    fireEvent.click(b); await waitFor(() => expect(screen.queryByText('ANA trabajó hasta ayer.')).toBeNull())
+    if (dice) expect(screen.getByText(dice)).toBeTruthy(); expect(document.body.textContent).not.toMatch(noDice)
+  })
   it('una fecha a más de 90 días no sale', async () => {
     A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir la baja')); llenar({ 'Último día': '2027-06-01', Motivo: 'se va' }); fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' }))
     expect(await screen.findByText('El último día puede ser hasta 90 días para adelante.')).toBeTruthy(); expect(pedido('pedirBaja')).toHaveLength(0)
@@ -203,8 +209,9 @@ describe('la ficha', () => {
   })
   it('de baja y con la cuenta activa: lo dice, y no ofrece cortarla desde acá', async () => {
     const DE_BAJA = { ...DUENO, faltan: [], contratos: [{ ...DUENO.contratos[0], salida: '2026-12-20', salida_motivo: 'se fue' }] }
-    A.ficha = { ...DE_BAJA, puede_entrar: true }; abrir('/empleados?ficha=f1'); expect((await screen.findByText('Todavía puede entrar a la app.')).parentElement!.textContent).toMatch(/Se corta en Admin → Usuarios/); cleanup()
-    A.ficha = { ...DE_BAJA, puede_entrar: false }; abrir('/empleados?ficha=f1'); await screen.findByText('De baja'); expect(screen.queryByText('Todavía puede entrar a la app.')).toBeNull()
+    A.ficha = { ...DE_BAJA, acceso_app: 'si' }; abrir('/empleados?ficha=f1'); expect((await screen.findByText('Todavía puede entrar a la app.')).parentElement!.textContent).toMatch(/Se corta en Admin → Usuarios/); cleanup()
+    A.ficha = { ...DE_BAJA, acceso_app: 'no' }; abrir('/empleados?ficha=f1'); await screen.findByText('De baja'); expect(screen.queryByText('Todavía puede entrar a la app.')).toBeNull(); expect(screen.queryByText(/No sabemos/)).toBeNull(); cleanup()
+    A.ficha = { ...DE_BAJA, acceso_app: 'no_se' }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('No sabemos si tiene usuario en la app: revisalo en Admin → Usuarios.')).toBeTruthy(); expect(screen.queryByText('Todavía puede entrar a la app.')).toBeNull()
   })
   it('rechazada: el encargado lee por qué y puede volver a pedirla', async () => {
     A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, estado: 'rechazada', respuesta: 'falta gente', resuelta_por: 'Dueño' } }; abrir('/empleados?ficha=f1')

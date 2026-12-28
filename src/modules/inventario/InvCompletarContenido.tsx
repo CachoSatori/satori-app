@@ -22,6 +22,7 @@ import { textoContenido, type Boton } from '../../shared/fe/contenidoArticulo'
 import { CATEGORIA_TEXTO, UNIDAD_TEXTO, type Unidad } from '../../shared/fe/costos'
 import { dudaDeMiles, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
+import NombreProducto from './NombreProducto'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const nUnidad = (u: string) => (u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : u)
@@ -142,7 +143,7 @@ function FilaCard({ f, hoy, rol, local, ocupado, onGuardar, onPasarAOtro }: {
   return (
     <div data-fila-contenido={a.id} className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
       <div style={ENVUELVE}>
-        <strong>{a.nombre}</strong>{local} · {nUnidad(a.unidad)} · {nCategoria(a.categoria)}
+        <strong><NombreProducto id={a.id} nombre={a.nombre} /></strong>{local} · {nUnidad(a.unidad)} · {nCategoria(a.categoria)}
       </div>
       <div data-desde style={{ color: 'var(--c-gris)', fontSize: '0.8rem' }}>
         {f.desde ? `Sugerencia ${f.desde}${CONFIANZA[p.confianza] ? ` · ${CONFIANZA[p.confianza]}` : ''}` : `Sin sugerencia: ${p.porque}`}

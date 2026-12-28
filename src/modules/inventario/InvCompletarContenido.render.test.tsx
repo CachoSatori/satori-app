@@ -27,10 +27,12 @@ const api = vi.hoisted(() => ({
   getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
   verReasignar: vi.fn(), reasignarProducto: vi.fn(), deshacerReasignacion: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 
+import { abrirSeccion } from './ficha.testutil'
 import InvLineasCostos from './InvLineasCostos'
 
 const art = (o: Partial<ArticuloPendiente> & { id: string; nombre: string }): ArticuloPendiente => ({
@@ -168,6 +170,7 @@ describe('Completar contenido · owner y contador', () => {
     const { unmount } = render(<InvLineasCostos rol="owner" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('cambiar')
     const bloque = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(bloque.textContent).toContain('1 botella = 750 ml')
     expect(within(bloque).getByText('Cambiar contenido')).toBeTruthy()
@@ -175,6 +178,7 @@ describe('Completar contenido · owner y contador', () => {
     render(<InvLineasCostos rol="manager" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('cambiar')
     const b2 = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(b2.textContent).toContain('1 botella = 750 ml')
     expect(within(b2).queryByText('Cambiar contenido')).toBeNull()
@@ -234,12 +238,14 @@ describe('Completar contenido · manager y cajero (D6-bis)', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     expect(screen.queryByLabelText(/Solo sin contenido/)).toBeNull()
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pAc"]') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('cambiar')
     const b = await waitFor(() => { const e = document.querySelector('[data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(b.textContent).toContain('sin comprobar')
     expect(b.textContent).not.toContain('no va en recetas')
     expect(b.querySelectorAll('button')).toHaveLength(0)
-    fireEvent.click(screen.getByText('← Productos'))
+    fireEvent.click(screen.getByText('‹ Productos'))
     fireEvent.click(within(prods().querySelector('[data-fila-producto="pLi"]') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('cambiar')
     const b2 = await waitFor(() => { const e = document.querySelector('[data-ficha-producto="pLi"] [data-bloque="contenido-ficha"]'); expect(e).toBeTruthy(); return e as HTMLElement })
     expect(b2.textContent).toContain('1 botella = 750 ml')
     expect(within(b2).getByText('Cambiar contenido')).toBeTruthy()

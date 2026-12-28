@@ -18,9 +18,11 @@ const api = vi.hoisted(() => ({
   reasignarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'reasignado', id: 'g1', a_confirmar: 0 } as Record<string, unknown> })),
   deshacerReasignacion: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { abrirSeccion } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const costo = (id: string, nombre: string, o: Partial<CostoProducto> = {}): CostoProducto => ({
@@ -36,7 +38,7 @@ const montar = (rol = 'owner') =>
   render(<InvProductos costos={costos} productos={prods} cuentas={[]} rol={rol} local={() => ''} onHecho={onHecho} />)
 const abrir = async (nombre: string) => {
   fireEvent.click(within(screen.getByText(nombre).closest('tr') as HTMLElement).getByText('Abrir'))
-  await screen.findByText('Líneas de proveedor asociadas a este producto')
+  abrirSeccion('cambiar')
 }
 const fila = (o: Partial<Reasignacion> = {}): Reasignacion => ({
   id: 'g1', origen_id: 'pA', destino_id: 'pB', en: '2026-12-03T16:00:00Z', rol: 'owner', vigente: true, deshecho_en: null, reglas: 2, nota: null, ...o,

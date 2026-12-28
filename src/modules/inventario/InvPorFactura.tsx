@@ -47,6 +47,7 @@ import AvisoGuarda from './AvisoGuarda'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
+import NombreProducto from './NombreProducto'
 import { useAngosto } from './useAngosto'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -490,7 +491,7 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
     // 211: línea de servicio de un proveedor de servicios confirmado (no división 63): toma la cuenta del proveedor
     const em = !rp && !rc && claseLinea(r.cabys, r.unidad) && !esDivision63(r.cabys)
       ? (datos.emisores ?? []).find(x => x.location_id === r.location_id && x.cedula === r.proveedor && x.es_servicio && x.cuenta_pl) : undefined
-    texto = rp ? <>ya aprendida → {prodPorId.get(rp.producto_id)?.nombre ?? 'producto'} (× {num(rp.factor, 6)})</>
+    texto = rp ? <>ya aprendida → <NombreProducto id={rp.producto_id} nombre={prodPorId.get(rp.producto_id)?.nombre ?? 'producto'} /> (× {num(rp.factor, 6)})</>
       : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</>
       : em?.cuenta_pl ? <>servicio → cuenta {cuentaTxt(em.cuenta_pl)} · cuenta del proveedor</> : <>ya aprendida</>
   } else {
@@ -594,7 +595,7 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
   }
   const unidad = p.tipo === 'producto' ? prodPorId.get(p.producto_id)?.unidad ?? '' : p.nuevo.unidad
   const quien = p.tipo === 'producto'
-    ? <>→ {prodPorId.get(p.producto_id)?.nombre ?? 'producto'}</>
+    ? <>→ <NombreProducto id={p.producto_id} nombre={prodPorId.get(p.producto_id)?.nombre ?? 'producto'} /></>
     : <>→ nuevo: «{p.nuevo.nombre || '(sin nombre)'}»{p.nuevo.categoria ? ` · ${CATEGORIA_TEXTO[p.nuevo.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.nuevo.categoria}` : ' · falta la categoría'}{p.nuevo.cuenta ? '' : ' · falta la cuenta'}</>
   const prev = vistaPrevia(r, p.factor, f.tipo_cambio)
   const ultimo = p.tipo === 'producto' ? ultimoDe.get(p.producto_id) ?? null : null

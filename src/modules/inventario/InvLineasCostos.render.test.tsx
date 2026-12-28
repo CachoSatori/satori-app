@@ -37,10 +37,12 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 
+import { abrirSeccion } from './ficha.testutil'
 import InvLineasCostos from './InvLineasCostos'
 
 const prod = (o: Partial<CostoProducto> & { id: string; nombre: string }): CostoProducto => ({
@@ -86,7 +88,7 @@ describe('InvLineasCostos', () => {
     const filaC = (await screen.findByText('Producto C')).closest('tr') as HTMLElement
     expect(within(filaC).getByText('sin precio')).toBeTruthy()
     expect(filaC.textContent).not.toMatch(/₡0(?![\d.,])/)
-    const filaA = screen.getByText('Producto A', { selector: 'td' }).closest('tr') as HTMLElement
+    const filaA = screen.getByText('Producto A', { selector: 'td *' }).closest('tr') as HTMLElement
     expect(filaA.textContent).toContain('₡1.043,24')
     expect(filaA.textContent).toContain('₡1.100')
   })
@@ -105,6 +107,7 @@ describe('InvLineasCostos', () => {
     render(<InvLineasCostos rol="owner" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(within((await screen.findByText('Producto C')).closest('tr') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('cambiar')
     const caja = await screen.findByLabelText('Costo a mano de Producto C')
     const btn = () => screen.getByRole('button', { name: 'Guardar costo' }) as HTMLButtonElement
     fireEvent.change(caja, { target: { value: '12x' } })

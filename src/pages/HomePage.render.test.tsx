@@ -193,7 +193,7 @@ describe('Inicio · qué pedir hoy (310)', () => {
   })
   it('abierto de un día para el otro: al volver a la app relee, y lo de ayer no se muestra mientras tanto', async () => {
     role = 'contador'; PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY); montar(); await screen.findByText('Pedir a 2 proveedores')
-    let llega = (_: unknown) => {}
+    let llega: (x: unknown) => void = () => {}
     PEDIR.pedidosDeHoy.mockImplementationOnce(() => new Promise(r => { llega = r }))
     vi.setSystemTime(new Date('2026-11-18T14:00:00Z')); fireEvent(document, new Event('visibilitychange'))
     await waitFor(() => expect(screen.queryByText('Pedir a 2 proveedores')).toBeNull())

@@ -15,8 +15,8 @@ import {
   deshacerLote, devolverPropuesta, leerPropuestas, misLocales, nuevoIdLote, publicarLote, sacarDeUso, activarEnLocal,
 } from '../../../shared/api/recetarioPublicar'
 import {
-  ACCION_TXT, MOTIVOS_DEVOLVER, comparar, esPublicable, estaMarcada, firmaLote, vistasDe, fraseDeshacer, fraseLote, marcadaPorDefecto,
-  motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios,
+  ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, elegir, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, llevaTexto,
+  motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios, sinSuPreparacion,
   type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
 import './publicar.css'
@@ -122,6 +122,10 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   const [ocupado, setOcupadoAca] = useState(false)
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [filasLote, setFilasLote] = useState<ResultadoLote['filas'] | null>(null)
+  /** Platos que se publicaron y una preparación suya, del mismo lote, no. */
+  const [aMedias, setAMedias] = useState<string[]>([])
+  /** Lo que se desmarcó solo al desmarcar una preparación. */
+  const [cayeron, setCayeron] = useState<string | null>(null)
   const [pregunta, setPregunta] = useState<{ ids: string[] } | null>(null)
   // RC-11: las que la base no publicó porque las revisó quien mira. No vuelven a venir marcadas y la fila lo dice.
   const [mias, setMias] = useState<Set<string>>(new Set())
@@ -176,6 +180,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     }
   }, [datos])
 
+  const marcas = useMemo(() => armarMarcas(grupos.enviada, elecciones), [grupos, elecciones])
+
   if (error && !datos) return <Fallo texto={error} onReintentar={() => { setError(null); void cargar() }} />
   if (!datos) return <Cargando />
 
@@ -183,11 +189,22 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   const puede = datos.puedePublicar
   const lista = grupos[vista]
   const lotes = datos.lotes.filter(l => l.publicadas > 0)   // uno donde no se publicó ninguna no tiene nada que deshacer
-  const marcadasEnviadas = grupos.enviada.filter(p => estaMarcada(p, elecciones.get(p.id)))
-  const conAviso = grupos.enviada.filter(p => !marcadaPorDefecto(p)).length
+  const marcadasEnviadas = grupos.enviada.filter(p => marcas.ids.has(p.id))
+  /** Los avisos para mirar. Que una preparación no esté publicada ya no es uno: el renglón dice qué pasa con ella. */
+  const paraMirar = (p: Propuesta) => (p.estado === 'enviada' ? p.avisos.filter(a => a.tipo !== 'sub_sin_publicar') : p.avisos).length
+  const conAviso = grupos.enviada.filter(p => paraMirar(p) > 0).length
+  const esperan = grupos.enviada.filter(p => !marcas.ids.has(p.id) && paraMirar(p) === 0 && (marcas.lleva.get(p.id)?.faltan.length ?? 0) > 0).length
+
+  function marcar(p: Propuesta, marca: boolean) {
+    const m = elegir(grupos.enviada, elecciones, p, marca)
+    const quedan = armarMarcas(grupos.enviada, m).ids
+    const caen = grupos.enviada.filter(q => q.id !== p.id && marcas.ids.has(q.id) && !quedan.has(q.id)).length
+    setCayeron(caen === 0 ? null : `También ${caen === 1 ? 'se desmarcó 1 que lleva' : `se desmarcaron ${caen} que llevan`} «${p.nombre}».`)
+    setElecciones(m)
+  }
 
   async function publicar(ids: string[], tipo: TipoCambio | null, desde: string | null) {
-    setOcupado(true); setAviso(null); setFilasLote(null)
+    setOcupado(true); setAviso(null); setFilasLote(null); setCayeron(null)
     const vistas = vistasDe(datos!.propuestas, ids)
     const firma = firmaLote(vistas, tipo, desde)
     // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
@@ -218,6 +235,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     const cambiadas = r.dato.filas.filter(f => f.resultado === 'cambio_despues').map(f => f.propuesta)
     setElecciones(m => new Map([...m, ...[...nuevasMias, ...cambiadas].map(id => [id, { marca: false, version: null }] as const)]))
     setFilasLote(malas.length > 0 ? r.dato.filas : null)
+    setAMedias(sinSuPreparacion(datos!.propuestas, r.dato.filas))
     setAviso({ tipo: malas.length > 0 && malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
     setAbierta(null)
     const d = await cargar()
@@ -302,6 +320,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
           {filasLote.filter(f => !resultadoTexto(f.resultado).ok).map(f => (
             <li key={f.propuesta} style={{ padding: '0.25rem 0' }}><b>{nombreDe(f.propuesta)}</b>: {resultadoTexto(f.resultado).texto}</li>
           ))}
+          {aMedias.map(t => <li key={t} style={{ padding: '0.25rem 0' }}>{t}</li>)}
         </ul>
       )}
 
@@ -318,9 +337,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.25rem', padding: '0.35rem 0' }}>
               {vista === 'enviada' && puede && (
                 <label className="pub-marca">
-                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={estaMarcada(p, elecciones.get(p.id))} disabled={!esPublicable(p)}
+                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcas.ids.has(p.id)} disabled={!esPublicable(p)}
                     data-testid={`marca-${p.id}`}
-                    onChange={e => { const marca = e.target.checked; setElecciones(m => new Map(m).set(p.id, { marca, version: p.actualizadoEn })) }} />
+                    onChange={e => marcar(p, e.target.checked)} />
                 </label>
               )}
               <button type="button" onClick={() => setAbierta(abierta === p.id ? null : p.id)} aria-expanded={abierta === p.id}
@@ -328,17 +347,22 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
                 style={{ flex: 1, textAlign: 'left', background: 'none', border: 0, padding: '0.3rem 0', minHeight: 44, cursor: 'pointer', color: 'inherit' }}>
                 <span style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
                   <span style={{ fontWeight: 600 }}>{p.nombre}</span>
-                  <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)', whiteSpace: 'nowrap' }}>{pct(p.ventaPct)} de la venta</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)', whiteSpace: 'nowrap' }}>{p.ventaPct > 0 ? `${pct(p.ventaPct)} de la venta` : ''}</span>
                 </span>
                 <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--c-gris)', marginTop: 2 }}>
                   {p.quien ?? 'Jefe'} · {cuando(p.enviadoEn ?? p.actualizadoEn)} · {resumenCambios(p)}
                   {p.aparato && <span data-testid="desde-tablet"> · desde la tablet</span>}
-                  {p.avisos.length > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {p.avisos.length === 1 ? '1 aviso' : `${p.avisos.length} avisos`}</span>}
+                  {paraMirar(p) > 0 && <span style={{ color: 'var(--c-oro-texto)' }}> · ⚠ {paraMirar(p) === 1 ? '1 aviso' : `${paraMirar(p)} avisos`}</span>}
                   {p.estado === 'devuelta' && p.motivoDevolucion && <> · devuelta: «{p.motivoDevolucion}»</>}
                   {p.estado === 'abierta' && <> · el jefe la está corrigiendo</>}
                   {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica el dueño</span>}
                   {' ›'}
                 </span>
+                {p.estado === 'enviada' && llevaTexto(marcas.lleva.get(p.id)) !== '' && (
+                  <span data-testid={`lleva-${p.id}`} style={{ display: 'block', fontSize: '0.75rem', marginTop: 2, color: marcas.lleva.get(p.id)!.faltan.length > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
+                    {llevaTexto(marcas.lleva.get(p.id))}.
+                  </span>
+                )}
               </button>
             </div>
             {abierta === p.id && (
@@ -351,13 +375,15 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
 
       {vista === 'enviada' && puede && grupos.enviada.length > 0 && (
         <div className="pub-pie">
+          {cayeron && <p role="status" data-testid="cayeron" style={{ fontSize: '0.8rem', margin: '0 0 0.35rem' }}>{cayeron}</p>}
           <button type="button" style={{ ...btn(true), width: '100%' }} data-testid="publicar-marcadas"
             disabled={ocupado || sinSenal || marcadasEnviadas.length === 0} onClick={() => pedirPublicar(marcadasEnviadas.map(p => p.id))}>
             {ocupado ? 'Publicando…' : marcadasEnviadas.length === 0 ? 'Ninguna marcada' : marcadasEnviadas.length === 1 ? 'Publicar la marcada' : `Publicar las ${marcadasEnviadas.length} marcadas`}
           </button>
-          {conAviso > 0 && (
+          {conAviso + esperan > 0 && (
             <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.35rem 0 0' }}>
-              {conAviso === 1 ? 'La que tiene aviso se abre aparte.' : `Las ${conAviso} que tienen aviso se abren aparte.`}
+              {[conAviso === 0 ? '' : conAviso === 1 ? 'La que tiene aviso se abre aparte.' : `Las ${conAviso} que tienen aviso se abren aparte.`,
+                esperan === 0 ? '' : `${esperan === 1 ? '1 espera' : `${esperan} esperan`} una preparación que no va en este lote.`].filter(Boolean).join(' ')}
             </p>
           )}
         </div>

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avisoTexto, comparar, fraseDeshacer, fraseLote, marcadaPorDefecto, parsearDeshacer, parsearPropuestas,
   parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable, estaMarcada,
-  firmaLote, vistasDe,
+  firmaLote, vistasDe, armarMarcas, elegir, llevaTexto, sinSuPreparacion, type Eleccion,
 } from './publicarLogica'
 
 import { propuestaCruda } from './propuestasFicticias.testutil'
@@ -138,5 +138,59 @@ describe('textos (nunca el error crudo)', () => {
     expect(fraseDeshacer(parsearDeshacer({ deshechos: 8, cambiados_despues: 0 })!)).toBe('8 fichas volvieron a «Para publicar».')
     expect(fraseDeshacer(parsearDeshacer({ deshechos: 5, cambiados_despues: 3 })!)).toBe('5 fichas volvieron a «Para publicar»; 3 se cambiaron después y quedaron como están.')
     expect(fraseDeshacer(parsearDeshacer({ deshechos: 0, cambiados_despues: 0, ya_deshecho: true })!)).toBe('Ese lote ya estaba deshecho.')
+  })
+})
+
+describe('el plato junto con sus preparaciones, en el mismo lote', () => {
+  /** Ficha `r` (revisión `p-r`) que lleva las preparaciones `subs`, todavía sin publicar. */
+  const f = (r: string, subs: string[] = [], over: Record<string, unknown> = {}, otros: object[] = []) => propuestaCruda({
+    id: `p-${r}`, receta: { id: r, nombre: r, area: 'cocina', tipo: subs.length ? 'plato' : 'preparacion' },
+    ahora: { lineas: subs.map((s, orden) => ({ orden, subreceta_id: s, subreceta: s, sub_publicada: false, cantidad: 1, unidad: 'g' })), dudas: [] },
+    avisos: [...subs.map(s => ({ tipo: 'sub_sin_publicar', detalle: s })), ...otros], ...over })
+  const ps = (...x: unknown[]) => parsearPropuestas(lista(x))!.propuestas
+  const nada = new Map<string, Eleccion>()
+  const ids = (l: ReturnType<typeof ps>, e: ReadonlyMap<string, Eleccion> = nada) => [...armarMarcas(l, e).ids].sort()
+
+  it('viene marcado si todas van; en cadena y en cualquier orden de la lista', () => {
+    expect(ids(ps(f('plato', ['salsa']), f('salsa', ['base']), f('base')))).toEqual(['p-base', 'p-plato', 'p-salsa'])
+    expect(ids(ps(f('base'), f('salsa', ['base']), f('plato', ['salsa', 'base'])))).toEqual(['p-base', 'p-plato', 'p-salsa'])
+  })
+  it('no viene marcado si una no está en la lista, tiene otro aviso, no se publica, o el plato tiene otro aviso', () => {
+    expect(ids(ps(f('plato', ['salsa'])))).toEqual([])
+    expect(ids(ps(f('plato', ['salsa', 'otra']), f('salsa')))).toEqual(['p-salsa'])
+    expect(ids(ps(f('plato', ['salsa']), f('salsa', [], {}, [{ tipo: 'dudas', detalle: 1 }])))).toEqual([])
+    expect(ids(ps(f('plato', ['salsa']), f('salsa', [], { accion: 'pasar_al_dueno' })))).toEqual([])
+    expect(ids(ps(f('plato', ['salsa'], {}, [{ tipo: 'dudas', detalle: 1 }]), f('salsa')))).toEqual(['p-salsa'])
+  })
+  it('dos preparaciones que se llevan entre sí no se marcan solas (ni cuelgan)', () => {
+    expect(ids(ps(f('plato', ['a']), f('a', ['b']), f('b', ['a'])))).toEqual([])
+  })
+  it('al desmarcar una, cae toda la cadena, también lo marcado a mano; al volver a marcarla, vuelve', () => {
+    const l = ps(f('plato', ['salsa']), f('salsa', ['base']), f('base'), f('suelta'))
+    const [plato, , base] = l
+    const aMano = elegir(l, nada, plato, true)
+    const sin = elegir(l, aMano, base, false)
+    expect(ids(l, sin)).toEqual(['p-suelta'])
+    expect(ids(l, elegir(l, sin, base, true))).toHaveLength(4)
+    // después de verlo, marcar el plato igual vale: la base lo acepta y queda «incompleto»
+    expect(ids(l, elegir(l, sin, plato, true))).toEqual(['p-plato', 'p-suelta'])
+  })
+  it('el plato que se desmarcó a mano no vuelve a marcarse solo', () => {
+    const l = ps(f('plato', ['salsa']), f('salsa'))
+    expect(ids(l, elegir(l, nada, l[0], false))).toEqual(['p-salsa'])
+  })
+  it('en palabras: se publica en este lote · no está marcada · el jefe todavía no la mandó', () => {
+    const l = ps(f('plato', ['salsa', 'lejos']), f('salsa'), f('otro', ['salsa']))
+    const txt = (e: ReadonlyMap<string, Eleccion>, id: string) => llevaTexto(armarMarcas(l, e).lleva.get(id))
+    expect(txt(nada, 'p-otro')).toBe('Lleva «salsa»: se publica en este lote')
+    expect(txt(nada, 'p-plato')).toBe('Lleva «lejos», que el jefe todavía no mandó')
+    expect(txt(elegir(l, nada, l[1], false), 'p-otro')).toBe('Lleva «salsa», que no está marcada')
+    expect(txt(nada, 'p-salsa')).toBe('')
+  })
+  it('si la preparación no entró y el plato sí, se dice', () => {
+    const l = ps(f('plato', ['salsa']), f('salsa'))
+    expect(sinSuPreparacion(l, [{ propuesta: 'p-plato', resultado: 'publicada' }, { propuesta: 'p-salsa', resultado: 'cambio_despues' }]))
+      .toEqual(['«plato» sí se publicó, pero lleva «salsa»: su costo va a decir «incompleto» hasta que se publique.'])
+    expect(sinSuPreparacion(l, [{ propuesta: 'p-plato', resultado: 'publicada' }, { propuesta: 'p-salsa', resultado: 'publicada' }])).toEqual([])
   })
 })

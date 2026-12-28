@@ -352,3 +352,43 @@ describe('Para publicar · manager', () => {
     expect(screen.queryByText('Publicar')).toBeNull()
   })
 })
+
+describe('el plato junto con sus preparaciones', () => {
+  const lleva = (subs: string[]) => ({ ahora: { lineas: subs.map((x, orden) => ({ orden, subreceta_id: x, subreceta: `Salsa ${x}`, sub_publicada: false, cantidad: 1, unidad: 'g' })), dudas: [] },
+    avisos: subs.map(x => ({ tipo: 'sub_sin_publicar', detalle: `Salsa ${x}` })) })
+  const receta = (id: string, nombre: string, tipo: string) => ({ receta: { id, nombre, area: 'cocina', tipo } })
+  // 40 enviadas: 22 preparaciones y 18 platos que llevan una de ellas
+  const cuarenta = () => parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, lotes: [], propuestas: [
+    ...Array.from({ length: 18 }, (_, i) => propuestaCruda({ id: `q${i}`, ...receta(`rq${i}`, `Plato ${i}`, 'plato'), ...lleva([`s${i}`]), venta_pct: 0 })),
+    ...Array.from({ length: 22 }, (_, i) => propuestaCruda({ id: `z${i}`, ...receta(`s${i}`, `Salsa s${i}`, 'preparacion'), venta_pct: 0 })),
+  ] })!
+  const marcada = (id: string) => (screen.getByTestId(`marca-${id}`) as HTMLInputElement).checked
+
+  it('las 40 vienen marcadas y van en UN lote; al desmarcar una salsa, su plato se desmarca y lo dice', async () => {
+    H.lista = cuarenta()
+    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 38, repetido: false, filas: [] } })
+    render(<ParaPublicarVista />)
+    expect((await screen.findByTestId('publicar-marcadas')).textContent).toBe('Publicar las 40 marcadas')
+    expect(screen.getByTestId('lleva-q3').textContent).toBe('Lleva «Salsa s3»: se publica en este lote.')
+    expect(screen.getByTestId('propuesta-q3').textContent).not.toMatch(/aviso|%/)
+    fireEvent.click(screen.getByTestId('marca-z3'))
+    expect([marcada('z3'), marcada('q3'), marcada('q4')]).toEqual([false, false, true])
+    expect(screen.getByTestId('lleva-q3').textContent).toBe('Lleva «Salsa s3», que no está marcada.')
+    expect(screen.getByTestId('cayeron').textContent).toBe('También se desmarcó 1 que lleva «Salsa s3».')
+    expect(screen.getByText('1 espera una preparación que no va en este lote.')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('publicar-marcadas'))
+    await waitFor(() => expect(H.publicar).toHaveBeenCalledTimes(1))
+    const ids = H.publicar.mock.calls[0][2] as string[]
+    expect(ids).toHaveLength(38)
+    expect(ids).not.toContain('q3')
+    await screen.findByText('38 fichas publicadas.')
+  })
+  it('la preparación no entró y el plato sí: lo dice abajo', async () => {
+    H.lista = parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, lotes: [], propuestas: [
+      propuestaCruda({ id: 'q0', ...receta('rq0', 'Plato 0', 'plato'), ...lleva(['s0']) }), propuestaCruda({ id: 'z0', ...receta('s0', 'Salsa s0', 'preparacion') })] })!
+    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 1, repetido: false, filas: [{ propuesta: 'q0', resultado: 'publicada' }, { propuesta: 'z0', resultado: 'cambio_despues' }] } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    expect((await screen.findByTestId('filas-lote')).textContent).toContain('«Plato 0» sí se publicó, pero lleva «Salsa s0»')
+  })
+})

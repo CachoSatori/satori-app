@@ -100,6 +100,14 @@ function fichaParecida({ nombre, categoria }: Vendido, todas: readonly Ficha[]):
 /** Solo se liga a un plato o a una reventa: una preparación no se vende con código propio. */
 export const seVende = (f: Pick<Ficha, 'tipo'>) => f.tipo === 'plato' || f.tipo === 'reventa'
 
+/** La ficha con ese mismo nombre que está cargada como preparación: existe, así que no hay que pedirla de nuevo. Con la misma
+ *  regla estricta de «mismo nombre» (sin contar «para llevar») y sin cruzar bebidas con Cocina. */
+export function comoPreparacion(v: Pick<Vendido, 'nombre' | 'categoria'>, preparaciones: readonly Ficha[]): Ficha | null {
+  const clave = claveNombre(sinLlevar(v.nombre))
+  return (clave !== '' && preparaciones.find(p => claveNombre(p.nombre) === clave && !otraArea(v.categoria, p.area))) || null
+}
+export const textoPreparacion = (p: Pick<Ficha, 'nombre'>) => `Hay una ficha «${p.nombre}», pero está cargada como preparación: avisá al coordinador para que la pase a plato.`
+
 export function sugerir(v: Vendido, fichas: readonly Ficha[], productos: readonly Producto[]): Sugerencia {
   const f = fichaParecida(v, fichas)
   if (f?.seccion === 'mismo_nombre') return { ...f, producto: null }

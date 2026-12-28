@@ -7,6 +7,9 @@
  * Reglas que viven acá (y sus pruebas muerden):
  *   · Viene MARCADA solo una revisión «enviada», que se puede publicar (así lo hacemos · se compra hecha) y SIN avisos.
  *     La que tiene un aviso se abre aparte (§2.2: «La que tiene aviso se abre aparte»).
+ *   · «Lleva una preparación sin publicar» no frena si esa preparación está marcada en el mismo lote (`armarMarcas`, también en
+ *     cadena). La base publica el lote en el orden de los ids, no primero las preparaciones, y acepta las dos formas: no pide
+ *     que la preparación ya esté publicada.
  *   · RC-11 (quien revisó no publica lo suyo) lo exige la base; la pantalla lo explica en claro, nunca con el error crudo.
  *   · «No se hace más» y «Pasar al dueño» no se publican: el dueño o el contador la «Saca de uso» (decisión del dueño,
  *     20-dic) o la devuelve.
@@ -20,6 +23,8 @@ export interface LineaPropuesta {
   clave: string
   nombre: string
   esPreparacion: boolean
+  /** La ficha de la preparación que lleva; null en un ingrediente. */
+  subId: string | null
   /** Preparación que todavía no tiene ninguna versión publicada. */
   subSinPublicar: boolean
   insumoNuevo: boolean
@@ -84,6 +89,7 @@ function linea(x: unknown, i: number): LineaPropuesta {
     clave: sub ? `s:${sub}` : ins ? `i:${ins}` : `n:${(str(l.insumo) ?? String(i)).toLowerCase()}`,
     nombre: str(sub ? l.subreceta : l.insumo) ?? '(sin nombre)',
     esPreparacion: !!sub,
+    subId: sub,
     subSinPublicar: !!sub && l.sub_publicada === false,
     insumoNuevo: nuevo,
     cantidad: num(l.cantidad),
@@ -102,7 +108,7 @@ export function avisoTexto(a: Record<string, unknown>): string {
   const d = str(a.detalle) ?? (typeof a.detalle === 'number' ? String(a.detalle) : '')
   switch (a.tipo) {
     case 'sub_sin_publicar':
-      return `Lleva «${d}», que todavía no está publicada: se puede publicar; su costo va a decir «incompleto» hasta que se publique.`
+      return `Lleva «${d}», que todavía no está publicada: se puede publicar; su costo va a decir «incompleto» hasta que se publique, en este lote o después.`
     case 'cambio_grande': {
       const an = o(a.antes); const ah = o(a.ahora)
       return `Una cantidad cambió mucho: ${d} pasó de ${cantidadTexto(num(an.cantidad), str(an.unidad))} a ${cantidadTexto(num(ah.cantidad), str(ah.unidad))}.`
@@ -162,6 +168,58 @@ export function estaMarcada(p: Pick<Propuesta, 'estado' | 'accion' | 'avisos' | 
   if (p.estado !== 'enviada' || !esPublicable(p)) return false
   if (e && !e.marca) return false
   return (e !== undefined && e.version === p.actualizadoEn) || marcadaPorDefecto(p)
+}
+
+export interface Falta { nombre: string; /** Está en la lista, sin marcar; si no, el jefe todavía no la mandó. */ enLista: boolean }
+export interface Marcas {
+  ids: ReadonlySet<string>
+  /** Por revisión: las preparaciones sin publicar que se publican en este lote y las que no. */
+  lleva: ReadonlyMap<string, { van: string[]; faltan: Falta[] }>
+}
+/**
+ * Qué queda marcado, mirando la lista entera. Una revisión cuyo único aviso es que lleva preparaciones sin publicar viene
+ * marcada si TODAS están marcadas acá, preparación dentro de preparación incluida. Se suman de a vueltas desde las que no
+ * dependen de nada: dos que se llevan entre sí nunca se marcan solas (la base las rechaza por «ciclo»).
+ */
+export function armarMarcas(enviadas: readonly Propuesta[], elecciones: ReadonlyMap<string, Eleccion>): Marcas {
+  const deReceta = new Map(enviadas.map(p => [p.recetaId, p]))
+  const subs = (p: Propuesta) => [...new Map(p.ahora.filter(l => l.subSinPublicar && l.subId).map(l => [l.subId!, l.nombre]))]
+  const ids = new Set(enviadas.filter(p => estaMarcada(p, elecciones.get(p.id))).map(p => p.id))
+  const va = (receta: string) => { const q = deReceta.get(receta); return q !== undefined && ids.has(q.id) }
+  const espera = enviadas.filter(p => !ids.has(p.id) && p.estado === 'enviada' && esPublicable(p) && elecciones.get(p.id)?.marca !== false
+    && subs(p).length > 0 && p.avisos.every(a => a.tipo === 'sub_sin_publicar'))
+  for (let sigue = true; sigue;) {
+    sigue = false
+    for (const p of espera) if (!ids.has(p.id) && subs(p).every(([id]) => va(id))) { ids.add(p.id); sigue = true }
+  }
+  return { ids, lleva: new Map(enviadas.map(p => [p.id, {
+    van: subs(p).filter(([id]) => va(id)).map(([, n]) => n),
+    faltan: subs(p).filter(([id]) => !va(id)).map(([id, nombre]) => ({ nombre, enLista: deReceta.has(id) })),
+  }])) }
+}
+/** Marcar o desmarcar a mano. Al desmarcar una preparación, lo que la lleva (en cadena) pierde la marca puesta a mano y vuelve
+ *  a depender de ella; si después alguien marca el plato igual, vale. */
+export function elegir(enviadas: readonly Propuesta[], elecciones: ReadonlyMap<string, Eleccion>, p: Propuesta, marca: boolean): Map<string, Eleccion> {
+  const m = new Map(elecciones).set(p.id, { marca, version: p.actualizadoEn })
+  if (marca) return m
+  const caen = new Set([p.recetaId])
+  for (const r of caen) for (const q of enviadas) {   // un Set recorrido con for…of ve lo que se agrega en el camino
+    if (caen.has(q.recetaId) || !q.ahora.some(l => l.subSinPublicar && l.subId === r)) continue
+    caen.add(q.recetaId)
+    if (m.get(q.id)?.marca) m.delete(q.id)
+  }
+  return m
+}
+const lista = (ns: readonly string[]) => ns.map(n => `«${n}»`).join(', ')
+/** El renglón de un plato que lleva preparaciones sin publicar: qué pasa con ellas en este lote. '' = no lleva ninguna. */
+export function llevaTexto(x: { van: string[]; faltan: Falta[] } | undefined): string {
+  if (!x) return ''
+  const sinMarcar = x.faltan.filter(f => f.enLista).map(f => f.nombre), noMandadas = x.faltan.filter(f => !f.enLista).map(f => f.nombre)
+  return [
+    sinMarcar.length > 0 ? `Lleva ${lista(sinMarcar)}, que no ${sinMarcar.length === 1 ? 'está marcada' : 'están marcadas'}` : '',
+    noMandadas.length > 0 ? `Lleva ${lista(noMandadas)}, que el jefe todavía no mandó` : '',
+    sinMarcar.length + noMandadas.length === 0 && x.van.length > 0 ? `Lleva ${lista(x.van)}: se ${x.van.length === 1 ? 'publica' : 'publican'} en este lote` : '',
+  ].filter(Boolean).join('. ')
 }
 
 export type Cambio = 'igual' | 'cambio' | 'nueva' | 'sacada'
@@ -258,6 +316,16 @@ export function fraseLote(r: Pick<ResultadoLote, 'publicadas' | 'filas'>): strin
   if (ya > 0) partes.push(ya === 1 ? '1 ya estaba publicada' : `${ya} ya estaban publicadas`)
   if (sin > 0) partes.push(`${sin === 1 ? '1 no se publicó' : `${sin} no se publicaron`} (abajo, por qué)`)
   return `${partes.join('; ')}.`
+}
+
+/** Cada fila se publica o no por su cuenta: un plato puede entrar y una preparación suya del mismo lote, no. Se dice. */
+export function sinSuPreparacion(ps: readonly Propuesta[], filas: readonly FilaResultado[]): string[] {
+  const bien = new Set(filas.filter(f => resultadoTexto(f.resultado).ok).map(f => f.propuesta))
+  const mal = new Set(ps.filter(p => filas.some(f => f.propuesta === p.id) && !bien.has(p.id)).map(p => p.recetaId))
+  return ps.filter(p => bien.has(p.id)).flatMap(p => {
+    const ns = [...new Set(p.ahora.filter(l => l.subSinPublicar && l.subId && mal.has(l.subId)).map(l => l.nombre))]
+    return ns.length === 0 ? [] : [`«${p.nombre}» sí se publicó, pero lleva ${lista(ns)}: su costo va a decir «incompleto» hasta que se publique.`]
+  })
 }
 
 export interface ResultadoDeshacer { deshechos: number; cambiadosDespues: number; yaDeshecho: boolean }

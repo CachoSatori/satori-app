@@ -23,7 +23,9 @@ import { getLocalesCorreo } from '../../shared/api/locales'
 import { localActual } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import type { Ingredient, InventoryMovement } from '../../shared/types/inventario'
+import { Aviso, Boton } from '../../shared/ui/estandar'
 import ConFicha from './ConFicha'
+import './pendientes.css'
 import {
   AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, estadoPestana, estaEnPausa, leerVerNovedad, leerVerPausa, puedeVerPausa,
   type PestanaInventario,
@@ -36,7 +38,9 @@ const InvMovimientos  = lazy(() => import('./InvMovimientos'))
 const InvConsumo      = lazy(() => import('./InvConsumo'))
 const InvFoodCost     = lazy(() => import('./InvFoodCost'))
 const InvRevision     = lazy(() => import('./InvRevision'))
-const InvFacturasFe   = lazy(() => import('./InvFacturasFe'))
+const Pendientes      = lazy(() => import('./Pendientes'))
+const Productos       = lazy(() => import('./Productos'))
+const Facturas        = lazy(() => import('./Facturas'))
 const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
@@ -57,13 +61,18 @@ const TABS: { id: Tab; label: string; roles: string[] }[] = [
   { id: 'consumo',      label: '🍽 Consumo',      roles: ['owner','manager'] },
   { id: 'foodcost',     label: '💰 Food Cost',    roles: ['owner','manager','contador'] },
   { id: 'movimientos',  label: '📦 Movimientos',  roles: ['owner','manager','contador'] },
-  // Compras F1 (mig 199): control de la ingesta de facturas electrónicas del correo. Solo owner y contador (spec §7.8).
-  { id: 'fe',           label: '📨 Facturas electrónicas', roles: ['owner','contador'] },
-  // Compras F2 (mig 207): cruce FE ↔ Bandeja ↔ pago. El manager ve solo sus locales (lo filtra la base, spec §5.5).
+  // 28-dic (dueño): una sola lista de trabajo por persona, el catálogo y las facturas. «Pendientes» es la pestaña de entrada.
+  { id: 'pendientes',   label: 'Pendientes',      roles: ['owner','contador','manager'] },
+  { id: 'productos',    label: 'Productos',       roles: ['owner','contador','manager'] },
+  // La ingesta y las cifras son solo de owner y contador (spec §7.8, mig 199); el manager entra a los controles que ya tenía en el cruce.
+  { id: 'fe',           label: 'Facturas',        roles: ['owner','contador','manager'] },
+  // Compras F2 (mig 207) y F3-mín (mig 208). Fuera del menú desde el 28-dic: su dirección abre un mes más, con un aviso arriba.
   { id: 'cruce',        label: '🔗 Cruce de compras', roles: ['owner','contador','manager'] },
-  // Compras F3-mín (mig 208): línea de factura → producto o cuenta, y costos. El manager ve su local (spec §12.1).
   { id: 'costos',       label: '🧮 Líneas y costos', roles: ['owner','contador','manager'] },
 ]
+
+/** Lo reemplazó «Pendientes»: no van en la barra, pero la dirección las abre. */
+const FUERA_DEL_MENU: readonly Tab[] = ['cruce', 'costos']
 
 /** 14-dic: nombre de «📊 Stock y conteos» cuando está en pausa y solo muestra «Ver conteos» (fuera de pausa). */
 const LABEL_SOLO_CONTEOS = '🗂 Ver conteos'
@@ -109,7 +118,7 @@ export default function InventarioModule() {
   // los mismos que los de la subpestaña: owner, manager y contador). Va al final para no cambiar la pestaña de entrada.
   const soloConteos = enPausaOcultas.some(t => t.id === 'dashboard')
   const visibleTabs = [
-    ...TABS.filter(t => estadoPestana(t.id, t.roles, role, verPausa) === 'visible'),
+    ...TABS.filter(t => !FUERA_DEL_MENU.includes(t.id) && estadoPestana(t.id, t.roles, role, verPausa) === 'visible'),
     ...(soloConteos ? TABS.filter(t => t.id === 'dashboard').map(t => ({ ...t, label: LABEL_SOLO_CONTEOS })) : []),
   ]
   const enPausaDeVerdad = (id: string) => estaEnPausa(id) && !(id === 'dashboard' && soloConteos)
@@ -221,8 +230,8 @@ export default function InventarioModule() {
             {tab === 'dashboard'    && verImportarFichas && <RecetarioImportar />}
             {/* tocar un producto en Stock o en Consumo abre su ficha; «Ver conteos» queda atrás como estaba */}
             {tab === 'dashboard'    && <ConFicha ficha={(id, volver) => <FichaSuelta key={id} id={id} rol={role} onVolver={volver} />}>{soloConteos
-              ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} irAPedir={l => navigate(rutaPedir(l))} soloRevision />
-              : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} irAPedir={l => navigate(rutaPedir(l))}
+              ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('productos')} irAPedir={l => navigate(rutaPedir(l))} soloRevision />
+              : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('productos')} irAPedir={l => navigate(rutaPedir(l))}
                   stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />}</ConFicha>}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}
@@ -230,7 +239,16 @@ export default function InventarioModule() {
             {tab === 'consumo'      && <InvConsumo      ingredients={ingredients} onRefresh={reload} profile={profile} />}
             {tab === 'foodcost'     && <InvFoodCost     ingredients={ingredients} />}
             {tab === 'movimientos'  && <InvMovimientos  ingredients={ingredients} movements={movements} onRefresh={reload} profile={profile} />}
-            {tab === 'fe'           && <InvFacturasFe rol={role} />}
+            {tab === 'pendientes'   && <Pendientes key={role} rol={role} usuario={profile?.id ?? ''} verNuevo226={verCruce226} />}
+            {tab === 'productos'    && <Productos rol={role} />}
+            {tab === 'fe'           && <Facturas rol={role} verNuevo226={verCruce226} verCobertura={verCobertura} />}
+            {FUERA_DEL_MENU.includes(tab) && (
+              <div className="est pc-viejo pc-borde" data-testid="aviso-pantalla-vieja">
+                <Aviso tipo="atencion" titulo="Esta pantalla se reemplazó.">Lo que hay para hacer está en «Pendientes»; el catálogo, en «Productos», y lo demás, en «Facturas».
+                  Esta dirección abre un mes más.</Aviso>
+                <Boton onClick={() => setTab('pendientes')}>Ir a «Pendientes»</Boton>
+              </div>
+            )}
             {tab === 'cruce'        && verCobertura && <InvCoberturaFotos />}
             {tab === 'cruce'        && <InvCruceFe rol={role} verNuevo226={verCruce226} />}
             {tab === 'costos'       && <InvLineasCostos rol={role} />}

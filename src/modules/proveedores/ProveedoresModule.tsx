@@ -453,7 +453,7 @@ export function CuentaDelServicio({ supplierId, local }: { supplierId: string; l
   return (
     <div data-bloque="cuenta-del-servicio" style={{ ...ENVUELVE, fontSize: '0.85rem', margin: '0.5rem 0 0' }}>
       {lineas.map(l => <div key={l} data-linea-servicio>{l}</div>)}
-      <Link to="/inventario?vista=cruce&cc=servicios">Ver en «Proveedores que nos deben» →</Link>
+      <Link to="/inventario?vista=fe&cc=servicios">Ver en «Proveedores que nos deben» →</Link>
     </div>
   )
 }
@@ -529,7 +529,7 @@ function FacturasYCruce({ s, local, permisos }: { s: Supplier; local: string; pe
               <span>{monto(r.total, r.moneda)}</span>
             </div>
           )))}
-          <p style={GRIS}>Para resolver un cruce: Inventario → «🔗 Cruce de compras».</p>
+          <p style={GRIS}>Para resolver un cruce: Inventario → «Pendientes».</p>
         </Seccion>
       )}
     </>

@@ -102,7 +102,7 @@ export async function cambiarMarcaSinPapel(supplierId: string, activo: boolean, 
 // Las confirmaciones de la ficha (las prueba MarcaSinFacturaFisica.test.tsx).
 export const textoConfirmarSinPapel = (dias: number) =>
   `Las facturas electrónicas de este proveedor dejan de aparecer en «Facturas sueltas» como «sin foto». Aparecen solo si pasan ` +
-  `${dias} días desde la emisión sin un pago unido en Caja. «Cruce de compras» tampoco pregunta si llegó el producto. Vale también para las que ya llegaron. ¿Marcar?`
+  `${dias} días desde la emisión sin un pago unido en Caja. «Pendientes» tampoco pregunta si llegó el producto. Vale también para las que ya llegaron. ¿Marcar?`
 export const textoConfirmarDias = (dias: number) =>
   `Facturas sueltas va a esperar ${dias} días sin pago unido antes de avisar las facturas de este proveedor. ¿Cambiar?`
 

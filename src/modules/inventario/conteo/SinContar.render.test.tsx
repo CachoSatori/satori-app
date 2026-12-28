@@ -57,7 +57,7 @@ describe('SinContar', () => {
     responde(); const u = userEvent.setup(); const irALugares = vi.fn(); const irACostos = vi.fn()
     render(<SinContar local="l" irALugares={irALugares} irACostos={irACostos} />)
     await u.click(await screen.findByRole('button', { name: 'Ver la lista' }))
-    await u.click(screen.getByRole('button', { name: 'Ubicar productos' })); await u.click(screen.getByRole('button', { name: 'Líneas y costos' }))
+    await u.click(screen.getByRole('button', { name: 'Ubicar productos' })); await u.click(screen.getByRole('button', { name: 'Productos' }))
     expect([irALugares.mock.calls.length, irACostos.mock.calls.length]).toEqual([1, 1])
     cleanup(); render(<SinContar local="l" />)
     await u.click(await screen.findByRole('button', { name: 'Ver la lista' }))

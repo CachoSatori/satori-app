@@ -6,18 +6,19 @@ import { MODULES, modulosPara, menuPara, barraPara, llevaMenu, MAX_BOTONES_BARRA
 import { entradasVisibles } from '../../modules/ventas/ventasTabs'
 
 const GRILLA_DE_HOY: Record<string, string[]> = {
+  // Horarios PR 1 (mig 324): todos los roles con local; el personal ve solo lo publicado.
   // Pulso (fase 1, SPEC-feed-pulso §8): solo gerencia, antes de Ventas. El personal no lo ve.
   // Proveedores PR 5: owner, manager y contador (el cajero entra por Caja → «Proveedores», D-7 a).
   // Recetario PR 1 (SPEC-recetario-consumo-por-producto): owner, manager y contador, después de Inventario.
-  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
-  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
-  contador:  ['resumen', 'semana', 'reporte-mensual', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'club', 'finanzas'],
-  cajero:    ['cash', 'tips', 'clientes', 'club', 'sops'],
-  salonero:  ['mi-rendimiento', 'sops'],
-  barman:    ['mi-rendimiento', 'sops'],
-  barback:   ['mi-rendimiento', 'sops'],
-  runner:    ['mi-rendimiento', 'sops'],
-  cocina:    ['mi-rendimiento', 'sops'],
+  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
+  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
+  contador:  ['resumen', 'semana', 'reporte-mensual', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'club', 'finanzas'],
+  cajero:    ['horarios', 'cash', 'tips', 'clientes', 'club', 'sops'],
+  salonero:  ['mi-rendimiento', 'horarios', 'sops'],
+  barman:    ['mi-rendimiento', 'horarios', 'sops'],
+  barback:   ['mi-rendimiento', 'horarios', 'sops'],
+  runner:    ['mi-rendimiento', 'horarios', 'sops'],
+  cocina:    ['mi-rendimiento', 'horarios', 'sops'],
   proveedor: [],
 }
 
@@ -56,7 +57,7 @@ describe('B3 · quién lleva menú', () => {
     expect(llevaMenu('runner')).toBe(false)
     expect(llevaMenu('cocina')).toBe(false)
     expect(llevaMenu('proveedor')).toBe(false)
-    expect(llevaMenu('salonero')).toBe(false)   // en main el salonero tiene 2 módulos (sin Mi Turno ni Comandero)
+    expect(llevaMenu('salonero')).toBe(false)   // en main el salonero tiene 3 módulos (sin Mi Turno ni Comandero)
   })
 })
 
@@ -101,7 +102,7 @@ describe('B3 · Ventas en el menú', () => {
     expect(b.conMas).toBe(true)
   })
 
-  it('salonero, barman y cocina no llevan menú (2 módulos)', () => {
+  it('salonero, barman y cocina no llevan menú (3 módulos)', () => {
     for (const r of ['salonero', 'barman', 'cocina']) expect(llevaMenu(r)).toBe(false)
   })
 })

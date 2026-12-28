@@ -15,6 +15,7 @@ import { debeCambiarPassword } from './shared/api/altaEmpleado'
 import HomePage from './pages/HomePage'
 import AppShell from './shared/layout/AppShell'
 import { SIN_BOTON_INICIO, useMenuVisible } from './shared/layout/useMenuVisible'
+import EnvioHorarios from './modules/horarios/EnvioHorarios'
 import { ROLES_PULSO } from './modules/pulso/rolesPulso'
 
 // ── Lazy-loaded modules — each chunk only loads when navigated ─
@@ -32,6 +33,7 @@ const InventarioModule  = lazy(() => import('./modules/inventario/InventarioModu
 const FacturasSueltas   = lazy(() => import('./modules/inventario/FacturasSueltas'))
 const ProveedoresModule = lazy(() => import('./modules/proveedores/ProveedoresModule'))
 const RecetarioModule   = lazy(() => import('./modules/recetario/RecetarioModule'))
+const HorariosModule  = lazy(() => import('./modules/horarios/HorariosModule'))
 const ConteoSesion      = lazy(() => import('./modules/inventario/conteo/ConteoSesionPagina'))
 const ConteoAparato     = lazy(() => import('./modules/inventario/conteo/ConteoAparato'))
 const MiRendimientoWrap = lazy(() => import('./modules/ventas/MiRendimientoWrap'))
@@ -209,6 +211,8 @@ function AppRoutes() {
         <Route path="/proveedores"   element={<PrivateRoute roles={['owner','manager','contador','cajero']}><ProveedoresModule /></PrivateRoute>} />
         {/* Inventario C2: contar con sesión y «Lugares» (jefes de área y personal). En pausa: ConteoSesionPagina. */}
         <Route path="/conteo"        element={<PrivateRoute roles={['owner','manager','contador','cajero','salonero','barman','barback','runner','cocina']}><ConteoSesion /></PrivateRoute>} />
+        {/* Horarios PR 1 (mig 324): arman owner y manager; el contador mira; el personal ve la semana publicada de su local. Lo decide la base. */}
+        <Route path="/horarios"      element={<PrivateRoute roles={['owner','manager','contador','cajero','salonero','barman','barback','runner','cocina']}><HorariosModule /></PrivateRoute>} />
         <Route path="/clientes"      element={<PrivateRoute roles={['owner','manager','cajero']}><ClientesModule /></PrivateRoute>} />
         <Route path="/club"          element={<PrivateRoute roles={['owner','manager','cajero','contador']}><ClubModule /></PrivateRoute>} />
         <Route path="/finanzas"      element={<PrivateRoute roles={['owner','manager','contador']}><FinanzasModule /></PrivateRoute>} />
@@ -258,6 +262,7 @@ export default function App() {
             <FloatingHomeBtn />
             <OfflineBannerSobreMenu />
             <AvisoVersionNueva />
+            <EnvioHorarios />
           </BrowserRouter>
         </DeletionNoteProvider>
       </ManagerOverrideProvider>

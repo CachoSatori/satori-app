@@ -4,6 +4,8 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../shared/hooks/useAuth'
 import { RUTA_VER_CONTEOS } from '../../../shared/layout/pendientes'
+import { carpetaConteo } from '../../../conteoApp/rutaConteo'
+import { leerCredencial } from './almacenAparato'
 import { ColaSesion } from './ColaSesion'
 import { subsDeRol } from './conteoLogica'
 
@@ -21,11 +23,12 @@ export default function ConteoSesionPagina() {
       <div className="vt-content" data-testid="conteo-en-tablet" style={{ padding: '2rem 1.5rem', maxWidth: 560 }}>
         <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem', color: 'var(--c-oro-texto)', marginBottom: '0.5rem' }}>El conteo se hace en la tablet</div>
         <p style={{ fontSize: '0.85rem', lineHeight: 1.5, marginBottom: '1rem' }}>Barra y Cocina se cuentan en la tablet del local, con «Satori Conteo».</p>
+        {leerCredencial() && <p style={{ marginBottom: '1rem' }}><a href={carpetaConteo(import.meta.env.BASE_URL)} style={enlace}>Este aparato está habilitado: contar acá →</a></p>}
         {subsDeRol(profile.role).includes('revision')
           ? <Link to={RUTA_VER_CONTEOS} style={enlace}>Ver conteos →</Link>
           : <Link to="/" style={enlace}>Ir al Inicio →</Link>}
       </div>
-      <ColaSesion key={profile.id} usuario={profile.id} />
+      <ColaSesion key={profile.id} usuario={profile.id} rol={profile.role} />
     </div>
   )
 }

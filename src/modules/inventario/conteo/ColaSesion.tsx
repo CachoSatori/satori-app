@@ -1,9 +1,10 @@
 // Inventario · «quedó sin enviar» de cuando se contaba con sesión. Sin nada guardado no muestra nada. Lo pendiente sale solo
 // con las mismas reglas de la cola (mismo id, en orden); lo que la base rechaza y lo tecleado sin guardar se ve con sus números
-// hasta que la persona lo descarte. Nunca se borra solo.
+// hasta que la persona lo descarte. Nunca se borra solo. Lo tecleado sin guardar lo ve quien contó (su ficha de empleado) y owner o
+// manager; a otra persona solo se le dice que hay algo, sin números ni «Descartar».
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { conteoCatalogo, conteoEnviar } from '../../../shared/api/invConteo'
+import { conteoCatalogo, conteoEnviar, misEmpleados } from '../../../shared/api/invConteo'
 import { almacenLocal, confirmarEnCola, dejarParaEncargado, descartar, vaciar, type ItemCola } from './colaConteo'
 import { borrarBorrador, guardarDescartes, leerDescartes } from './almacenAparato'
 import { fechaLarga, numeroTexto, valorTexto } from './conteoLogica'
@@ -12,7 +13,7 @@ import './conteo.css'
 
 const CADA_MS = 30_000
 
-export function ColaSesion({ usuario }: { usuario: string }) {
+export function ColaSesion({ usuario, rol }: { usuario: string; rol: string }) {
   const almacen = useMemo(() => almacenLocal(claveColaSesion(usuario)), [usuario])
   const leer = useCallback(() => ({ cola: almacen.leer(), borradores: borradoresSesion(), descartes: leerDescartes('sesion') }), [almacen])
   const [dato, setDato] = useState(leer)
@@ -39,8 +40,20 @@ export function ColaSesion({ usuario }: { usuario: string }) {
     return () => { window.removeEventListener('online', ir); window.clearInterval(t) }
   }, [mandar])
 
-  const { cola, borradores, descartes } = dato
-  if (cola.length + borradores.length + descartes.length + salieron === 0) return null
+  const gerencia = rol === 'owner' || rol === 'manager'
+  const hayBorradores = dato.borradores.length > 0
+  const [fichas, setFichas] = useState<string[] | null>(null)   // null: todavía no se sabe
+  useEffect(() => {
+    if (gerencia || !hayBorradores) return
+    let vivo = true
+    void misEmpleados(usuario).then(r => { if (vivo) setFichas(r.ok ? r.data : []) })
+    return () => { vivo = false }
+  }, [gerencia, hayBorradores, usuario])
+
+  const { cola, descartes } = dato
+  const borradores = dato.borradores.filter(b => gerencia || (!!b.empleado && !!fichas?.includes(b.empleado)))
+  const ajenos = !gerencia && fichas !== null && borradores.length < dato.borradores.length
+  if (cola.length + dato.borradores.length + descartes.length + salieron === 0) return null
   const n = nombresGuardados()
   const pendientes = cola.filter(i => i.estado === 'pendiente')
   const numeros = (i: ItemCola) => (
@@ -86,6 +99,7 @@ export function ColaSesion({ usuario }: { usuario: string }) {
           <div className="cnt-pie"><button type="button" className="cnt-accion" onClick={() => { guardarDescartes('sesion', leerDescartes('sesion').filter(x => x.id !== d.id)); releer() }}>Entendido</button></div>
         </div>
       ))}
+      {ajenos && <Aviso tipo="atencion" titulo="En este aparato hay números de un conteo que no se enviaron.">No figuran a tu nombre. Avisá al gerente: los ve entrando acá con su usuario.</Aviso>}
       {borradores.map(b => (
         <div key={`${b.local}:${b.lugar}:${b.fecha}`} className="cnt-rechazado" role="alert">
           <Aviso tipo="atencion" titulo={`${b.nombre} (${fechaLarga(b.fecha)}): números tecleados en este aparato que no se enviaron.`}>No salen solos. Si todavía sirven, pasalos a la tablet.</Aviso>

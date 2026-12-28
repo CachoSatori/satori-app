@@ -55,6 +55,7 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     render(<InvConteos rol={rol} usuario="u-otro" soloRevision stockAnterior={stockAnterior} />)
     expect(await screen.findByTestId('inv-revision-conteos')).toBeTruthy()
     expect(await screen.findByText('Descargar para el contador')).toBeTruthy()
+    expect(screen.queryByTestId('cola-sesion')).toBeNull()   // sin nada pendiente, igual que siempre
     expect(screen.getByRole('button', { name: 'Descargar Excel (.xlsx)' })).toBeTruthy()
     for (const o of OTRAS) expect(screen.queryByRole('button', { name: o })).toBeNull()
     expect(screen.queryByTestId('stock-anterior')).toBeNull()
@@ -94,15 +95,12 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     expect(screen.getByRole('button', { name: 'Stock anterior' })).toBeTruthy()
   })
 
-  it('un envío viejo con sesión sin mandar también sale desde «Stock y conteos»; «Ver conteos» no lo toca', async () => {
+  it.each([true, false])('un envío viejo con sesión sin mandar se avisa y sale también acá (soloRevision=%s)', async solo => {
     const clave = 'inv.conteo.cola.sesion.v1:u-otro'
     localStorage.setItem(clave, JSON.stringify([{ id: 'x1', modo: 'sesion', local: 'local-ficticio', area: 'barra', fecha_catalogo: '2026-12-28', creado_en: 'x', intentos: 0,
       estado: 'pendiente', envio: { id: 'x1', lugar_id: 'L1', empleado_id: 'e', tipo: 'parcial', enviado_en: 'x', lineas: [] } }]))
     H.conteoEnviar.mockResolvedValue({ tipo: 'ok', repetido: false, tipo_guardado: 'parcial' })
-    render(<InvConteos rol="owner" usuario="u-otro" soloRevision />)
-    await screen.findByTestId('inv-revision-conteos')
-    expect(H.conteoEnviar).not.toHaveBeenCalled()
-    cleanup(); render(<InvConteos rol="owner" usuario="u-otro" />)
+    render(<InvConteos rol="owner" usuario="u-otro" soloRevision={solo} />)
     expect(await screen.findByTestId('cola-sesion')).toBeTruthy()
     expect(H.conteoEnviar).toHaveBeenCalledOnce()
     localStorage.removeItem(clave)

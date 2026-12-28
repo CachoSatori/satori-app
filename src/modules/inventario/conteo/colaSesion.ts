@@ -6,7 +6,7 @@ import { leerBorrador, leerCatalogo } from './almacenAparato'
 /** Cola del conteo con sesión: aparte de la del aparato sin sesión, por usuario. La clave no cambia: hay aparatos con ella. */
 export const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuario}`
 
-export interface BorradorSesion { local: string; lugar: string; fecha: string; nombre: string; valores: { nombre: string; unidad: string; valor: ValorLinea }[] }
+export interface BorradorSesion { /** Quien se eligió en «¿Quién cuenta?». El aparato nunca guardó con qué usuario se tecleó. */ empleado: string | null; local: string; lugar: string; fecha: string; nombre: string; valores: { nombre: string; unidad: string; valor: ValorLinea }[] }
 
 const PREFIJO = 'inv.conteo.borrador:sesion:'
 const PREFIJO_LISTA = 'inv.conteo.catalogo:sesion:'
@@ -42,6 +42,6 @@ export function borradoresSesion(): BorradorSesion[] {
     const [local, lugar, fecha] = k.slice(PREFIJO.length).split(':')
     const b = local && lugar && fecha ? leerBorrador('sesion', local, lugar, fecha) : null
     const valores = Object.entries(b?.valores ?? {}).filter(([, v]) => resuelto(v)).map(([id, valor]) => ({ ...n.producto(id), valor }))
-    return valores.length > 0 ? [{ local, lugar, fecha, nombre: n.lugar(lugar), valores }] : []
+    return valores.length > 0 ? [{ empleado: b?.empleado_id ?? null, local, lugar, fecha, nombre: n.lugar(lugar), valores }] : []
   }).sort((a, b) => a.fecha.localeCompare(b.fecha))
 }

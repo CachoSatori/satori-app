@@ -54,7 +54,7 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
   }
   return (
     <div className="cnt-modulo" data-testid="inv-conteos">
-      {!soloRevision && <ColaSesion key={usuario} usuario={usuario} />}
+      <ColaSesion key={usuario} usuario={usuario} rol={rol} />
       <div className="cnt-cabecera">
         {locales.length > 1 && (
           <label className="cnt-local">Local{' '}

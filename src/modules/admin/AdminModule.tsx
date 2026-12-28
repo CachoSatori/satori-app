@@ -107,7 +107,10 @@ export default function AdminModule() {
 
       <div style={{ padding: '1.5rem' }}>
         {tab === 'employees' && (
-          <EmployeeList employees={employees} onRefresh={loadData} />
+          <>
+            <button type="button" className="btn-secondary" style={{ marginBottom: '1rem' }} onClick={() => navigate('/empleados')}>Fichas: datos, tarifa y cuenta →</button>
+            <EmployeeList employees={employees} onRefresh={loadData} />
+          </>
         )}
         {tab === 'users' && (
           <UserApprovals employees={employees} currentUserId={profile?.id} onEmployeesChanged={refreshEmployees} />

@@ -1279,6 +1279,12 @@
       "bloque": "operacion4",
       "rama": "claude/horarios-semana",
       "destino": "Horarios del personal, PR 1 (SPEC-horarios-personal del 27-dic, §9): la semana de salón y barra en la app. Tablas nuevas (RLS sin políticas ni grants, todas con local): hor_puestos, empleado_puestos, hor_plantillas, hor_plantilla_turnos, hor_semanas, hor_turnos y hor_cambios (solo inserta). Diez funciones hor_* para authenticated; anon nada. Dos turnos que se pisan y persona inactiva o de otro local frenan; 6 turnos y 1 doble por semana avisan y publicar pide motivo; cambiar una publicada pide motivo y deja rastro. El personal lee solo lo publicado de su local. hor_curva devuelve porcentajes, nunca colones. No reemplaza ninguna función ni toca employees, cash_movements (I5), propinas ni sagrados; no siembra datos; sin pg_net. PR en borrador con firma."
+    },
+    "327": {
+      "nombre": "personal_ficha",
+      "bloque": "operacion4",
+      "rama": "claude/personal-ficha",
+      "destino": "Personal, PR 1 «Ficha interna» (spec v2 del 28-dic): una ficha por persona, ligada a una o varias filas de employees. Tablas nuevas (RLS sin políticas ni grants, todas con local): per_fichas, per_ficha_empleados, per_contratos, per_tarifas (solo inserta), per_banco, salarios_minimos (solo inserta) y per_cambios (solo inserta). Catorce funciones per_* para authenticated; anon nada. Owner y contador ven todo; el manager, su local, sin banco, documentos ni relación; los demás, nada. Una cuenta nueva espera confirmación y nadie confirma la suya. El alta inserta en employees y la baja o la vuelta cambian is_active. No reemplaza ninguna función ni altera tablas; no toca cash_movements (I5), propinas ni sagrados; no siembra datos ni valores de decreto; sin pg_net. Va después de la 326 y necesita la 324. PR en borrador con firma."
     }
   },
   "omitidas": {

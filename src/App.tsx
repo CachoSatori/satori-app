@@ -33,6 +33,7 @@ const InventarioModule  = lazy(() => import('./modules/inventario/InventarioModu
 const FacturasSueltas   = lazy(() => import('./modules/inventario/FacturasSueltas'))
 const ProveedoresModule = lazy(() => import('./modules/proveedores/ProveedoresModule'))
 const RecetarioModule   = lazy(() => import('./modules/recetario/RecetarioModule'))
+const PersonalModule  = lazy(() => import('./modules/personal/PersonalModule'))
 const HorariosModule  = lazy(() => import('./modules/horarios/HorariosModule'))
 const ConteoSesion      = lazy(() => import('./modules/inventario/conteo/ConteoSesionPagina'))
 const ConteoAparato     = lazy(() => import('./modules/inventario/conteo/ConteoAparato'))
@@ -219,6 +220,8 @@ function AppRoutes() {
         <Route path="/inbox"         element={<PrivateRoute roles={['owner','manager','contador','cajero']}><InboxModule /></PrivateRoute>} />
         <Route path="/inbox/share"   element={<Navigate to="/inbox" replace />} />
         <Route path="/mi-rendimiento" element={<PrivateRoute roles={['salonero','barman','barback','runner','cocina','manager','owner']}><MiRendimientoWrap /></PrivateRoute>} />
+        {/* Personal PR 1 (mig 327): la ficha. Dueño y contador, todo; el encargado, su local sin banco ni documentos. Lo decide la base. */}
+        <Route path="/empleados"     element={<PrivateRoute roles={['owner','manager','contador']}><PersonalModule /></PrivateRoute>} />
         <Route path="/admin"    element={<OwnerRoute><AdminModule /></OwnerRoute>} />
         <Route path="/prueba"   element={<OwnerRoute><PruebaModule /></OwnerRoute>} />
         {/* Operación por roles (06-12): métricas propias del salonero. La bandeja de

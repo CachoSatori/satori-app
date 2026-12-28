@@ -6,13 +6,14 @@ import { MODULES, modulosPara, menuPara, barraPara, llevaMenu, MAX_BOTONES_BARRA
 import { entradasVisibles } from '../../modules/ventas/ventasTabs'
 
 const GRILLA_DE_HOY: Record<string, string[]> = {
+  // Personal PR 1 (mig 327): «Empleados», solo owner, manager y contador.
   // Horarios PR 1 (mig 324): todos los roles con local; el personal ve solo lo publicado.
   // Pulso (fase 1, SPEC-feed-pulso §8): solo gerencia, antes de Ventas. El personal no lo ve.
   // Proveedores PR 5: owner, manager y contador (el cajero entra por Caja → «Proveedores», D-7 a).
   // Recetario PR 1 (SPEC-recetario-consumo-por-producto): owner, manager y contador, después de Inventario.
-  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
-  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
-  contador:  ['resumen', 'semana', 'reporte-mensual', 'horarios', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'club', 'finanzas'],
+  owner:     ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'empleados', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops', 'admin', 'prueba'],
+  manager:   ['resumen', 'semana', 'reporte-mensual', 'mi-rendimiento', 'horarios', 'empleados', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'clientes', 'club', 'finanzas', 'sops'],
+  contador:  ['resumen', 'semana', 'reporte-mensual', 'horarios', 'empleados', 'cash', 'tips', 'pulso', 'dashboard', 'inventario', 'recetario', 'proveedores', 'club', 'finanzas'],
   cajero:    ['horarios', 'cash', 'tips', 'clientes', 'club', 'sops'],
   salonero:  ['mi-rendimiento', 'horarios', 'sops'],
   barman:    ['mi-rendimiento', 'horarios', 'sops'],

@@ -110,9 +110,24 @@ Van después de mergear el PR que trae esto. Un agente te guía: hacés uno, avi
 |---|---|---|
 | Un `STAGING_…`, `POLICY_AUD` o `TEAM_DOMAIN` en `satori-club-api`, o `CLUB_API_STAGING` en `satori-club` | Nada: ahí nadie los lee | Se borra con calma |
 | La puerta en la dirección de los clientes (paso 4) | El portal les pide un correo | **Urgente:** Zero Trust → Access controls → Applications → borrar **esa** aplicación, con el agente mirando. Vuelve solo |
-| `CLUB_WEB_KEY` en el Supabase de los clientes | El portal sigue; fallan los pases de Google Wallet | **Urgente:** el valor anterior no se puede leer. Clave nueva en `satori-club-api` y en ese Supabase, y su huella en la base, todo seguido y con tu firma |
+| `CLUB_WEB_KEY` en el Supabase de los clientes | El portal sigue; fallan los pases de Google Wallet | **Urgente:** el valor anterior no se puede leer, así que va una clave nueva, **en el orden de abajo** |
 | `CLUB_PASE_SYNC_KEY` en el Supabase de los clientes | El portal sigue; los pases de las bajas no se vencen solos | Clave nueva en los dos lugares, con tu firma |
-| `CLUB_WEB_ORIGIN` en el Supabase de los clientes | Los pases nuevos salen con la dirección de prueba | **Urgente:** volver a poner la dirección del Club, con tu firma |
+| `CLUB_WEB_ORIGIN` en el Supabase de los clientes | El portal sigue; no se pueden agregar pases de Google Wallet: el botón da error (502). No sale ningún pase con la dirección cambiada | **Urgente:** volver a poner la dirección del Club, con tu firma |
+
+**Clave nueva sin cortar el portal.** No se usa `club_web_clave_cargar`: anula la anterior en el momento y el portal queda cortado hasta cambiar el Worker. Mientras las dos huellas están activas,
+sirven las dos claves. En prod, los dos SQL llevan **firma del dueño y los corre el coordinador**; el dueño solo genera la clave, la pega y pasa la huella.
+1. Coordinador: sumar la huella nueva, sin anular la vieja.
+   ```sql
+   insert into public.club_web_clave (sha256) values ('<huella nueva>') on conflict (sha256) do update set revocada_en = null;
+   ```
+2. Dueño: pegar la clave nueva como `CLUB_WEB_KEY` en el Worker y en el Supabase del mismo proyecto.
+3. Comprobar que abre un portal y que el botón de Google Wallet responde. Si algo falla, parar: la vieja sigue activa.
+4. Coordinador: recién ahí, anular la vieja. Si la nueva no está activa, no cambia nada.
+   ```sql
+   update public.club_web_clave set revocada_en = now()
+    where revocada_en is null and sha256 <> '<huella nueva>'
+      and exists (select 1 from public.club_web_clave where sha256 = '<huella nueva>' and revocada_en is null);
+   ```
 
 ## 4. Lo que hace un agente
 - **Sin pedir nada:** revisar que quedó bien (§5) con lecturas.
@@ -124,6 +139,8 @@ Van después de mergear el PR que trae esto. Un agente te guía: hacés uno, avi
     select public.club_web_clave_cargar('<huella>')
      where not exists (select 1 from public.club_web_clave where revocada_en is null);   -- tiene que dar 1
     ```
+    El 28-dic la tabla de staging estaba vacía: carga bien. **Si no devuelve filas, ya hay una clave activa:** parar y volver a mirar la referencia del proyecto. Si no es la de staging, no se sigue. Si lo
+    es, ver quién usa esa clave y seguir «Clave nueva sin cortar el portal» (§3), con `STAGING_CLUB_WEB_KEY` en el Worker de prueba.
   - Cargar la dirección nueva (igual a `CLUB_WEB_ORIGIN`; los QR con la dirección anterior dejan de leerse en la app de staging). Va después de la huella, que existe solo en staging: en prod no cambia
     ninguna fila.
     ```sql

@@ -432,7 +432,7 @@ export default function CashPendientes({ movements, sessions, suppliers, credits
                             {!g.esPropinas && <SenalCruce movimientoId={r.id} conc={cruce.conc} app={cruce.app} onDeshecho={cruce.recargar} />}
                             {!g.esPropinas && <AvisoSuelto suelto={cruce.soltadas.get(r.id)} />}
                             {!g.esPropinas && movById.get(r.id) && (
-                              <SugerenciaGrupo pago={movById.get(r.id)!} conc={cruce.conc} exactas={cruce.exactas} />
+                              <SugerenciaGrupo pago={{ ...movById.get(r.id)!, fecha: r.fecha }} conc={cruce.conc} exactas={cruce.exactas} />
                             )}
                           </td>
                           <td style={{ textAlign: 'center' }}>

@@ -77,8 +77,8 @@ function BotonConfirmar({ estado, onClick }: { estado: EstadoFila | undefined; o
   )
 }
 
-/** «Calza con su factura electrónica · Confirmar» o «Hay dos pagos iguales…» (mig 264), «Este pago cubre N facturas · Confirmar» o «varias
- *  combinaciones: revisalo». Solo sugiere. */
+/** «Calza con su factura electrónica · Confirmar» o «Hay dos pagos iguales…» (mig 264), «Este pago cubre N facturas · Confirmar» (solo si la
+ *  suma es exacta y única; si no, no dice nada). Solo sugiere. */
 export function SugerenciaGrupo({ pago, conc, exactas = null }: {
   pago: PagoParaAgrupar; conc: Conciliacion | null; exactas?: Map<string, ParExacto> | null
 }) {
@@ -107,13 +107,6 @@ export function SugerenciaGrupo({ pago, conc, exactas = null }: {
       <div data-sugerencia-grupo="exacta" style={{ fontSize: '0.68rem', color: 'var(--c-teal)', marginTop: 2 }}>
         Calza con su factura electrónica ({monto(s.esperado, s.moneda)}{dia ? `, del ${dia}` : ''}).{' '}
         <BotonConfirmar estado={estado} onClick={confirmarExacta} />
-      </div>
-    )
-  }
-  if (s.tipo === 'varias') {
-    return (
-      <div data-sugerencia-grupo="varias" style={{ fontSize: '0.68rem', color: 'var(--c-azul)', marginTop: 2 }}>
-        Varias combinaciones de facturas electrónicas calzan con este pago: revisalo en Inventario → 🔗 Cruce de compras.
       </div>
     )
   }

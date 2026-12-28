@@ -4,7 +4,7 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible,
+  avisosCompras, fichasProveedor, gemelaDe, MAX_LIBRES_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible,
   senalPendiente,
   sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
@@ -154,16 +154,16 @@ describe('senalPendiente (lo que ve quien paga)', () => {
 })
 
 describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
-  const pago = { id: 'm1', supplier_id: 'sup-7', location_id: 'local-a', amount_crc: 25000 }
+  const pago = { id: 'm1', supplier_id: 'sup-7', location_id: 'local-a', amount_crc: 25000, fecha: '2026-11-25' }
   const fe = (id: string, esperado: number, o: Partial<ComprobanteCruce> = {}) =>
     comp({ id, supplier_id: 'sup-7', esperado, fecha_emision: `2026-11-${10 + id.length}`, ...o })
-  it('una sola combinación que suma el pago → la sugiere, con la diferencia', () => {
-    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15030), fe('ccc', 7000)] }))
-    expect(s).toEqual({ tipo: 'una', ids: ['a', 'bb'], suma: 25030, moneda: 'CRC', diferencia: -30 })
+  it('una sola combinación que suma el pago → la sugiere', () => {
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), fe('ccc', 7000)] }))
+    expect(s).toEqual({ tipo: 'una', ids: ['a', 'bb'], suma: 25000, moneda: 'CRC', diferencia: 0 })
   })
-  it('dos combinaciones posibles → «varias» (no elige)', () => {
+  it('regla 1: dos combinaciones exactas → nada (no elige)', () => {
     const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), fe('ccc', 15000)] }))
-    expect(s.tipo).toBe('varias')
+    expect(s).toEqual({ tipo: 'ninguna' })
   })
   it('no mira otras FE: de otro proveedor, otro local, ya pagadas por su foto o por otro grupo, anuladas, otra moneda, o una sola', () => {
     const otras = [
@@ -180,37 +180,64 @@ describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
     expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [...base, fe('g', 1, { pago_via: 'grupo', pago_movimiento: 'm1' })] }))).toEqual({ tipo: 'ninguna' })
     expect(sugerirPagoAgrupado({ ...pago, supplier_id: null }, conc({ comprobantes: base }))).toEqual({ tipo: 'ninguna' })
   })
-  it('fuera del margen (1 % o ₡100) no calza', () => {
-    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('a', 10000), fe('bb', 14700)] }))).toEqual({ tipo: 'ninguna' })
+  const con = (...comprobantes: ComprobanteCruce[]) => sugerirPagoAgrupado(pago, conc({ comprobantes })).tipo
+  it('regla 1: ₡1 de diferencia sí, ₡2 no (para arriba y para abajo)', () => {
+    expect(con(fe('a', 10000), fe('bb', 15001))).toBe('una')
+    expect(con(fe('a', 10000), fe('bb', 14999))).toBe('una')
+    expect(con(fe('a', 10000), fe('bb', 15002))).toBe('ninguna')
+    expect(con(fe('a', 10000), fe('bb', 14998))).toBe('ninguna')
   })
-  it(`más de ${MAX_CANDIDATAS_GRUPO} facturas candidatas → revisión a mano (no prueba combinaciones sin fin)`, () => {
-    const muchas = Array.from({ length: MAX_CANDIDATAS_GRUPO + 1 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
-    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: muchas })).tipo).toBe('varias')
+  it('regla 3: la suma da exacta pero una factura sola también calza (1 % o ₡100) → nada', () => {
+    expect(con(fe('a', 10000), fe('bb', 15000), fe('ccc', 24800))).toBe('ninguna')
+    expect(con(fe('a', 10000), fe('bb', 15000), fe('ccc', 24700))).toBe('una')   // 300 > 1 %: ya no calza sola
+    // monto chico: manda el mínimo de ₡100
+    const chico = (sola: number) => sugerirPagoAgrupado({ ...pago, amount_crc: 1000 }, conc({ comprobantes: [fe('a', 400), fe('bb', 600), fe('ccc', sola)] })).tipo
+    expect(chico(1100)).toBe('ninguna')
+    expect(chico(1101)).toBe('una')
+  })
+  it('regla 4: todas de la fecha del pago o anteriores; una posterior o sin fecha → nada', () => {
+    const b = (fecha_emision: string | null) => con(fe('a', 10000), fe('bb', 15000, { fecha_emision }))
+    expect(b('2026-11-25')).toBe('una')
+    expect(b('2026-11-26')).toBe('ninguna')
+    expect(b(null)).toBe('ninguna')
+    expect(sugerirPagoAgrupado({ ...pago, fecha: null }, conc({ comprobantes: [fe('a', 10000), fe('bb', 15000)] })).tipo).toBe('ninguna')
+  })
+  it('regla 4: una factura posterior que no es de la combinación no molesta; si arma otra suma exacta, sí (regla 1)', () => {
+    expect(con(fe('a', 10000), fe('bb', 15000), fe('ccc', 7000, { fecha_emision: '2026-11-26' }))).toBe('una')
+    expect(con(fe('a', 10000), fe('bb', 15000), fe('ccc', 15000, { fecha_emision: '2026-11-26' }))).toBe('ninguna')
+  })
+  it('regla 2: con 8 facturas libres propone; con 9 no, aunque la combinación sea única', () => {
+    // a + bb = 25.000; las de relleno son muy grandes para entrar en la suma
+    const libres = (n: number) => [fe('a', 10000), fe('bb', 15000), ...Array.from({ length: n - 2 }, (_, i) => fe(`r${i}`, 90000 + i))]
+    expect(MAX_LIBRES_GRUPO).toBe(8)
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: libres(8) }))).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
+    expect(sugerirPagoAgrupado(pago, conc({ comprobantes: libres(9) }))).toEqual({ tipo: 'ninguna' })
   })
   // mig 264: la pareja exacta 1 a 1 (de la base) gana sobre las combinaciones
   const ex = (movimiento: string, comprobante: string, o: Partial<ParExacto> = {}): ParExacto =>
     ({ movimiento, comprobante, moneda: 'CRC', monto: 25000, esperado: 24999.6, dias: 1, fecha_pago: '2026-11-11', fecha_fe: '2026-11-12',
        tipo: 'exacta', n_pagos: 1, ...o })
-  it('264: con su pareja exacta → «exacta», aunque haya más de 14 FE libres (antes: «varias» sin probar nada)', () => {
-    const muchas = Array.from({ length: MAX_CANDIDATAS_GRUPO + 1 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
+  it('264: con su pareja exacta → «exacta», aunque haya 15 FE libres', () => {
+    const muchas = Array.from({ length: 15 }, (_, i) => fe('f'.repeat(i + 1), 1000 + i))
     const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [...muchas, fe('z', 24999.6)] }), new Map([['m1', ex('m1', 'z')]]))
     expect(s).toEqual({ tipo: 'exacta', id: 'z', esperado: 24999.6, moneda: 'CRC', fecha_fe: '2026-11-12', diferencia: 25000 - 24999.6 })
   })
   it('264: la pareja de la base ya no está libre en el cruce → no se ofrece (sigue la regla de siempre)', () => {
-    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('z', 24999.6, { pago_via: 'grupo', pago_movimiento: 'm9' }), fe('a', 10000), fe('bb', 15030)] }),
+    const s = sugerirPagoAgrupado(pago, conc({ comprobantes: [fe('z', 24999.6, { pago_via: 'grupo', pago_movimiento: 'm9' }), fe('a', 10000), fe('bb', 15000)] }),
                                   new Map([['m1', ex('m1', 'z')]]))
     expect(s.tipo).toBe('una')
   })
   it('264: una FE que es pareja exacta de OTRO pago no entra a las combinaciones de este', () => {
     const c = conc({ comprobantes: [fe('a', 10000), fe('bb', 15000), fe('ccc', 15000)] })
-    expect(sugerirPagoAgrupado(pago, c).tipo).toBe('varias')
+    expect(sugerirPagoAgrupado(pago, c).tipo).toBe('ninguna')
     expect(sugerirPagoAgrupado(pago, c, new Map([['m2', ex('m2', 'ccc')]]))).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
   })
   it('264: empate (dos pagos iguales a la misma distancia) → no ofrece pareja ni combinaciones con esa FE', () => {
     const c = conc({ comprobantes: [fe('z', 24999.6), fe('a', 10000), fe('bb', 15000)] })
     const e = new Map([['m1', ex('m1', 'z', { tipo: 'empate', n_pagos: 2 })], ['m2', ex('m2', 'z', { tipo: 'empate', n_pagos: 2 })]])
     expect(sugerirPagoAgrupado(pago, c, e)).toEqual({ tipo: 'empate', id: 'z', n: 2 })
-    expect(sugerirPagoAgrupado({ ...pago, id: 'm3' }, c, e)).toMatchObject({ tipo: 'una', ids: ['a', 'bb'] })
+    // regla 3: a un tercer pago igual tampoco se le ofrece un grupo: la FE sola calza, aunque sea pareja de otro
+    expect(sugerirPagoAgrupado({ ...pago, id: 'm3' }, c, e)).toEqual({ tipo: 'ninguna' })
   })
   it('264: parsearPagoExactas descarta filas incompletas o repetidas y no inventa', () => {
     const m = parsearPagoExactas({ pares: [
@@ -228,6 +255,12 @@ describe('sugerirPagoAgrupado (solo sugiere; confirma quien paga)', () => {
     const s = sugerirPagoAgrupado({ ...pago, amount_crc: 0, amount_usd: 300 },
       conc({ comprobantes: [fe('a', 100, { moneda: 'USD' }), fe('bb', 200, { moneda: 'USD' })] }))
     expect(s).toMatchObject({ tipo: 'una', moneda: 'USD', suma: 300 })
+  })
+  it('regla 1 en dólares: US$0,01 de diferencia sí, US$0,02 no', () => {
+    const usd = (b: number) => sugerirPagoAgrupado({ ...pago, amount_crc: 0, amount_usd: 300.3 },
+      conc({ comprobantes: [fe('a', 100.1, { moneda: 'USD' }), fe('bb', b, { moneda: 'USD' })] })).tipo
+    expect([usd(200.2), usd(200.21), usd(200.19)]).toEqual(['una', 'una', 'una'])
+    expect([usd(200.22), usd(200.18)]).toEqual(['ninguna', 'ninguna'])
   })
 })
 

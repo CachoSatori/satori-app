@@ -5,7 +5,7 @@
 // haciendo exactamente lo mismo (pagar no depende del cruce) y sin rol de gerencia no se pide nada. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { CashMovement } from '../../shared/types/database'
+import type { CashMovement, CashSession } from '../../shared/types/database'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, exactas: null as unknown, app: new Set<string>(), soltadas: new Map<string, unknown>(), errorUnir: null as string | null }))
@@ -106,18 +106,36 @@ describe('CashPendientes — estado del cruce de la FE en cada pendiente (mig 20
   })
 })
 
+describe('CashPendientes — pago de varias facturas: la fecha del pago es la de la lista (la del turno)', () => {
+  // registrado el 26-nov a las 00:30 CR, en el turno del 25; c30 es del 26
+  const pintarTurno = (fechaFe: string) => {
+    H.conc = { ...C, comprobantes: [fe({ id: 'c29', esperado: 10000 }), fe({ id: 'c30', esperado: 15000, fecha_emision: fechaFe })] }   // m1 trae «✓ Conciliada»: avisa que el cruce ya se pintó
+    const m = mov({ id: 'm3', description: 'Pago semanal', amount_crc: 25000, supplier_id: 'sup-7', session_id: 's1', created_at: '2026-11-26T06:30:00Z' })
+    const s = { id: 's1', session_date: '2026-11-25', shift_type: 'Día' } as unknown as CashSession
+    render(<CashPendientes movements={[movs[0], m]} sessions={[s]} suppliers={[]} credits={[]} applications={[]} onRefresh={vi.fn()} rol="manager" />)
+  }
+  it('factura del día del turno: propone', async () => {
+    pintarTurno('2026-11-25')
+    expect(await screen.findByText(/Este pago cubre 2 facturas/)).toBeTruthy()
+  })
+  it('factura posterior al día del turno: no propone', async () => {
+    pintarTurno('2026-11-26')
+    await screen.findByText('✓ Conciliada')
+    expect(document.querySelector('[data-sugerencia-grupo]')).toBeNull()
+  })
+})
+
 describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
-  // m3 (₡25.000) tiene su FE exacta c31 (₡24.999,62, del 8/12); con 15 FE libres más del proveedor, antes decía «varias»
+  // m3 (₡25.000) tiene su FE exacta c31 (₡24.999,62, del 8/12); con 15 FE libres más del proveedor, las combinaciones no cuentan
   const muchas = Array.from({ length: 15 }, (_, i) => fe({ id: `x${i}`, esperado: 1000 + i, fecha_emision: '2026-12-01' }))
   const conExacta = (): Conciliacion => ({ ...C, comprobantes: [...C.comprobantes, ...muchas, fe({ id: 'c31', esperado: 24999.62, fecha_emision: '2026-12-08' })] })
   const par = { movimiento: 'm3', comprobante: 'c31', moneda: 'CRC', monto: 25000, esperado: 24999.62, dias: 1, fecha_pago: '2026-12-07', fecha_fe: '2026-12-08',
                 tipo: 'exacta' as const, n_pagos: 1 }
-  it('la pareja exacta gana sobre «varias combinaciones» y se confirma con un toque (no paga)', async () => {
+  it('la pareja exacta gana sobre las combinaciones y se confirma con un toque (no paga)', async () => {
     H.conc = conExacta()
     H.exactas = new Map([['m3', par]])
     pintar('manager')
     expect(await screen.findByText(/Calza con su factura electrónica \(₡25\.000, del 8\/12\)/)).toBeTruthy()
-    expect(screen.queryByText(/Varias combinaciones/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
     await waitFor(() => expect(cruce.confirmarPagoExacto).toHaveBeenCalledWith('m3'))
     expect(cruce.confirmarPagoGrupo).not.toHaveBeenCalled()
@@ -133,11 +151,12 @@ describe('CashPendientes — pareja exacta 1 a 1 (mig 264)', () => {
     expect(screen.queryByRole('button', { name: 'Confirmar' })).toBeNull()
     expect(screen.queryByText(/Calza con su factura/)).toBeNull()
   })
-  it('sin las parejas (solo se pudo leer el cruce): la pantalla queda como antes', async () => {
+  it('sin las parejas (solo se pudo leer el cruce) y con muchas facturas libres: no dice nada', async () => {
     H.conc = conExacta()
     pintar('manager')
-    expect(await screen.findByText(/Varias combinaciones/)).toBeTruthy()
-    expect(document.querySelector('[data-sugerencia-grupo="exacta"]')).toBeNull()
+    await screen.findByText('✓ Conciliada')
+    expect(document.querySelector('[data-sugerencia-grupo]')).toBeNull()
+    expect(screen.queryByText(/combinaciones/)).toBeNull()
   })
 })
 

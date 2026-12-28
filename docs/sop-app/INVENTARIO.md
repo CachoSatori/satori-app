@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **«Lo pesé» y «¿Son N paquetes?»** (solo pantalla, sin migración; PR en borrador): en Satori Conteo se teclea el peso y la app lo pasa a paquetes (6.16, Tarea 4). Verificada contra la rama `claude/conteo-pesar-paquetes` (28/12/2026); `verificado_en_commit` = `91b6c0a5`.
 > **Contar más rápido** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, lista y teclado lado a lado en la tablet horizontal, «Listo ›» sin espera, «Muy distinto: mirar» en la fila y «Guardar a medias» a la vista (6.16, Tarea 4). Verificada contra la rama `claude/conteo-rapido` (27/12/2026); `verificado_en_commit` = `2596eb41`.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.
 > **«Se compra y no se cuenta»** (solo lectura, sin migración; PR en borrador): en «🗂 Ver conteos» → «Consumo», arriba (6.16, Tarea 7 ter). Verificada contra la rama `claude/se-compra-y-no-se-cuenta` (22/12/2026); `verificado_en_commit` = `c0a0d401`.

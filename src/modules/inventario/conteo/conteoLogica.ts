@@ -6,7 +6,7 @@
 //     pregunta al confirmar cada valor; si dijo «fuera», la línea no sale sin «Sí, son N». Sin señal, la línea sale y el
 //     servidor responde «a_confirmar» (ver colaConteo).
 //   · «¿Son gramos?» (unidad g con un número chico: ¿contó en kilos?) tampoco se manda sin respuesta, ni (287)
-//     «¿Contaste en gramos?» (paquete de 5 kg con 22 540 tecleado).
+//     «¿Son N paquetes?» (paquete de 5 kg con 22 540 tecleado).
 //   · El aparato NUNCA ve stock, costo ni proveedor: el parser del catálogo copia solo los campos permitidos, aunque
 //     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
 //   · La fecha del conteo la pone la base (conteo a la APERTURA, D-G22-2): acá solo viaja la hora del envío.
@@ -96,7 +96,11 @@ export interface ValorLinea {
   fuera_confirmado: boolean
   /** 302: «No está en este lugar». Con esto `cantidad` es null: no es un 0 ni viaja como línea. */
   no_esta?: true
+  /** De dónde salió, si no se tecleó tal cual («+ Sumar», «Lo pesé»). Para `propuestaPeso`. Solo vive en el aparato: no viaja. */
+  de?: Origen
 }
+/** El número que se tecleó y, si se sumó, lo que ya había. */
+export interface Origen { n: number; antes: ValorLinea | null }
 export const VACIO: ValorLinea = Object.freeze({
   cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false,
 }) as ValorLinea
@@ -249,44 +253,85 @@ export function unidadTexto(p: ProductoConteo): string {
 }
 
 /**
- * Piso del aviso «¿Contaste en gramos?». Se pregunta cuando lo tecleado es al menos el contenido de UN paquete en
- * gramos/ml (22 540 en un paquete de 5000 g): como paquetes, un número así no aparece en un lugar del restaurante; como
- * gramos, sí. El piso de 100 evita preguntar en paquetes chicos (sobres de 10 g: 20 o 50 sobres son normales).
+ * ¿Ese número puede ser de paquetes? Se pregunta si pasa cualquiera de los dos topes:
+ *   · es al menos el contenido de UN paquete (22 540 en uno de 5000 g). El piso de 100 evita preguntar en paquetes chicos
+ *     (sobres de 10 g: 20 o 50 sobres son normales);
+ *   · juntos pesarían 100 kg o más, o 100 L o más, en un solo lugar (28-dic: 235 de 2268 g, 540 de 1000 g, 12,5 cubetas de 20 L).
+ *     En los conteos reales de diciembre lo más grande bien contado dio 78; lo más chico mal contado, 250.
  */
 export const PISO_PAQUETE = 100
+export const TOPE_LUGAR = 100_000
 /** Se cuenta por paquete/botella/litro con contenido en g o ml: el aviso aplica. La unidad g (o ml) ya cuenta en gramos. */
 const porPaquete = (p: ProductoConteo): p is ProductoConteo & { unidad_base: 'g' | 'ml'; contenido_base: number } =>
   (p.unidad_base === 'g' || p.unidad_base === 'ml') && typeof p.contenido_base === 'number' && p.contenido_base > 1
   && !['g', 'ml'].includes(p.unidad.trim().toLowerCase())
 /** Desde qué número se pregunta (null = este producto no lleva el aviso, p. ej. catálogo viejo sin contenido). */
-export const umbralPaquete = (p: ProductoConteo): number | null => (porPaquete(p) ? Math.max(p.contenido_base, PISO_PAQUETE) : null)
-/** ¿Hay que preguntar «¿Contaste en gramos?»? No bloquea: con «Sí, son N» queda respondido (gramos_confirmado). */
+export const umbralPaquete = (p: ProductoConteo): number | null =>
+  (porPaquete(p) ? Math.min(Math.max(p.contenido_base, PISO_PAQUETE), TOPE_LUGAR / p.contenido_base) : null)
+const dudoso = (n: number, p: ProductoConteo): boolean => { const u = umbralPaquete(p); return u !== null && n >= u }
+/** ¿Hay que preguntar «¿Son N paquetes?»? No bloquea: con «Sí, son N» queda respondido (gramos_confirmado). */
 export function pidePaquete(v: ValorLinea, p: ProductoConteo): boolean {
-  const u = umbralPaquete(p)
-  return u !== null && v.cantidad !== null && !v.gramos_confirmado && v.cantidad >= u
+  return v.cantidad !== null && !v.gramos_confirmado && dudoso(v.cantidad, p)
+}
+
+// ── «Lo pesé» / «Lo medí» (28-dic) ───────────────────────────────────────────────────────────────────────────────────
+export type Medida = 'g' | 'kg' | 'ml' | 'L'
+const FACTOR: Readonly<Record<Medida, number>> = { g: 1, kg: 1000, ml: 1, L: 1000 }
+/** En qué se puede decir lo pesado o medido; la primera es la que se propone (en envases de 10 L o más, litros). Vacío: no aplica. */
+export function medidasDe(p: ProductoConteo): readonly Medida[] {
+  if (!porPaquete(p)) return []
+  if (p.unidad.trim().toLowerCase() === 'litro') return ['ml']      // ya se cuenta en litros
+  const [chica, grande]: [Medida, Medida] = p.unidad_base === 'g' ? ['g', 'kg'] : ['ml', 'L']
+  return p.contenido_base >= 10_000 ? [grande, chica] : [chica, grande]
+}
+/**
+ * Lo pesado → cuántos paquetes son (1500 g de uno de 1 kg → 1,5). Tres decimales, como el teclado: en uno de 5 kg el redondeo es
+ * de 2,5 g como mucho. Algo que hay nunca queda en 0 (0 es «no hay»): lo mínimo es 0,001. null: no entra en la base.
+ */
+export function enPaquetes(n: number, m: Medida, p: ProductoConteo): number | null {
+  if (!porPaquete(p)) return null
+  const c = Math.round(n * FACTOR[m] / p.contenido_base * 1000) / 1000
+  return c >= 1_000_000 ? null : n > 0 ? Math.max(c, 0.001) : 0
+}
+/**
+ * En el aviso: lo tecleado, leído como peso («Son 1500 g: guardar 1,5»). En gramos o ml, salvo que así no llegue ni a la centésima
+ * parte de un paquete (12,5 en una cubeta de 20 L): ahí son kilos o litros. Si se estaba sumando, se convierte SOLO lo sumado
+ * (3 + 1500 g = 4,5). null: no hay una lectura que sirva.
+ */
+export function propuestaPeso(v: ValorLinea, p: ProductoConteo): { texto: string; valor: ValorLinea } | null {
+  if (v.cantidad === null || !porPaquete(p)) return null
+  const { n, antes } = v.de ?? { n: v.cantidad, antes: null }
+  if (antes && !dudoso(n, p)) return null
+  const chica = n / p.contenido_base >= 0.01
+  const m: Medida = p.unidad_base === 'g' ? (chica ? 'g' : 'kg') : (chica ? 'ml' : 'L')
+  const c = enPaquetes(n, m, p)
+  if (c === null) return null
+  const nuevo: ValorLinea = { ...VACIO, cantidad: c }
+  const valor = antes ? sumarValores(antes, nuevo, admiteFraccion(p)) : nuevo
+  if (valor.cantidad === v.cantidad || pidePaquete(valor, p)) return null
+  return { texto: `${numeroTexto(n)} ${m}`, valor }
 }
 const PLURAL: Readonly<Record<string, [string, string]>> = {
   ud: ['ud', 'ud'], paquete: ['paquete', 'paquetes'], botella: ['botella', 'botellas'],
   cubeta: ['cubeta', 'cubetas'], litro: ['litro', 'litros'], galon: ['galón', 'galones'], 'galón': ['galón', 'galones'],
 }
-const FEMENINO = new Set(['botella', 'cubeta'])
 const esUd = (u: string): boolean => u.trim().toLowerCase() === 'ud'
 /** «paquete»/«paquetes», «botella»/«botellas»… para el aviso. */
 export function nombreUnidad(unidad: string, n: number | null): string {
   const par = PLURAL[unidad.trim().toLowerCase()] ?? [unidad, unidad]
   return n === 1 ? par[0] : par[1]
 }
-/** Textos del aviso «¿Contaste en gramos?» (título, explicación y botón de confirmar). */
-export function textoPaquete(p: ProductoConteo, cantidad: number | null): { titulo: string; cuerpo: string; si: string } {
-  const ml = p.unidad_base === 'ml'
-  const uno = nombreUnidad(p.unidad, 1)
+/** Textos del aviso (título, explicación y botón de confirmar). El título pregunta lo mismo que contesta «Sí, son N». */
+export function textoPaquete(p: ProductoConteo, v: ValorLinea): { titulo: string; cuerpo: string; si: string } {
+  const nombre = (n: number | null) => (esUd(p.unidad) ? (n === 1 ? 'unidad' : 'unidades') : nombreUnidad(p.unidad, n))
+  const antes = v.de?.antes?.cantidad ?? null
+  const sumado = antes === null || v.cantidad === null ? null : Math.round((v.cantidad - antes) * 1000) / 1000
+  const son = (n: number | null) => `${numeroTexto(n)} ${nombre(n)}`
   return {
-    titulo: ml ? '¿Contaste en mililitros?' : '¿Contaste en gramos?',
-    // «ud» puede ser paquete, lata o unidad: texto neutro («cada ud es de 350 ml»), sin inventar «paquete»
-    cuerpo: esUd(p.unidad)
-      ? `Este producto se cuenta por unidad: cada ud es de ${contenidoTexto(p)}. Poné cuántas unidades hay.`
-      : `Este producto se cuenta por ${uno} de ${contenidoTexto(p)}. Poné ${FEMENINO.has(uno) ? 'cuántas' : 'cuántos'} ${nombreUnidad(p.unidad, 2)} hay.`,
-    si: `Sí, son ${numeroTexto(cantidad)} ${nombreUnidad(p.unidad, cantidad)}`,
+    titulo: sumado === null ? `¿Son ${son(v.cantidad)}?` : `¿Sumaste ${son(sumado)}?`,
+    // «ud» puede ser paquete, lata o frasco: «unidad», sin inventar «paquete»
+    cuerpo: `Cada ${nombre(1)} es de ${contenidoTexto(p)}.${sumado === null ? '' : ` Ya había ${numeroTexto(antes)}.`}`,
+    si: `Sí, son ${son(v.cantidad)}`,
   }
 }
 

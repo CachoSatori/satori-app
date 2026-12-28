@@ -415,3 +415,9 @@
 @media (max-height: 699px) { .cnt-al-lado .cnt-hoja { --cnt-tecla: 44px; --cnt-menos: 4px; } }
 /* «‹ Lugares»: 44 px para el dedo */
 .cnt-encabezado > .cnt-link { min-height: 44px; padding: 0 0.75rem 0 0; }
+
+/* «Lo pesé» / «Lo medí» (28-dic): en el renglón de ¼ ½ ¾, del mismo alto. Las teclas no se mueven. */
+.cnt-fracciones { display: flex; align-items: center; gap: 0.35rem; flex: 1; min-width: 0; height: 100%; }
+.cnt-hoja .cnt-tecla.cnt-lo-pese { flex: 0 0 auto; padding: 0 0.6rem; font-size: 0.95rem; border-color: var(--c-oro); color: var(--c-oro-texto); }
+.cnt-fila-fracciones > .cnt-tecla.chica { font-size: 1rem; }
+.cnt-equivale { font-size: 1.1rem; color: var(--c-oro-texto); }

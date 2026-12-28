@@ -566,6 +566,34 @@ export function nuevoDesdeLinea(l0: LineaFe, ctx: Contexto): NuevoProducto {
   }
 }
 
+/**
+ * Los productos del local que más se parecen a la línea, para ofrecerlos en la pregunta «¿Qué producto es?» (28-dic). Es una ayuda
+ * para elegir, no una propuesta: pesa el nombre (`similitud`), y el mismo CABYS ya asociado suma. Sin nada en común, no se ofrece.
+ */
+export function parecidos(l0: LineaFe, ctx: Pick<Contexto, 'productos' | 'reglas'>, n = 3): ProductoCat[] {
+  const l = conDetalleSinCodigo(l0)
+  const D = palabras(l.detalle)
+  const cab = recortar(l.cabys)
+  const mismoCabys = new Set(cab ? ctx.reglas.filter(r => r.location_id === l.location_id && recortar(r.cabys) === cab).map(r => r.producto_id) : [])
+  return ctx.productos.filter(p => p.location_id === l.location_id)
+    .map(p => ({ p, s: diceDe(D, palabrasDe(p)) + (mismoCabys.has(p.id) ? 0.25 : 0) })).filter(x => x.s > 0)
+    .sort((a, b) => b.s - a.s || a.p.nombre.localeCompare(b.p.nombre) || a.p.id.localeCompare(b.p.id)).slice(0, n).map(x => x.p)
+}
+/**
+ * El factor con que ese producto entra siempre para la MISMA unidad de factura en el local: el de las reglas de ese proveedor; si no
+ * hay, el de los demás. null si no hay reglas o no coinciden entre ellas (no hay una costumbre que contradecir). Solo se compara: no
+ * cambia el factor propuesto.
+ */
+export function factorDeCostumbre(l: LineaFe, productoId: string, reglas: readonly ReglaProducto[]): number | null {
+  const u = unidadLlave(l.unidad, l.unidad_comercial)
+  const suyas = reglas.filter(r => r.location_id === l.location_id && r.producto_id === productoId && normalizar(r.unidad) === u)
+  const delProv = suyas.filter(r => r.proveedor === l.proveedor)
+  const fs = new Set((delProv.length ? delProv : suyas).map(r => r.factor))
+  return fs.size === 1 ? [...fs][0] : null
+}
+/** 28-dic: la app propone crear un producto y nadie lo confirmó todavía: es una pregunta, no una respuesta. */
+export const nuevoSinConfirmar = (p: Propuesta): boolean => p.tipo === 'nuevo' && p.origen === 'nuevo'
+
 /** La línea con el detalle sin el código del proveedor (ronda 2): para comparar nombres, proponer y leer la descripción. */
 const conDetalleSinCodigo = (l: LineaFe): LineaFe => {
   const d = sinCodigo(l.detalle, l.codigo)

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { ProductoCat } from './costos'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, sinCodigo, factorPara, factorUnidad, limpiarNombre, llave, normalizarLlave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
+  aConfirmarPorDescripcion, aConfirmarPorFactor, aConfirmarPorPresentacion, coincideNombre, esServicio, factorContraDescripcion, nombreNuevo, otraPresentacion, palabras, parecidos, sinCodigo, factorDeCostumbre, factorPara, factorUnidad, limpiarNombre, llave, normalizarLlave, normalizar, nuevoDesdeLinea, propuestaCompleta, similitud, sugerirLinea, tamanoDelNombre,
   unidadLlave, unidadPropuesta, UMBRAL_CABYS_PROPONE, unidadSueltaConContenido, vistaPrevia, type Contexto, type LineaFe, type ReglaProducto,
 } from './sugerencias'
 import { motivoFueraDeLote } from './guardaIngesta'
@@ -558,12 +558,16 @@ describe('PR 4 ola 1 · nombreNuevo: qué es + tamaño de UNA pieza', () => {
 describe('9-dic · «Unid» con el contenido de una pieza en la descripción entra en el lote', () => {
   // ficticio, la forma del caso real: «Crema dulce marca x 1L», 12 Unid → 12 L
   const crema = linea({ codigo: null, cabys: '2222900000100', detalle: 'CREMA DULCE MARCA X 1L', unidad: 'Unid', unidad_comercial: 'Unid', cantidad: 12, impuesto_tarifa: 1 })
-  it('producto nuevo en litro, factor 1, confianza alta: completo y sin motivo para quedar fuera del lote', () => {
+  it('producto nuevo en litro, factor 1, confianza alta: completo; al lote no va solo porque es un producto nuevo (28-dic)', () => {
     const p = sugerirLinea(crema, ctx())
     expect(p).toMatchObject({ tipo: 'nuevo', factor: 1, nuevo: { unidad: 'litro' }, leido: { confianza: 'alta', porque: 'cada unidad de la factura es 1 L (lo dice la descripción)' } })
     expect(propuestaCompleta(p)).toBe(true)
     expect(aConfirmarPorDescripcion(p)).toBeNull()
-    expect(motivoFueraDeLote(crema, p, () => null, null)).toBeNull()
+    expect(motivoFueraDeLote(crema, p, () => null, null)).toBe('nuevo')
+    const litro = { id: 'pCr', location_id: crema.location_id, nombre: 'Crema dulce marca', unidad: 'litro', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }
+    const existe = sugerirLinea(crema, ctx({ productos: [litro] }))
+    expect(existe).toMatchObject({ tipo: 'producto', producto_id: 'pCr', factor: 1 })
+    expect(motivoFueraDeLote(crema, existe, () => 'litro', null)).toBeNull()
   })
   it('sin unidad comercial también («Te verde 50g» → 50 g); a un artículo existente pasa por la guarda ×3', () => {
     const te = linea({ codigo: null, cabys: '2391300000000', detalle: 'TE VERDE 50g', unidad: 'Unid', unidad_comercial: null, subtotal: 2000, cantidad: 1 })
@@ -592,5 +596,29 @@ describe('9-dic · «Unid» con el contenido de una pieza en la descripción ent
     const c = contenidoDelDetalle(crema.detalle, crema.unidad, crema.unidad_comercial, crema.cabys)
     expect(unidadSueltaConContenido(crema, c, 'ud')).toBe(false)
     expect(unidadSueltaConContenido(crema, c, 'litro')).toBe(true)
+  })
+})
+
+describe('28-dic · parecidos y factor de costumbre', () => {
+  const pr = (id: string, nombre: string, location_id = linea().location_id): ProductoCat => ({ id, location_id, nombre, unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' })
+  const rg = (o: Partial<ReglaProducto>): ReglaProducto => ({ location_id: linea().location_id, proveedor: linea().proveedor, llave: 'x', codigo_comercial: null, cabys: null, unidad: 'unid', producto_id: 'a', factor: 24, ...o })
+  it('el mismo CABYS ya asociado pesa: ofrece uno sin ninguna palabra en común y desempata a favor', () => {
+    const l = linea({ codigo: null, cabys: '2222222222222', detalle: 'TOMATE FRESCO' })
+    const productos = [pr('a', 'Tomate verde'), pr('b', 'Tomate rojo'), pr('c', 'Jitomate')]
+    const reglas = [rg({ cabys: '2222222222222', producto_id: 'b' }), rg({ cabys: '2222222222222', producto_id: 'c' })]
+    expect(parecidos(l, { productos, reglas }).map(p => p.id)).toEqual(['b', 'a', 'c'])
+    expect(parecidos(l, { productos, reglas: [] }).map(p => p.id)).toEqual(['b', 'a'])
+    expect(parecidos(l, { productos, reglas: reglas.map(x => ({ ...x, location_id: 'otro-local' })) }).map(p => p.id)).toEqual(['b', 'a'])   // la regla de otro local no pesa
+    expect(parecidos(linea({ codigo: null, cabys: null, detalle: 'TOMATE VERDE' }), { productos, reglas }).map(p => p.id)).toEqual(['a', 'b'])
+  })
+  it('nunca ofrece un producto de otro local', () => {
+    expect(parecidos(linea({ codigo: null, detalle: 'TOMATE' }), { productos: [pr('z', 'Tomate', 'otro-local'), pr('a', 'Tomate')], reglas: [] }).map(p => p.id)).toEqual(['a'])
+  })
+  it('costumbre: el factor del proveedor para esa unidad; si no hay, el de los demás; si no coinciden, ninguna', () => {
+    const l = linea({ unidad: 'Unid', unidad_comercial: null })
+    expect(factorDeCostumbre(l, 'a', [rg({}), rg({ proveedor: 'otro', factor: 12 })])).toBe(24)
+    expect(factorDeCostumbre(l, 'a', [rg({ proveedor: 'otro', factor: 12 })])).toBe(12)
+    expect(factorDeCostumbre(l, 'a', [rg({}), rg({ factor: 12 })])).toBeNull()
+    expect(factorDeCostumbre(l, 'a', [rg({ unidad: 'cj' }), rg({ producto_id: 'b' }), rg({ location_id: 'otro-local' })])).toBeNull()
   })
 })

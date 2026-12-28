@@ -28,3 +28,14 @@
 .ficha-lista li { padding: 8px 0; border-top: 1px solid var(--c-linea); }
 .ficha-lista li:first-child { border-top: 0; }
 @media (prefers-reduced-motion: reduce) { .ficha-sec > button::after { transition: none; } }
+
+/* «¿Qué producto es?»: parecidos y buscador (ElegirProducto) */
+.elegir { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.elegir-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.elegir-op { min-height: 44px; padding: 6px 14px; border: 1px solid var(--c-linea); border-radius: 8px; background: var(--c-papel); color: inherit; font: inherit;
+  text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.elegir-op small { display: block; color: var(--c-gris); font-weight: 400; }
+.elegir-op[aria-pressed='true'] { border-color: var(--c-oro); background: var(--c-oro-fondo-texto); color: var(--c-oro-texto); font-weight: 600; }
+.elegir input[type='search'] { width: 100%; max-width: 420px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--c-linea); border-radius: 4px; font-size: 16px; }
+.linea-principal { min-height: 48px; padding: 8px 20px; border: 1px solid var(--c-tinta); border-radius: 4px; background: var(--c-tinta); color: var(--c-papel); font: inherit; font-weight: 600; cursor: pointer; }
+.linea-principal:disabled { opacity: 0.45; cursor: default; }

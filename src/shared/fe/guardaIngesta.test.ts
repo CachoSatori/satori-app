@@ -198,11 +198,11 @@ describe('ronda 2 #482 · código de modelo quitado del nombre: fuera del lote',
     expect(propuestaCompleta(p)).toBe(true)
     expect(m).toBe('codigo')
     expect(aConfirmarPorCodigo(p)).toBe('el detalle es solo un código («ZQ-77»): ¿cómo se llama el producto?')
-    // control: un artículo nuevo con nombre de verdad no lleva la marca y entra al lote
+    // control: un artículo nuevo con nombre de verdad no lleva la marca; tampoco va al lote, por ser nuevo (28-dic)
     const { p: q, m: mq } = motivo({ ...L('Escoba plástica'), impuesto_tarifa: 1 })
     expect(q).toMatchObject({ tipo: 'nuevo', nuevo: { nombre: 'Escoba plástica' } })
     expect(q.tipo === 'nuevo' && q.soloCodigo).toBeFalsy()
-    expect(mq).toBeNull()
+    expect(mq).toBe('nuevo')
     // con el nombre corregido a mano (origen manual), sin el aviso
     expect(aConfirmarPorCodigo({ ...(p as Extract<Propuesta, { tipo: 'nuevo' }>), origen: 'manual' })).toBeNull()
   })

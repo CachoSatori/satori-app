@@ -40,9 +40,9 @@ describe('medirIngesta (datos ficticios)', () => {
     expect(m.avisos.pct).toBe(37.5)
     expect(m.aud286).toEqual({ avisaba: 2, sinGuardaDeContenido: 0, guardaContenidoNueva: 0 })
   })
-  it('el lote antes y después: sale solo el ron (el vino ya salía por AUD-286)', () => {
+  it('el lote antes y después: por la guarda sale el ron (el vino ya salía por AUD-286) y, desde el 28-dic, el producto nuevo', () => {
     expect(m.lote.salenPorGuarda).toBe(1)
-    expect(m.lote.antes - m.lote.despues).toBe(1)
+    expect(m.lote.antes - m.lote.despues).toBe(2)
   })
   it('no devuelve textos: solo números', () => {
     const s = JSON.stringify(m)
@@ -79,7 +79,7 @@ describe('medición base por local (PR 1 ola 1, datos ficticios)', () => {
   it('(a) líneas con regla vigente: de producto, de cuenta y el %', () =>
     expect(a.reglas).toEqual({ lineas: 16, conReglaProducto: 2, conReglaCuenta: 3, conRegla: 5, pct: 31.25 }))
   it('(b) sin regla: completas y las que entran en el lote', () => {
-    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 4 }) // #479: el lector nuevo deja una propuesta más «a confirmar»; #481: dos cajas con factor 1 («empaque») salen del lote; 9-dic: «ACEITE 1GL 3785 ML» por Unid (× 2) entra: un solo contenido de una pieza
+    expect(a.lote).toEqual({ sinRegla: 11, completas: 10, entran: 1 }) // #479: el lector nuevo deja una propuesta más «a confirmar»; #481: dos cajas con factor 1 («empaque») salen del lote; 9-dic: «ACEITE 1GL 3785 ML» por Unid (× 2) entra: un solo contenido de una pieza; 28-dic: los tres productos nuevos ya no entran
     expect(b.lote).toEqual({ sinRegla: 4, completas: 4, entran: 4 })
     expect(b.reglas).toEqual({ lineas: 4, conReglaProducto: 0, conReglaCuenta: 0, conRegla: 0, pct: 0 })
   })

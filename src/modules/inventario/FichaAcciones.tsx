@@ -22,7 +22,7 @@ import {
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { lineaDeRegla, textoConfirmacion, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
-import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
+import { aConfirmarPorFactor, factorPara, parecidos, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 import { dateCR } from '../../shared/utils'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
@@ -93,8 +93,8 @@ export function CostoYEstado({ p, costoAMano, puedeActivar, onListo }: { p: Cost
 }
 
 // ── Una asociación con «Cambiar» ────────────────────────────────────────────────────────────────────────────────
-export function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, onListo }: {
-  a: Asociacion; p: CostoProducto; det: DetalleProducto; puedeCambiar: boolean; productos: ProductoCat[]; cuentas: CuentaPl[]
+export function AsociacionCard({ catalogo, a, p, det, puedeCambiar, productos, cuentas, onListo }: {
+  catalogo: CostoProducto[]; a: Asociacion; p: CostoProducto; det: DetalleProducto; puedeCambiar: boolean; productos: ProductoCat[]; cuentas: CuentaPl[]
   onListo: (texto: string) => void
 }) {
   const [editando, setEditando] = useState(false)
@@ -184,7 +184,7 @@ export function AsociacionCard({ a, p, det, puedeCambiar, productos, cuentas, on
               }}>Usarlo</button>
             </div>
           )}
-          <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} etiqueta={`la asociación de ${detalle}`} />
+          <Editor key={vueltaEditor} r={r} p={prop} productos={productos} cuentas={cuentas} onPropuesta={setProp} costos={catalogo} parecidos={parecidos(r, { productos, reglas: [] })} etiqueta={`la asociación de ${detalle}`} />
           {dudaFactor && <div data-bloque="factor-descripcion" style={{ fontSize: '0.8rem', marginTop: '0.4rem', color: 'var(--c-laca)' }}>A confirmar: {dudaFactor}. Revisalo antes de guardar.</div>}
           {guarda?.fueraDeLote ? (
             <AvisoGuarda guarda={guarda} ocupado={ocupado} textoEsOtro="Elegir otro artículo"

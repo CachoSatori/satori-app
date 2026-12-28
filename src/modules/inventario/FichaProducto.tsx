@@ -150,7 +150,7 @@ export default function FichaProducto({ p, catalogo, productos, cuentas, rol, pe
       </Cifras>
 
       {seccion('compra', 'Se compra a', compras.error ? 'no se pudo leer' : !compras.dato ? '…' : conMas(provs) || 'ninguna compra que cuente', compras.error,
-        () => <SeCompraA p={p} rol={rol} hoy={hoy} vuelta={vuelta} productos={productos} cuentas={cuentas} onListo={listo} />)}
+        () => <SeCompraA p={p} rol={rol} hoy={hoy} vuelta={vuelta} catalogo={catalogo} productos={productos} cuentas={cuentas} onListo={listo} />)}
       {seccion('cuenta', 'Se cuenta en', lugares.error ? 'no se pudo leer' : !lugares.dato ? '…'
         : lugares.dato.length ? lugaresTexto(lugares.dato) : seCuenta === false ? 'no se cuenta en el inventario' : 'ningún lugar', lugares.error,
       () => (
@@ -242,8 +242,8 @@ function CifraDiferencia({ hoy, unidad, falla, conteo }: { hoy: string; unidad: 
   )
 }
 
-function SeCompraA({ p, rol, hoy, vuelta, productos, cuentas, onListo }: {
-  p: CostoProducto; rol: string; hoy: string; vuelta: number; productos: ProductoCat[]; cuentas: CuentaPl[]; onListo: (texto: string) => void
+function SeCompraA({ p, rol, hoy, vuelta, catalogo, productos, cuentas, onListo }: {
+  p: CostoProducto; rol: string; hoy: string; vuelta: number; catalogo: CostoProducto[]; productos: ProductoCat[]; cuentas: CuentaPl[]; onListo: (texto: string) => void
 }) {
   const l = useLectura(useCallback(() => { void vuelta; return getDetalleProducto(p.id) }, [p.id, vuelta]))
   if (l.error) return <Falla l={l} />
@@ -254,7 +254,7 @@ function SeCompraA({ p, rol, hoy, vuelta, productos, cuentas, onListo }: {
       <div className="vt-sl">Líneas de proveedor asociadas a este producto</div>
       {det.asociaciones.length === 0 ? <p className="est-nota">Ninguna línea de factura apunta a este producto hoy.</p>
         : det.asociaciones.map(a => (
-          <AsociacionCard key={a.id} a={a} p={p} det={det} puedeCambiar={ROLES_CAMBIAR.includes(rol)} cuentas={cuentas}
+          <AsociacionCard key={a.id} catalogo={catalogo} a={a} p={p} det={det} puedeCambiar={ROLES_CAMBIAR.includes(rol)} cuentas={cuentas}
             productos={productos.filter(x => x.location_id === a.location_id)} onListo={onListo} />
         ))}
       <div className="vt-sl">Últimas compras</div>

@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { queEs } from './ficha.testutil'
 import InvPorFactura from './InvPorFactura'
 
 const PROV = '999000000001'
@@ -95,13 +96,13 @@ describe('InvPorFactura', () => {
     expect(document.querySelector('[data-bloque="comprobante"]')?.textContent).toContain('Total ₡30.300')
     const lineas = [...document.querySelectorAll('[data-linea]')]
     expect(lineas.map(x => [x.getAttribute('data-linea'), x.getAttribute('data-estado')]))
-      .toEqual([['1', 'sugerida'], ['2', 'falta'], ['3', 'aprendida'], ['4', 'sugerida']])
-    expect(lineas[0].textContent).toContain('→ Producto uno')
-    expect(lineas[0].textContent).toContain('2 Kg → 2.000 gramos a ₡5,0/g')
-    expect(lineas[0].textContent).not.toMatch(/1 kg = 1 gramos/i)
-    expect(lineas[1].textContent).toContain('falta el factor: 1 «Otros» = ¿cuántos')
-    expect(lineas[2].textContent).toContain('ya aprendida → Producto uno')
-    expect(lineas[3].textContent).toContain('→ nuevo: «Producto cuatro» · Alimentos')
+      .toEqual([['2', 'falta'], ['4', 'falta'], ['1', 'sugerida'], ['3', 'aprendida']])   // 28-dic: primero lo que hay que contestar
+    expect(lineas[2].textContent).toContain('→ Producto uno')
+    expect(lineas[2].textContent).toContain('2 Kg → 2.000 gramos a ₡5,0/g')
+    expect(lineas[2].textContent).not.toMatch(/1 kg = 1 gramos/i)
+    expect(lineas[0].textContent).toContain('La app no reconoció el producto. Si es nuevo: «Producto dos»')
+    expect(lineas[3].textContent).toContain('ya aprendida → Producto uno')
+    expect(lineas[1].textContent).toContain('La app no reconoció el producto. Si es nuevo: «Producto cuatro» · Alimentos')
   })
 
   it('tocar una línea resalta su renglón en la factura', async () => {
@@ -112,46 +113,46 @@ describe('InvPorFactura', () => {
     expect(document.querySelector('[data-renglon="1"]')?.getAttribute('data-resaltado')).toBeNull()
   })
 
-  it('«Aceptar las N sugeridas» manda EXACTAMENTE lo visible (no la ✏️ ni la ✓), en fila, y relee', async () => {
+  it('«Aceptar las N sugeridas» manda EXACTAMENTE lo seguro (ni la ✏️, ni la ✓, ni el producto nuevo), en fila, y relee', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
-    expect(api.crearProducto).toHaveBeenCalledTimes(1)
-    expect(api.crearProducto).toHaveBeenCalledWith({ local: 'local-a', nombre: 'Producto cuatro', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' })
+    expect(api.crearProducto).not.toHaveBeenCalled()
     expect(api.resolverLinea.mock.calls).toEqual([
       [{ local: 'local-a', proveedor: PROV, codigo: 'C-1', cabys: null, detalle: 'PRODUCTO UNO', unidad: 'kg' }, 'producto', 'pA', 1000, null],
-      [{ local: 'local-a', proveedor: PROV, codigo: 'C-4', cabys: null, detalle: 'Producto cuatro', unidad: 'kg' }, 'producto', 'p-nuevo', 1000, null],
     ])
-    expect(screen.getByRole('status').textContent).toContain('Listo: 2 asociada(s)')
+    expect(screen.getByRole('status').textContent).toContain('Listo: 1 asociada(s)')
   })
 
   it('si la base frena una línea, lo dice con el número de línea y no sigue', async () => {
     api.resolverLinea.mockImplementationOnce(async () => ({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' }) as never)
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Se frenó en la línea 1: No tenés permiso'))
     expect(api.resolverLinea).toHaveBeenCalledTimes(1)
     expect(api.crearProducto).not.toHaveBeenCalled()
     expect(onHecho).not.toHaveBeenCalled()
   })
 
-  it('«Cambiar»: completar la ✏️ la suma a la lista; un factor ilegible la saca y avisa', async () => {
+  it('la ✏️ con el producto nuevo completo se guarda en su línea, nunca en el lote; un factor ilegible avisa y no deja', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
     const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
-    fireEvent.click(within(l2).getByText('Cambiar'))
+    queEs('Producto dos', 'nuevo')
     fireEvent.change(screen.getByLabelText('Unidad del producto nuevo de la línea 2'), { target: { value: 'ud' } })
+    expect(l2.textContent).toContain('falta el factor: 1 «Otros» = ¿cuántos')
     expect(l2.getAttribute('data-estado')).toBe('falta')                 // «Otros» → ud no tiene fila: el factor se pide
     expect((screen.getByLabelText('Factor de la línea 2') as HTMLInputElement).value).toBe('')
     fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '12' } })
     expect(l2.getAttribute('data-estado')).toBe('sugerida')
-    expect(screen.getByText('Aceptar las 3 sugeridas')).toBeTruthy()
+    expect(within(l2).getByText('Guardar y seguir')).toBeTruthy()
+    expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '2x' } })
     expect(screen.getByText(/«Factor»: lo escrito no es un número/)).toBeTruthy()
     expect(l2.getAttribute('data-estado')).toBe('falta')
-    expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy()
+    expect(within(l2).queryByText('Guardar y seguir')).toBeNull()
   })
 
   it('AUD-262 · factor «1.000» tecleado en «Cambiar»: pregunta mil o uno; mientras tanto ✏️, fuera de «Aceptar esta» y del bloque', async () => {
@@ -165,11 +166,7 @@ describe('InvPorFactura', () => {
     expect(l1.querySelector('[data-duda-miles="Factor"]')?.textContent).toContain('¿Mil o uno?')
     expect(l1.getAttribute('data-estado')).toBe('falta')
     expect(within(l1).queryByText('Aceptar esta')).toBeNull()
-    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
-    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
-    const llamadas = api.resolverLinea.mock.calls as unknown as [{ codigo: string }][]
-    expect(llamadas[0][0]).toMatchObject({ codigo: 'C-4' })                                      // la línea 1 no se mandó
-    expect(llamadas.some(c => c[0].codigo === 'C-1')).toBe(false)
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()                                         // era la única segura
   })
 
   it('AUD-262 · cada opción de «¿Mil o uno?» deja su factor y la línea vuelve a 💡', async () => {
@@ -180,9 +177,18 @@ describe('InvPorFactura', () => {
     fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
     fireEvent.click(within(l1).getByRole('button', { name: '1 (uno)' }))
     expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1')
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()                                     // de costumbre entra × 1000: se pregunta
+    fireEvent.click(within(l1).getByText('1, esta es distinta'))
     expect(l1.getAttribute('data-estado')).toBe('sugerida')
     fireEvent.click(within(l1).getByText('Aceptar esta'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'producto', 'pA', 1, null))
+    await waitFor(() => expect(document.querySelector('[data-linea="1"]')?.getAttribute('data-estado')).toBe('aprendida'))                 // guardada: se cierra sin esperar la relectura
+  })
+  it('AUD-262 · «1000 (mil)» deja 1000 y la línea vuelve a 💡', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
     fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
     fireEvent.click(within(l1).getByRole('button', { name: '1000 (mil)' }))
     expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1000')
@@ -193,9 +199,10 @@ describe('InvPorFactura', () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
     fireEvent.click(within(document.querySelector('[data-linea="1"]') as HTMLElement).getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Qué es PRODUCTO UNO'), { target: { value: 'cuenta' } })
+    queEs('PRODUCTO UNO', 'cuenta')
     fireEvent.change(screen.getByLabelText('Cuenta para PRODUCTO UNO'), { target: { value: 'servicios' } })
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()                                          // lo tocado a mano no va en el lote
+    fireEvent.click(within(document.querySelector('[data-linea="1"]') as HTMLElement).getByText('Aceptar esta'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'cuenta', null, null, 'servicios'))
   })
 
@@ -239,14 +246,14 @@ describe('InvPorFactura', () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
-    expect(l1.textContent).toContain('→ nuevo: «Costilla de cerdo» · Alimentos')   // CABYS 22 → Alimentos (tabla CPC)
+    expect(l1.textContent).toContain('Si es nuevo: «Costilla de cerdo» · Alimentos')   // CABYS 22 → Alimentos (tabla CPC)
     expect(l1.textContent).not.toContain('→ Producto uno')
     expect(l1.querySelector('[data-bloque="alternativa"]')?.textContent).toContain('¿O es «Producto uno»?')
     fireEvent.click(within(l1).getByText('Es ese'))
     expect(l1.textContent).toContain('→ Producto uno')
     // pieza 2, ronda 2: «Es ese» confirma el aviso de nombre → un solo «Aceptar esta», que anota el aviso
     expect(within(l1).queryByText('Asociar igual')).toBeNull()
-    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    fireEvent.click(within(l1).getByText('Guardar y seguir'))
     await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:/), 'pA', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ cabys: '2222222222222' }), 'producto', 'pA', 1000, null))
   })
@@ -261,7 +268,7 @@ describe('InvPorFactura', () => {
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
     fireEvent.click(within(l1).getByText('Es ese'))
-    fireEvent.click(within(l1).getByText('Aceptar esta'))
+    fireEvent.click(within(l1).getByText('Guardar y seguir'))
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('No se pudo anotar que se asoció igual (la asociación sí quedó).'))
     expect(screen.getByRole('status').textContent).toContain('Listo: 1 asociada(s).')
   })
@@ -271,7 +278,8 @@ describe('InvPorFactura', () => {
     ;(H.datos as { facturas: Factura[] }).facturas = [factura({ id: 'f7', renglones: [renglon(4, { detalle: 'Producto cuatro' })] })]
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    queEs('Producto cuatro', 'nuevo')
+    fireEvent.click(screen.getByText('Guardar y seguir'))
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Se frenó en la línea 4'))
     expect(api.crearProducto).toHaveBeenCalledTimes(1)
     expect(onHecho).toHaveBeenCalledTimes(1)
@@ -317,11 +325,11 @@ describe('InvPorFactura — 211 servicios', () => {
     fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getByText('Abrir'))
     const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
     fireEvent.click(within(l1).getByRole('button', { name: 'Cambiar' }))
-    fireEvent.change(within(l1).getByLabelText('Qué es Consumo de agua'), { target: { value: 'producto' } })
+    queEs('Consumo de agua', 'producto')
     expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toMatch(/^Hacienda la clasifica como servicio\. ¿Seguro que es un producto/)
     expect(within(l1).queryByLabelText('Producto para Consumo de agua')).toBeNull()
     window.confirm = vi.fn(() => true)
-    fireEvent.change(within(l1).getByLabelText('Qué es Consumo de agua'), { target: { value: 'producto' } })
+    queEs('Consumo de agua', 'producto')
     expect(within(l1).getByLabelText('Producto para Consumo de agua')).toBeTruthy()
   })
   it('proveedor de servicios confirmado: su línea ya tiene cuenta («cuenta del proveedor»)', async () => {

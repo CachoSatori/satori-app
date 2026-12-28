@@ -55,7 +55,7 @@ export function textosGuarda(g: Pick<ResultadoGuarda, 'contenido' | 'nombre'>): 
   return [g.contenido, g.nombre].filter((s): s is string => !!s).map(frase)
 }
 
-export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'empaque' | 'alternativa' | 'guarda' | 'codigo'
+export type MotivoLote = 'solo_uno' | 'factor' | 'descripcion' | 'empaque' | 'alternativa' | 'guarda' | 'codigo' | 'nuevo'
 /**
  * Ronda 2 del #482: el artículo se propuso SOLO por el nombre limpio y al limpiarlo se quitó un código de modelo («Filtro
  * 88B3» → «Filtro», «Pila CR2032» → «Pila»): puede ser otro producto. El porqué, o null si no aplica.
@@ -83,6 +83,9 @@ export function motivoFueraDeLote(l: LineaFe, p: Propuesta, unidadDe: (productoI
   if (alternativaPendiente(p)) return 'alternativa'
   if (g?.fueraDeLote) return 'guarda'
   if (aConfirmarPorCodigo(p)) return 'codigo'
+  // 28-dic: un producto NUEVO nunca va en lote, tampoco si lo eligió una persona. Repitiendo las decisiones viejas con este motor
+  // (27-dic, prod en solo lectura): existente, 91 de 95; gasto, 17 de 20; nuevo, 33 de 93.
+  if (p.tipo === 'nuevo') return 'nuevo'
   return null
 }
 

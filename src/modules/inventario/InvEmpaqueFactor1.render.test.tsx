@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { elegirProducto } from './ficha.testutil'
 import InvPorFactura from './InvPorFactura'
 
 const PROV = '999000000001'
@@ -73,13 +74,15 @@ describe('«Por factura» · caja con factor 1', () => {
     expect(linea(3).querySelector('[data-bloque="empaque-factor-1"]')).toBeNull()
   })
 
-  it('«Aceptar las N sugeridas» deja afuera la caja; se acepta en su línea con un toque y factor 1', async () => {
+  it('«Aceptar las N sugeridas» deja afuera la caja; se elige y se guarda en su línea, con factor 1', async () => {
     await abrir()
     fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
     expect(llamadas().map(c => [c[0].codigo, c[3]])).toEqual([['C-2', 24], ['C-3', 1]])
     vi.clearAllMocks()
-    fireEvent.click(within(linea(1)).getByText('Aceptar esta'))
+    expect(within(linea(1)).queryByText('Guardar y seguir')).toBeNull()      // ronda 2: nada viene elegido
+    elegirProducto('Refresco X', 'pX')
+    fireEvent.click(within(linea(1)).getByText('Guardar y seguir'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(llamadas()[0][0].codigo).toBe('C-1')
     expect(llamadas()[0][3]).toBe(1)

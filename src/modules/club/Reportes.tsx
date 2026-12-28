@@ -205,7 +205,7 @@ export default function Reportes({ mesInicial, memoria }: { mesInicial?: string;
           <VisitasSocios mes={mes} local={local} />
           <Card>
             <h3 style={{ margin: '0 0 8px', fontSize: '1rem' }}>Calidad de datos</h3>
-            <div>{n0(rep.calidad.abiertas)} excepciones abiertas y {n0(rep.calidad.resueltas)} resueltas en el mes.</div>
+            <div>{n0(rep.calidad.abiertas)} excepciones abiertas y {n0(rep.calidad.resueltas)} resueltas en el mes.{(rep.calidad.revisadas_por_app ?? 0) > 0 && ` Además, ${n0(rep.calidad.revisadas_por_app ?? 0)} tarjetas viejas que la app dio por buenas sola.`}</div>
           </Card>
         </>
       )}

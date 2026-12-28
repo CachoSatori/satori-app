@@ -27,7 +27,7 @@ const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   CREDITOS_SIN_CANJE:   { titulo: 'Créditos sin canje',   que: 'Factura pagada «a crédito» por un múltiplo de medio crédito, sin canje en el Club.' },
   CANJE_MONTO_DISTINTO: { titulo: 'Canje con monto distinto', que: 'El valor del canje no coincide con lo cobrado «a crédito» en la factura.' },
   PROMO_SIN_CUPON: { titulo: 'Promo sin cupón (retirada)', que: RETIRADA },
-  TARJETA_MANUAL:       { titulo: 'Tarjeta vieja',        que: 'Tarjeta de papel de un anfitrión (sin QR) cargada a mano (piloto en paralelo). Siempre se revisa; no la resuelve quien la cargó.' },
+  TARJETA_MANUAL:       { titulo: 'Tarjeta vieja',        que: 'Tarjeta de papel de un anfitrión (sin QR) cargada a mano. Se revisa solo si tiene algo raro: sin factura cerrada, sin descuento, factura anulada, más personas que la mesa o un dato que falta. Las demás las da por buenas la app. No la resuelve quien la cargó.' },
   CANJE_SIN_CODIGO:     { titulo: 'Canje sin código',     que: 'Canje sin celular aprobado por owner o manager. Siempre se revisa; no lo resuelve quien lo aprobó.' },
   CUPON_SIN_PROMO: { titulo: 'Cupón sin promo (retirada)', que: RETIRADA },
   // LC-A5 · Local Club
@@ -44,6 +44,23 @@ const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   ANFITRION_SOBRE_TOPE:     { titulo: 'Anfitrión sobre el tope', que: 'Un anfitrión ganó en el mes más que el tope configurado del mes. Si es nuevo, lo que pasó quedó pendiente de aprobación.' },
   SOCIO_ALTA_SIN_CONFIRMAR: { titulo: 'Alta de socio sin confirmar (retirada)', que: 'Desde el 22-dic el alta no necesita que la confirme otra persona. Se ve solo como historia.' },
 }
+/** 331 (dueño, 28-dic): por qué hay que revisar una tarjeta vieja (`detalle.motivos`, los códigos de `_club_tarjeta_vieja_estado`). */
+const MOTIVO_TARJETA: Record<string, string> = {
+  sin_factura: 'No hay una factura cerrada de esa mesa',
+  falta_cierre: 'La factura todavía no está cerrada (falta cobrar o el cierre de caja). Si cierra bien, sale sola de la lista',
+  factura_anulada: 'La factura está anulada en el PoS',
+  sin_descuento: 'La factura no tiene descuento',
+  descuento_sin_dato: 'El PoS no dice si la factura tuvo descuento',
+  personas_de_mas: 'Hay más personas registradas que en la mesa',
+  mesa_sin_dato: 'El PoS no dice cuántas personas había en la mesa',
+  no_se_pudo_leer: 'No se pudieron leer los datos de la factura',
+}
+/** Un código que esta versión de la app no conoce también se muestra: nunca se calla un motivo. Sin la 331 en la base, vacío. */
+const motivosTarjeta = (e: Pick<Excepcion, 'tipo' | 'detalle'>): string[] =>
+  e.tipo === 'TARJETA_MANUAL' && Array.isArray(e.detalle.motivos)
+    ? (e.detalle.motivos as unknown[]).map(m => MOTIVO_TARJETA[String(m)] ?? 'Algo no se pudo comprobar') : []
+/** La dio por buena la app, no una persona. */
+const porLaApp = (e: Pick<Excepcion, 'resuelta' | 'detalle'>) => e.resuelta && e.detalle.revisada_por_app === true
 const esClasificado = (e: Excepcion) => e.tipo === 'DESCUENTO_SIN_RESPALDO' && typeof e.detalle.clasificacion === 'string'
 const crc = (n: unknown) => (typeof n === 'number' || typeof n === 'string') && n !== '' ? `₡${Number(n).toLocaleString('de-DE', { maximumFractionDigits: 0 })}` : '—'
 /**
@@ -112,6 +129,7 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
     for (const e of lista ?? []) if (!e.resuelta && esClasificado(e)) c[String(e.detalle.clasificacion)] = (c[String(e.detalle.clasificacion)] ?? 0) + 1
     return Object.entries(c)
   }, [lista])
+  const buenasPorApp = useMemo(() => (lista ?? []).filter(porLaApp).length, [lista])
 
   return (
     <div className="tips-body" style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
@@ -140,6 +158,12 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
           {!verClasificados && ' Marcá «Ver descuentos clasificados» para verlos.'}
         </div>
       )}
+      {buenasPorApp > 0 && (
+        <div style={{ fontSize: '0.85rem', color: C.muted }}>
+          Tarjetas viejas que la app dio por buenas sola (factura cerrada, con descuento y sin nada raro): {buenasPorApp}. No las revisó una persona.
+          {!verResueltas && ' Marcá «Ver resueltas» para verlas.'}
+        </div>
+      )}
       <div style={{ fontSize: '0.8rem', color: C.muted }}>
         «Probable»: el PoS no trae el nombre «CREDITOS NUEVO», así que se infiere por el monto «a crédito» (múltiplo de medio crédito).
       </div>
@@ -156,7 +180,8 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <strong>{TIPO_EXC[e.tipo].titulo}</strong>
                       <Chip color={e.certeza === 'probable' ? C.gold : e.certeza === 'manual' ? C.teal : e.certeza === 'pendiente_configuracion' ? C.red : C.ink}>{e.certeza === 'pendiente_configuracion' ? 'pendiente de configuración' : e.certeza}</Chip>
-                      {e.resuelta && <Chip color={C.teal}>resuelta</Chip>}
+                      {e.resuelta && <Chip color={porLaApp(e) ? C.muted : C.teal}>{porLaApp(e) ? 'la dio por buena la app' : 'resuelta'}</Chip>}
+                      {e.detalle.fuera_del_periodo === true && <Chip color={C.gold}>de otra fecha, sin revisar</Chip>}
                       {e.tipo === 'DESCUENTO_SIN_RESPALDO' && (esClasificado(e)
                         ? <Chip color={C.teal}>{String(e.detalle.clasificacion)}</Chip>
                         : <Chip color={C.red}>sin clasificar</Chip>)}
@@ -167,6 +192,7 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
                       {e.tipo === 'SIN_CRUCE' ? '' : 'Factura '}{e.factura ?? '—'}{typeof e.detalle.miembro === 'string' ? ` · ${e.detalle.miembro}` : ''}
                       {e.detalle.descuento_pct != null ? ` · ${String(e.detalle.descuento_pct).replace('.', ',')} %` : ''}{e.detalle.turno ? ` · turno ${String(e.detalle.turno)}` : ''}
                     </div>
+                    {!e.resuelta && motivosTarjeta(e).map(m => <div key={m} style={{ fontSize: '0.88rem', color: C.red, marginTop: 2 }}>{m}</div>)}
                   </button>
                   {abierta === id && <Detalle e={e} onResuelta={cargar} />}
                 </div>
@@ -217,6 +243,10 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
     ...(d.motivo && e.tipo === 'CANJE_SIN_CODIGO' ? [['Motivo', String(d.motivo)] as [string, string]] : []),
     ...(d.movimiento ? [['Registro en el Club', String(d.movimiento).replace('_', ' ')] as [string, string]] : []),
     ...(d.personas != null ? [['Personas', String(d.personas)] as [string, string]] : []),
+    // 331: con qué se comparó
+    ...(e.tipo === 'TARJETA_MANUAL' && Array.isArray(d.motivos) && d.visita_personas != null
+      ? [['Personas en la mesa (PoS)', d.mesa_personas != null ? String(d.mesa_personas) : 'sin dato'] as [string, string],
+         ...(d.visita_personas !== d.personas ? [['Personas del Club en esa mesa', String(d.visita_personas)] as [string, string]] : [])] : []),
     ...(d.creditos != null ? [['Créditos', fmtCreditos(Number(d.creditos))] as [string, string]] : []),
     ...(d.creditos_estimados != null ? [['Créditos estimados', fmtCreditos(Number(d.creditos_estimados))] as [string, string]] : []),
     ...(d.cxc_crc != null ? [['Cobrado «a crédito»', crc(d.cxc_crc)] as [string, string]] : []),
@@ -235,7 +265,9 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
       <dl style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, max-content) 1fr', gap: '4px 12px', margin: 0, fontSize: '0.88rem' }}>
         {filas.map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt style={{ color: C.muted }}>{k}</dt><dd style={{ margin: 0 }}>{v}</dd></div>)}
       </dl>
-      {e.resuelta ? (
+      {porLaApp(e) ? (
+        <Aviso tono="info">{e.nota} Si la factura se anula o cambia, vuelve a aparecer para revisar.</Aviso>
+      ) : e.resuelta ? (
         <Aviso tono="ok">
           Resuelta el {fmtFechaHora(e.resuelta_en)}{typeof d.resuelta_por === 'string' ? ` por ${d.resuelta_por}` : ''}: {e.nota}
         </Aviso>

@@ -298,6 +298,19 @@ describe('copiado y último conteo (28-dic)', () => {
     marcarCopiado('u1', 'local-ficticio', 's1', '2026-12-13', { en: 1, mandado: 2 })
     montar(); expect(await titular()).toBe('Hoy toca pedir a 1 proveedor.'); expect(estado().getAttribute('data-estado-pedido')).toBe('falta')
   })
+  it('un pedido abierto a medianoche: se relee, y lo escrito o copiado ayer no queda en pantalla', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-15T05:30:00Z')); productos = h => [A(h)]   // 14-dic 23:30 en CR
+      await abrir(); escribir('Hay de Producto A', '5'); await copiar(); expect(screen.getByTestId('qp-marca')).toBeTruthy()
+      extra = { hoy: '2026-12-15', pide: '2026-12-15', llega: '2026-12-16', llega_siguiente: '2026-12-17' }; lista = { ...LISTA, hoy: '2026-12-15' }
+      vi.setSystemTime(new Date('2026-12-15T06:00:30Z')); act(() => { vi.advanceTimersByTime(60_000) })
+      expect(screen.queryByLabelText('Texto del pedido')).toBeNull()   // el texto de ayer decía «para mañana martes 15»
+      await screen.findByTestId('que-pedir-pedido')
+      expect(screen.getByTestId('que-pedir-pedido').textContent).toContain('Llega mañana miércoles 16')
+      expect(campo('Hay de Producto A').value).toBe(''); expect(screen.queryByTestId('qp-marca')).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
   it('abierta de un día para el otro: deja de mostrar la de ayer y relee, sola (reloj) o al volver a la app', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
     try {

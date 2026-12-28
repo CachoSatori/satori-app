@@ -1,10 +1,11 @@
 // (mig 310) Ficha del proveedor → «Pedidos»: qué días se le pide y cuánto tarda en llegar, en el local elegido. Con días
-// cargados, el proveedor queda activado en Proveedores → «Qué pedir hoy». La app PROPONE los días según sus facturas; los confirma
+// cargados, el proveedor queda activado en Proveedores → «Qué pedir hoy». La app PROPONE los días según sus facturas (los de
+// factura menos la demora: `diasParaPedir`, la misma cuenta que «Activar proveedores» de la lista); los confirma
 // una persona. Owner y contador, todos los locales; manager, el suyo (lo decide la base, `inv_que_pedir_dias`).
 // Quien la usa le pone key={proveedor + local}.
 import { useEffect, useState } from 'react'
 import { pedidoDiasGuardar, pedidosLista } from '../../shared/api/invQuePedir'
-import { DEMORAS, DIAS_SEMANA, diasTexto, diaTexto, type ProveedorPedido } from '../inventario/conteo/quePedirLogica'
+import { DEMORAS, DIAS_SEMANA, diasParaPedir, diasTexto, diaTexto, type ProveedorPedido } from '../inventario/conteo/quePedirLogica'
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' } as const
 const iguales = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i])
@@ -31,6 +32,7 @@ export default function DiasDePedido({ supplierId, local }: { supplierId: string
   if (!leido) return error ? <p role="alert" style={GRIS}>{error}</p> : <p style={GRIS}>Cargando…</p>
   const { actual, semanas } = leido
   const activado = actual?.activado === true
+  const propuestos = actual && actual.propuesta.length > 0 && demora !== null ? diasParaPedir(actual.propuesta, demora) : null   // sin la demora no se sabe
   const guardar = async (d: number[], cuanto: number | null) => {
     setEstado('guardando'); setError(null)
     const r = await pedidoDiasGuardar(local, supplierId, d, cuanto)
@@ -44,6 +46,13 @@ export default function DiasDePedido({ supplierId, local }: { supplierId: string
       <p style={{ ...GRIS, margin: '0 0 0.5rem' }}>
         {activado ? '✓ Sale en Proveedores → «Qué pedir hoy».' : 'Con los días cargados, sale en Proveedores → «Qué pedir hoy».'}
       </p>
+      <label style={{ fontSize: '0.85rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', margin: '0.5rem 0' }}>
+        ¿Cuánto tarda en llegar?
+        <select value={demora ?? ''} onChange={e => { setEstado(null); setDemora(e.target.value === '' ? null : Number(e.target.value)) }} style={{ minHeight: 44 }}>
+          <option value="">Elegí</option>
+          {opciones.map(([n, t]) => <option key={n} value={n}>{t}</option>)}
+        </select>
+      </label>
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
         <legend style={{ fontSize: '0.85rem', padding: 0 }}>¿Qué días se le pide?</legend>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', margin: '0.35rem 0' }}>
@@ -62,22 +71,15 @@ export default function DiasDePedido({ supplierId, local }: { supplierId: string
       {actual && actual.porDia.length > 0 && (
         <p style={GRIS} data-propuesta={actual.propuesta.join(',')}>
           {actual.propuesta.length > 0
-            ? <>Según sus facturas de {semanas} semanas: {diasTexto(actual.propuesta)} ({actual.porDia.filter(x => actual.propuesta.includes(x.dia)).map(x => `${diaTexto(x.dia)} ${x.semanas}`).join(', ')}).</>
+            ? <>Según sus facturas de {semanas} semanas, factura {diasTexto(actual.propuesta)} ({actual.porDia.filter(x => actual.propuesta.includes(x.dia)).map(x => `${diaTexto(x.dia)} ${x.semanas}`).join(', ')}).</>
             : <>En {semanas} semanas facturó {actual.facturas} {actual.facturas === 1 ? 'día' : 'días'}, sin un día fijo.</>}
-          {' '}Es la fecha de la factura: confirmá los días en que se le pide.
-          {actual.propuesta.length > 0 && !iguales(actual.propuesta, dias) && (
-            <> <button type="button" className="tips-btn-ghost" onClick={() => { setEstado(null); setDias(actual.propuesta) }}>Usar estos días</button></>
-          )}
+          {actual.propuesta.length > 0 && (propuestos
+            ? <> Si la factura llega con el producto, se le pide <strong>{diasTexto(propuestos)}</strong>. Confirmalo.
+              {!iguales(propuestos, dias) && <> <button type="button" className="tips-btn-ghost" onClick={() => { setEstado(null); setDias(propuestos) }}>Usar estos días</button></>}</>
+            : ' Elegí cuánto tarda en llegar y la app propone los días de pedido.')}
         </p>
       )}
       {!actual && <p style={GRIS}>No hay facturas electrónicas de este proveedor en las últimas {semanas} semanas: sin ellas, «Qué pedir» no tiene productos para mostrar.</p>}
-      <label style={{ fontSize: '0.85rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center', margin: '0.5rem 0' }}>
-        ¿Cuánto tarda en llegar?
-        <select value={demora ?? ''} onChange={e => { setEstado(null); setDemora(e.target.value === '' ? null : Number(e.target.value)) }} style={{ minHeight: 44 }}>
-          <option value="">Elegí</option>
-          {opciones.map(([n, t]) => <option key={n} value={n}>{t}</option>)}
-        </select>
-      </label>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
         <button type="button" className="tips-btn-teal" disabled={!cambio || dias.length === 0 || demora === null || estado === 'guardando'} onClick={() => void guardar(dias, demora)}>
           {estado === 'guardando' ? 'Guardando…' : 'Guardar días de pedido'}

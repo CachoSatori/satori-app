@@ -299,7 +299,7 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
       expect(leido).toBeLessThan(300_000)
     }
     leido = 0
-    await pedir('apple/v1/log', { method: 'POST', headers: { 'content-length': '20000000' }, body: chorro(), duplex: 'half' } as RequestInit, base().rpc)
+    await pedir('apple/v1/log', { method: 'POST', headers: { 'content-length': '999999999' }, body: chorro(), duplex: 'half' } as RequestInit, base().rpc)
     expect(leido).toBeLessThan(100_000)
     expect(logs).toEqual([])
   })
@@ -312,11 +312,11 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
     expect(await ir('198.51.100.7', new Date(AHORA.getTime() + 60_000))).toBe(404)
   })
   it('log: 200, y al registro van pocas líneas sin ids ni tokens', async () => {
-    const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${S1} con ${PUSH}\ninyectada de ana@ejemplo.test al +000 1234-5678`, ...Array(12).fill('palabra '.repeat(110)), 7] }) }, base().rpc)
+    const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${S1} con ${PUSH}\ninyectada de ana@ejemplo.test al 8000 0001`, ...Array(12).fill('palabra '.repeat(110)), 7] }) }, base().rpc)
     expect(r.status).toBe(200)
     expect(logs).toHaveLength(1)
     expect(logs[0]).toContain('falló')
-    expect(logs[0]).not.toMatch(new RegExp(`${M}|1{16}|${PUSH}|\\n|ejemplo|1234|5678`))
+    expect(logs[0]).not.toMatch(new RegExp(`${M}|1{16}|${PUSH}|\\n|ejemplo|8000|0001`))
     expect(logs[0].length).toBeLessThan(1100)
     expect((await pedir('apple/v1/log', { method: 'POST', body: 'no es json' }, base().rpc)).status).toBe(200)
   })

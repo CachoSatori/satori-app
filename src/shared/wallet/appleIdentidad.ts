@@ -3,7 +3,7 @@
  *
  * Falla cerrada, con un motivo corto y fijo (`ErrorIdentidad.motivo`): nunca el valor de un secreto ni el mensaje de WebCrypto.
  *  · el Pass Type ID es el de ESTE ambiente (`WALLET_ENTORNO`): staging no firma pases de prod, ni al revés;
- *  · el certificado es de ese Pass Type ID (UID) y de ese equipo (OU), está vigente y lo emitió el intermedio WWDR cargado;
+ *  · el certificado es de ese Pass Type ID (UID) y de ese equipo (OU), está vigente y lo FIRMÓ el intermedio WWDR cargado;
  *  · la clave privada es la de ese certificado.
  */
 import { leerDer, pemADer } from './applePase.ts'
@@ -51,10 +51,11 @@ function fecha(e: ReturnType<typeof leerDer>): number {
   return Date.UTC(a, +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
 }
 export function leerCertificado(der: Uint8Array) {
-  let c = hijos(leerDer(leerDer(der).contenido).contenido)
+  const [tbs, algoritmo, firma] = hijos(leerDer(der).contenido)
+  let c = hijos(tbs.contenido)
   if (c[0]?.tag === 0xa0) c = c.slice(1)                    // [0] version
   const [, , emisor, vigencia, sujeto, spki] = c
-  if (!spki) throw new Error('DER')
+  if (!spki || firma?.tag !== 0x03 || firma.contenido[0] !== 0) throw new Error('DER')
   const [desde, hasta] = hijos(vigencia.contenido).map(fecha)
   const valor = (oid: string) => {
     for (const conjunto of hijos(sujeto.contenido)) for (const par of hijos(conjunto.contenido)) {
@@ -63,9 +64,20 @@ export function leerCertificado(der: Uint8Array) {
     }
     return null
   }
-  return { emisor: hex(emisor.todo), sujeto: hex(sujeto.todo), desde, hasta, spki: spki.todo, uid: valor(OID_UID), ou: valor(OID_OU) }
+  return { emisor: hex(emisor.todo), sujeto: hex(sujeto.todo), desde, hasta, spki: spki.todo, uid: valor(OID_UID), ou: valor(OID_OU),
+           tbs: tbs.todo, algoritmo: hex(hijos(algoritmo.contenido)[0].contenido), firma: firma.contenido.subarray(1) }
 }
 
+// sha256, sha384 y sha512 WithRSAEncryption
+const FIRMA_RSA: Record<string, string> = { '2a 86 48 86 f7 0d 01 01 0b': 'SHA-256', '2a 86 48 86 f7 0d 01 01 0c': 'SHA-384', '2a 86 48 86 f7 0d 01 01 0d': 'SHA-512' }
+type Certificado = ReturnType<typeof leerCertificado>
+/** ¿El certificado lo firmó la clave de `emisor`? El nombre solo no alcanza: dos intermedios pueden llamarse igual. */
+async function loFirmo(emisor: Certificado, c: Certificado): Promise<boolean> {
+  const hash = FIRMA_RSA[c.algoritmo]
+  if (!hash) return false
+  const pub = await crypto.subtle.importKey('spki', new Uint8Array(emisor.spki), { name: 'RSASSA-PKCS1-v1_5', hash }, false, ['verify'])
+  return crypto.subtle.verify('RSASSA-PKCS1-v1_5', pub, new Uint8Array(c.firma), new Uint8Array(c.tbs))
+}
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const
 async function claveEsDelCertificado(clave: string, spki: Uint8Array): Promise<boolean> {
   const priv = await crypto.subtle.importKey('pkcs8', new Uint8Array(pemADer(clave, 'PRIVATE KEY')), RSA, false, ['sign'])
@@ -74,22 +86,35 @@ async function claveEsDelCertificado(clave: string, spki: Uint8Array): Promise<b
   return crypto.subtle.verify(RSA, pub, await crypto.subtle.sign(RSA, priv, x), x)
 }
 
+const SECRETOS = ['APPLE_PASS_TYPE_ID', 'APPLE_TEAM_ID', 'APPLE_PASS_CERT', 'APPLE_PASS_KEY', 'APPLE_WWDR_CERT', 'APPLE_PASS_WS_SECRET'] as const
+/** Apple todavía sin configurar: no hay NINGÚN secreto. Es lo normal hasta que Apple active la cuenta; no es un error. */
+export const sinConfigurar = (s: SecretosApple) => SECRETOS.every(k => !s[k]?.trim())
+
+// Lo ya comprobado con estos mismos secretos: leer, comparar y verificar firmas en cada pedido saldría caro. La vigencia, siempre.
+let comprobada: { huella: string; id: IdentidadApple; desde: number; hasta: number } | null = null
+
 export async function cargarIdentidad(s: SecretosApple, entorno: Entorno, ahora = new Date()): Promise<IdentidadApple> {
   const passTypeId = s.APPLE_PASS_TYPE_ID?.trim(), teamId = s.APPLE_TEAM_ID?.trim()
   const cert = s.APPLE_PASS_CERT, clave = s.APPLE_PASS_KEY, wwdr = s.APPLE_WWDR_CERT, secretoWs = s.APPLE_PASS_WS_SECRET
   if (!passTypeId || !teamId || !cert || !clave || !wwdr || !secretoWs) throw new ErrorIdentidad('falta un secreto')
   if (passTypeId !== PASS_TYPE_ID[entorno]) throw new ErrorIdentidad('el Pass Type ID no es el de este ambiente')
+  const t = ahora.getTime(), huella = JSON.stringify([passTypeId, teamId, cert, clave, wwdr, secretoWs])
+  if (comprobada?.huella === huella) {
+    if (t >= comprobada.desde && t < comprobada.hasta) return comprobada.id
+    throw new ErrorIdentidad('certificado vencido')
+  }
   if (secretoWs.length < 32) throw new ErrorIdentidad('APPLE_PASS_WS_SECRET es corto')
   let c, w
   try { c = leerCertificado(pemADer(cert, 'CERTIFICATE')); w = leerCertificado(pemADer(wwdr, 'CERTIFICATE')) }
   catch { throw new ErrorIdentidad('no se pudo leer un certificado') }
   if (c.uid !== passTypeId) throw new ErrorIdentidad('el certificado es de otro Pass Type ID')
   if (c.ou !== teamId) throw new ErrorIdentidad('el certificado es de otro equipo')
-  if (c.emisor !== w.sujeto) throw new ErrorIdentidad('el intermedio WWDR no es el que emitió el certificado')
-  const t = ahora.getTime()
+  if (c.emisor !== w.sujeto || !await loFirmo(w, c).catch(() => false)) throw new ErrorIdentidad('el intermedio WWDR no es el que emitió el certificado')
   if (!(t >= c.desde && t < c.hasta) || !(t < w.hasta)) throw new ErrorIdentidad('certificado vencido')
   let suya: boolean
   try { suya = await claveEsDelCertificado(clave, c.spki) } catch { throw new ErrorIdentidad('no se pudo leer la clave privada') }
   if (!suya) throw new ErrorIdentidad('la clave privada no es la del certificado')
-  return { passTypeId, teamId, cert, clave, wwdr, secretoWs }
+  const id = { passTypeId, teamId, cert, clave, wwdr, secretoWs }
+  comprobada = { huella, id, desde: c.desde, hasta: Math.min(c.hasta, w.hasta) }
+  return id
 }

@@ -694,8 +694,12 @@ test('(28-dic) Apple Wallet · la tarjeta: pasa el .pkpass byte por byte; un err
     }
     llamadas = []
     assert.equal((await manejar(pedido('portal/xyz/wallet/apple'), conLimite(), 'portal/xyz/wallet/apple')).status, 404)
-    assert.equal((await manejar(pedido(ruta), conLimite(false), ruta)).status, 429)
-    assert.equal((await manejar(pedido(ruta), base, ruta)).status, 503)
+    for (const [env, st] of [[conLimite(false), 429], [base, 503]]) {   // tope o sin topes: también la página, nunca JSON crudo
+      const x = await manejar(pedido(ruta), env, ruta)
+      assert.equal(x.status, st)
+      assert.match(x.headers.get('Content-Type'), /^text\/html/)
+      assert.match(await x.text(), /Pruebe de nuevo/)
+    }
     assert.equal(llamadas.length, 0)
   } finally { globalThis.fetch = viejo }
 })

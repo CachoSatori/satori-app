@@ -160,9 +160,10 @@ marca enviado. Mientras el miembro no tenga pase, sigue el link wa.me en caja.
 Mismo contrato. Flag `club_config.wallet_apple_activo = false` (lo agrega A). B deja listo el `.pkpass` y el web
 service de actualización de Apple, y no se ofrece el botón mientras el flag esté apagado.
 
-**(28-dic) Construido, apagado.** Funciones nuevas de la migración 328 (solo `service_role`): `club_apple_activo`, `club_apple_registrar`,
+**(28-dic) Construido, apagado.** Funciones nuevas de la migración 328 (solo `service_role`): `club_apple_serie`, `club_apple_activo`, `club_apple_registrar`,
 `club_apple_borrar`, `club_apple_cambiados`, `club_apple_encolar`, `club_apple_pendientes`, `club_apple_avisado`, `club_apple_token_muerto` y
-`club_apple_ultimo_cambio`. Usa la misma cola (§3) con el cursor `apple`. `club_pases.object_id` = `<passTypeId>/<miembro_id>`. Detalle,
+`club_apple_ultimo_cambio`. Usa la misma cola (§3) con el cursor `apple`. La serie es `<miembro_id>.<huella de sus tokens>`:
+cambia al regenerar o revocar. `club_pases.object_id` = `<passTypeId>/<serie>`. Detalle,
 secretos y encendido: [WALLET-APPLE-ACTIVACION](WALLET-APPLE-ACTIVACION.md).
 
 ## 7. Secretos y configuración (los carga el dueño, nunca por chat ni en el repo)

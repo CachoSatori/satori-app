@@ -31,24 +31,59 @@ const rgb = (hex: string) => {
   return `rgb(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)})`
 }
 
-/** Token del web service de Apple para un pase: HMAC-SHA256(secreto, miembro) en hex. No sale de la base ni del portal. */
-export async function tokenWebService(secreto: string, miembroId: string): Promise<string> {
+/**
+ * Token del web service de Apple para UNA tarjeta: HMAC-SHA256(secreto, serie) en hex. Apple no deja cambiar el token ni la serie
+ * de una tarjeta ya entregada: por eso la serie lleva la huella de los tokens de la persona (`club_apple_serie`, mig 328). Al
+ * regenerar o revocar cambia la serie vigente, y el token viejo solo sirve para bajar esa tarjeta vieja, anulada y sin datos.
+ */
+export async function tokenWebService(secreto: string, serie: string): Promise<string> {
   if (secreto.length < 32) throw new Error('el secreto del web service de Apple tiene que tener 32 o más')
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const f = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(`apple-ws:${miembroId}`)))
+  const f = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(`apple-ws:${serie}`)))
   return [...f].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** El `pass.json` (storeCard). Mismos datos y textos que el objeto de Google. */
-export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | null): Record<string, unknown> {
-  const err = validarDatos(d)
-  if (err) throw new Error(`Datos del pase no válidos: ${err}`)
+/** Lo común a toda tarjeta. `sharingProhibited`: sin el botón Compartir (la tarjeta lleva el código y el link de canje). */
+function sobre(serie: string, cfg: ConfigApple, tokenWs: string | null): Record<string, unknown> {
   if (!RE_PASS_TYPE.test(cfg.passTypeIdentifier)) throw new Error('passTypeIdentifier no válido')
   if (!RE_TEAM.test(cfg.teamIdentifier)) throw new Error('teamIdentifier no válido')
-  // De baja o sin ningún rol vigente: anulado, sin código, sin créditos y sin links (misma regla que el EXPIRED de Google).
-  const anulado = d.estado === 'baja' || sinRolVigente(d)
-  const soc = anulado ? null : d.socio
-  const anf = anulado ? null : d.anfitrion
+  const pase: Record<string, unknown> = {
+    formatVersion: 1,
+    passTypeIdentifier: cfg.passTypeIdentifier,
+    teamIdentifier: cfg.teamIdentifier,
+    serialNumber: serie,
+    organizationName: 'Satori',
+    description: 'Club Satori',
+    sharingProhibited: true,
+    backgroundColor: rgb(cfg.colorFondo ?? '#0d0d0d'),
+    foregroundColor: 'rgb(255, 255, 255)',
+    labelColor: 'rgb(200, 200, 200)',
+  }
+  if (cfg.webServiceURL) {
+    if (!/^https:\/\//.test(cfg.webServiceURL)) throw new Error('webServiceURL tiene que ser https')
+    if (!tokenWs || tokenWs.length < 16) throw new Error('falta el token del web service')
+    pase.webServiceURL = cfg.webServiceURL
+    pase.authenticationToken = tokenWs
+  }
+  return pase
+}
+
+/** Tarjeta ANULADA: sin código, créditos, links ni nombre. Es lo único que recibe una tarjeta reemplazada, revocada o de baja. */
+export function armarPassAnulado(serie: string, cfg: ConfigApple, tokenWs: string | null, motivo: 'reemplazada' | 'sin_vigencia'): Record<string, unknown> {
+  const campo = motivo === 'reemplazada'
+    ? { key: 'aviso', label: 'Tarjeta reemplazada', value: 'Agréguela de nuevo desde su portal' }
+    : { key: 'aviso', label: 'Esta tarjeta ya no vale', value: 'Consulte en Satori' }
+  return { ...sobre(serie, cfg, tokenWs), voided: true,
+           storeCard: { headerFields: [{ key: 'estado', label: 'Club Satori', value: 'Anulada' }], primaryFields: [], secondaryFields: [campo], backFields: [] } }
+}
+
+/** El `pass.json` (storeCard). Mismos datos y textos que el objeto de Google. De baja o sin rol vigente, anulada (como el EXPIRED de Google). */
+export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | null, serie: string): Record<string, unknown> {
+  const err = validarDatos(d)
+  if (err) throw new Error(`Datos del pase no válidos: ${err}`)
+  if (d.estado === 'baja' || sinRolVigente(d)) return armarPassAnulado(serie, cfg, tokenWs, 'sin_vigencia')
+  const soc = d.socio
+  const anf = d.anfitrion
   const primarios: Array<Record<string, unknown>> = []
   const secundarios: Array<Record<string, unknown>> = []
   const reverso: Array<Record<string, unknown>> = []
@@ -78,32 +113,17 @@ export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | 
     if (d.codigo_barras?.tipo === 'socio') reverso.push({ key: 'cupones', label: 'Sus cupones para compartir', value: anf.qr_url })
   }
   const al = fechaCR(d.actualizado_en)
-  if (al && !anulado) reverso.push({ key: 'actualizado', label: 'Actualizado', value: al.es })
-  const subtitulo = anulado ? 'Club Satori' : d.pestanas.includes('mi_club') && d.pestanas.includes('anfitrion') ? 'Socio y anfitrión'
+  if (al) reverso.push({ key: 'actualizado', label: 'Actualizado', value: al.es })
+  const subtitulo = d.pestanas.includes('mi_club') && d.pestanas.includes('anfitrion') ? 'Socio y anfitrión'
     : d.pestanas.includes('mi_club') ? 'Socio del Local Club' : d.pestanas.includes('anfitrion') ? 'Anfitrión' : 'Club Satori'
   const pase: Record<string, unknown> = {
-    formatVersion: 1,
-    passTypeIdentifier: cfg.passTypeIdentifier,
-    teamIdentifier: cfg.teamIdentifier,
-    serialNumber: d.miembro_id,
-    organizationName: 'Satori',
-    description: 'Club Satori',
-    backgroundColor: rgb(cfg.colorFondo ?? '#0d0d0d'),
-    foregroundColor: 'rgb(255, 255, 255)',
-    labelColor: 'rgb(200, 200, 200)',
+    ...sobre(serie, cfg, tokenWs),
     storeCard: { headerFields: [{ key: 'nombre', label: subtitulo, value: d.nombre_pila }],
                  primaryFields: primarios, secondaryFields: secundarios, backFields: reverso },
   }
-  if (anulado) pase.voided = true
-  if (d.codigo_barras && !anulado) {
+  if (d.codigo_barras) {
     const corto = d.codigo_barras.valor.split('/').pop() ?? ''
     pase.barcodes = [{ format: 'PKBarcodeFormatQR', message: d.codigo_barras.valor, messageEncoding: 'iso-8859-1', altText: corto }]
-  }
-  if (cfg.webServiceURL) {
-    if (!/^https:\/\//.test(cfg.webServiceURL)) throw new Error('webServiceURL tiene que ser https')
-    if (!tokenWs || tokenWs.length < 16) throw new Error('falta el token del web service')
-    pase.webServiceURL = cfg.webServiceURL
-    pase.authenticationToken = tokenWs
   }
   const txt = JSON.stringify(pase)
   if (txt.includes('@') || /\+506/.test(txt)) throw new Error('el pase quedó con datos de contacto')

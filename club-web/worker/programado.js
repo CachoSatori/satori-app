@@ -37,7 +37,7 @@ export async function vencerBajasProgramado(env, fetchFn = fetch) {
 
 /**
  * (28-dic) Apple Wallet: le pide al Edge que avise a los iPhone cuyo pase cambió (POST …/club-pase/apple-avisar, misma
- * clave). Va aparte del de Google: si uno falla, el otro sigue. Con Apple sin configurar el Edge responde 503 y listo.
+ * clave). Va aparte del de Google: si uno falla, el otro sigue. Con Apple sin configurar el Edge lo dice y no se registra nada.
  */
 export async function avisarAppleProgramado(env, fetchFn = fetch) {
   const url = String(env.SUPABASE_URL || '').replace(/\/+$/, '')
@@ -55,6 +55,7 @@ export async function avisarAppleProgramado(env, fetchFn = fetch) {
     console.log(JSON.stringify({ evento, ok: false, motivo: 'red' }))
     return { hecho: false, motivo: 'red' }
   }
+  if (r.status === 200 && j?.configurado === false) return { hecho: false, motivo: 'apagado' }   // Apple sin configurar: nada que contar
   const resumen = { evento, ok: r.status === 200, status: r.status }
   for (const k of ['marcados', 'pendientes', 'avisados', 'muertos', 'fallidos']) if (typeof j?.[k] === 'number') resumen[k] = j[k]
   for (const k of ['credencial', 'cortado_por_tiempo']) if (typeof j?.[k] === 'boolean') resumen[k] = j[k]

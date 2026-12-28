@@ -241,22 +241,21 @@ async function walletAppleEstado(env, token) {
  * (28-dic) La tarjeta de Apple. El iPhone ABRE esta dirección (no la pide con fetch): por eso un error es una página corta y
  * no JSON. Solo pasa un .pkpass de verdad.
  */
-async function walletApple(env, token) {
-  const falla = status => new Response(
+const fallaApple = status => new Response(
     '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Club Satori</title>' +
     '<body style="font:18px system-ui;margin:3rem 1.5rem;text-align:center"><p>No pudimos preparar su tarjeta. Pruebe de nuevo en un rato.</p>' +
     '<p lang="en">We could not prepare your card. Please try again later.</p><p><a href="/p/">Volver · Back</a></p></body></html>',
     { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } })
-  if (token === null) return falla(404)
+async function walletApple(env, token) {
   try {
     const r = await pedirPase(env, 'apple', token)
-    if (!r) return falla(503)
-    if (r.status !== 200) return falla([404, 503].includes(r.status) ? r.status : 502)
+    if (!r) return fallaApple(503)
+    if (r.status !== 200) return fallaApple([404, 503].includes(r.status) ? r.status : 502)
     const b = new Uint8Array(await r.arrayBuffer())
-    if (r.headers.get('Content-Type') !== 'application/vnd.apple.pkpass' || b[0] !== 0x50 || b[1] !== 0x4b) return falla(502)
+    if (r.headers.get('Content-Type') !== 'application/vnd.apple.pkpass' || b[0] !== 0x50 || b[1] !== 0x4b) return fallaApple(502)
     return new Response(b, { status: 200, headers: { 'Content-Type': 'application/vnd.apple.pkpass',
       'Content-Disposition': 'attachment; filename="club-satori.pkpass"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
-  } catch { return falla(502) }
+  } catch { return fallaApple(502) }
 }
 
 /** Router de /api/*. `path` sin el prefijo /api/. */
@@ -492,9 +491,11 @@ export async function manejar(request, env, path) {
     const estado = partes.length === 5
     if (metodo !== 'GET') return json(405, { error: 'metodo' })
     { const ok = estado ? await limitar(env, 'leer', `wallet-apple-estado:${ip}`, leerMax, leerVent) : await limitar(env, 'crear', `wallet-apple:${ip}`, crearMax, crearVent)
-      if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+      // la tarjeta se ABRE en el navegador: el cliente nunca ve JSON
+      if (ok === null) return estado ? json(503, { error: 'servicio_no_disponible' }) : fallaApple(503)
+      if (!ok) return estado ? json(429, { error: 'demasiados_pedidos' }) : fallaApple(429) }
     const tok = String(partes[1]).toLowerCase()
-    if (!RE_TOKEN.test(tok)) return estado ? json(404, { error: 'portal_invalido' }) : walletApple(env, null)
+    if (!RE_TOKEN.test(tok)) return estado ? json(404, { error: 'portal_invalido' }) : fallaApple(404)
     return estado ? walletAppleEstado(env, tok) : walletApple(env, tok)
   }
 

@@ -130,14 +130,14 @@ async function correr(d) {
     assert.deepEqual(await (await portal(`portal/${tok}/wallet/apple/estado`)).json(), { data: { activo: true } })
     let r = await portal(`portal/${tok}/wallet/apple`)
     assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/vnd.apple.pkpass'); assert.equal(r.headers.get('x-club-api'), 'worker')
-    let p = await pase(r)
-    assert.equal(p.serialNumber, m); assert.equal(p.storeCard.primaryFields[0].value, '₡36.000 disponibles'); assert.ok(!JSON.stringify(p).includes(tok))
+    let p = await pase(r), serie
+    serie = p.serialNumber; assert.match(serie, new RegExp(`^${m}\\.[0-9a-f]{32}$`)); assert.equal(p.sharingProhibited, true); assert.equal(p.storeCard.primaryFields[0].value, '₡36.000 disponibles'); assert.ok(!JSON.stringify(p).includes(tok))
     assert.equal(sql(`select plataforma from public.club_pases where miembro_id = '${m}'`), 'apple')
     ok('portal → Pages → Worker → Edge → .pkpass: firma y cadena verificadas con openssl, sha1 de cada archivo, ₡36.000')
     // 3. el iPhone se registra
     const ws = p.webServiceURL, auth = { Authorization: `ApplePass ${p.authenticationToken}` }, push = randomBytes(32).toString('hex'), tipo = p.passTypeIdentifier
     const reg = `${ws}/v1/devices/aparato-e2e-${push.slice(0, 8)}/registrations/${tipo}`
-    const registrar = h => fetch(`${reg}/${m}`, { method: 'POST', headers: h, body: JSON.stringify({ pushToken: push }) })
+    const registrar = h => fetch(`${reg}/${serie}`, { method: 'POST', headers: h, body: JSON.stringify({ pushToken: push }) })
     assert.equal((await registrar({ Authorization: 'ApplePass ' + 'a'.repeat(64) })).status, 401)
     assert.equal((await registrar(auth)).status, 201); assert.equal((await registrar(auth)).status, 200)
     ok('registro del iPhone: 401 con otro token, 201 la primera vez, 200 la segunda')
@@ -148,7 +148,7 @@ async function correr(d) {
     assert.deepEqual(avisos.at(-1), { ruta: `/3/device/${push}`, metodo: 'POST', tema: tipo, cuerpo: '{}', cliente: tipo, protocolo: 'h2' })
     const lista = async desde => { const x = await fetch(`${reg}${desde ? `?passesUpdatedSince=${desde}` : ''}`); return x.status === 200 ? x.json() : x.status }
     const l1 = await lista()
-    assert.deepEqual(l1.serialNumbers, [m]); assert.equal(await lista(l1.lastUpdated), 204)
+    assert.deepEqual(l1.serialNumbers, [serie]); assert.equal(await lista(l1.lastUpdated), 204)
     ok('cron del Worker → aviso por HTTP/2 con el certificado del pase; lista con su marca, y 204 sin novedades')
     // 5. cambian los créditos y Apple falla: el aviso no se pierde
     creditos(6); envejecer()
@@ -168,37 +168,54 @@ async function correr(d) {
     ok('cambio de créditos: con Apple caído y con el certificado rechazado (alerta TLS) queda pendiente; después sale, una sola vez')
     // 6. el iPhone baja el pase nuevo
     const l2 = await lista(l1.lastUpdated)
-    assert.deepEqual(l2.serialNumbers, [m])
-    const bajar = h => fetch(`${ws}/v1/passes/${tipo}/${m}`, { headers: { ...auth, ...h } })
+    assert.deepEqual(l2.serialNumbers, [serie])
+    const bajar = h => fetch(`${ws}/v1/passes/${tipo}/${serie}`, { headers: { ...auth, ...h } })
     r = await bajar({}); p = await pase(r)
     assert.equal(p.storeCard.primaryFields[0].value, '₡54.000 disponibles')
     sql(`update public.club_pase_eventos set creado_en = creado_en - interval '10 minutes' where miembro_id = '${m}' or miembro_id is null`)
     const [t304, dia] = [(await bajar({ 'If-Modified-Since': r.headers.get('last-modified') })).status, new Date(Date.now() - 6 * 36e5).toISOString().slice(0, 10)]
     if (dia === new Date(Date.parse(r.headers.get('last-modified')) - 6 * 36e5).toISOString().slice(0, 10)) assert.equal(t304, 304)
     ok('pase nuevo con ₡54.000; sin cambios, 304')
-    // 7. baja
+    // 7. «Regenerar» el botón Canjear: la tarjeta vieja queda reemplazada
+    const quien = '00000000-0000-4000-8000-0000000328ab'
+    sql(`insert into auth.users (id, raw_user_meta_data) values ('${quien}', '{"full_name": "Dueña Ficticia"}') on conflict do nothing; update public.profiles set role = 'owner', is_active = true where id = '${quien}'`)
+    sql(`select set_config('request.jwt.claims', '{"sub": "${quien}", "role": "authenticated"}', false); select public.club_pase_token('${m}', 'regenerar')`); envejecer()
+    const pases = avisos.length
+    c = await cron(); assert.equal(c.avisados, 1); assert.equal(avisos.length, pases + 1)
+    const canje = sql(`select token_pase from public.club_miembros where id = '${m}'`)
+    p = await pase(await bajar({}))
+    assert.equal(p.voided, true); assert.match(JSON.stringify(p.storeCard), /Agréguela de nuevo desde su portal/); assert.ok(!/₡|Ana/.test(JSON.stringify(p)) && !JSON.stringify(p).includes(canje))
+    assert.equal((await registrar(auth)).status, 401)
+    const nueva = await pase(await portal(`portal/${tok}/wallet/apple`))
+    assert.notEqual(nueva.serialNumber, serie); assert.equal(nueva.storeCard.primaryFields[0].value, '₡54.000 disponibles'); assert.ok(JSON.stringify(nueva).includes(canje))
+    assert.equal((await fetch(`${ws}/v1/passes/${tipo}/${nueva.serialNumber}`, { headers: auth })).status, 401)
+    creditos(6); envejecer(); c = await cron(); assert.equal(c.pendientes, 0)   // la reemplazada ya no recibe avisos
+    ok('regenerar: la tarjeta vieja baja solo su anulación, no se registra ni abre la nueva; el portal da otra')
+    serie = nueva.serialNumber; auth.Authorization = `ApplePass ${nueva.authenticationToken}`
+    assert.equal((await registrar(auth)).status, 201); c = await cron(); assert.equal(c.avisados, 1)
+    // 8. baja
     sql(`update public.club_miembros set estado = 'baja' where id = '${m}'`); envejecer()
     c = await cron(); assert.equal(c.avisados, 1)
     p = await pase(await bajar({}))
     assert.equal(p.voided, true); assert.equal(p.barcodes, undefined); assert.ok(!JSON.stringify(p.storeCard).includes('₡'))
     assert.equal((await portal(`portal/${tok}/wallet/apple`)).status, 404)
     ok('baja: aviso, y el pase vuelve anulado, sin código ni créditos; el portal ya no da tarjeta')
-    // 8. token muerto
+    // 9. token muerto
     sql(`update public.club_miembros set estado = 'activo' where id = '${m}'`); envejecer()
     respuesta = () => ({ status: 410, body: { reason: 'Unregistered', timestamp: Date.now() } })
     c = await cron(); assert.equal(c.muertos, 1)
     assert.equal(sql(`select count(*) from public.club_apple_aparatos where push_token = '${push}'`), '0')
     ok('token que Apple da por muerto: se borra el aparato')
-    // 9. borrar el registro y log
+    // 10. borrar el registro y log
     respuesta = () => ({ status: 200 })
     assert.equal((await registrar(auth)).status, 201)
-    assert.equal((await fetch(`${reg}/${m}`, { method: 'DELETE', headers: auth })).status, 200)
+    assert.equal((await fetch(`${reg}/${serie}`, { method: 'DELETE', headers: auth })).status, 200)
     assert.equal(sql(`select count(*) from public.club_apple_aparatos where push_token = '${push}'`), '0')
     assert.equal((await fetch(`${ws}/v1/log`, { method: 'POST', body: JSON.stringify({ logs: [`prueba ${m} ${push}`] }) })).status, 200)
     ok('borrar la tarjeta borra el registro; log')
-    // 10. nada secreto en los registros
+    // 11. nada secreto en los registros
     assert.match(salidaEdge, /alerta TLS/)
-    for (const s of [secretoWs, claveWeb, claveSync, claveServicio, push, tok, m, ...pem('pase.key').split('\n').filter(l => l.length > 30)]) assert.ok(!salidaEdge.includes(s))
+    for (const s of [secretoWs, claveWeb, claveSync, claveServicio, push, tok, m, canje, ...pem('pase.key').split('\n').filter(l => l.length > 30)]) assert.ok(!salidaEdge.includes(s))
     ok('el registro del Edge dice «alerta TLS» y no lleva claves, tokens ni ids')
     console.log(`E2E-OK ${n} pasos`)
   } catch (e) { console.error(salidaEdge); throw e } finally {

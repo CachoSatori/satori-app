@@ -23,7 +23,7 @@ declare v uuid; begin
 create function pg_temp.evento(p_m uuid, p_hace interval default '5 minutes') returns bigint language sql as $f$
   insert into public.club_pase_eventos (miembro_id, motivo, creado_en) values (p_m, case when p_m is null then 'promociones' else 'movimiento' end, now() - p_hace) returning id $f$;
 create function pg_temp.reg(p_ap text, n int, p_m uuid, p_t text default pg_temp.t()) returns text language sql as $f$
-  select public.club_apple_registrar(p_ap, pg_temp.push(n), p_t, p_m) $f$;
+  select public.club_apple_registrar(p_ap, pg_temp.push(n), p_t, coalesce(public.club_apple_serie(p_m), p_m || '.' || repeat('0', 32))) $f$;
 create function pg_temp.pend(p_ap text) returns boolean language sql as $f$
   select exists (select 1 from public.club_apple_pendientes(pg_temp.t(), 2000) p where p.aparato = p_ap) $f$;
 /* Avisa todo lo pendiente con éxito y deja la cola al día (los eventos de «ahora» que crean las altas se envejecen). */
@@ -34,6 +34,10 @@ begin
   perform public.club_apple_avisado(pg_temp.t(), p.aparato, p.cambio, true) from public.club_apple_pendientes(pg_temp.t(), 2000) p;
 end $f$;
 
+-- «Regenerar», «Revocar» y «Regenerar QR» se llaman como lo hace la app: con la sesión de un owner ficticio
+insert into auth.users (id, raw_user_meta_data) values ('00000000-0000-4000-8000-0000000328aa', '{"full_name": "Dueña Ficticia"}');
+update public.profiles set role = 'owner', is_active = true where id = '00000000-0000-4000-8000-0000000328aa';
+select set_config('request.jwt.claims', '{"sub": "00000000-0000-4000-8000-0000000328aa", "role": "authenticated"}', true);
 -- ── escenarios ──
 create function pg_temp.e_registro() returns boolean language plpgsql as $f$
 declare m uuid := pg_temp.miembro(); a text; b text; begin
@@ -46,14 +50,39 @@ declare m uuid := pg_temp.miembro(); begin perform pg_temp.al_dia(); perform pg_
 create function pg_temp.e_tope() returns boolean language plpgsql as $f$
 declare m uuid := pg_temp.miembro(); n int; begin
   for n in 1..20 loop if pg_temp.reg('aparato-tope' || n, 100 + n, m) <> 'nuevo' then return false; end if; end loop;
-  return pg_temp.reg('aparato-tope21', 121, m) = 'tope' and pg_temp.reg('aparato-tope7', 107, m) = 'ya_estaba'
-     and not exists (select 1 from public.club_apple_aparatos where aparato = 'aparato-tope21'); end $f$;
+  update public.club_apple_aparatos set actualizado_en = now() - interval '9 days' where aparato = 'aparato-tope7';   -- el que hace más que no se registra
+  if pg_temp.reg('aparato-tope21', 121, m) <> 'nuevo' then return false; end if;
+  return (select count(*) from public.club_apple_registros where miembro_id = m) = 20
+     and not exists (select 1 from public.club_apple_aparatos where aparato = 'aparato-tope7') and exists (select 1 from public.club_apple_registros where aparato = 'aparato-tope21'); end $f$;
+/* la serie: estable, y cambia con cada acción real de la app; la tarjeta anterior queda reemplazada */
+create function pg_temp.e_serie() returns boolean language plpgsql as $f$
+declare m uuid := pg_temp.miembro(); s text[]; a text; begin
+  s := array[public.club_apple_serie(m)];
+  if s[1] <> public.club_apple_serie(m) or s[1] !~ ('^' || m || '\.[0-9a-f]{32}$') then return false; end if;
+  foreach a in array array['regenerar', 'qr', 'revocar', 'regenerar', 'revocar', 'regenerar'] loop
+    if a = 'qr' then perform public.club_miembro_regenerar_codigo(m); else perform public.club_pase_token(m, a); end if;
+    if (public.club_apple_serie(m) is null) <> (a = 'revocar') or public.club_apple_activo(m) = (a = 'revocar') then return false; end if;
+    if a <> 'revocar' then if public.club_apple_serie(m) = any (s) then return false; end if; s := s || public.club_apple_serie(m); end if;
+  end loop;
+  update public.club_miembros set nombre = 'Otro Nombre Ficticio' where id = m;
+  return cardinality(s) = 5 and public.club_apple_serie(m) = s[5] and public.club_apple_serie(gen_random_uuid()) is null; end $f$;
+create function pg_temp.e_reemplazada() returns boolean language plpgsql as $f$
+declare m uuid := pg_temp.miembro(); vieja text := public.club_apple_serie(m); n int; begin
+  perform pg_temp.reg('aparato-vieja', 50, m); perform pg_temp.al_dia();
+  perform public.club_pase_token(m, 'regenerar');
+  update public.club_pase_eventos set creado_en = now() - interval '1 minute' where miembro_id = m;
+  if public.club_apple_registrar('aparato-otro', pg_temp.push(51), pg_temp.t(), vieja) <> 'reemplazada' then return false; end if;
+  perform public.club_apple_encolar();
+  if not pg_temp.pend('aparato-vieja') then return false; end if;                 -- un aviso, para que baje su anulación
+  perform pg_temp.al_dia(); perform pg_temp.evento(m); perform pg_temp.evento(null); n := public.club_apple_encolar();
+  if pg_temp.pend('aparato-vieja') then return false; end if;
+  return pg_temp.reg('aparato-vieja', 50, m) = 'nuevo'; end $f$;   -- la agregó de nuevo
 create function pg_temp.e_borrar() returns boolean language plpgsql as $f$
 declare m uuid := pg_temp.miembro(); m2 uuid := pg_temp.miembro(); queda boolean; begin
   perform pg_temp.reg('aparato-borra', 20, m); perform pg_temp.reg('aparato-borra', 20, m2);
-  perform public.club_apple_borrar('aparato-borra', pg_temp.t(), m);
+  perform public.club_apple_borrar('aparato-borra', pg_temp.t(), public.club_apple_serie(m));
   queda := exists (select 1 from public.club_apple_aparatos where aparato = 'aparato-borra') and (select count(*) from public.club_apple_registros where aparato = 'aparato-borra') = 1;
-  perform public.club_apple_borrar('aparato-borra', pg_temp.t(), m2);
+  perform public.club_apple_borrar('aparato-borra', pg_temp.t(), public.club_apple_serie(m2));
   return queda and not exists (select 1 from public.club_apple_aparatos where aparato = 'aparato-borra'); end $f$;
 create function pg_temp.e_solo_el_suyo() returns boolean language plpgsql as $f$
 declare m uuid := pg_temp.miembro(); m2 uuid := pg_temp.miembro(); begin
@@ -111,7 +140,7 @@ declare m uuid := pg_temp.miembro(); m2 uuid := pg_temp.miembro(); j jsonb; k js
   if public.club_apple_cambiados('aparato-lista', pg_temp.t(), (j->>'lastUpdated')::bigint) is not null then return false; end if;
   perform pg_temp.evento(m2); perform public.club_apple_encolar();
   k := public.club_apple_cambiados('aparato-lista', pg_temp.t(), (j->>'lastUpdated')::bigint);
-  return k->'serialNumbers' = jsonb_build_array(m2) and (k->>'lastUpdated')::bigint > (j->>'lastUpdated')::bigint
+  return k->'serialNumbers' = jsonb_build_array(public.club_apple_serie(m2)) and (k->>'lastUpdated')::bigint > (j->>'lastUpdated')::bigint
      and public.club_apple_cambiados('aparato-que-no-existe', pg_temp.t(), null) is null; end $f$;
 /* una copia de prod en staging: el registro del otro ambiente ni se avisa ni se lista */
 create function pg_temp.e_otro_ambiente() returns boolean language plpgsql as $f$
@@ -152,7 +181,9 @@ declare v boolean; begin
 exception when others then return sqlstate || ' ' || sqlerrm; end $f$;
 insert into _r (caso, ok, detalle) select x.c, pg_temp.correr(x.e) = 'ok', pg_temp.correr(x.e) from (values
   ('R01 registrar: nuevo, ya estaba (con el push token nuevo) y persona que no existe', 'e_registro'),
-  ('R02 un registro nuevo nace con aviso pendiente', 'e_nuevo_pendiente'), ('R03 tope de 20 aparatos por persona', 'e_tope'),
+  ('R02 un registro nuevo nace con aviso pendiente', 'e_nuevo_pendiente'), ('R03 20 aparatos por persona: el más viejo cede el lugar', 'e_tope'),
+  ('S01 la serie cambia al regenerar, revocar o cambiar QR y portal, y nunca se repite', 'e_serie'),
+  ('S02 la tarjeta reemplazada: no se registra, recibe UN aviso y no sigue los cambios', 'e_reemplazada'),
   ('R04 borrar un pase deja los otros; sin pases se va el aparato', 'e_borrar'),
   ('A01 un evento marca solo a los iPhone de esa persona', 'e_solo_el_suyo'), ('A02 un evento global marca a todos', 'e_global'),
   ('A03 un evento que confirma tarde no queda detrás del cursor', 'e_en_vuelo'), ('A04 un fallo no pierde el aviso; el éxito lo apaga', 'e_fallo'),
@@ -171,16 +202,16 @@ insert into _r (caso, ok, detalle)
     from unnest(array['anon', 'authenticated']) rol, unnest(array['select * from public.club_apple_aparatos', 'select * from public.club_apple_registros',
       'insert into public.club_apple_aparatos (aparato, push_token) values (''aparato-x'', repeat(''a'', 64))', 'select nextval(''public.club_apple_cambio_seq'')',
       'select public.club_apple_encolar()', 'select * from public.club_apple_pendientes(''pass.test.ejemplo.club'')',
-      'select public.club_apple_registrar(''aparato-x'', repeat(''a'', 64), ''pass.test.ejemplo.club'', gen_random_uuid())',
-      'select public.club_apple_borrar(''aparato-x'', ''pass.test.ejemplo.club'', gen_random_uuid())',
+      'select public.club_apple_registrar(''aparato-x'', repeat(''a'', 64), ''pass.test.ejemplo.club'', ''x'')',
+      'select public.club_apple_borrar(''aparato-x'', ''pass.test.ejemplo.club'', ''x'')',
       'select public.club_apple_cambiados(''aparato-x'', ''pass.test.ejemplo.club'', null)', 'select public.club_apple_avisado(''pass.test.ejemplo.club'', ''aparato-x'', 1, true)',
-      'select public.club_apple_token_muerto(repeat(''a'', 64))', 'select public.club_apple_activo(gen_random_uuid())', 'select public.club_apple_ultimo_cambio(gen_random_uuid())']) q;
+      'select public.club_apple_token_muerto(repeat(''a'', 64))', 'select public.club_apple_serie(gen_random_uuid())', 'select public.club_apple_activo(gen_random_uuid())', 'select public.club_apple_ultimo_cambio(gen_random_uuid())']) q;
 select pg_temp.r('P service_role sí usa las funciones', pg_temp.puede('service_role', 'select public.club_apple_encolar()') = 'pasó'
   and pg_temp.puede('service_role', 'select * from public.club_apple_pendientes(''pass.test.ejemplo.club'')') = 'pasó');
 select pg_temp.r('P RLS prendida, sin políticas', (select count(*) from pg_class where oid in ('public.club_apple_aparatos'::regclass, 'public.club_apple_registros'::regclass) and relrowsecurity) = 2
   and not exists (select 1 from pg_policy where polrelid in ('public.club_apple_aparatos'::regclass, 'public.club_apple_registros'::regclass)));
-select pg_temp.r('P las 9 funciones: definer, con search_path fijo', (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'club\_apple\_%'
-  and prosecdef and proconfig::text like '%search_path=public, pg_temp%') = 9);
+select pg_temp.r('P las 10 funciones: definer, con search_path fijo', (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'club\_apple\_%'
+  and prosecdef and proconfig::text like '%search_path=public, pg_temp%') = 10);
 select pg_temp.r('P sin columnas de datos personales', not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name like 'club\_apple\_%'
   and column_name ~ 'nombre|tel|mail|whats|cedula|modelo|ip'));
 select pg_temp.r('P la 328 no enciende la bandera', not exists (select 1 from public.club_config where wallet_apple_activo and location_id not like 'p328%'));
@@ -192,9 +223,14 @@ declare d text := pg_get_functiondef(('public.' || p_fn)::regprocedure); v text;
   begin execute replace(d, p_de, p_a); v := pg_temp.correr(p_e); raise exception 'deshacer'; exception when raise_exception then
     if sqlerrm <> 'deshacer' then v := sqlerrm; end if; end;
   perform pg_temp.r('MUT ' || p_mut || ' → cae', v = 'no se cumple', v); end $f$;
-select pg_temp.mutar('M1 no actualiza el push token', 'club_apple_registrar(text,text,text,uuid)', 'set push_token = excluded.push_token, ', 'set ', 'e_registro');
-select pg_temp.mutar('M2 sin tope', 'club_apple_registrar(text,text,text,uuid)', '>= 20', '>= 2000', 'e_tope');
-select pg_temp.mutar('M3 borra el aparato con pases vivos', 'club_apple_borrar(text,text,uuid)', 'and not exists (select 1 from public.club_apple_registros r where r.aparato = a.aparato)', '', 'e_borrar');
+select pg_temp.mutar('M1 no actualiza el push token', 'club_apple_registrar(text,text,text,text)', 'set push_token = excluded.push_token, ', 'set ', 'e_registro');
+select pg_temp.mutar('M2 cede el más nuevo', 'club_apple_registrar(text,text,text,text)', 'a.actualizado_en desc', 'a.actualizado_en', 'e_tope');
+select pg_temp.mutar('M16 la serie no mira el token del pase', 'club_apple_serie(uuid)', 'm.token_pase || ''|'' ||', '''x'' ||', 'e_serie');
+select pg_temp.mutar('M17 la serie no mira el portal', 'club_apple_serie(uuid)', '|| m.token_portal', '', 'e_serie');
+select pg_temp.mutar('M18 registra una reemplazada', 'club_apple_registrar(text,text,text,text)', 'is distinct from p_serie', 'is null', 'e_reemplazada');
+select pg_temp.mutar('M19 la reemplazada sigue recibiendo avisos', 'club_apple_encolar()', 'not r.cerrada and', '', 'e_reemplazada');
+select pg_temp.mutar('M20 revocado sigue ofreciendo tarjeta', 'club_apple_activo(uuid)', ' and m.token_pase is not null', '', 'e_serie');
+select pg_temp.mutar('M3 borra el aparato con pases vivos', 'club_apple_borrar(text,text,text)', 'and not exists (select 1 from public.club_apple_registros r where r.aparato = a.aparato)', '', 'e_borrar');
 select pg_temp.mutar('M4 un evento marca a todos', 'club_apple_encolar()', 'and e.miembro_id is null)', ')', 'e_solo_el_suyo');
 select pg_temp.mutar('M5 los globales no marcan', 'club_apple_encolar()', 'and e.miembro_id is null)', 'and false)', 'e_global');
 select pg_temp.mutar('M6 sin la espera de 30 segundos', 'club_apple_encolar()', $$x.creado_en > now() - interval '30 seconds'$$, 'false', 'e_en_vuelo');

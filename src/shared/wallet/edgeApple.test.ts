@@ -12,6 +12,7 @@ import { secretosFalsos, EQUIPO_FALSO } from './certPrueba'
 import type { PaseDatos } from './googlePase'
 
 const M = '00000000-0000-4000-8000-00000000beef'
+const S1 = `${M}.${'1'.repeat(32)}`, S2 = `${M}.${'2'.repeat(32)}`   // la serie vigente y otra (antes o después de regenerar)
 const TOKEN = 'c'.repeat(64), WEB = 'k'.repeat(40), SYNC = 's'.repeat(40), PUSH = 'ab'.repeat(32)
 const TIPO = PASS_TYPE_ID.stg
 const AHORA = new Date('2026-12-28T18:00:00Z')
@@ -39,7 +40,7 @@ beforeEach(() => {
 type R = { data: unknown; error: { message: string } | null }
 function base(resp: Record<string, unknown> = {}) {
   const llamadas: Array<{ fn: string; args: Record<string, unknown> }> = []
-  const def: Record<string, unknown> = { club_pase_por_token: M, club_apple_activo: true, club_pase_datos: datos(), club_pase_emitido: null, ...resp }
+  const def: Record<string, unknown> = { club_pase_por_token: M, club_apple_activo: true, club_pase_datos: datos(), club_pase_emitido: null, club_apple_serie: S1, ...resp }
   const rpc: Rpc = async (fn, args) => {
     llamadas.push({ fn, args })
     const v = def[fn]
@@ -54,7 +55,7 @@ const pedir = (ruta: string, init: RequestInit, rpc: Rpc, e = env, abrirRed = si
   return manejarApple(new Request(url, init), rutaApple(new URL(url).pathname)!, { env: e, rpc, abrirRed, ahora: AHORA })
 }
 const post = (cuerpo: unknown = { token: TOKEN }, headers: Record<string, string> = { 'x-club-web': WEB }): RequestInit => ({ method: 'POST', headers, body: JSON.stringify(cuerpo) })
-const auth = async (serie = M) => ({ authorization: `ApplePass ${await tokenWebService(env.APPLE_PASS_WS_SECRET!, serie)}` })
+const auth = async (serie = S1) => ({ authorization: `ApplePass ${await tokenWebService(env.APPLE_PASS_WS_SECRET!, serie)}` })
 
 /** Lee un archivo del .pkpass (zip sin comprimir). */
 function leer(zip: Uint8Array, nombre: string): Uint8Array | null {
@@ -75,10 +76,10 @@ describe('emitir (/club-pase/apple)', () => {
     expect(r.status).toBe(200)
     expect(r.headers.get('Content-Type')).toBe(TIPO_PKPASS)
     expect(r.headers.get('Cache-Control')).toBe('no-store')
-    expect(b.fns()).toEqual(['club_pase_por_token', 'club_apple_activo', 'club_pase_datos', 'club_pase_emitido'])
-    expect(b.llamadas[3].args).toEqual({ p_miembro: M, p_plataforma: 'apple', p_object_id: `${TIPO}/${M}` })
+    expect(b.fns()).toEqual(['club_pase_por_token', 'club_apple_activo', 'club_pase_datos', 'club_apple_serie', 'club_pase_emitido'])   // la serie, después de los datos
+    expect(b.llamadas[4].args).toEqual({ p_miembro: M, p_plataforma: 'apple', p_object_id: `${TIPO}/${S1}` })
     const p = await paseDe(r)
-    expect(p).toMatchObject({ passTypeIdentifier: TIPO, teamIdentifier: EQUIPO_FALSO, serialNumber: M,
+    expect(p).toMatchObject({ passTypeIdentifier: TIPO, teamIdentifier: EQUIPO_FALSO, serialNumber: S1, sharingProhibited: true,
                               webServiceURL: 'https://proyecto.ejemplo.test/functions/v1/club-pase/apple' })
     expect(`ApplePass ${p.authenticationToken}`).toBe((await auth()).authorization)
     expect(p.storeCard.primaryFields[0].value).toBe('₡36.000 disponibles')
@@ -89,7 +90,7 @@ describe('emitir (/club-pase/apple)', () => {
     for (const k of claves) {
       const b = base()
       expect((await pedir('apple', post(), b.rpc, { ...env, [k]: undefined })).status, k).toBe(503)
-      expect((await pedir(`apple/v1/passes/${TIPO}/${M}`, { headers: await auth() }, b.rpc, { ...env, [k]: undefined })).status, k).toBe(503)
+      expect((await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: await auth() }, b.rpc, { ...env, [k]: undefined })).status, k).toBe(503)
       expect((await pedir('apple-avisar', post({}, { 'x-club-pase-sync': SYNC }), b.rpc, { ...env, [k]: undefined })).status, k).toBe(503)
       expect(b.llamadas, k).toEqual([])
     }
@@ -97,6 +98,18 @@ describe('emitir (/club-pase/apple)', () => {
     expect((await pedir('apple', post(), b.rpc, { ...env, CLUB_WEB_KEY: undefined })).status).toBe(503)
     expect((await pedir('apple-avisar', post({}, { 'x-club-pase-sync': '' }), b.rpc, { ...env, CLUB_PASE_SYNC_KEY: '' })).status).toBe(503)
     expect(b.llamadas).toEqual([])
+  })
+  it('apagado (ningún secreto de Apple): el botón «no», el cron sin nada que hacer, y ni un error ni un renglón en el registro', async () => {
+    const apagado = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('APPLE_')))
+    const b = base()
+    const estado = await pedir('apple-estado', post(), b.rpc, apagado), cron = await pedir('apple-avisar', post({}, { 'x-club-pase-sync': SYNC }), b.rpc, apagado)
+    expect([estado.status, await estado.json(), cron.status, await cron.json()]).toEqual([200, { activo: false }, 200, { configurado: false }])
+    expect((await pedir('apple', post(), b.rpc, apagado)).status).toBe(503)
+    expect((await pedir('apple-estado', post({}, {}), b.rpc, apagado)).status).toBe(401)
+    expect([b.llamadas, logs]).toEqual([[], []])
+    // a medias sí es un error, y se ve
+    expect((await pedir('apple-avisar', post({}, { 'x-club-pase-sync': SYNC }), b.rpc, { ...env, APPLE_PASS_KEY: '' })).status).toBe(503)
+    expect(logs).toHaveLength(1)
   })
   it('bandera apagada → 503 y no lee ni registra el pase; el estado lo dice', async () => {
     for (const v of [false, null, 'true']) {
@@ -124,7 +137,7 @@ describe('emitir (/club-pase/apple)', () => {
     }
     expect((await pedir('apple', post(), base({ club_pase_por_token: null }).rpc)).status).toBe(404)
     for (const d of [datos({ estado: 'baja' }), datos({ anfitrion: null })]) expect((await pedir('apple', post(), base({ club_pase_datos: d }).rpc)).status).toBe(404)
-    for (const fn of ['club_pase_por_token', 'club_apple_activo', 'club_pase_datos', 'club_pase_emitido']) {
+    for (const fn of ['club_pase_por_token', 'club_apple_activo', 'club_pase_datos', 'club_apple_serie', 'club_pase_emitido']) {
       const r = await pedir('apple', post(), base({ [fn]: new Error('x') }).rpc)
       expect([r.status, await r.json()], fn).toEqual([502, { error: 'servicio' }])   // nunca el mensaje de la base
     }
@@ -147,10 +160,19 @@ describe('identidad: los secretos tienen que servir juntos', () => {
     expect(await motivo({ APPLE_TEAM_ID: 'OTROEQUIPO' })).toMatch(/otro equipo/)
     expect(await motivo({ APPLE_PASS_KEY: otro.APPLE_PASS_KEY })).toMatch(/no es la del certificado/)
     expect(await motivo({ APPLE_WWDR_CERT: otro.APPLE_PASS_CERT })).toMatch(/WWDR/)
+    expect(await motivo({ APPLE_WWDR_CERT: otro.APPLE_WWDR_CERT })).toMatch(/WWDR/)   // se llama igual, pero no fue el que firmó
     expect(await motivo(await secretosFalsos('stg', { hasta: '261201000000Z' }))).toMatch(/vencido/)
     expect(await motivo({ APPLE_PASS_CERT: 'cualquier cosa' })).toMatch(/leer un certificado/)
     expect(await motivo({ APPLE_PASS_KEY: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----' })).toMatch(/leer la clave/)
     expect(await motivo({ APPLE_PASS_WS_SECRET: 'corto' })).toMatch(/corto/)
+  })
+  it('lo ya comprobado no se repite, pero el vencimiento se mira siempre', async () => {
+    expect(await motivo({})).toBe('ok')
+    const verificar = vi.spyOn(crypto.subtle, 'verify')
+    expect(await motivo({})).toBe('ok')
+    expect(verificar).not.toHaveBeenCalled()
+    verificar.mockRestore()
+    await expect(cargarIdentidad(env, 'stg', new Date('2036-11-02T00:00:00Z'))).rejects.toThrow('vencido')
   })
   it('ningún error ni log lleva la clave, el certificado ni el secreto', async () => {
     const otro = await secretosFalsos('stg')
@@ -165,13 +187,40 @@ describe('identidad: los secretos tienen que servir juntos', () => {
   })
 })
 
+describe('regenerar o revocar: la tarjeta anterior deja de servir', () => {
+  const bajar = async (serie: string, vigente: string | null) => {
+    const r = await pedir(`apple/v1/passes/${TIPO}/${serie}`, { headers: await auth(serie) }, base({ club_apple_serie: vigente }).rpc)
+    return { status: r.status, p: await paseDe(r) }
+  }
+  it('el token viejo solo baja SU anulación: ni saldo, ni nombre, ni código, ni el link de canje nuevo', async () => {
+    for (const [vigente, texto] of [[S2, 'Agréguela de nuevo desde su portal'], [null, 'Consulte en Satori']] as const) {
+      const { status, p } = await bajar(S1, vigente)
+      expect(status).toBe(200)
+      expect(p).toMatchObject({ voided: true, serialNumber: S1, sharingProhibited: true })
+      expect(p.storeCard.secondaryFields[0].value).toBe(texto)
+      expect(JSON.stringify(p)).not.toMatch(/₡|Beto|ABCD2345|\/w\/|\/r\/|d{64}/)
+    }
+    expect((await bajar(S2, S2)).p).toMatchObject({ serialNumber: S2, storeCard: { headerFields: [{ value: 'Beto' }] } })
+  })
+  it('cada serie tiene su token: el de la vieja no abre la nueva, ni al revés', async () => {
+    for (const [pide, conToken] of [[S1, S2], [S2, S1]]) {
+      const b = base()
+      expect((await pedir(`apple/v1/passes/${TIPO}/${pide}`, { headers: await auth(conToken) }, b.rpc)).status).toBe(401)
+      expect(b.llamadas).toEqual([])
+    }
+  })
+  it('revocado: ni botón ni tarjeta nueva', async () => {
+    expect((await pedir('apple', post(), base({ club_apple_serie: null }).rpc)).status).toBe(502)   // la bandera ya da «no» (328): esto es el cinturón
+  })
+})
+
 describe('servicio de actualización (lo que llama el iPhone)', () => {
-  const reg = `apple/v1/devices/aparato-de-prueba/registrations/${TIPO}/${M}`
-  it('registrar: 201 nuevo, 200 ya estaba, 429 con el tope, 404 sin persona', async () => {
-    for (const [v, st] of [['nuevo', 201], ['ya_estaba', 200], ['tope', 429], ['sin_miembro', 404]] as const) {
+  const reg = `apple/v1/devices/aparato-de-prueba/registrations/${TIPO}/${S1}`
+  it('registrar: 201 nuevo, 200 ya estaba, 401 si ya se reemplazó, 404 sin persona', async () => {
+    for (const [v, st] of [['nuevo', 201], ['ya_estaba', 200], ['reemplazada', 401], ['sin_miembro', 404]] as const) {
       const b = base({ club_apple_registrar: v })
       expect((await pedir(reg, { method: 'POST', headers: await auth(), body: JSON.stringify({ pushToken: PUSH }) }, b.rpc)).status, v).toBe(st)
-      expect(b.llamadas).toEqual([{ fn: 'club_apple_registrar', args: { p_aparato: 'aparato-de-prueba', p_push_token: PUSH, p_tipo: TIPO, p_miembro: M } }])
+      expect(b.llamadas).toEqual([{ fn: 'club_apple_registrar', args: { p_aparato: 'aparato-de-prueba', p_push_token: PUSH, p_tipo: TIPO, p_serie: S1 } }])
     }
     for (const cuerpo of ['', '{"pushToken":"no hex"}', '{"pushToken":123}', '[]']) {
       const b = base()
@@ -180,9 +229,9 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
     }
   })
   it('sin el token de ESE pase → 401 y no toca la base: registrar, borrar y bajar', async () => {
-    const otra = '00000000-0000-4000-8000-00000000aaaa'
+    const otra = S2
     const malos = [{}, { authorization: 'ApplePass ' }, { authorization: 'ApplePass ' + 'a'.repeat(64) }, await auth(otra), { authorization: (await auth()).authorization.replace('ApplePass', 'Bearer') }]
-    for (const h of malos) for (const [ruta, method] of [[reg, 'POST'], [reg, 'DELETE'], [`apple/v1/passes/${TIPO}/${M}`, 'GET']] as const) {
+    for (const h of malos) for (const [ruta, method] of [[reg, 'POST'], [reg, 'DELETE'], [`apple/v1/passes/${TIPO}/${S1}`, 'GET']] as const) {
       const b = base()
       const r = await pedir(ruta, { method, headers: h as Record<string, string>, body: method === 'POST' ? JSON.stringify({ pushToken: PUSH }) : undefined }, b.rpc)
       expect([method, r.status]).toEqual([method, 401])
@@ -192,10 +241,10 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
   it('borrar → 200', async () => {
     const b = base()
     expect((await pedir(reg, { method: 'DELETE', headers: await auth() }, b.rpc)).status).toBe(200)
-    expect(b.llamadas).toEqual([{ fn: 'club_apple_borrar', args: { p_aparato: 'aparato-de-prueba', p_tipo: TIPO, p_miembro: M } }])
+    expect(b.llamadas).toEqual([{ fn: 'club_apple_borrar', args: { p_aparato: 'aparato-de-prueba', p_tipo: TIPO, p_serie: S1 } }])
   })
   it('lista de cambiados: 200 con la marca, 204 sin nada; la marca rara se ignora', async () => {
-    const lista = { serialNumbers: [M], lastUpdated: '12' }
+    const lista = { serialNumbers: [S1], lastUpdated: '12' }
     const ruta = `apple/v1/devices/aparato-de-prueba/registrations/${TIPO}`
     const b = base({ club_apple_cambiados: lista })
     const r = await pedir(`${ruta}?passesUpdatedSince=7`, {}, b.rpc)
@@ -205,7 +254,7 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
     expect((await pedir(ruta, {}, base().rpc)).status).toBe(204)
   })
   it('bajar el pase: siempre fresco; 304 solo si es seguro', async () => {
-    const ruta = `apple/v1/passes/${TIPO}/${M}`
+    const ruta = `apple/v1/passes/${TIPO}/${S1}`
     const bajar = async (ims: string | null, ultimo: unknown) =>
       (await pedir(ruta, { headers: { ...await auth(), ...(ims ? { 'if-modified-since': new Date(ims).toUTCString() } : {}) } }, base({ club_apple_ultimo_cambio: ultimo }).rpc)).status
     expect(await bajar(null, '2026-12-01T00:00:00Z')).toBe(200)
@@ -218,34 +267,56 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
   })
   it('de baja o sin rol vigente: el pase sale ANULADO, sin código, sin créditos y sin links', async () => {
     for (const d of [datos({ estado: 'baja' }), datos({ anfitrion: null, pestanas: [] }), datos({ anfitrion: { ...datos().anfitrion!, activo: false } })]) {
-      const r = await pedir(`apple/v1/passes/${TIPO}/${M}`, { headers: await auth() }, base({ club_pase_datos: d }).rpc)
+      const r = await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: await auth() }, base({ club_pase_datos: d }).rpc)
       expect(r.status).toBe(200)
       const p = await paseDe(r)
       expect(p.voided).toBe(true)
       expect(p.barcodes).toBeUndefined()
       expect(JSON.stringify(p.storeCard)).not.toMatch(/₡|\/w\/|\/r\//)
     }
-    expect((await paseDe(await pedir(`apple/v1/passes/${TIPO}/${M}`, { headers: await auth() }, base().rpc))).voided).toBeUndefined()
+    expect((await paseDe(await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: await auth() }, base().rpc))).voided).toBeUndefined()
   })
   it('con la bandera apagada, los pases ya entregados siguen: ni se consulta', async () => {
     const b = base({ club_apple_activo: false })
-    expect((await pedir(`apple/v1/passes/${TIPO}/${M}`, { headers: await auth() }, b.rpc)).status).toBe(200)
+    expect((await pedir(`apple/v1/passes/${TIPO}/${S1}`, { headers: await auth() }, b.rpc)).status).toBe(200)
     expect(b.fns()).not.toContain('club_apple_activo')
   })
   it('otro Pass Type ID, otra ruta u otro método no pasan', async () => {
     const b = base()
-    for (const ruta of [`apple/v1/passes/${PASS_TYPE_ID.prod}/${M}`, reg.replace(TIPO, PASS_TYPE_ID.prod), `apple/v1/devices/x/registrations/${TIPO}`, 'apple/v2/log', 'apple/v1', 'apple/%E0%A4%A', 'apple/google']) {
+    for (const ruta of [`apple/v1/passes/${PASS_TYPE_ID.prod}/${S1}`, reg.replace(TIPO, PASS_TYPE_ID.prod), `apple/v1/devices/x/registrations/${TIPO}`, 'apple/v2/log', 'apple/v1', 'apple/%E0%A4%A', 'apple/google']) {
       expect((await pedir(ruta, { headers: await auth() }, b.rpc)).status, ruta).toBe(404)
     }
-    expect((await pedir(`apple/v1/passes/${TIPO}/${M}`, { method: 'POST', headers: await auth() }, b.rpc)).status).toBe(405)
+    expect((await pedir(`apple/v1/passes/${TIPO}/${S1}`, { method: 'POST', headers: await auth() }, b.rpc)).status).toBe(405)
     expect(b.llamadas).toEqual([])
   })
+  it('un cuerpo enorme se corta sin leerlo entero, con Content-Length o sin él', async () => {
+    let leido = 0
+    const chorro = () => new ReadableStream<Uint8Array>({ pull: c => { leido += 65_536; c.enqueue(new Uint8Array(65_536).fill(97)) } })   // no termina nunca
+    for (const [ruta, headers, st] of [['apple/v1/log', {}, 200], [reg, await auth(), 400], ['apple', { 'x-club-web': WEB }, 400]] as const) {
+      leido = 0
+      const r = await pedir(ruta, { method: 'POST', headers, body: chorro(), duplex: 'half' } as RequestInit, base().rpc)
+      expect([ruta, r.status]).toEqual([ruta, st])
+      expect(leido).toBeLessThan(300_000)
+    }
+    leido = 0
+    await pedir('apple/v1/log', { method: 'POST', headers: { 'content-length': '20000000' }, body: chorro(), duplex: 'half' } as RequestInit, base().rpc)
+    expect(leido).toBeLessThan(100_000)
+    expect(logs).toEqual([])
+  })
+  it('tope por IP: 120 por minuto; otra IP y el minuto siguiente pasan', async () => {
+    const ir = async (ip: string, ahora = AHORA) => (await manejarApple(new Request('https://x.test/club-pase/apple/v1/nada', { headers: { 'x-forwarded-for': `${ip}, 10.0.0.1` } }),
+      { tipo: 'servicio', partes: ['v1', 'nada'] }, { env, rpc: base().rpc, abrirRed: sinRed, ahora })).status
+    for (let i = 0; i < 120; i++) expect(await ir('198.51.100.7')).toBe(404)
+    expect(await ir('198.51.100.7')).toBe(429)
+    expect(await ir('198.51.100.8')).toBe(404)
+    expect(await ir('198.51.100.7', new Date(AHORA.getTime() + 60_000))).toBe(404)
+  })
   it('log: 200, y al registro van pocas líneas sin ids ni tokens', async () => {
-    const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${M} con ${PUSH}\ninyectada`, ...Array(12).fill('x'.repeat(900)), 7] }) }, base().rpc)
+    const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${S1} con ${PUSH}\ninyectada de ana@ejemplo.test al +000 1234-5678`, ...Array(12).fill('palabra '.repeat(110)), 7] }) }, base().rpc)
     expect(r.status).toBe(200)
     expect(logs).toHaveLength(1)
     expect(logs[0]).toContain('falló')
-    expect(logs[0]).not.toMatch(new RegExp(`${M}|${PUSH}|\\n`))
+    expect(logs[0]).not.toMatch(new RegExp(`${M}|1{16}|${PUSH}|\\n|ejemplo|1234|5678`))
     expect(logs[0].length).toBeLessThan(1100)
     expect((await pedir('apple/v1/log', { method: 'POST', body: 'no es json' }, base().rpc)).status).toBe(200)
   })

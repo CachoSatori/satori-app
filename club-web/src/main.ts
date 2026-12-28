@@ -19,6 +19,7 @@
  */
 import './styles.css'
 import { CLUB_BASE_URL, urlCanje, urlCupon, urlReferente, urlSocio } from './qrFormato'
+import { esIPhone } from './guardarQr'
 import { LOCAL, AVISO_PRIVACIDAD_VERSION, TURNSTILE_SITEKEY, WALLET_GOOGLE_ACTIVO } from './config'
 import { TEXTOS, idiomaInicial, guardarIdioma, type Idioma } from './i18n'
 import { validarCumple, leerEstadoCumple, vistaCumple } from './cumple'
@@ -34,7 +35,7 @@ import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
 import { BENEFICIO_ALTA, beneficioVigente } from './beneficio'
-import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, esIPhone, imagenQrSocio } from './guardarQr'
+import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
 import { leerEncargado, textosEncargado } from './encargado'
 
 let idioma: Idioma = idiomaInicial()
@@ -639,7 +640,7 @@ function botonWalletApple(token: string): HTMLElement | null {
       setTimeout(() => { b.disabled = false; b.textContent = x.wallet_apple_boton }, 5000)   // la página sigue acá detrás de la tarjeta
       location.href = `/api/portal/${token}/wallet/apple`
     })
-    caja.append(b)
+    caja.append(b, h('p', { class: 'sub' }, x.wallet_apple_txt))
   })
   return caja
 }

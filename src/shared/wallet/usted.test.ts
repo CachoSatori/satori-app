@@ -70,7 +70,7 @@ describe('clientes = usted', () => {
       expect(textos.filter(t => TUTEO_VOSEO.test(t))).toEqual([])
     })
     it(`pase de Apple (apagado) · ${caso}: ningún texto en tuteo o voseo`, () => {
-      const p = armarPassJson(d, { passTypeIdentifier: 'pass.test.ejemplo.club', teamIdentifier: 'ABCDE12345', webServiceURL: null }, null)
+      const p = armarPassJson(d, { passTypeIdentifier: 'pass.test.ejemplo.club', teamIdentifier: 'ABCDE12345', webServiceURL: null }, null, `${A}.${'0'.repeat(32)}`)
       expect(textosEs(p).filter(t => TUTEO_VOSEO.test(t))).toEqual([])
     })
   }

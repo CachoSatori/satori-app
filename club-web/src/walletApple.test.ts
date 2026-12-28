@@ -59,6 +59,7 @@ test('encendido: fuera del iPhone (Android, computadora, iPad) ni aparece ni se 
 test('encendido y en iPhone: el botón abre la dirección de la tarjeta', async () => {
   await montar(IPHONE)
   expect(boton()!.textContent).toBe(TEXTOS.es.wallet_apple_boton)
+  expect(document.querySelector('.wallet')!.textContent).toContain('agréguela de nuevo')   // qué hacer con una reemplazada
   const ir = vi.spyOn(window.location, 'href', 'set').mockImplementation(() => {})
   boton()!.click()
   expect(ir).toHaveBeenCalledWith(`/api/portal/${TOK}/wallet/apple`)

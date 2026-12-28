@@ -178,6 +178,9 @@ test('cron Apple: POST a club-pase/apple-avisar con la misma clave; el log lleva
   try {
     assert.deepEqual(await avisarAppleProgramado(env, f), { hecho: true, status: 200 })
     assert.deepEqual(await avisarAppleProgramado(env, async () => new Response('{"error":"servicio_no_disponible"}', { status: 503 })), { hecho: false, status: 503 })
+    const antes = logs.length
+    assert.deepEqual(await avisarAppleProgramado(env, async () => new Response('{"configurado":false}')), { hecho: false, motivo: 'apagado' })
+    assert.equal(logs.length, antes)   // apagado no ensucia el registro
     assert.deepEqual(await avisarAppleProgramado(env, async () => { throw new TypeError('red') }), { hecho: false, motivo: 'red' })
     assert.deepEqual(await avisarAppleProgramado(base, async () => { throw new Error('no se esperaba') }), { hecho: false, motivo: 'sin_configurar' })
   } finally { console.log = logViejo }

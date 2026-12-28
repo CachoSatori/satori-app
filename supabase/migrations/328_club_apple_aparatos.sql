@@ -5,9 +5,12 @@
 -- ⛔ Lleva la firma del dueño antes de aplicarse en cualquier base (staging incluida). No enciende nada: la bandera
 -- `club_config.wallet_apple_activo` (150) sigue como está, en false.
 --
--- Qué agrega: dos tablas, una secuencia y nueve funciones, las tres piezas que pide Apple para actualizar un pase.
+-- Qué agrega: dos tablas, una secuencia y diez funciones, las tres piezas que pide Apple para actualizar un pase.
 --   · club_apple_aparatos   el identificador que inventa Apple para el iPhone y su dirección de avisos (push token).
 --   · club_apple_registros  qué pase tiene cada iPhone, y si le falta un aviso (cambio > avisado).
+--   · club_apple_serie      el número de la tarjeta: la persona y una huella de sus tokens. Sin columna nueva: al «Regenerar» o «Revocar» el
+--                           botón Canjear, «Regenerar QR» o cambiar el link del portal, cambia sola y la tarjeta anterior queda reemplazada
+--                           (Apple no deja cambiarle el token a una ya entregada). Revocado = sin tarjeta hasta que se regenere.
 --   · funciones             registrar, borrar, listar cambiados, encolar, pendientes, avisado, token muerto, bandera y último cambio.
 -- Sin datos personales: ni nombre, ni teléfono, ni modelo del aparato; solo el id del miembro y códigos al azar de Apple.
 -- Acceso: RLS sin políticas y sin permisos para anon ni authenticated; las funciones, solo service_role (el Edge club-pase).
@@ -49,12 +52,15 @@ comment on table public.club_apple_aparatos is
 create table public.club_apple_registros (
   aparato      text        not null references public.club_apple_aparatos (aparato) on delete cascade,
   pass_type_id text        not null check (pass_type_id ~ '^pass\.[a-z0-9.-]{3,100}$'),   -- por ambiente: una copia de prod en staging no avisa
+  serie        text        not null check (serie ~ '^[0-9a-f-]{36}\.[0-9a-f]{32}$'),
   miembro_id   uuid        not null references public.club_miembros (id) on delete cascade,
   cambio       bigint      not null,
   avisado      bigint      not null default 0,
+  cerrada      boolean     not null default false,             -- ya no es la serie vigente: se avisa UNA vez, para que baje su anulación
   intentado_en timestamptz,
   creado_en    timestamptz not null default now(),
-  primary key (aparato, pass_type_id, miembro_id)
+  primary key (aparato, pass_type_id, serie),
+  check (left(serie, 36) = miembro_id::text)
 );
 create index club_apple_registros_miembro_idx on public.club_apple_registros (miembro_id);
 create index club_apple_registros_pendiente_idx on public.club_apple_registros (pass_type_id) where cambio > avisado;
@@ -69,28 +75,46 @@ revoke all on public.club_apple_aparatos, public.club_apple_registros from publi
 revoke all on sequence public.club_apple_cambio_seq from public, anon, authenticated;
 
 -- ── 2. Lo que llama el iPhone (a través del Edge, que ya comprobó el token del pase) ──
-create function public.club_apple_registrar(p_aparato text, p_push_token text, p_tipo text, p_miembro uuid)
+-- La huella no deja sacar los tokens (son 256 bits al azar) y no se repite: null solo si la persona no existe o su token está revocado.
+create function public.club_apple_serie(p_miembro uuid)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select m.id || '.' || left(encode(sha256(convert_to(m.token_pase || '|' || m.token_portal, 'UTF8')), 'hex'), 32)
+    from public.club_miembros m where m.id = p_miembro and m.token_pase is not null
+$$;
+
+create function public.club_apple_registrar(p_aparato text, p_push_token text, p_tipo text, p_serie text)
 returns text language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare v_estaba boolean;
+declare v_estaba boolean; v_miembro uuid := left(p_serie, 36)::uuid;
 begin
-  if not exists (select 1 from public.club_miembros where id = p_miembro) then return 'sin_miembro'; end if;
+  if not exists (select 1 from public.club_miembros where id = v_miembro) then return 'sin_miembro'; end if;
+  if public.club_apple_serie(v_miembro) is distinct from p_serie then return 'reemplazada'; end if;
   perform pg_advisory_xact_lock(hashtextextended('club_apple_cambio', 0));
-  v_estaba := exists (select 1 from public.club_apple_registros where aparato = p_aparato and pass_type_id = p_tipo and miembro_id = p_miembro);
-  -- 20 aparatos por persona sobran; sin tope, quien tenga un pase podría llenar la tabla
-  if not v_estaba and (select count(*) from public.club_apple_registros where miembro_id = p_miembro and pass_type_id = p_tipo) >= 20 then return 'tope'; end if;
+  v_estaba := exists (select 1 from public.club_apple_registros where aparato = p_aparato and pass_type_id = p_tipo and serie = p_serie);
+  -- 20 por persona; al llegar, cede el lugar el que hace más que no se registra (primero, los de tarjetas reemplazadas). Rechazar al nuevo
+  -- dejaría a la persona sin poder cambiar de teléfono.
+  if not v_estaba then
+    delete from public.club_apple_registros r using (
+      select x.aparato, x.serie from public.club_apple_registros x join public.club_apple_aparatos a on a.aparato = x.aparato
+       where x.miembro_id = v_miembro and x.pass_type_id = p_tipo
+       order by x.cerrada, a.actualizado_en desc, x.cambio desc offset 19) v
+     where r.aparato = v.aparato and r.serie = v.serie and r.pass_type_id = p_tipo;
+    if found then
+      delete from public.club_apple_aparatos a where not exists (select 1 from public.club_apple_registros o where o.aparato = a.aparato);
+    end if;
+  end if;
   insert into public.club_apple_aparatos (aparato, push_token) values (p_aparato, p_push_token)
     on conflict (aparato) do update set push_token = excluded.push_token, actualizado_en = now();
   if v_estaba then return 'ya_estaba'; end if;
-  insert into public.club_apple_registros (aparato, pass_type_id, miembro_id, cambio)
-    values (p_aparato, p_tipo, p_miembro, nextval('public.club_apple_cambio_seq'));
+  insert into public.club_apple_registros (aparato, pass_type_id, serie, miembro_id, cambio)
+    values (p_aparato, p_tipo, p_serie, v_miembro, nextval('public.club_apple_cambio_seq'));
   return 'nuevo';
 end $$;
 
-create function public.club_apple_borrar(p_aparato text, p_tipo text, p_miembro uuid)
+create function public.club_apple_borrar(p_aparato text, p_tipo text, p_serie text)
 returns void language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended('club_apple_cambio', 0));
-  delete from public.club_apple_registros where aparato = p_aparato and pass_type_id = p_tipo and miembro_id = p_miembro;
+  delete from public.club_apple_registros where aparato = p_aparato and pass_type_id = p_tipo and serie = p_serie;
   delete from public.club_apple_aparatos a where a.aparato = p_aparato
      and not exists (select 1 from public.club_apple_registros r where r.aparato = a.aparato);
 end $$;
@@ -98,7 +122,7 @@ end $$;
 -- Los pases de ESTE iPhone que cambiaron desde la marca (null = todos), con la forma que espera Apple. null = ninguno.
 create function public.club_apple_cambiados(p_aparato text, p_tipo text, p_desde bigint)
 returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
-  select case when count(*) > 0 then jsonb_build_object('serialNumbers', jsonb_agg(r.miembro_id order by r.miembro_id), 'lastUpdated', max(r.cambio)::text) end
+  select case when count(*) > 0 then jsonb_build_object('serialNumbers', jsonb_agg(r.serie order by r.serie), 'lastUpdated', max(r.cambio)::text) end
     from public.club_apple_registros r
    where r.aparato = p_aparato and r.pass_type_id = p_tipo and r.cambio > coalesce(p_desde, 0)
 $$;
@@ -116,9 +140,9 @@ begin
                                            where x.id > v_de and x.creado_en > now() - interval '30 seconds'), 9223372036854775807);
   if v_hasta is null then return 0; end if;
   v_cambio := nextval('public.club_apple_cambio_seq');
-  update public.club_apple_registros r set cambio = v_cambio
-   where exists (select 1 from public.club_pase_eventos e where e.id > v_de and e.id <= v_hasta and e.miembro_id is null)   -- promociones, valor del crédito: todos
-      or r.miembro_id in (select e.miembro_id from public.club_pase_eventos e where e.id > v_de and e.id <= v_hasta and e.miembro_id is not null);
+  update public.club_apple_registros r set cambio = v_cambio, cerrada = public.club_apple_serie(r.miembro_id) is distinct from r.serie
+   where not r.cerrada and (exists (select 1 from public.club_pase_eventos e where e.id > v_de and e.id <= v_hasta and e.miembro_id is null)   -- promociones, valor del crédito: todos
+      or r.miembro_id in (select e.miembro_id from public.club_pase_eventos e where e.id > v_de and e.id <= v_hasta and e.miembro_id is not null));
   get diagnostics v_n = row_count;
   update public.club_pase_cursor set ultimo_id = v_hasta, guardado_en = now() where nombre = 'apple';
   return v_n;
@@ -157,7 +181,7 @@ end $$;
 -- ── 4. Lo que consulta el Edge ──
 create function public.club_apple_activo(p_miembro uuid)
 returns boolean language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce((select c.wallet_apple_activo from public.club_miembros m join public.club_config c on c.location_id = m.location_id
+  select coalesce((select c.wallet_apple_activo and m.token_pase is not null from public.club_miembros m join public.club_config c on c.location_id = m.location_id
                     where m.id = p_miembro), false)
 $$;
 
@@ -171,7 +195,7 @@ $$;
 do $permisos328$
 declare f text;
 begin
-  foreach f in array array['club_apple_registrar(text,text,text,uuid)', 'club_apple_borrar(text,text,uuid)', 'club_apple_cambiados(text,text,bigint)',
+  foreach f in array array['club_apple_serie(uuid)', 'club_apple_registrar(text,text,text,text)', 'club_apple_borrar(text,text,text)', 'club_apple_cambiados(text,text,bigint)',
                            'club_apple_encolar()', 'club_apple_pendientes(text,integer)', 'club_apple_avisado(text,text,bigint,boolean)',
                            'club_apple_token_muerto(text,timestamptz)', 'club_apple_activo(uuid)', 'club_apple_ultimo_cambio(uuid)'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);

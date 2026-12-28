@@ -11,10 +11,16 @@
    va dentro del pase) y deja su «push token». Se autoriza con un token propio de cada pase.
 3. **Actualizar.** Cambian los créditos → la base ya anota un evento → cada 10 minutos el cron del Worker llama a
    `club-pase/apple-avisar` → Apple avisa al iPhone (aviso vacío) → el iPhone pide la lista de cambiados y el pase nuevo.
-4. **Baja** o sin ningún rol vigente: mismo camino, y el pase vuelve anulado, sin código, créditos ni links.
+4. **Baja** o sin ningún rol vigente: mismo camino, y la tarjeta vuelve anulada, sin nombre, código, créditos ni links.
+5. **«Regenerar» o «Revocar» el botón Canjear, «Regenerar QR» o pasar de socio a anfitrión:** la tarjeta anterior queda **reemplazada**. Su
+   token deja de servir para bajar datos y para registrarse; el iPhone recibe un aviso más y baja su anulación: «Tarjeta reemplazada ·
+   Agréguela de nuevo desde su portal». La persona agrega otra (el portal se lo explica). Revocado: no hay tarjeta hasta que se regenere.
+   Es así porque Apple no deja cambiar el token ni la serie de una tarjeta ya entregada: la serie lleva una huella de los tokens de la
+   persona (`club_apple_serie`), sin columna nueva. Si el iPhone está sin señal, sigue mostrando lo último que bajó hasta que se conecte.
 
 Código: `src/shared/wallet/` (`applePase.ts` arma y firma, `appleIdentidad.ts` revisa los secretos, `edgeApple.ts` las rutas,
-`appleAvisos.ts` los avisos). Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
+`appleAvisos.ts` los avisos). La tarjeta no se puede compartir desde el iPhone (`sharingProhibited`). Hasta 20 iPhone por persona; después cede
+el lugar el que hace más que no se registra. El servicio tiene un tope de 120 pedidos por minuto y por IP. Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
 nuevas; las ya agregadas **se siguen actualizando** (si no, quedarían con créditos viejos y una baja no se anularía).
 
 ## 2. Los avisos: certificado, no clave .p8
@@ -42,7 +48,7 @@ y es un secreto menos. Solo funcionan en el APNs de **producción**, también pa
 
 `CLUB_WEB_KEY`, `CLUB_WEB_ORIGIN`, `WALLET_ENTORNO` y `CLUB_PASE_SYNC_KEY` son los que ya usa Google. En el Worker no hay secretos nuevos.
 
-- El Edge comprueba que sirvan juntos: Pass Type ID del ambiente, certificado de ese ID y de ese equipo, vigente, emitido por ese WWDR, y
+- El Edge comprueba que sirvan juntos: Pass Type ID del ambiente, certificado de ese ID y de ese equipo, vigente, firmado por ese WWDR, y
   clave de ese certificado. Si algo no cierra responde 503, y el registro dice qué, sin mostrar valores.
 - **No cambiar `APPLE_PASS_WS_SECRET`** con tarjetas en la calle: dejarían de actualizarse hasta que la persona las agregue de nuevo.
 - **El certificado vence** (la fecha está en la cuenta de Apple). Vencido, no salen tarjetas ni avisos. Se renueva con el mismo Pass Type
@@ -72,14 +78,27 @@ Si el primero falla con «unsupported», agregar `-legacy` después de `pkcs12`.
 
 ## 5. Mirar que ande
 En los registros del Worker, cada 10 minutos: `club-pase-apple-avisar` con `marcados`, `pendientes`, `avisados`, `muertos` y `fallidos`.
-- `status: 503`: sin configurar o los secretos no cierran (el motivo, en el registro del Edge).
+- Sin ese renglón: Apple sin configurar (ningún secreto cargado). No es un error.
+- `status: 503`: secretos a medias o que no sirven juntos (el motivo, en el registro del Edge).
 - `credencial: true`: Apple rechaza el certificado. No se pierde ningún aviso: salen cuando se arregle.
 - `pendientes` que no baja: Apple no contesta o rechaza esos avisos.
 
 ## 6. Qué falta comprobar (no se puede sin la cuenta)
 - Que Apple acepte el certificado real y que el iPhone agregue la tarjeta y se actualice solo.
-- Que la puerta de Supabase deje pasar `Authorization: ApplePass …`, `GET` y `DELETE` en `club-pase` (`verify_jwt = false`).
 - Si conviene mandar `apns-push-type`: la documentación no dice cuál es el de los pases, así que no se manda.
-- Cómo llega la tarjeta de **staging** al iPhone: no hay club-web de staging publicado.
+- Que el iPhone cambie una tarjeta reemplazada por su anulación.
+
+Ya comprobado por el coordinador en staging: la puerta de Supabase deja pasar `GET`, `DELETE` y `Authorization: ApplePass …` hasta la función.
+Icono: 38×38 puntos, la medida de la [guía de diseño vigente](https://developer.apple.com/design/human-interface-guidelines/wallet); los 29×29 son de la guía archivada de 2018.
+Límite conocido, también de Google: un vencimiento o el cambio de mes no generan evento; la tarjeta los toma en el cambio siguiente o al deslizar para actualizarla.
+
+### Propuesta (sin construir): cómo abrir la tarjeta de prueba en el iPhone del dueño
+| | A · Portal del Club de staging | B · Servidor local en la Mac del dueño |
+|---|---|---|
+| Qué es | Un proyecto de Pages y un Worker de staging con el código de `main`, contra la base de staging | `club-web/dev-server.mjs` en la Mac, y el iPhone en el mismo Wi-Fi |
+| Costo | Sin costo mensual en el plan gratis. Configurarlo una vez; el dueño carga las claves en el panel; `club_url` y `CLUB_WEB_ORIGIN` de staging pasan al dominio nuevo | Nada que publicar, pero la clave `CLUB_WEB_KEY` de staging tiene que estar en la Mac cada vez |
+| Prueba | El camino completo, cron incluido, y sirve después para Google y para el portal | Solo agregar la tarjeta; los avisos hay que dispararlos a mano |
+
+**Recomendación: A.** Es el camino real, queda para cada cambio del portal y ninguna clave sale del panel.
 
 Recorrido entero en local, con certificados falsos: `scripts/club/apple_wallet_e2e.mjs`.

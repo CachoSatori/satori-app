@@ -194,6 +194,13 @@ describe('la ficha', () => {
   it('en su propia ficha el encargado no puede pedir la baja', async () => {
     A.ficha = { ...ENCARGADO, es_mia: true }; abrir('/empleados?ficha=f1'); await screen.findByLabelText('Contacto'); expect(screen.queryByText('Pedir la baja')).toBeNull()
   })
+  it('en la suya, nadie se reactiva ni frena la baja que le cargó otra persona; la propia, sí', async () => {
+    A.ficha = { ...DUENO, es_mia: true, faltan: [], contratos: [{ ...DUENO.contratos[0], salida: '2026-12-20' }] }; abrir('/empleados?ficha=f1')
+    expect(await screen.findByText('Es tu ficha: la reactiva otra persona.')).toBeTruthy(); expect(screen.queryByText('Volvió a trabajar')).toBeNull(); cleanup()
+    A.ficha = { ...DUENO, es_mia: true, baja: FIRME }; abrir('/empleados?ficha=f1'); await screen.findByText(/Baja confirmada, trabaja/); for (const x of ['Corregir', 'Anular la baja']) expect(screen.queryByText(x), x).toBeNull(); cleanup()
+    A.ficha = { ...DUENO, es_mia: true, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Confirmar la baja')).toBeTruthy(); for (const x of ['Confirmar con otra fecha', 'Rechazar']) expect(screen.queryByText(x), x).toBeNull(); cleanup()
+    A.ficha = { ...DUENO, es_mia: true, baja: { ...FIRME, mia: true } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Anular la baja')).toBeTruthy(); expect(screen.getByText('Corregir')).toBeTruthy()
+  })
   it('de baja y con la cuenta activa: lo dice, y no ofrece cortarla desde acá', async () => {
     const DE_BAJA = { ...DUENO, faltan: [], contratos: [{ ...DUENO.contratos[0], salida: '2026-12-20', salida_motivo: 'se fue' }] }
     A.ficha = { ...DE_BAJA, puede_entrar: true }; abrir('/empleados?ficha=f1'); expect((await screen.findByText('Todavía puede entrar a la app.')).parentElement!.textContent).toMatch(/Se corta en Admin → Usuarios/); cleanup()

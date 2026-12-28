@@ -30,6 +30,8 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
   const comun = { onCerrar: () => setAbierta(null), onListo: poner, onAbrir }
   const pedida = f.baja?.estado === 'pedida' ? f.baja : null, firme = f.baja?.estado === 'programada' ? f.baja : null, rechazada = f.baja?.estado === 'rechazada' ? f.baja : null
   const vencida = !!firme && firme.salida < f.hoy, viva = pedida ?? firme
+  // Nadie frena la baja que le cargó otra persona, ni se reactiva: la base lo rechaza y acá no se ofrece
+  const noEsMio = !(f.es_mia && viva && !viva.mia)
   const camposBaja: Campo[] = [{ k: 'salida', txt: 'Último día que trabaja', tipo: 'date', min: c.ingreso, max: sumarDias(f.hoy, TOPE_PREAVISO), nota: 'Puede ser más adelante, si avisó con tiempo.' }, { k: 'motivo', txt: 'Motivo', largo: 300 }]
   const dormidas = f.empleados.some(e => e.activo) ? f.empleados.filter(e => !e.activo) : []
   const rige = f.tarifas.find(t => t.rige && !t.puesto), otras = f.tarifas.filter(t => t !== rige)
@@ -51,8 +53,8 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         {pedida.motivo && `«${pedida.motivo}». `}Falta que la confirme el dueño o el contador. Mientras tanto sigue activa en todo.
         {(todo || pedida.mia) && <span className="hor-fila-botones">
           {todo && <Boton disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, pedida.id, 'confirmar', null))}>Confirmar la baja</Boton>}
-          <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>{todo ? 'Confirmar con otra fecha' : 'Corregir'}</Boton>
-          {todo && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('rechazar')}>Rechazar</Boton>}
+          {noEsMio && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>{todo ? 'Confirmar con otra fecha' : 'Corregir'}</Boton>}
+          {todo && noEsMio && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('rechazar')}>Rechazar</Boton>}
           {!todo && <Boton variante="texto" disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, pedida.id, 'retirar', null))}>Retirar el pedido</Boton>}
         </span>}
       </Aviso>}
@@ -60,13 +62,13 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         {firme.motivo && `«${firme.motivo}». `}{firme.confirmada_por && `La confirmó ${firme.confirmada_por}${firme.por && firme.por !== firme.confirmada_por ? `, la pidió ${firme.por}` : ''}. `}{vencida ? 'Hasta que la cierres sigue activa en Propinas, Horarios y Conteo.' : 'Hasta ese día, inclusive, sigue activa en todo.'}
         {(todo || vencida) && <span className="hor-fila-botones">
           {(vencida || firme.salida === f.hoy) && <Boton disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, firme.id, 'cerrar', null))}>{vencida ? 'Dar de baja' : 'Ya terminó: dar de baja'}</Boton>}
-          {todo && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>Corregir</Boton>}
-          {todo && <Boton variante="texto" disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, firme.id, 'retirar', null))}>Anular la baja</Boton>}
+          {todo && noEsMio && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>Corregir</Boton>}
+          {todo && noEsMio && <Boton variante="texto" disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, firme.id, 'retirar', null))}>Anular la baja</Boton>}
         </span>}
       </Aviso>}
       {rechazada && <Aviso titulo={`${rechazada.resuelta_por ?? 'El dueño'} no confirmó la baja que ${rechazada.mia ? 'pediste' : `pidió ${rechazada.por ?? 'el encargado'}`}.`}>«{rechazada.respuesta}»</Aviso>}
       {!activa && f.puede_entrar && <Aviso tipo="atencion" titulo="Todavía puede entrar a la app.">Su cuenta sigue activa. Se corta en Admin → Usuarios.</Aviso>}
-      {f.faltan.includes('reactivada') && <Aviso tipo="atencion" titulo="En Empleados figura activa, pero acá está de baja.">Si volvió a trabajar, tocá «Volvió a trabajar». Si no, hay que desactivarla en Admin → Empleados.</Aviso>}
+      {f.faltan.includes('reactivada') && <Aviso tipo="atencion" titulo="En Empleados figura activa, pero acá está de baja.">{f.es_mia ? 'Es tu ficha: la reactiva otra persona.' : 'Si volvió a trabajar, tocá «Volvió a trabajar».'} Si no, hay que desactivarla en Admin → Empleados.</Aviso>}
       {activa && dormidas.length > 0 && <Aviso titulo={`${dormidas.map(e => `${e.nombre} (${puestoTxt(e.rol)})`).join(', ')} sigue inactiva en Empleados.`}>Es otra fila de la misma persona. Si también trabaja en ese puesto, hay que activarla en Admin → Empleados.</Aviso>}
       {activa && f.faltan.length > 0 && <Aviso tipo="atencion" titulo="Por completar:">{faltaTxt(f.faltan)}.</Aviso>}
 
@@ -118,7 +120,7 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
       <div className="per-pie">
         {activa && !todo && !viva && !f.es_mia && <Boton variante="peligro" detalle="La confirma el dueño o el contador. Mientras tanto sigue activa." onClick={() => setAbierta('pedir')}>Pedir la baja</Boton>}
         {activa ? todo && !viva && <Boton variante="peligro" detalle="La ficha no se borra: queda de baja y se puede reactivar." onClick={() => setAbierta('baja')}>Dar de baja</Boton>
-          : <Boton variante="primario" onClick={() => setAbierta('volver')}>Volvió a trabajar</Boton>}
+          : f.es_mia ? <p className="est-nota">Es tu ficha: la reactiva otra persona.</p> : <Boton variante="primario" onClick={() => setAbierta('volver')}>Volvió a trabajar</Boton>}
       </div>
 
       {abierta === 'contacto' && <Formulario<FichaOMisma> {...comun} titulo="Contacto" boton="Guardar" inicial={{ telefono: f.telefono ?? '', emergencia_nombre: f.emergencia_nombre ?? '', emergencia_telefono: f.emergencia_telefono ?? '' }}

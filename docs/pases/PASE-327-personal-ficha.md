@@ -17,9 +17,10 @@
   persona sigue activa. Después alguien la cierra con un toque: sin cron, y mientras no se cierre queda a la vista en «Empleados».
 - **Qué sabe el encargado de una baja:** la que pidió él, con su motivo; la de otro, solo la fecha; la suya, nada hasta que se cierre. **Para reconocer «la suya», su cuenta
   tiene que estar vinculada a su fila** en Admin → Empleados. Sin ese vínculo la ve como la de otro: solo la fecha, nunca el motivo.
+- **Nadie resuelve lo suyo:** en la propia ficha, con cualquier rol, no se reactiva ni se frena una baja que cargó otra persona. Un dueño sin ficha vinculada puede todo.
 - **Cambia algo que ya se podía hacer:** una fila de `employees` con ficha no se puede **borrar** (23503); se desactiva, como hoy se hace.
 
-`sha256` de `supabase/migrations/327_personal_ficha.sql`: `776669de78855f1a33b772939c113969339bd3edbaba9a9c3b1a54c1e387a2b4`
+`sha256` de `supabase/migrations/327_personal_ficha.sql`: `5f4fee6b5ac0d1c83e9736f0bc8983f59238a68cf35c0c00014d37fcadacf110`
 
 ## Responsables
 
@@ -49,7 +50,6 @@ commit;
 | `_per_acceso_ficha` | `…e7668d5c8efc` |
 | `_per_anotar` | `…89798a773451` |
 | `_per_baja_hay` | `…e1345a1f6968` |
-| `_per_baja_no_propia` | `…47e0a97dccae` |
 | `_per_baja_revisar` | `…119967b1ffee` |
 | `_per_cerrar_baja` | `…0d35685d0206` |
 | `_per_confirmar_baja` | `…2dc9eb496c61` |
@@ -58,6 +58,7 @@ commit;
 | `_per_faltan` | `…af778e1c5144` |
 | `_per_hoy` | `…fc220fa1dd65` |
 | `_per_misma` | `…baba7c27069a` |
+| `_per_no_propia` | `…491e9d71be1f` |
 | `_per_nombre` | `…26e412b69da1` |
 | `_per_porton` | `…9db01923f4cb` |
 | `_per_revisar` | `…57a8e6ea69ce` |
@@ -65,9 +66,9 @@ commit;
 | `_per_tarifa_en` | `…aae65c3b0ee0` |
 | `per_alta` | `…03a375c7b67f` |
 | `per_baja` | `…89b24738c62c` |
-| `per_baja_corregir` | `…0e759dd31fc3` |
-| `per_baja_pedir` | `…0c6bbdcf9488` |
-| `per_baja_resolver` | `…612ce8e51383` |
+| `per_baja_corregir` | `…b448d01c3762` |
+| `per_baja_pedir` | `…5c0bccd602b4` |
+| `per_baja_resolver` | `…723a32313603` |
 | `per_banco_confirmar` | `…484d123d4d7a` |
 | `per_banco_guardar` | `…36a09ebd73cf` |
 | `per_confirmar` | `…664a6b512d57` |
@@ -79,11 +80,11 @@ commit;
 | `per_minimos` | `…d4f91d6db24a` |
 | `per_tarifa_guardar` | `…d63fc9e49ff9` |
 | `per_unir` | `…9cb8399a91bf` |
-| `per_volver` | `…bd2d429bee06` |
+| `per_volver` | `…fa2451c05305` |
 
 ## Pruebas (28-dic)
 
-- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 206 casos (69 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
+- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 220 casos (75 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
   JWT de una cuenta del rol: salonero, cajero, cocina, encargado, encargado de otro local, encargado sin local, cuenta inactiva y `anon`.
 - **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar; dos tarifas a la vez,
   entra una; dos bajas pedidas a la vez, queda una; uno confirma y otro rechaza, vale el primero.

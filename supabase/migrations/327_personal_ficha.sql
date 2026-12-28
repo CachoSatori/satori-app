@@ -614,10 +614,10 @@ begin
   end if;
 end $$;
 
--- El encargado no toca bajas en su propia ficha. Va antes de mirar si hay una: la respuesta es siempre la misma y no le cuenta nada
-create function public._per_baja_no_propia(p_ficha uuid, p_todo boolean) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
+-- Nadie resuelve lo suyo: ni reactivarse, ni frenar una baja que pidió otro. Un solo texto para todo: no dice si hay una baja ni en qué estado está
+create function public._per_no_propia(p_ficha uuid) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
-  if p_todo is not true and public._per_es_mia(p_ficha) then raise exception 'tu propia baja la ve el dueño o el contador' using errcode = '42501'; end if;
+  if public._per_es_mia(p_ficha) then raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501'; end if;
 end $$;
 
 create function public.per_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text)
@@ -637,7 +637,7 @@ create function public.per_baja_pedir(p_ficha uuid, p_local text, p_salida date,
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 begin
   if public._per_porton(p_local, p_ficha, false) = 'todo' then raise exception 'vos podés darla directo: no hace falta pedirla' using errcode = '22023'; end if;
-  perform public._per_baja_no_propia(p_ficha, false);
+  perform public._per_no_propia(p_ficha);
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
   perform public._per_baja_hay(p_ficha, p_local);
   insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, motivo_por, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid(), auth.uid());
@@ -654,10 +654,11 @@ declare b public.per_bajas_pedidas; v_todo boolean; v_resp text := nullif(btrim(
 begin
   if p_que is null or p_que not in ('confirmar', 'rechazar', 'retirar', 'cerrar') then raise exception 'falta decir qué se hace con la baja' using errcode = '22023'; end if;
   v_todo := public._per_porton(p_local, p_ficha, p_que in ('confirmar', 'rechazar')) = 'todo';
-  perform public._per_baja_no_propia(p_ficha, v_todo);
+  if v_todo is not true then perform public._per_no_propia(p_ficha); end if;   -- el encargado, antes de mirar si hay una
   select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local
      and (estado = 'pedida' and p_que <> 'cerrar' or estado = 'programada' and p_que in ('retirar', 'cerrar')) for update;
   if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
+  if p_que in ('retirar', 'rechazar') and b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;   -- para cualquier rol
   if p_que = 'confirmar' then perform public._per_confirmar_baja(b.id);
   elsif p_que = 'cerrar' then
     if public._per_hoy() < b.salida + (case when v_todo then 0 else 1 end) then raise exception 'todavía no pasó el último día' using errcode = '22023'; end if;
@@ -680,9 +681,10 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare b public.per_bajas_pedidas; v_todo boolean; v uuid;
 begin
   v_todo := public._per_porton(p_local, p_ficha, false) = 'todo';
-  perform public._per_baja_no_propia(p_ficha, v_todo);
+  if v_todo is not true then perform public._per_no_propia(p_ficha); end if;   -- el encargado, antes de mirar si hay una
   select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local and estado in ('pedida', 'programada') for update;
   if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
+  if b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;   -- para cualquier rol
   if v_todo is not true and b.estado = 'programada' then raise exception 'ya está confirmada: la corrige el dueño o el contador' using errcode = '42501'; end if;
   if v_todo is not true and b.por is distinct from auth.uid() then raise exception 'el pedido lo corrige quien lo hizo' using errcode = '42501'; end if;
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
@@ -700,6 +702,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare v_emp uuid;
 begin
   perform public._per_porton(p_local, p_ficha, false);
+  perform public._per_no_propia(p_ficha);   -- para cualquier rol, y antes de mirar si está de baja
   if exists (select 1 from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null) then raise exception 'esta persona ya está activa' using errcode = 'P0001', detail = 'activa'; end if;
   if p_ingreso is null or p_ingreso > public._per_hoy() + 90 or p_ingreso <= (select max(salida) from public.per_contratos where ficha_id = p_ficha and location_id = p_local) then
     raise exception 'revisá desde cuándo vuelve: tiene que ser después de la salida' using errcode = '22023';

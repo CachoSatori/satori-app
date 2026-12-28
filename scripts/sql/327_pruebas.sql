@@ -340,12 +340,12 @@ create function pg_temp.toca_la_suya() returns text language sql as $f$ select s
   pg_temp.resolver('MA', 'jefe', 'retirar', null, coalesce(pg_temp.pedida('jefe'), gen_random_uuid())), pg_temp.resolver('MA', 'jefe', 'cerrar', null, coalesce(pg_temp.pedida('jefe'), gen_random_uuid()))]) x $f$;
 create temp table _n4 on commit drop as select pg_temp.toca_la_suya() con;
 select pg_temp.reloj(pg_temp.hoy() + 16, '09:00');
-select pg_temp.r('N05 vencida, en la suya tampoco aparece, ni la cierra; el dueño la ve', pg_temp.ficha_propia()::text !~ 'SECRETO|baja_' and pg_temp.ficha_propia()->'ficha'->'baja' = 'null' and pg_temp.toca_la_suya() = '42501:tu propia baja la ve el dueño o el contador' and pg_temp.en_lista(pg_temp.lista('OW'), 'JEFA')->'faltan'->>0 = 'baja_vencida', pg_temp.ficha_propia()::text);
+select pg_temp.r('N05 vencida, en la suya tampoco aparece, ni la cierra; el dueño la ve', pg_temp.ficha_propia()::text !~ 'SECRETO|baja_' and pg_temp.ficha_propia()->'ficha'->'baja' = 'null' and pg_temp.toca_la_suya() = '42501:en tu propia ficha esto lo hace otra persona' and pg_temp.en_lista(pg_temp.lista('OW'), 'JEFA')->'faltan'->>0 = 'baja_vencida', pg_temp.ficha_propia()::text);
 select pg_temp.resolver('MA', 'otr', 'cerrar');
 select pg_temp.r('N06 cerrar una ajena no le devuelve el motivo', not pg_temp.activa('otr') and pg_temp.ver('MA', 'otr')::text !~ 'SECRETO' and pg_temp.ver('OW', 'otr')::text ~ 'SECRETO-UNO');
 select pg_temp.reloj(null, null);
 select pg_temp.resolver('OW', 'jefe', 'retirar');
-select pg_temp.r('N04 tocar la suya contesta lo mismo haya o no haya baja', con = '42501:tu propia baja la ve el dueño o el contador' and pg_temp.toca_la_suya() = con, con) from _n4;
+select pg_temp.r('N04 tocar la suya contesta lo mismo haya o no haya baja', con = '42501:en tu propia ficha esto lo hace otra persona' and pg_temp.toca_la_suya() = con, con) from _n4;
 select pg_temp.dar('OW', 'jefe', pg_temp.hoy() - 1, 'SECRETO-TRES');
 select pg_temp.r('N07 cerrada, la suya dice la salida y sigue sin el motivo', pg_temp.ver('MA', 'jefe')->'contratos'->0->>'salida' = (pg_temp.hoy() - 1)::text and pg_temp.ver('MA', 'jefe')::text !~ 'SECRETO');
 select pg_temp.alta('OW', 'cor', 'corin', pg_temp.hoy() - 9); select pg_temp.pedir('MA', 'cor', pg_temp.hoy() + 5, 'lo que escribí'); select pg_temp.corregir('OW', 'cor', pg_temp.hoy() + 6, 'lo que escribí');
@@ -356,6 +356,29 @@ create function pg_temp.rechazada_ajena() returns jsonb language plpgsql as $f$ 
   perform pg_temp.resolver('OW', 'rea', 'rechazar', 'SECRETO-SEIS'); v := pg_temp.ver('MA', 'rea'); return v; end $f$;
 create temp table _n10 on commit drop as select pg_temp.rechazada_ajena() v;
 select pg_temp.r('N10 el pedido de otro encargado que rechazaron no le dice nada', v->'baja' = 'null' and v::text !~ 'SECRETO') from _n10;
+-- V: nadie resuelve lo suyo, con ningún rol
+insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_due'), 'DUEÑA', 'manager', 'p327a', pg_temp.k('OW')), (pg_temp.k('e_con'), 'CONTADORA', 'manager', 'p327a', pg_temp.k('CO'));
+create temp table _v1 on commit drop as select not exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where e.profile_id = pg_temp.k('OW')) as sin_ficha, pg_temp.alta('OW', 'libre', 'libre', pg_temp.hoy() - 9) a;
+select pg_temp.dar('OW', 'libre', pg_temp.hoy() - 1, 'se fue');
+select pg_temp.r('V01 el dueño sin ficha ligada sigue pudiendo todo: alta, baja y vuelta', sin_ficha and pg_temp.err(a) is null and pg_temp.err(pg_temp.volver('OW', 'libre', pg_temp.hoy())) is null and pg_temp.activa('libre')) from _v1;
+select pg_temp.alta('CO', 'due', null, pg_temp.hoy() - 50, format(', %L', pg_temp.k('e_due'))); select pg_temp.alta('OW', 'con', null, pg_temp.hoy() - 50, format(', %L', pg_temp.k('e_con')));
+create function pg_temp.vuelve(p_q text, p_f text) returns text language sql as $f$ select pg_temp.volver(p_q, p_f, pg_temp.hoy() + 1)->>'error' $f$;
+create temp table _v2 on commit drop as select q, f, pg_temp.vuelve(q, f) activa from (values ('OW', 'due'), ('CO', 'con'), ('MA', 'jefe')) x(q, f);
+select pg_temp.dar('CO', 'due', pg_temp.hoy() + 9, 'SECRETO-V'); select pg_temp.dar('OW', 'con', pg_temp.hoy() + 9, 'SECRETO-V'); select pg_temp.volver('OW', 'jefe', pg_temp.hoy()); select pg_temp.dar('OW', 'jefe', pg_temp.hoy() + 9, 'SECRETO-V');
+create temp table _v3 on commit drop as select q, f, pg_temp.vuelve(q, f) pendiente from _v2;
+select pg_temp.r('V02 el dueño y el contador no anulan, rechazan ni corrigen la suya si no la pidieron', bool_and(pg_temp.resolver(q, f, 'retirar')->>'error' = '42501:en tu propia ficha esto lo hace otra persona' and pg_temp.corregir(q, f, pg_temp.hoy() + 40, 'me quedo')->>'error' = '42501:en tu propia ficha esto lo hace otra persona') and count(*) = 2)
+  from (values ('OW', 'due'), ('CO', 'con')) x(q, f);
+select pg_temp.r('V03 las bajas siguen en pie, y otra persona sí las anula', (select count(*) = 3 from public.per_bajas_pedidas where estado = 'programada' and motivo = 'SECRETO-V') and pg_temp.err(pg_temp.resolver('CO', 'due', 'retirar')) is null);
+select pg_temp.dar('OW', 'due', pg_temp.hoy() + 9, 'me voy yo'); select pg_temp.r('V04 la que cargó uno mismo, sí la corrige y la anula', pg_temp.err(pg_temp.corregir('OW', 'due', pg_temp.hoy() + 12, 'me voy yo')) is null and pg_temp.err(pg_temp.resolver('OW', 'due', 'retirar')) is null and pg_temp.pedida('due') is null);
+select pg_temp.dar('CO', 'due', pg_temp.hoy() - 1, 'cierre'); select pg_temp.corregir('OW', 'con', pg_temp.hoy() - 1, 'cierre'); select pg_temp.corregir('OW', 'jefe', pg_temp.hoy(), 'cierre'); select pg_temp.resolver('OW', 'jefe', 'cerrar');
+select pg_temp.r('V05 nadie se reactiva, con ningún rol; y el texto es el mismo trabajando, con una baja pendiente o ya de baja', count(*) = 3 and bool_and(not pg_temp.activa(b.f) and a.activa = '42501:en tu propia ficha esto lo hace otra persona' and b.pendiente = a.activa and pg_temp.vuelve(b.q, b.f) = a.activa and not pg_temp.activa(b.f)),
+  string_agg(concat_ws(' / ', b.q, a.activa, b.pendiente, pg_temp.vuelve(b.q, b.f)), ' | ')) from _v2 a join _v3 b using (q);
+select pg_temp.r('V06 el dueño con su ficha de baja sigue pudiendo todo en las demás', pg_temp.err(pg_temp.volver('OW', 'con', pg_temp.hoy() + 1)) is null and pg_temp.err(pg_temp.tarifa('OW', 'con', 1000, null)) is null and pg_temp.err(pg_temp.dar('OW', 'con', pg_temp.hoy() + 1, 'otra vez')) is null);
+select pg_temp.r('V07 y a él lo reactiva otra persona', pg_temp.err(pg_temp.volver('CO', 'due', pg_temp.hoy())) is null and pg_temp.activa('due'));
+create function pg_temp.pide_otro(p_que text) returns text language plpgsql as $f$ declare v text; begin insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, motivo_por, por) values (pg_temp.k('due'), 'p327a', pg_temp.hoy(), 'pedida', pg_temp.k('MA'), pg_temp.k('MA'));
+  v := pg_temp.resolver('OW', 'due', p_que, 'me quedo')->>'error'; delete from public.per_bajas_pedidas where ficha_id = pg_temp.k('due') and estado in ('pedida', 'rechazada'); return v; end $f$;
+create temp table _v8 on commit drop as select pg_temp.pide_otro('rechazar') v;
+select pg_temp.r('V08 el dueño no rechaza la baja que le pidió un encargado', v = '42501:en tu propia ficha esto lo hace otra persona', v) from _v8;
 -- N2: puede entrar
 insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_ent'), 'ENTRA', 'cajero', 'p327a', pg_temp.k('CA')); select pg_temp.alta('OW', 'ent', null, pg_temp.hoy() - 9, format(', %L', pg_temp.k('e_ent')));
 select pg_temp.r('N11 mientras trabaja no avisa nada del acceso', pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false'); select pg_temp.dar('OW', 'ent', pg_temp.hoy() - 1, 'se fue');
@@ -476,18 +499,18 @@ select pg_temp.mutar('X54 un encargado corrige el pedido de otro', 'public.per_b
 select pg_temp.mutar('X55 sin tope para adelante', '_per_baja_revisar(uuid,text,date,text)', 'p_salida > public._per_hoy() + 90', 'false', $$pg_temp.err(pg_temp.corregir('MA', 'pd2', pg_temp.hoy() + 91, 'lejos')) = '22023'$$);
 -- lo que el encargado sabe de una baja, función por función
 create function pg_temp.ajena() returns boolean language plpgsql as $f$ begin perform pg_temp.alta('OW', 'aj', 'ajeno', pg_temp.hoy() - 9); perform pg_temp.dar('OW', 'aj', pg_temp.hoy() + 5, 'SECRETO-AJ'); return pg_temp.ver('MA', 'aj')::text !~ 'SECRETO'; end $f$;
-create function pg_temp.propia(p_mas int) returns boolean language plpgsql as $f$ declare v text; begin perform pg_temp.volver('OW', 'jefe', pg_temp.hoy()); perform pg_temp.dar('OW', 'jefe', pg_temp.hoy() + 5, 'SECRETO-PR'); perform pg_temp.reloj(pg_temp.hoy() + p_mas, '10:00');
+create function pg_temp.propia(p_mas int) returns boolean language plpgsql as $f$ declare v text; begin perform pg_temp.volver('OW', 'jefe', pg_temp.hoy() + 1); perform pg_temp.dar('OW', 'jefe', pg_temp.hoy() + 5, 'SECRETO-PR'); if pg_temp.pedida('jefe') is null then return null; end if; perform pg_temp.reloj(pg_temp.hoy() + p_mas, '10:00');
   v := pg_temp.ficha_propia()::text; perform pg_temp.reloj(null, null); return v !~ 'SECRETO|programada|baja_'; end $f$;
-create function pg_temp.propia_toca(p_cual int) returns boolean language plpgsql as $f$ declare v jsonb; x uuid; begin perform pg_temp.volver('OW', 'jefe', pg_temp.hoy()); perform pg_temp.dar('OW', 'jefe', pg_temp.hoy() + 5, 'SECRETO-PT'); x := pg_temp.pedida('jefe');
-  v := case p_cual when 1 then pg_temp.pedir('MA', 'jefe', pg_temp.hoy(), 'me voy') when 2 then pg_temp.corregir('MA', 'jefe', pg_temp.hoy(), 'me voy', x) else pg_temp.resolver('MA', 'jefe', 'cerrar', null, x) end; return v->>'error' = '42501:tu propia baja la ve el dueño o el contador'; end $f$;
+create function pg_temp.propia_toca(p_cual int) returns boolean language plpgsql as $f$ declare v jsonb; x uuid; begin perform pg_temp.volver('OW', 'jefe', pg_temp.hoy() + 1); perform pg_temp.dar('OW', 'jefe', pg_temp.hoy() + 5, 'SECRETO-PT'); x := pg_temp.pedida('jefe'); if x is null then return null; end if;
+  v := case p_cual when 1 then pg_temp.pedir('MA', 'jefe', pg_temp.hoy(), 'me voy') when 2 then pg_temp.corregir('MA', 'jefe', pg_temp.hoy(), 'me voy', gen_random_uuid()) else pg_temp.resolver('MA', 'jefe', 'cerrar', null, x) end; return v->>'error' = '42501:en tu propia ficha esto lo hace otra persona'; end $f$;
 select pg_temp.mutar('X56 per_ficha: el encargado lee la baja ajena entera', 'public.per_ficha(uuid,text)', $$when v_acc = 'todo' or b.por = auth.uid() then$$, 'when true then', $$pg_temp.ajena() and not pg_temp.ver('MA', 'aj')->'baja' ? 'por'$$);
 select pg_temp.mutar('X57 per_ficha: lee el motivo que escribió el dueño', 'public.per_ficha(uuid,text)', $$case when v_acc = 'todo' or b.motivo_por = auth.uid() then b.motivo end$$, 'b.motivo', $$pg_temp.ver('MA', 'cor')::text !~ 'SECRETO'$$);
 select pg_temp.mutar('X58 per_ficha: ve la suya', 'public.per_ficha(uuid,text)', $$or (v_acc <> 'todo' and v_mia) then null$$, 'then null', 'pg_temp.propia(0)');
 select pg_temp.mutar('X59 per_lista: ve la suya', 'public.per_lista(text)', $$and (v_acc = 'todo' or not public._per_es_mia(f.ficha_id))$$, '', 'pg_temp.propia(0)');
 select pg_temp.mutar('X60 lo que falta le cuenta que la suya venció', '_per_faltan(uuid,text,boolean)', '(p_todo or not public._per_es_mia(f.id)) and', '', 'pg_temp.propia(6)');
-select pg_temp.mutar('X61 per_baja_pedir: se entera al pedir la suya', 'public.per_baja_pedir(uuid,text,date,text)', 'perform public._per_baja_no_propia(p_ficha, false);', '', 'pg_temp.propia_toca(1)');
-select pg_temp.mutar('X62 per_baja_corregir: se entera al corregir la suya', 'public.per_baja_corregir(uuid,text,uuid,date,text)', 'perform public._per_baja_no_propia(p_ficha, v_todo);', '', 'pg_temp.propia_toca(2)');
-select pg_temp.mutar('X63 per_baja_resolver: se entera, o cierra la suya', 'public.per_baja_resolver(uuid,text,uuid,text,text)', 'perform public._per_baja_no_propia(p_ficha, v_todo);', '', 'pg_temp.propia_toca(3)');
+select pg_temp.mutar('X61 per_baja_pedir: se entera al pedir la suya', 'public.per_baja_pedir(uuid,text,date,text)', 'perform public._per_no_propia(p_ficha);', '', 'pg_temp.propia_toca(1)');
+select pg_temp.mutar('X62 per_baja_corregir: se entera al corregir la suya', 'public.per_baja_corregir(uuid,text,uuid,date,text)', 'if v_todo is not true then perform public._per_no_propia(p_ficha); end if;', '', 'pg_temp.propia_toca(2)');
+select pg_temp.mutar('X63 per_baja_resolver: se entera, o cierra la suya', 'public.per_baja_resolver(uuid,text,uuid,text,text)', 'if v_todo is not true then perform public._per_no_propia(p_ficha); end if;', '', 'pg_temp.propia_toca(3)');
 create function pg_temp.corregida() returns boolean language plpgsql as $f$ begin perform pg_temp.alta('OW', 'co2', 'co dos', pg_temp.hoy() - 9); perform pg_temp.pedir('MA', 'co2', pg_temp.hoy() + 5, 'mío'); perform pg_temp.corregir('OW', 'co2', pg_temp.hoy() + 6, 'SECRETO-CO'); return pg_temp.ver('MA', 'co2')::text !~ 'SECRETO'; end $f$;
 select pg_temp.mutar('X64 per_baja_corregir: el motivo del dueño queda como del encargado', 'public.per_baja_corregir(uuid,text,uuid,date,text)', 'else auth.uid() end, b.por)', 'else b.motivo_por end, b.por)', 'pg_temp.corregida()');
 create function pg_temp.dos_locales() returns boolean language plpgsql as $f$ declare v boolean; begin insert into public.per_contratos (ficha_id, location_id, ingreso) values (pg_temp.k('cor'), 'p327b', pg_temp.hoy() - 9);
@@ -498,6 +521,16 @@ create function pg_temp.entra() returns boolean language plpgsql as $f$ begin de
 select pg_temp.mutar('X67 no avisa que todavía puede entrar', 'public.per_ficha(uuid,text)', 'where x.ficha_id = p_ficha and p.is_active)', 'where x.ficha_id = p_ficha and not p.is_active)', $$pg_temp.entra()$$);
 select pg_temp.mutar('X68 avisa aunque trabaje en otro local', 'public.per_ficha(uuid,text)', $$'puede_entrar', not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null)$$, $$'puede_entrar', true$$, $$pg_temp.ver('OW', 'ent')->'puede_entrar' = 'false'$$);
 select pg_temp.mutar('X69 el ingreso pasa el último día de la baja', 'public.per_contrato_guardar(uuid,text,integer,date,text,text)', 'b.salida < p_ingreso', 'false', $$pg_temp.err(pg_temp.contrato('OW', 'cor', pg_temp.hoy() + 8, null, 'motivo')) = '22023'$$);
+create function pg_temp.la_mia() returns void language plpgsql as $f$ begin perform pg_temp.dar('CO', 'due', pg_temp.hoy() + 9, 'pendiente'); end $f$;
+create function pg_temp.mia_firme(p_que int) returns boolean language plpgsql as $f$ declare v jsonb; begin perform pg_temp.la_mia(); if pg_temp.pedida('due') is null then return null; end if;
+  v := case p_que when 1 then pg_temp.resolver('OW', 'due', 'retirar') else pg_temp.corregir('OW', 'due', pg_temp.hoy() + 40, 'me quedo') end; return v->>'error' ~ 'lo hace otra persona'; end $f$;
+create function pg_temp.mia_vuelve(p_q text, p_f text) returns boolean language plpgsql as $f$ declare v text; begin if p_f = 'due' then perform pg_temp.baja('CO', 'due', pg_temp.hoy(), 'se fue'); end if; v := pg_temp.vuelve(p_q, p_f); return not pg_temp.activa(p_f) and v ~ 'lo hace otra persona'; end $f$;
+select pg_temp.mutar('X70 per_volver: el encargado se reactiva solo', 'public.per_volver(uuid,text,date)', 'perform public._per_no_propia(p_ficha);', '', $$pg_temp.mia_vuelve('MA', 'jefe')$$);
+select pg_temp.mutar('X71 per_volver: el dueño también', 'public.per_volver(uuid,text,date)', 'perform public._per_no_propia(p_ficha);', $x$if public._per_acceso(p_local) <> 'todo' then perform public._per_no_propia(p_ficha); end if;$x$, $$pg_temp.mia_vuelve('OW', 'due')$$);
+select pg_temp.mutar('X72 per_volver: primero mira el estado y lo cuenta', 'public.per_volver(uuid,text,date)', 'perform public._per_no_propia(p_ficha);', $x$if not exists (select 1 from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null) then perform public._per_no_propia(p_ficha); end if;$x$, $$pg_temp.vuelve('OW', 'due') ~ 'lo hace otra persona'$$);
+select pg_temp.mutar('X73 per_baja_resolver: anula la suya', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$if p_que in ('retirar', 'rechazar') and b.por$$, $$if false and b.por$$, 'pg_temp.mia_firme(1)');
+select pg_temp.mutar('X74 per_baja_resolver: rechaza la que le pidieron', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$p_que in ('retirar', 'rechazar') and b.por$$, $$p_que = 'retirar' and b.por$$, $$pg_temp.pide_otro('rechazar') ~ 'lo hace otra persona'$$);
+select pg_temp.mutar('X75 per_baja_corregir: se corre la fecha', 'public.per_baja_corregir(uuid,text,uuid,date,text)', 'if b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;', '', 'pg_temp.mia_firme(2)');
 insert into _r327 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m327;
 
 -- ── vuelta atrás ──

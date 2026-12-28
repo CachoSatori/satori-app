@@ -277,6 +277,11 @@ export const getTarjetaManualActiva = async (local: string | null = localClub): 
   return (local ? filas.filter(f => f.location_id === local) : filas.filter(f => f.club_activo === true))
     .some(f => f.tarjeta_manual_activa === true)
 }
+/** 28-dic (#707): ¿la tarjeta de Apple Wallet está encendida en el local del miembro? (sin local, en alguno). SOLO decide si los textos
+ *  del manager la nombran; quien da la tarjeta es el servidor. */
+export const getAppleActivo = async (local: string | null = null): Promise<boolean> =>
+  (await leer(from<{ location_id: string; wallet_apple_activo: boolean }>('club_config').select('location_id,wallet_apple_activo')))
+    .some(f => (!local || f.location_id === local) && f.wallet_apple_activo === true)
 /** E14: tope diario de la tarjeta vieja por anfitrión en el local (null si no se sabe). Solo para mostrarlo: lo exige la base. */
 export const getTopeTarjetaDia = async (local: string | null = localClub): Promise<number | null> => {
   const filas = await leer(from<{ location_id: string; club_activo: boolean; tarjeta_manual_tope_dia: number | null }>('club_config')

@@ -1,5 +1,5 @@
 // ╔══════════════════════════════════════════════════════════════════════════════════════╗
-// ║ club-pase — pase de Google Wallet del Club Satori. «Save to Google Wallet».              ║
+// ║ club-pase — pase de Google Wallet y de Apple Wallet del Club Satori.                     ║
 // ╚══════════════════════════════════════════════════════════════════════════════════════╝
 // Contrato con la base: docs/club-satori/CONTRATO-pase.md (v1). Toda la lógica está en módulos PUROS probados con
 // vitest: src/shared/wallet/googlePase.ts (clase, objeto, JWT RS256), src/shared/wallet/sincronizar.ts (token OAuth,
@@ -39,9 +39,16 @@
 //   POST /club-pase/actualizar  x-club-web   { "token": "…" }   «Actualizar mi pase» → { resultado }
 //   POST /club-pase/vencer      x-club-pase-sync                  (12-nov, opción c) vence en Google los pases de las bajas
 //   POST /club-pase/sync        x-club-pase-sync                  la sincronización completa (después del piloto)
+//
+// ── APPLE (28-dic, apagado; docs/club-satori/WALLET-APPLE-ACTIVACION.md) ─────────────────────────────────
+//   Rutas /club-pase/apple, /apple-estado, /apple-avisar y /apple/v1/… (el servicio que llama el iPhone): edgeApple.ts.
+//   Secretos: APPLE_PASS_TYPE_ID, APPLE_TEAM_ID, APPLE_PASS_CERT, APPLE_PASS_KEY, APPLE_WWDR_CERT, APPLE_PASS_WS_SECRET.
+//   Sin ellos esas rutas responden 503 y las de Google siguen igual.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { manejarPase, manejarSync, type Rpc } from '../../../src/shared/wallet/edgePase.ts'
+import { manejarApple, rutaApple } from '../../../src/shared/wallet/edgeApple.ts'
+import { HOST_APNS, type AbrirRed } from '../../../src/shared/wallet/appleAvisos.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
@@ -54,6 +61,18 @@ const fetchGoogle = async (url: string, init: { method: string; headers: Record<
   return await fetch(url, init)
 }
 
+// Red hacia los avisos de Apple: solo APNs de producción, por HTTP/2 y con el certificado del pase como cliente.
+const abrirRedApns: AbrirRed = (cert, key) => {
+  const client = Deno.createHttpClient({ cert, key, http1: false, http2: true })
+  return {
+    fetch: async (url, init) => {
+      if (!url.startsWith(`${HOST_APNS}/3/device/`)) throw new Error('host no permitido')
+      return await fetch(url, { ...init, client })
+    },
+    cerrar: () => client.close(),
+  }
+}
+
 Deno.serve(async (req) => {
   try {
     if (!SUPABASE_URL || !SERVICE_ROLE_KEY) {
@@ -63,6 +82,23 @@ Deno.serve(async (req) => {
     const rpc: Rpc = async (fn, args) => {
       const { data, error } = await sb.rpc(fn, args)
       return { data, error: error ? { message: error.message } : null }
+    }
+    const apple = rutaApple(new URL(req.url).pathname)
+    if (apple) {
+      const envApple = {
+        CLUB_WEB_KEY: Deno.env.get('CLUB_WEB_KEY') ?? undefined,
+        CLUB_WEB_ORIGIN: Deno.env.get('CLUB_WEB_ORIGIN') ?? undefined,
+        CLUB_PASE_SYNC_KEY: Deno.env.get('CLUB_PASE_SYNC_KEY') ?? undefined,
+        WALLET_ENTORNO: Deno.env.get('WALLET_ENTORNO') ?? undefined,
+        SUPABASE_URL: Deno.env.get('SUPABASE_URL') ?? undefined,
+        APPLE_PASS_TYPE_ID: Deno.env.get('APPLE_PASS_TYPE_ID') ?? undefined,
+        APPLE_TEAM_ID: Deno.env.get('APPLE_TEAM_ID') ?? undefined,
+        APPLE_PASS_CERT: Deno.env.get('APPLE_PASS_CERT') ?? undefined,
+        APPLE_PASS_KEY: Deno.env.get('APPLE_PASS_KEY') ?? undefined,
+        APPLE_WWDR_CERT: Deno.env.get('APPLE_WWDR_CERT') ?? undefined,
+        APPLE_PASS_WS_SECRET: Deno.env.get('APPLE_PASS_WS_SECRET') ?? undefined,
+      }
+      return await manejarApple(req, apple, { env: envApple, rpc, abrirRed: abrirRedApns })
     }
     const ruta = new URL(req.url).pathname.split('/').filter(Boolean).pop() ?? ''
     const env = {

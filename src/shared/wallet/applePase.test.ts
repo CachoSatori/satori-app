@@ -11,6 +11,7 @@ import { configurarBaseClub, type PaseDatos } from './googlePase'
 configurarBaseClub('https://club.ejemplo.test')
 
 const A = '00000000-0000-4000-8000-0000000000aa'
+const SERIE = `${A}.${'0'.repeat(32)}`
 const CFG: ConfigApple = { passTypeIdentifier: 'pass.test.ejemplo.club', teamIdentifier: 'ABCDE12345', webServiceURL: 'https://club.ejemplo.test/apple' }
 const datos = (over: Partial<PaseDatos> = {}): PaseDatos => ({
   contrato: 1, miembro_id: A, version: 9, actualizado_en: '2026-11-08T08:00:00Z', nombre_pila: 'Cami', estado: 'activo',
@@ -45,8 +46,8 @@ beforeAll(async () => { firmante = await certFalso('Pass Type ID FALSO'); wwdr =
 describe('B4 · pass.json (mismo contrato y textos que Google)', () => {
   it('anfitrión: créditos en colones, referidos del mes, QR de cupones y web service con su token', async () => {
     const tok = await tokenWebService('x'.repeat(40), A)
-    const p = armarPassJson(datos(), CFG, tok) as Pase
-    expect(p).toMatchObject({ formatVersion: 1, serialNumber: A, passTypeIdentifier: CFG.passTypeIdentifier, teamIdentifier: CFG.teamIdentifier,
+    const p = armarPassJson(datos(), CFG, tok, SERIE) as Pase
+    expect(p).toMatchObject({ formatVersion: 1, serialNumber: SERIE, sharingProhibited: true, passTypeIdentifier: CFG.passTypeIdentifier, teamIdentifier: CFG.teamIdentifier,
                               backgroundColor: 'rgb(13, 13, 13)', webServiceURL: CFG.webServiceURL, authenticationToken: tok })
     expect(p.storeCard.primaryFields[0]).toMatchObject({ key: 'creditos', value: '₡36.000 disponibles' })
     expect(p.storeCard.secondaryFields).toContainEqual(expect.objectContaining({ value: '6 personas referidas este mes' }))
@@ -57,20 +58,20 @@ describe('B4 · pass.json (mismo contrato y textos que Google)', () => {
   })
   it('socio activo: «Vale en todos los Satori» (genérico, no la promo de un local); pendiente: «Valide su alta»', () => {
     const socio = { estado: 'activo' as const, desde: '2026-10-01', qr_url: 'https://club.ejemplo.test/s/SOCIO123', beneficio: null, visitas_mes: 1, cortesias: [] }
-    const p = armarPassJson(datos({ pestanas: ['mi_club'], anfitrion: null, socio, codigo_barras: { tipo: 'socio', valor: socio.qr_url } }), { ...CFG, webServiceURL: null }, null) as Pase
+    const p = armarPassJson(datos({ pestanas: ['mi_club'], anfitrion: null, socio, codigo_barras: { tipo: 'socio', valor: socio.qr_url } }), { ...CFG, webServiceURL: null }, null, SERIE) as Pase
     expect(p.storeCard.secondaryFields).toContainEqual(expect.objectContaining({ value: 'Vale en todos los Satori' }))
     expect(JSON.stringify(p)).not.toMatch(/Local Prueba|local-prueba/)        // el pase no depende del local
-    const pend = armarPassJson(datos({ pestanas: ['mi_club'], anfitrion: null, socio: { ...socio, estado: 'pendiente' } }), { ...CFG, webServiceURL: null }, null) as Pase
+    const pend = armarPassJson(datos({ pestanas: ['mi_club'], anfitrion: null, socio: { ...socio, estado: 'pendiente' } }), { ...CFG, webServiceURL: null }, null, SERIE) as Pase
     expect(pend.storeCard.secondaryFields[0].value).toMatch(/^Valide su alta/)
   })
   it('baja: voided y sin código; sin teléfono ni email; datos y configuración no válidos se rechazan', () => {
-    const p = armarPassJson(datos({ estado: 'baja' }), { ...CFG, webServiceURL: null }, null) as Pase
+    const p = armarPassJson(datos({ estado: 'baja' }), { ...CFG, webServiceURL: null }, null, SERIE) as Pase
     expect(p.voided).toBe(true)
     expect(p.barcodes).toBeUndefined()
-    expect(() => armarPassJson(datos({ nombre_pila: 'a@b.c' }), { ...CFG, webServiceURL: null }, null)).toThrow()
-    expect(() => armarPassJson(datos(), { ...CFG, teamIdentifier: 'corto' }, 'x'.repeat(64))).toThrow('teamIdentifier')
-    expect(() => armarPassJson(datos(), CFG, null)).toThrow('token del web service')
-    expect(() => armarPassJson(datos(), { ...CFG, webServiceURL: 'http://inseguro.test' }, 'x'.repeat(64))).toThrow('https')
+    expect(() => armarPassJson(datos({ nombre_pila: 'a@b.c' }), { ...CFG, webServiceURL: null }, null, SERIE)).toThrow()
+    expect(() => armarPassJson(datos(), { ...CFG, teamIdentifier: 'corto' }, 'x'.repeat(64), SERIE)).toThrow('teamIdentifier')
+    expect(() => armarPassJson(datos(), CFG, null, SERIE)).toThrow('token del web service')
+    expect(() => armarPassJson(datos(), { ...CFG, webServiceURL: 'http://inseguro.test' }, 'x'.repeat(64), SERIE)).toThrow('https')
   })
 })
 
@@ -97,7 +98,7 @@ describe('B4 · firma PKCS#7 y .pkpass (certificado FALSO)', () => {
   })
   it('el .pkpass es un zip válido con pass.json, imágenes, manifest (sha1 de cada archivo) y signature', async () => {
     const icono = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 1, 2, 3)              // bytes ficticios (no hace falta un PNG real)
-    const p = armarPassJson(datos(), { ...CFG, webServiceURL: null }, null)
+    const p = armarPassJson(datos(), { ...CFG, webServiceURL: null }, null, SERIE)
     const zip = await armarPkpass(p, { 'icon.png': icono, 'logo.png': icono }, { cert: firmante.cert, clave: firmante.clave, wwdr: wwdr.cert })
     if (!hay('python3')) return
     const d = mkdtempSync(join(tmpdir(), 'pkpass-'))
@@ -112,7 +113,7 @@ describe('B4 · firma PKCS#7 y .pkpass (certificado FALSO)', () => {
     } finally { rmSync(d, { recursive: true, force: true }) }
   })
   it('sin icon.png o con una imagen no prevista, no arma nada', async () => {
-    const p = armarPassJson(datos(), { ...CFG, webServiceURL: null }, null)
+    const p = armarPassJson(datos(), { ...CFG, webServiceURL: null }, null, SERIE)
     const f = { cert: firmante.cert, clave: firmante.clave, wwdr: wwdr.cert }
     await expect(armarPkpass(p, {}, f)).rejects.toThrow('icon.png')
     await expect(armarPkpass(p, { 'icon.png': Uint8Array.of(1), '../x.png': Uint8Array.of(1) }, f)).rejects.toThrow('imagen no prevista')

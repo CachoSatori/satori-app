@@ -23,7 +23,7 @@ createServer(async (req, res) => {
     // En Cloudflare la IP llega en CF-Connecting-IP; acá se simula (o se toma del socket).
     headers.set('CF-Connecting-IP', req.headers['cf-connecting-ip'] || req.socket.remoteAddress || 'local')
     const r = await manejar(new Request(url, { method: req.method, headers, body }), env, url.pathname.slice(5))
-    res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(await r.text()); return
+    res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); return
   }
   let p = normalize(url.pathname).replace(/^(\.\.[/\\])+/, '')
   if (/^\/(r|c|p)\//.test(p) || p === '/') p = '/index.html'

@@ -15,4 +15,5 @@ API del Club Satori en Cloudflare Workers. El código vive en esta carpeta (`ind
 ## Cron
 
 `[triggers] crons = ["*/10 * * * *"]`: cada 10 minutos `programado.js` le pide al Edge `club-pase` que venza en Google
-Wallet los pases de las personas dadas de baja. Sin `CLUB_PASE_SYNC_KEY` no hace nada.
+Wallet los pases de las personas dadas de baja y, aparte, que avise a los iPhone cuya tarjeta cambió (`apple-avisar`; con Apple
+sin configurar, el Edge lo dice y no se registra nada). Sin `CLUB_PASE_SYNC_KEY` no hace nada.

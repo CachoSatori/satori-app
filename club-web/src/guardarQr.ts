@@ -18,6 +18,9 @@ export interface NavegadorGuardar extends NavegadorCompartir { userAgent: string
 export const esIOS = (nav: NavegadorGuardar): boolean =>
   /iPhone|iPad|iPod/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && (nav.maxTouchPoints ?? 0) > 1)
 
+/** Solo el iPhone tiene la app Wallet (el iPad no). */
+export const esIPhone = (nav: Pick<Navigator, 'userAgent'>): boolean => /iPhone|iPod/.test(nav.userAgent)
+
 export type AccionGuardar = 'compartir' | 'mostrar' | 'descargar'
 export function accionGuardar(nav: NavegadorGuardar): AccionGuardar {
   if (!esIOS(nav)) return 'descargar'

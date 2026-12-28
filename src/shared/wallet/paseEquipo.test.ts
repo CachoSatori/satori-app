@@ -47,12 +47,12 @@ describe('pase del equipo (D7 A)', () => {
   })
 
   it('Apple: lo mismo', () => {
-    const p = armarPassJson(datos(equipo), CFG, null) as unknown as Pase
+    const p = armarPassJson(datos(equipo), CFG, null, 'serie-de-prueba') as unknown as Pase
     const campos = [...p.storeCard.primaryFields, ...p.storeCard.secondaryFields, ...p.storeCard.backFields]
     expect(campos.find(c => c.key === 'registradas')!.value).toBe('4 personas este mes')
     expect(campos.map(c => c.key)).not.toEqual(expect.arrayContaining(['creditos']))
     expect(campos.some(c => c.key === 'canjear' || c.key === 'proximo')).toBe(false)
-    const ref = armarPassJson(datos(anf()), CFG, null) as unknown as Pase
+    const ref = armarPassJson(datos(anf()), CFG, null, 'serie-de-prueba') as unknown as Pase
     expect(ref.storeCard.primaryFields.some(c => c.key === 'creditos')).toBe(true)
   })
 })

@@ -3,8 +3,8 @@
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
 // `soloRevision` (decisión del dueño, 14-dic): Inventario → «🗂 Ver conteos», fuera de pausa: solo esa subpestaña (para
 // los roles que ya la tenían: owner, manager y contador); Contar, Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
-// 310: al lado, «Qué pedir» (mismos roles), también con `soloRevision`.
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
+// 310: al lado, «Qué pedir →» (mismos roles), también con `soloRevision`: desde el 28-dic es un enlace a Proveedores, donde vive.
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
@@ -16,15 +16,13 @@ import { InvAparatos, InvAreasConteo } from './InvAparatos'
 import { InvRevisionConteos } from './InvRevisionConteos'
 import './conteo.css'
 
-const QuePedir = lazy(() => import('./QuePedir').then(m => ({ default: m.QuePedir })))   // 310
-
 type Sub = SubConteo
 const SUBS = SUBS_CONTEO
 
 /** Cola del conteo con sesión: aparte de la del aparato sin sesión, por usuario. */
 const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuario}`
 
-export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false, irACostos }: {
+export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false, irACostos, irAPedir }: {
   rol: string; usuario: string
   /** Solo «Ver conteos» y «Qué pedir» (la pestaña fuera de pausa): sin Contar, Lugares, Aparatos, Áreas ni «Stock
    *  anterior». */
@@ -33,6 +31,8 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
   stockAnterior?: () => ReactNode
   /** A «Líneas y costos» (la ficha del producto). */
   irACostos?: () => void
+  /** A Proveedores → «Qué pedir hoy», en el local elegido. */
+  irAPedir?: (local: string | null) => void
 }) {
   const [locales, setLocales] = useState<LocalVisible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,12 +90,15 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
         )}
         {locales.length === 1 && <span className="cnt-local">{locales[0].nombre}</span>}
         <nav className="cnt-subnav" aria-label="Stock y conteos">
-          {subs.map(id => (
+          {subs.filter(id => id !== 'pedir').map(id => (
             <button key={id} type="button" aria-current={sub === id ? 'page' : undefined}
               className={`cnt-subtab${sub === id ? ' activa' : ''}`} onClick={() => setSub(id)}>
               {SUBS.find(s => s.id === id)?.label}
             </button>
           ))}
+          {subs.includes('pedir') && irAPedir && (
+            <button type="button" role="link" className="cnt-subtab" onClick={() => irAPedir(local)}>Qué pedir →</button>
+          )}
           {stockAnterior && !soloRevision && (
             <button type="button" aria-current={sub === 'anterior' ? 'page' : undefined}
               className={`cnt-subtab${sub === 'anterior' ? ' activa' : ''}`} onClick={() => setSub('anterior')}>Stock anterior</button>
@@ -112,8 +115,6 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}
-          {sub === 'pedir' && subs.includes('pedir') && (
-            <Suspense fallback={<p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>}><QuePedir local={local} usuario={usuario} /></Suspense>)}
           {sub === 'revision' && subs.includes('revision') && <InvRevisionConteos local={local} rol={rol} usuario={usuario}
             irALugares={subs.includes('lugares') && rol !== 'contador' ? () => setSub('lugares') : undefined}   // el contador ahí solo mira
             irACostos={puedeEditar(rol) ? irACostos : undefined} />}

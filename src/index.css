@@ -654,6 +654,8 @@ html, body, #root {
 .inicio-pendiente:focus-visible { outline: 2px solid var(--c-oro); outline-offset: 2px; }
 .inicio-pendiente-texto { flex: 1; font-size: 0.95rem; line-height: 1.35; }
 .inicio-pendiente-detalle { display: block; font-size: 0.8rem; color: var(--c-gris); margin-top: 0.15rem; }
+.inicio-pendientes .qp-mandado { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0 0 0.75rem; }
+.inicio-pendientes .qp-mandado button { min-height: 44px; }
 .inicio-pendiente-ir { color: var(--c-gris-medio); font-size: 1.25rem; line-height: 1; }
 
 /* Píldoras de estado: laca = malo, oro = pendiente, musgo = bueno. */

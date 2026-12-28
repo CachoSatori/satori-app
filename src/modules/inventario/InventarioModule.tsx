@@ -16,6 +16,7 @@
  */
 import { useState, useEffect, useCallback, Suspense, lazy } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { rutaPedir } from '../../shared/layout/pendientes'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getIngredients, getMovements } from '../../shared/api/inventario'
 import { getLocalesCorreo } from '../../shared/api/locales'
@@ -217,8 +218,8 @@ export default function InventarioModule() {
             {tab === 'dashboard'    && verRecetas && localPausa && <RecetasLoQueFalta local={localPausa.id} nombreLocal={localPausa.nombre} />}
             {tab === 'dashboard'    && verImportarFichas && <RecetarioImportar />}
             {tab === 'dashboard'    && (soloConteos
-              ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} soloRevision />
-              : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')}
+              ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} irAPedir={l => navigate(rutaPedir(l))} soloRevision />
+              : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} irAPedir={l => navigate(rutaPedir(l))}
                   stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />)}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}

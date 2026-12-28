@@ -62,6 +62,21 @@ describe('B4 · Para hacer hoy', () => {
     expect(ids({ conteos: [c], sinComprobar: ['conteo'] })).toEqual(['sin-comprobar'])
     expect(ids({ conteos: [c] }, 'cocina')).toEqual([])
   })
+  it('310: a quién toca pedirle hoy, un renglón por local que lleva ahí; ya copiados no cuentan; sin leer se dice', () => {
+    const l = { local: 'l-1', nombreLocal: null, faltan: ['Uno', 'Dos', 'Tres', 'Cuatro'], copiados: [], mandados: 1 }
+    const p = calcularPendientes({ ...TRANQUILO, pedidos: [l, { local: 'l-2', nombreLocal: 'Local 2', faltan: ['Uno'], copiados: [], mandados: 0 }, { ...l, local: 'l-3', faltan: [] }] }, visibles('manager'))
+    expect(p.map(x => [x.id, x.texto, x.detalle, x.tono, x.estado, x.path])).toEqual([
+      ['pedir-l-1', 'Pedir a 4 proveedores', 'Uno, Dos y 2 más · 1 dado por mandado en este teléfono', 'pendiente', 'Hoy', '/proveedores?local=l-1'],
+      ['pedir-l-2', 'Pedir a 1 proveedor', 'Local 2 · Uno', 'pendiente', 'Hoy', '/proveedores?local=l-2']])
+    // copiar no es mandar: el copiado sigue en la lista hasta que alguien lo confirme, aunque no falte ningún otro
+    expect(calcularPendientes({ ...TRANQUILO, pedidos: [{ ...l, faltan: [], copiados: [{ id: 's9', nombre: 'Nueve', hora: '10:15' }] }] }, visibles('manager')).map(x => [x.texto, x.estado, x.path, x.confirmar])).toEqual([
+      ['Pedido de Nueve: copiado a las 10:15 · ¿lo mandaste?', 'sin confirmar', '/proveedores?local=l-1&pedir=s9', { local: 'l-1', proveedor: 's9' }]])
+    const f = calcularPendientes({ ...TRANQUILO, pedidos: 'fallo' }, visibles('contador'))
+    expect(f.map(x => [x.estado, x.path])).toEqual([['sin comprobar', '/proveedores']])
+    expect(fraseInicio(f, { temas: 0, fallo: false })).toBe('No se pudo comprobar a quién toca pedirle hoy.')
+    expect(fraseInicio(calcularPendientes({ ...TRANQUILO, pendingCount: 1, pedidos: 'fallo' }, visibles('owner')), { temas: 0, fallo: true })).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
+    expect(ids({ pedidos: [l] }, 'cajero')).toEqual([])
+  })
   it('sin señales no hay pendientes y la frase es «Todo en orden.»', () => {
     const p = calcularPendientes(TRANQUILO, visibles('owner'))
     expect(p).toEqual([])

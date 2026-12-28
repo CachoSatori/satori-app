@@ -7,10 +7,12 @@
  * `fe_conciliacion` (207), el alta es <AltaProveedor> (245), la edición es la de Caja, la foto y el reenvío del comprobante
  * son los de Caja. Nada de esta pantalla mueve plata: pagar sigue siendo Caja → «Pendientes».
  *
+ * Lo primero, «Qué pedir hoy» (310; owner, contador y manager): el cajero, que entra por Caja, no lo ve ni lo carga.
+ *
  * Quién ve qué: `datosProveedores.ts` (permisos por rol y recorte de lo de plata a los locales del usuario). El saldo a
  * favor se registra y se aplica con los mismos modales de Caja → «Pendientes» (053: owner y manager).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../shared/hooks/useAuth'
 import PagosRepetidos from '../cash/PagosRepetidos'
@@ -21,6 +23,7 @@ import MarcaFacturaElectronica from './MarcaFacturaElectronica'
 import MarcaSinFacturaFisica from './MarcaSinFacturaFisica'
 import CuentasReceptor from './CuentasReceptor'
 import DiasDePedido from './DiasDePedido'
+import { vePedidos } from '../inventario/conteo/quePedirLogica'
 import BotonesReenvio from './BotonesReenvio'
 import BotonCorreoPago from './BotonCorreoPago'
 import { PagoFoto } from '../cash/CashProveedores'
@@ -50,6 +53,8 @@ import {
   hayMonto, notaUsdFuera, textoEmiteFe, textoMontoPago, textoPorPagarFila, textoTotalMonedas, totalPagadoMonedas, totalPorPagarMonedas,
   usdFueraDelTotal, type DatosModulo, type FiltrosLista, type PermisosProveedores,
 } from './datosProveedores'
+
+const QuePedirHoy = lazy(() => import('./QuePedirHoy'))
 
 const GRIS = { fontSize: '0.78rem', color: 'var(--c-gris)' }
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
@@ -85,6 +90,19 @@ export default function ProveedoresModule() {
     setParams(p)
   }
 
+  // «Qué pedir hoy»: `?pedir=` abre el pedido de un proveedor (ocupa la pantalla) y `?local=` dice de qué local
+  const pedidos = vePedidos(rol) && !elegido
+  const pedir = pedidos ? params.get('pedir') : null
+  const irAPedir = useCallback((local: string | null, proveedor: string | null) => {
+    setParams(prev => {
+      const p = new URLSearchParams(prev)
+      if (local) p.set('local', local); else p.delete('local')
+      if (proveedor) p.set('pedir', proveedor); else p.delete('pedir')
+      return p
+    })
+    if (proveedor) window.scrollTo?.(0, 0)
+  }, [setParams])
+
   if (!permisos.entra) return null
   return (
     <div className="vt-module" data-modulo="proveedores">
@@ -107,8 +125,14 @@ export default function ProveedoresModule() {
         {error && (
           <div className="tips-error" role="alert"><span>{error}</span><button type="button" onClick={recargar}>Reintentar</button></div>
         )}
-        {!datos && !error && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>}
-        {datos && (elegido
+        {pedidos && (
+          <Suspense fallback={<section className="qp-hoy"><p style={GRIS}>Cargando…</p></section>}>
+            <QuePedirHoy usuario={profile?.id ?? ''} local={params.get('local')} proveedor={pedir} ir={irAPedir} />
+          </Suspense>
+        )}
+        {!datos && !error && !pedir && <p style={{ ...GRIS, opacity: 0.7 }}>Cargando…</p>}
+        {pedidos && !pedir && <h2 className="qp-todos">Todos los proveedores</h2>}
+        {datos && !pedir && (elegido
           ? <Ficha key={elegido} datos={datos} id={elegido} permisos={permisos} rol={rol} usuario={profile?.id ?? ''}
               volver={() => abrir(null)} recargar={recargar} />
           : <Lista datos={datos} permisos={permisos} rol={rol} abrir={abrir} recargar={recargar} />)}

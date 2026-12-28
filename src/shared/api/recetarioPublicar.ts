@@ -36,10 +36,10 @@ export function errorEnPalabras(e: { code?: string; message?: string } | null | 
   return { error: porDefecto, red: false }
 }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null): Promise<Res<T>> {
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T | null, porCodigo: Record<string, string> = {}): Promise<Res<T>> {
   try {
     const { data, error } = await sb.rpc(fn, args)
-    if (error) { const x = errorEnPalabras(error, porDefecto); return { ok: false, error: x.error, red: x.red } }
+    if (error) { const x = errorEnPalabras(error, porCodigo[error.code] ?? porDefecto); return { ok: false, error: x.error, red: x.red } }
     if (clavesDePlata(data).length > 0) return { ok: false, error: 'La respuesta trajo un dato que esta pantalla no debe mostrar. Avisá al coordinador.' }
     const v = leer(data)
     return v === null ? { ok: false, error: porDefecto } : { ok: true, dato: v }
@@ -63,8 +63,10 @@ export const devolverPropuesta = (id: string, motivo: string, descartar = false)
   rpc('recetario_propuesta_devolver', { p_id: id, p_motivo: motivo, p_descartar: descartar },
     descartar ? 'No se pudo cerrar la revisión.' : 'No se pudo devolver.', d => (d && typeof d === 'object' ? true : null))
 
+/** 23505: la ficha del lote ya tiene otra revisión sin publicar, y al deshacer habría dos. Con la otra publicada, se puede. */
 export const deshacerLote = (lote: string) =>
-  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshacer) as Promise<Res<ResultadoDeshacer>>
+  rpc('inv_receta_lote_deshacer', { p_lote: lote }, 'No se pudo deshacer. Probá de nuevo.', parsearDeshacer,
+    { 23505: 'No se deshizo este lote: una de sus fichas tiene otra revisión del jefe sin publicar. Buscala en «Para publicar» o «Con el jefe»; cuando esté publicada, probá de nuevo.' }) as Promise<Res<ResultadoDeshacer>>
 
 /** Prende o apaga una receta en un local (246). Devuelve void: cualquier respuesta sin error vale. */
 export const activarEnLocal = (receta: string, local: string, activa: boolean) =>

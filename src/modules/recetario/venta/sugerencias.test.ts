@@ -2,7 +2,7 @@
 //   · «mismo nombre» (marcado) es estricto: tildes, mayúsculas, plural y signos no importan; números, tamaños, letras
 //     sueltas, «con/sin» y el orden sí. «Se parece» y «tal cual» NUNCA vienen marcados.
 import { describe, expect, it } from 'vitest'
-import { claveNombre, esParaLlevar, parecidos, sugerir, unidadEntera, vieneMarcada, type Ficha, type Producto, type Vendido } from './sugerencias'
+import { comoPreparacion, claveNombre, esParaLlevar, parecidos, sugerir, unidadEntera, vieneMarcada, type Ficha, type Producto, type Vendido } from './sugerencias'
 
 const ficha = (id: string, nombre: string, area = 'cocina', tipo = 'plato'): Ficha => ({ id, nombre, area, tipo })
 const prod = (id: string, nombre: string, x: Partial<Producto> = {}): Producto => ({ id, nombre, unidad: 'botella', area: 'barra', base: 'ml', contenido: 330, ...x })
@@ -90,4 +90,11 @@ it('250 vendidos contra 150 fichas y 450 productos: menos de 3 s aunque la máqu
   const t = performance.now()
   for (let i = 0; i < 250; i += 1) sugerir(v(`COSA ${i} GRUPO${i % 9} MARCA${i % 30}`, null), fs, ps)
   expect(performance.now() - t).toBeLessThan(3000)
+})
+
+it('como preparación: el mismo nombre estricto, también para llevar; una bebida no es una preparación de Cocina', () => {
+  const ps = [ficha('p1', 'Caldo Ficticio 2', 'cocina', 'preparacion')]
+  expect(comoPreparacion(v('CALDO FICTICIO 2 PARA LLEVAR'), ps)?.id).toBe('p1')
+  expect(comoPreparacion(v('CALDO FICTICIO 3'), ps)).toBeNull()
+  expect(comoPreparacion(v('CALDO FICTICIO 2', 'bebida'), ps)).toBeNull()
 })

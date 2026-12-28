@@ -72,7 +72,7 @@ export const COLS_FICHAS_VENTA = 'id, nombre, area, tipo'
 export const COLS_PRODUCTOS_VENTA = 'id, nombre, unidad, area, unidad_base, contenido_base'
 
 /** Con qué se puede ligar: platos y reventas en uso (también en borrador) y los productos activos del local. */
-type Candidatos = { fichas: Ficha[]; productos: Producto[] }
+type Candidatos = { fichas: Ficha[]; /** No se ligan: para poder decir «está, pero como preparación». */ preparaciones: Ficha[]; productos: Producto[] }
 export const leerCandidatos = (local: string): Promise<Res<Candidatos>> => conTope(pedirCandidatos(local), TOPE_LEER_MS, VENCIDO)
 async function pedirCandidatos(local: string): Promise<Res<Candidatos>> {
   const error = 'No se pudieron leer las fichas y los productos. Probá de nuevo en un rato.'
@@ -85,8 +85,9 @@ async function pedirCandidatos(local: string): Promise<Res<Candidatos>> {
     if (!recetas || !apagadas || !productos) return { ok: false, error }
     if (clavesDePlata({ recetas, productos }).length > 0) return { ok: false, error: TRAJO_PLATA }
     const fuera = new Set(apagadas.map(a => String(a.receta_id)))   // «Sacar de uso» en este local
+    const enUso = recetas.map(r => ({ id: String(r.id), nombre: String(r.nombre), area: String(r.area), tipo: String(r.tipo) })).filter(f => !fuera.has(f.id))
     return { ok: true, dato: {
-      fichas: recetas.map(r => ({ id: String(r.id), nombre: String(r.nombre), area: String(r.area), tipo: String(r.tipo) })).filter(f => seVende(f) && !fuera.has(f.id)),
+      fichas: enUso.filter(seVende), preparaciones: enUso.filter(f => f.tipo === 'preparacion'),
       productos: productos.map(p => ({ id: String(p.id), nombre: String(p.nombre), unidad: String(p.unidad), area: String(p.area),
         base: (p.unidad_base as string | null) ?? null, contenido: p.contenido_base === null || p.contenido_base === undefined ? null : Number(p.contenido_base) })),
     } }

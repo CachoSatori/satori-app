@@ -4,7 +4,7 @@
  * liga con el botón de abajo. En «Ya decididos» pide desde cuándo vale el cambio.
  */
 import { useEffect, useMemo, useState } from 'react'
-import { parecidos, type Ficha, type Producto, type Vendido } from './sugerencias'
+import { comoPreparacion, parecidos, textoPreparacion, type Ficha, type Producto, type Vendido } from './sugerencias'
 import {
   AREA_TXT, UNIDAD_TXT, areaDe, cantidad, decisionTexto, leerNumero, seDanDeBaja, vinculoTexto, type Decision, type UnidadLinea, type Vinculo,
 } from './ventaLogica'
@@ -14,13 +14,14 @@ type Paso = 'menu' | 'ficha' | 'producto' | 'tal_cual' | 'porciones' | 'pedir' |
 const AREAS = ['cocina', 'sushi', 'barra'] as const
 const NUMERO_MAL = 'Escribilo con números y sin punto de miles: 150, 1500 o 0,5.'
 
-export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, conFecha, futuros, actual, onDecidir, onDespues, onCerrar }: {
-  v: Vendido; paso: 'menu' | 'tal_cual'; fichas: readonly Ficha[]; productos: readonly Producto[]; hoy: string; conFecha: boolean
+export default function HojaDecidir({ v, paso: inicial, fichas, preparaciones, productos, hoy, conFecha, futuros, actual, onDecidir, onDespues, onCerrar }: {
+  v: Vendido; paso: 'menu' | 'tal_cual'; fichas: readonly Ficha[]; preparaciones: readonly Ficha[]; productos: readonly Producto[]; hoy: string; conFecha: boolean
   /** Los vínculos de este código que empiezan después de hoy. */
   futuros: readonly Vinculo[]
   actual: Decision | null; onDecidir: (d: Decision) => void; onDespues: () => void; onCerrar: () => void
 }) {
   const sugerido = useMemo(() => parecidos(v.nombre, productos)[0]?.x ?? null, [v.nombre, productos])
+  const prep = useMemo(() => comoPreparacion(v, preparaciones), [v, preparaciones])
   const [paso, setPaso] = useState<Paso>(inicial)
   const [producto, setProducto] = useState<Producto | null>(actual?.tipo === 'tal_cual' ? actual.producto : inicial === 'tal_cual' ? sugerido : null)
   const [elegida, setElegida] = useState<Decision | null>(null)
@@ -37,23 +38,27 @@ export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, 
       <div role="dialog" aria-modal="true" aria-label={`Qué es ${v.nombre}`} className="lig-hoja">
         <div style={{ fontWeight: 600 }}>{v.nombre} <span className="sal-gris">{v.codigo}</span></div>
         {actual && <div className="sal-gris">Ahora: {decisionTexto(actual)}</div>}
+        {prep && (paso === 'menu' || paso === 'ficha') && <p data-testid="es-preparacion" style={{ fontSize: '0.85rem', margin: '0.5rem 0 0' }}>{textoPreparacion(prep)}</p>}
         {paso === 'menu' && (
           <div style={{ marginTop: '0.5rem' }}>
             <button type="button" className="lig-opcion" onClick={() => setPaso('ficha')}>Buscar otra ficha…</button>
             <button type="button" className="lig-opcion" onClick={() => setPaso('producto')}>Se vende tal cual…</button>
             <button type="button" className="lig-opcion" onClick={() => listo({ tipo: 'no_gasta', porciones: 1 })}>No gasta producto</button>
             {actual && actual.tipo !== 'no_gasta' && <button type="button" className="lig-opcion" onClick={() => setPaso('porciones')}>Son 2 porciones, media porción…</button>}
-            <button type="button" className="lig-opcion" onClick={() => setPaso('pedir')}>No tiene ficha: pedirla a Cocina, Sushi o Barra…</button>
+            {!prep && <button type="button" className="lig-opcion" onClick={() => setPaso('pedir')}>No tiene ficha: pedirla a Cocina, Sushi o Barra…</button>}
             <button type="button" className="lig-opcion" onClick={onDespues}>{conFecha ? 'Dejarlo como está' : 'Decidir después'}</button>
           </div>
         )}
         {paso === 'ficha' && (
           <Buscador etiqueta="Buscar ficha" nombre={v.nombre} lista={fichas} detalle={f => AREA_TXT[f.area] ?? f.area}
-            vacio="No hay una ficha con ese nombre. Si no existe, volvé y pedila."
+            vacio={partes => {
+              const x = preparaciones.find(p => coincide(p.nombre, partes))
+              return x && x !== prep ? `No hay un plato con ese nombre. Hay una preparación «${x.nombre}»: si es esa, avisá al coordinador para que la pase a plato.` : prep ? 'No hay otra ficha con ese nombre.' : 'No hay una ficha con ese nombre. Si no existe, volvé y pedila.'
+            }}
             onElegir={f => listo({ tipo: 'receta', recetaId: f.id, nombre: f.nombre, area: f.area, sugerencia: 'manual', porciones: 1 })} />
         )}
         {paso === 'producto' && (
-          <Buscador etiqueta="Buscar producto comprado" nombre={v.nombre} lista={productos} detalle={trae} vacio="No hay un producto activo con ese nombre en Inventario."
+          <Buscador etiqueta="Buscar producto comprado" nombre={v.nombre} lista={productos} detalle={trae} vacio={() => 'No hay un producto activo con ese nombre en Inventario.'}
             onElegir={p => { setProducto(p); setPaso('tal_cual') }} />
         )}
         {paso === 'tal_cual' && producto && <TalCual key={producto.id} p={producto} onOtro={() => setPaso('producto')} onListo={listo} />}
@@ -76,8 +81,10 @@ export default function HojaDecidir({ v, paso: inicial, fichas, productos, hoy, 
 
 const trae = (p: Producto) => (p.contenido !== null && p.base ? `${p.unidad} de ${cantidad(p.contenido)} ${p.base}` : `${p.unidad} · falta cuánto trae`)
 
+const coincide = (nombre: string, partes: readonly string[]) => { const n = normalizar(nombre) ?? ''; return partes.every(w => n.includes(w)) }
+
 function Buscador<T extends { id: string; nombre: string }>({ etiqueta, nombre, lista, detalle, vacio, onElegir }: {
-  etiqueta: string; nombre: string; lista: readonly T[]; detalle: (x: T) => string; vacio: string; onElegir: (x: T) => void
+  etiqueta: string; nombre: string; lista: readonly T[]; detalle: (x: T) => string; vacio: (partes: readonly string[]) => string; onElegir: (x: T) => void
 }) {
   const [txt, setTxt] = useState('')
   const orden = useMemo(() => {
@@ -86,11 +93,11 @@ function Buscador<T extends { id: string; nombre: string }>({ etiqueta, nombre, 
     return [...p, ...lista.filter(x => !ya.has(x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.id.localeCompare(b.id))]
   }, [nombre, lista])
   const partes = (normalizar(txt) ?? '').split(' ').filter(Boolean)
-  const ven = orden.filter(x => { const n = normalizar(x.nombre) ?? ''; return partes.every(w => n.includes(w)) })
+  const ven = orden.filter(x => coincide(x.nombre, partes))
   return (
     <div style={{ marginTop: '0.5rem' }}>
       <input className="lig-campo" style={{ width: '100%' }} aria-label={etiqueta} placeholder={`🔍 ${etiqueta}`} value={txt} onChange={e => setTxt(e.target.value)} />
-      {ven.length === 0 && <p className="sal-gris">{vacio}</p>}
+      {ven.length === 0 && <p className="sal-gris">{vacio(partes)}</p>}
       {ven.slice(0, 40).map(x => (
         <button key={x.id} type="button" className="lig-opcion" onClick={() => onElegir(x)}>{x.nombre} <span className="sal-gris">· {detalle(x)}</span></button>
       ))}

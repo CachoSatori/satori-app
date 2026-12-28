@@ -96,6 +96,7 @@ describe('Importar fichas', () => {
     render(<RecetarioImportar />)
     await subir(archivo(JSON.stringify(l)))
     await userEvent.click(await screen.findByRole('button', { name: 'Importar' }))
+    expect(screen.getByTestId('aviso-deshechas').textContent).toContain('un plato puede quedar publicado sin ella')
     await userEvent.click(screen.getByRole('button', { name: 'Sí, importar' }))
     await screen.findByTestId('resultado')
     expect(H.importarLote).toHaveBeenCalledTimes(1)

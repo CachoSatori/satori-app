@@ -45,6 +45,11 @@ H.entrada = {
 afterEach(cleanup)
 
 describe('Recetario → Fichas', () => {
+  it('`abrir` (desde «Para publicar») deja esa ficha abierta', async () => {
+    render(<FichasVista rol="owner" abrir="p" />)
+    expect((await screen.findByTestId('ficha-detalle')).textContent).toContain('no está escrita')
+    expect(screen.getByTestId('ficha-p').getAttribute('aria-expanded')).toBe('true')
+  })
   for (const rol of ['owner', 'contador']) {
     it(`${rol}: conteos, estado por ficha y las líneas que no entraron`, async () => {
       render(<FichasVista rol={rol} />)

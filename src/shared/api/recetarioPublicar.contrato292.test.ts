@@ -49,16 +49,16 @@ describe('contrato 292/246 — para publicar', () => {
   })
 })
 
-const H = vi.hoisted(() => ({ llamadas: [] as string[], falla: null as string | null }))
+const H = vi.hoisted(() => ({ llamadas: [] as string[], falla: null as string | null, codigo: '42501' }))
 vi.mock('./supabase', () => ({
   supabase: {
     rpc: async (fn: string) => {
       H.llamadas.push(fn)
-      return H.falla === fn ? { data: null, error: { code: '42501', message: 'Solo el owner o el manager de ese local' } } : { data: fn === 'recetario_local_activar' ? null : { ok: true }, error: null }
+      return H.falla === fn ? { data: null, error: { code: H.codigo, message: 'Solo el owner o el manager de ese local' } } : { data: fn === 'recetario_local_activar' ? null : { ok: true }, error: null }
     },
   },
 }))
-import { errorEnPalabras, sacarDeUso } from './recetarioPublicar'
+import { deshacerLote, errorEnPalabras, sacarDeUso } from './recetarioPublicar'
 
 describe('Sacar de uso', () => {
   beforeEach(() => { H.llamadas = []; H.falla = null })
@@ -73,6 +73,15 @@ describe('Sacar de uso', () => {
     expect(r.ok).toBe(false)
     expect(H.llamadas).toEqual(['recetario_local_activar'])
     if (!r.ok) expect(r.error).toBe('Solo el owner o el manager de ese local.')
+  })
+})
+
+describe('deshacer', () => {
+  it('23505 (otra revisión de la ficha sin publicar): dice qué pasa y qué hacer, nunca el error crudo', async () => {
+    H.falla = 'inv_receta_lote_deshacer'; H.codigo = '23505'
+    const r = await deshacerLote('l')
+    H.falla = null; H.codigo = '42501'
+    expect(r).toMatchObject({ ok: false, red: false, error: expect.stringMatching(/otra revisión del jefe sin publicar.*cuando esté publicada, probá de nuevo/) as string })
   })
 })
 

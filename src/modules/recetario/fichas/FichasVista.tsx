@@ -29,19 +29,22 @@ const chip = (activo: boolean): React.CSSProperties => ({
   background: activo ? 'var(--c-oro)' : 'transparent', color: activo ? 'var(--c-fondo, #fff)' : 'var(--c-gris)',
 })
 
-export default function FichasVista({ rol }: { rol: string }) {
+export default function FichasVista({ rol, abrir = null }: { rol: string; /** La ficha que se abre al entrar (`?ficha=`, desde «Para publicar»). */ abrir?: string | null }) {
   const [fichas, setFichas] = useState<FichaVista[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [filtro, setFiltro] = useState<Filtro>('todas')
   const [area, setArea] = useState<Area | 'todas'>('todas')
   const [texto, setTexto] = useState('')
-  const [abierta, setAbierta] = useState<string | null>(null)
+  const [abierta, setAbierta] = useState<string | null>(abrir)
 
   useEffect(() => {
     let vivo = true
     void getFichas(rol).then(r => { if (!vivo) return; if (r.ok) setFichas(r.dato); else setError(r.error) })
     return () => { vivo = false }
   }, [rol])
+
+  const leidas = fichas !== null
+  useEffect(() => { if (leidas && abrir) document.getElementById(`ficha-${abrir}`)?.scrollIntoView?.({ block: 'start' }) }, [leidas, abrir])
 
   const c = useMemo(() => (fichas ? contar(fichas) : null), [fichas])
   const lista = useMemo(() => (fichas ? filtrar(fichas, filtro, area, texto) : []), [fichas, filtro, area, texto])
@@ -94,7 +97,7 @@ export default function FichasVista({ rol }: { rol: string }) {
       {lista.length === 0 && <p style={{ fontSize: '0.85rem', color: 'var(--c-gris)' }}>No hay fichas con ese filtro.</p>}
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="fichas-lista">
         {lista.map(f => (
-          <li key={f.id} style={{ borderBottom: '1px solid var(--c-linea)' }}>
+          <li key={f.id} id={`ficha-${f.id}`} style={{ borderBottom: '1px solid var(--c-linea)' }}>
             <button type="button" onClick={() => setAbierta(abierta === f.id ? null : f.id)} aria-expanded={abierta === f.id}
               data-testid={`ficha-${f.id}`}
               style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, padding: '0.6rem 0', cursor: 'pointer',

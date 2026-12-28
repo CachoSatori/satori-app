@@ -29,7 +29,7 @@ vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async
 vi.mock('../../shared/api/invCompras', () => api)
 
 import InvPorFactura from './InvPorFactura'
-import { abrirSeccion, elegirProducto } from './ficha.testutil'
+import { abrirSeccion, elegirProducto, queEs } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const PROV = '999000000001'
@@ -90,6 +90,7 @@ describe('«Por factura» · factor leído de la descripción', () => {
     expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-1', 'pC', 24]])
     vi.clearAllMocks()
     const l2 = document.querySelector('[data-linea="2"]') as HTMLElement
+    queEs('Cerveza lata 330ML 1X24', 'nuevo')                      // 28-dic: es un producto nuevo, primero se confirma
     fireEvent.click(await within(l2).findByText('Guardar y seguir'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(llamadas()[0][3]).toBe(24)

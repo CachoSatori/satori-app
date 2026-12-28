@@ -458,7 +458,7 @@ describe('el plato junto con sus preparaciones', () => {
     expect(pedidos()).toEqual([['ba'], ['sa'], ['pl']])
   })
   it('«Últimos lotes»: un toque es un renglón, aunque hayan sido dos pedidos', async () => {
-    const L = (fin: string, hecho_en: string, publicadas: number) => ({ id: `10000000-0000-4000-8000-0000000000${fin}`, hecho_en, yo: true, publicadas })
+    const L = (fin: string, hecho_en: string, publicadas: number) => ({ id: `10000000-0000-4000-a000-0000000000${fin}`, hecho_en, yo: true, publicadas })
     H.lista = parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, propuestas: [], lotes: [L('0b', '2026-12-21T17:00:01Z', 2), L('0a', '2026-12-21T17:00:00Z', 3)] })!
     H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 1, cambiadosDespues: 0, yaDeshecho: false } })
     render(<ParaPublicarVista />)

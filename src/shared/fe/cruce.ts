@@ -400,6 +400,8 @@ export interface PagoParaAgrupar {
   location_id?: string | null
   amount_crc?: number | string | null
   amount_usd?: number | string | null
+  /** Día del pago (AAAA-MM-DD), el que muestra la lista: el del turno (regla 11). Sin fecha no se propone un grupo. */
+  fecha?: string | null
 }
 export type SugerenciaGrupo =
   | { tipo: 'ninguna' }
@@ -408,7 +410,6 @@ export type SugerenciaGrupo =
   | { tipo: 'ya_unida'; id: string; n: number; otro: OtroPago }
   | { tipo: 'unida_con_otro'; id: string; n: number; otro: OtroPago }
   | { tipo: 'una'; ids: string[]; suma: number; moneda: string; diferencia: number }
-  | { tipo: 'varias'; combinaciones: number }
 
 /** Mig 300: el otro pago por lo mismo (el ya unido a la factura, o el que quedó sin factura). */
 export interface OtroPago { fecha: string | null; monto: number | null; moneda: string; pagado: boolean }
@@ -488,17 +489,30 @@ export function textoPagoSuelto(s: PagoSuelto): string {
   return `⚠ La app soltó este pago de su factura electrónica: ${por}. ${s.pagado ? 'Ya está pagado: revisalo.' : 'Revisalo antes de pagar.'}`
 }
 
-/** Tope de facturas candidatas que se prueban (2^14 combinaciones): más que eso, se pide revisión a mano. */
-export const MAX_CANDIDATAS_GRUPO = 14
+/** Facturas sin pago que pueden entrar a un grupo. */
+const ESTADOS_LIBRES: readonly EstadoCruce[] = ['conciliada', 'espera_recepcion', 'fe_sin_recepcion', 'montos_distintos']
+/** Facturas sin pago que no entran a un grupo pero podrían ser, solas, la de este pago (regla 3). Un servicio «sin
+ *  recepción» viene con `pago_via` = 'banco', pero sin un pago registrado: también cuenta. Quedan afuera las que no se
+ *  le deben a este proveedor (anulada, rechazada por Hacienda, fuera del P&L) y las notas. */
+const ESTADOS_SOLA: readonly EstadoCruce[] = [...ESTADOS_LIBRES, 'para_revisar', 'exacta_por_confirmar', 'servicio_por_confirmar',
+  'servicio_sin_recepcion', 'descartada']
+/** Con más facturas libres que estas no se propone un grupo: hay tantas sumas posibles que una calza por azar. */
+export const MAX_LIBRES_GRUPO = 8
 
 /**
  * Mig 264: si el pago tiene su pareja EXACTA 1 a 1 (`exactas`, de fe_pago_exactas), esa gana: «Calza con su factura
  * electrónica · Confirmar», sin probar combinaciones. Si la base marcó «empate» (dos o más pagos iguales para esa FE a la
  * misma distancia), no se ofrece nada: «Hay N pagos iguales para esta factura». Las FE que son pareja (o empate) de OTRO
  * pago no entran a las combinaciones de este.
- * «Este pago cubre N facturas» (spec §5.3): si el pago no tiene una foto cruzada con una FE, busca las FE del mismo
- * proveedor y local, sin pago, cuya SUMA (factura − NC + ND) da el monto dentro del margen (el mayor entre 1 % y ₡100,
- * o US$1). Una sola combinación → se sugiere; varias → revisión; ninguna → nada. Orden fijo (R06): por fecha y id.
+ * «Este pago cubre N facturas» (spec §5.3; regla del dueño, 28-dic): si el pago no tiene una foto cruzada con una FE, busca
+ * entre las FE del mismo proveedor, local y moneda, sin pago, las que SUMAN (factura − NC + ND) el monto. Se propone solo si:
+ *  1. una sola combinación de 2 o más da el monto con ±₡1 (±US$0,01);
+ *  2. hay `MAX_LIBRES_GRUPO` facturas libres o menos;
+ *  3. ninguna factura sola calza con el pago (1 % o ₡100 / US$1), tampoco una que sea pareja de otro pago ni una
+ *     sin pago que no entra a los grupos (`ESTADOS_SOLA`: para revisar, calza exacta sin confirmar, servicio, descartada);
+ *  4. todas las de la combinación son de la fecha del pago o anteriores (sin fecha, de la factura o del pago: no).
+ * La unicidad se mide contra TODAS las libres, también las posteriores al pago. Si algo no se cumple: nada.
+ * Orden fijo (R06): por fecha y id.
  */
 export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null,
                                     exactas: Map<string, ParExacto> | null = null): SugerenciaGrupo {
@@ -519,27 +533,27 @@ export function sugerirPagoAgrupado(p: PagoParaAgrupar, c: Conciliacion | null,
   const moneda = usd && usd > 0 && !(crc && crc > 0) ? 'USD' : 'CRC'
   const objetivo = Math.abs((moneda === 'USD' ? usd : crc) ?? 0)
   if (!objetivo) return { tipo: 'ninguna' }
-  const libres = c.comprobantes
+  const sinPago = c.comprobantes
     .filter(x => ['factura', 'tiquete', 'factura_compra'].includes(x.tipo) && x.supplier_id === p.supplier_id
-      && (p.location_id == null || x.location_id === p.location_id) && x.moneda === moneda && x.pago_via === null
-      && ['conciliada', 'espera_recepcion', 'fe_sin_recepcion', 'montos_distintos'].includes(x.estado)
-      && x.esperado !== null && x.esperado > 0 && !deOtros.has(x.id))
+      && (p.location_id == null || x.location_id === p.location_id) && x.moneda === moneda
+      && (x.pago_via === null || x.pago_via === 'banco') && ESTADOS_SOLA.includes(x.estado)
+      && x.esperado !== null && x.esperado > 0)
     .sort((a, b) => (a.fecha_emision ?? '').localeCompare(b.fecha_emision ?? '') || a.id.localeCompare(b.id))
-  if (libres.length < 2) return { tipo: 'ninguna' }
-  if (libres.length > MAX_CANDIDATAS_GRUPO) return { tipo: 'varias', combinaciones: Infinity }
   const minimo = moneda === 'CRC' ? 100 : 1
+  if (sinPago.some(x => Math.abs(objetivo - (x.esperado as number)) <= Math.max((x.esperado as number) * 0.01, minimo))) return { tipo: 'ninguna' }
+  const libres = sinPago.filter(x => x.pago_via === null && ESTADOS_LIBRES.includes(x.estado) && !deOtros.has(x.id))
+  if (libres.length < 2 || libres.length > MAX_LIBRES_GRUPO) return { tipo: 'ninguna' }
+  const tolerancia = (moneda === 'CRC' ? 1 : 0.01) + 1e-6   // 1e-6: el redondeo de sumar decimales, no plata
   const encontradas: number[] = []
   for (let mask = 1; mask < (1 << libres.length); mask++) {
     let n = 0, suma = 0
     for (let i = 0; i < libres.length; i++) if (mask & (1 << i)) { n++; suma += libres[i].esperado as number }
-    if (n < 2) continue
-    if (Math.abs(objetivo - suma) <= Math.max(suma * 0.01, minimo)) {
-      encontradas.push(mask)
-      if (encontradas.length > 1) return { tipo: 'varias', combinaciones: encontradas.length }
-    }
+    if (n >= 2 && Math.abs(objetivo - suma) <= tolerancia) encontradas.push(mask)
   }
-  if (!encontradas.length) return { tipo: 'ninguna' }
+  if (encontradas.length !== 1) return { tipo: 'ninguna' }
   const elegidas = libres.filter((_, i) => encontradas[0] & (1 << i))
+  const fechaPago = p.fecha
+  if (!fechaPago || elegidas.some(x => !x.fecha_emision || x.fecha_emision > fechaPago)) return { tipo: 'ninguna' }
   const suma = elegidas.reduce((s, x) => s + (x.esperado as number), 0)
   return { tipo: 'una', ids: elegidas.map(x => x.id), suma, moneda, diferencia: objetivo - suma }
 }

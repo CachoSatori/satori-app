@@ -8,13 +8,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 type Fila = Record<string, unknown>
 const S = vi.hoisted(() => ({
   tablas: {} as Record<string, Record<string, unknown>[]>, vinculos: [] as Record<string, unknown>[], lotes: [] as Record<string, unknown>[], preguntas: [] as Record<string, unknown>[],
-  resultados: new Map<string, unknown>(), envios: [] as { lote: string; filas: Record<string, unknown>[] }[], creadas: [] as Record<string, unknown>[], corta: null as null | 'antes' | 'despues' | 'cuelga', rechaza: [] as string[], lecturaCuelga: false, locales: ['L'] as string[], revisadoAntes: {} as Record<string, number>,
-  enCamino: [] as (() => unknown)[], cortes: [] as { fn: string; x: AbortSignal }[], base: (async () => {}) as (fn: string, a: Record<string, unknown>) => Promise<unknown>, alLigar: null as null | (() => void), quedaron: [] as unknown[],
+  resultados: new Map<string, unknown>(), envios: [] as { lote: string; filas: Record<string, unknown>[] }[], creadas: [] as Record<string, unknown>[], corta: null as null | 'antes' | 'despues' | 'cuelga' | 'error', rechaza: [] as string[], lecturaCuelga: false, locales: ['L'] as string[], revisadoAntes: {} as Record<string, number>,
+  enCamino: [] as (() => unknown)[], cortes: [] as { fn: string; x: AbortSignal }[], base: (async () => {}) as (fn: string, a: Record<string, unknown>) => Promise<unknown>, alLigar: null as null | (() => void), quedaron: [] as unknown[], pedidos: [] as string[],
 }))
 const poner = (x: Fila) => S.vinculos.push({ id: `v${S.vinculos.length}-${Math.random()}`, insumo: 'x', insumo_base: 'g', destino: 'producto', producto_base: 'g', rendimiento: 1, rendimiento_revisado: false,
   conversion: null, conversion_origen: null, falta_un_dato: false, cambio_de_medida: false, desde: null, en: '2026-12-22T10:00:00Z', ...x })
 vi.mock('../../../shared/api/supabase', () => ({ supabase: {
-  from: (t: string) => { const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'gte', 'is', 'order']) q[m] = () => q; q.range = async () => (S.tablas[t] === null ? { data: null, error: { message: 'x' } } : { data: S.tablas[t] ?? [], error: null }); q.then = (f: (x: unknown) => unknown) => Promise.resolve({ data: S.tablas[t] ?? [], error: null }).then(f); return q },
+  from: (t: string) => { const q: Record<string, unknown> = {}; for (const m of ['select', 'eq', 'gte', 'is', 'in', 'order']) q[m] = () => q; q.range = async () => ((S.pedidos.push(t), S.tablas[t] === null) ? { data: null, error: { message: 'x' } } : { data: S.tablas[t] ?? [], error: null }); q.then = (f: (x: unknown) => unknown) => Promise.resolve({ data: S.tablas[t] ?? [], error: null }).then(f); return q },
   rpc: (fn: string, a: Record<string, unknown>) => {
     const p = S.base(fn, a) as Promise<unknown>
     return Object.assign(p, { abortSignal: (x: AbortSignal) => { S.cortes.push({ fn, x }); return p } })
@@ -31,6 +31,7 @@ S.base = async (fn: string, a: Record<string, unknown>) => {
     if (fn === 'inv_receta_lote_deshacer') { S.lotes = S.lotes.filter(l => l.id !== a.p_lote); if (S.quedaron.length === 0) S.vinculos = S.vinculos.filter(v => v.lote !== a.p_lote); return ok({ lote: a.p_lote, tipo: 'ingredientes', deshechos: 2 - S.quedaron.length, quedaron: S.quedaron, ya_deshecho: false }) }
     if (fn !== 'inv_insumo_producto_lote') throw new Error(fn)
     if (S.corta === 'antes') throw new TypeError('Failed to fetch')
+    if (S.corta === 'error') return { data: null, error: { message: 'TypeError: Failed to fetch' } }   // así lo devuelve supabase-js: sin código
     if (S.corta === 'cuelga') { S.enCamino.push(() => S.base(fn, a)); return new Promise(() => {}) }
     const lote = String(a.p_lote); const filas = a.p_filas as Record<string, unknown>[]
     S.envios.push({ lote, filas })
@@ -123,12 +124,11 @@ describe('una línea, un toque', () => {
     await abrir(); await si('dos'); expect(ver).not.toHaveBeenCalled()
     S.rechaza = ['uno']; await si('uno'); expect(aviso()).toContain('el producto se dio de baja'); expect(ver.mock.contexts).toContain(screen.getByTestId('ing-aviso').parentElement); ver.mockRestore()
   })
-  it('doble toque en «Sí»: una sola escritura; y con una en curso, otra línea no sale', async () => {
-    await abrir()
-    const b = boton1('uno')!, otra = boton1('dos')!
-    await act(async () => { fireEvent.click(b); fireEvent.click(b); fireEvent.click(otra) })
-    await waitFor(() => expect(hecha('Queso azul')).toBeTruthy())
-    expect(S.envios.map(e => e.filas.map(f => f.insumo_id))).toEqual([['uno']]); expect(S.lotes).toHaveLength(1)
+  it('doble toque en «Sí»: una sola escritura', async () => {
+    await abrir(); const b = boton1('uno')!
+    await act(async () => { fireEvent.click(b); fireEvent.click(b) })
+    expect(hecha('Queso azul')).toBeTruthy(); expect(S.envios.map(e => e.filas.map(f => f.insumo_id))).toEqual([['uno']]); expect(S.lotes).toHaveLength(1)
+    expect(screen.queryByTestId('ing-aviso')).toBeNull()   // el segundo toque no hace nada: tampoco un aviso falso
   })
   it('deshacer cuando alguien lo cambió después: lo dice', async () => {
     await abrir(); await si('dos'); S.quedaron = [{ i: 1, motivo: 'cambio_despues' }]
@@ -179,7 +179,78 @@ describe('una línea, un toque', () => {
   })
 })
 
+describe('sin esperar a la anterior', () => {
+  /** Frena el primer envío hasta `soltar()`. */
+  const frenar = () => { let soltar = () => {}; const antes = S.base; const p = new Promise<void>(ok => { soltar = ok }); let n = 0
+    S.base = async (fn, a) => { if (fn === 'inv_insumo_producto_lote' && n++ === 0) await p; return antes(fn, a) }
+    return { soltar: () => act(async () => { soltar(); await p }), fin: () => { S.base = antes } } }
+  it('se tocan tres seguidas: salen de a una, en orden, cada una con lo que se veía al tocarla', async () => {
+    await abrir(); const x = frenar(); await escribir('tres', '1030')
+    await si('uno'); expect(boton1('uno')!.textContent).toBe('Guardando…'); expect(boton1('dos')!.disabled).toBe(false)
+    await si('dos'); await act(async () => { boton1('dos')!.click() }); await si('tres')
+    expect([boton1('dos')!.textContent, boton1('dos')!.disabled]).toEqual(['En espera…', true]); expect(S.envios).toHaveLength(0)
+    await x.soltar(); x.fin(); await waitFor(() => expect(screen.getAllByTestId('ing-hecha')).toHaveLength(3))
+    expect(S.envios.map(e => e.filas.map(f => [f.insumo_id, (f.productos as Fila[])[0].producto_id]))).toEqual([[['uno', 'puno']], [['dos', 'pdos']], [['tres', 'ptres']]])
+    expect(new Set(S.envios.map(e => e.lote)).size).toBe(3)
+  })
+  it('mientras una se guarda, a la que espera le cambian el producto: no sale', async () => {
+    await abrir(); const x = frenar(); await si('uno'); await si('dos')
+    S.tablas.inv_productos = [PRO[0], { ...PRO[1], nombre: 'Azúcar' }, PRO[2]]
+    await x.soltar(); x.fin(); await waitFor(() => expect(aviso()).toContain('No se confirmó «Harina blanca»'))
+    expect(S.envios.map(e => e.filas[0].insumo_id)).toEqual(['uno'])
+  })
+  it('si la primera tiene un problema, las que esperaban no se mandan y se dice cuáles', async () => {
+    await abrir(); S.rechaza = ['uno']; const x = frenar(); await si('uno'); await si('dos'); await si('tres')
+    await x.soltar(); x.fin(); await waitFor(() => expect(nota()).toContain('No se mandó lo que estaba en espera: «Harina blanca», «Salsa Z»'))
+    expect(S.envios.map(e => e.filas[0].insumo_id)).toEqual(['uno']); expect(boton1('dos')!.disabled).toBe(false)
+    await si('dos'); expect(mandados('dos')).toEqual(['pdos'])
+  })
+  it('se corta en la primera: queda en duda, y la que esperaba no sale', async () => {
+    await abrir(); S.corta = 'antes'; const x = frenar(); await si('uno'); await si('dos')
+    await x.soltar(); x.fin(); await waitFor(() => expect(duda()).toContain('No entró «Queso azul»'))
+    expect(S.envios).toHaveLength(0); expect(nota()).toContain('«Harina blanca»'); expect(fija('dos')).toBe(false)
+  })
+  it('un «Sí» no relee todo: cuatro pedidos', async () => {
+    await abrir(); let n = 0; const antes = S.base; S.base = async (fn, a) => { n++; return antes(fn, a) }
+    S.pedidos = []; await si('uno'); S.base = antes
+    expect(n).toBe(3); expect(S.pedidos).toEqual(['inv_productos'])
+  })
+})
+
+describe('el nombre del producto también cuenta', () => {
+  const renombrar = () => { S.tablas.inv_productos = [PRO[0], { ...PRO[1], nombre: 'Azúcar' }, PRO[2]] }
+  it('lo renombraron entre que se vio y el toque: no se guarda, lo dice y muestra el de ahora; otro toque sí', async () => {
+    await abrir(); renombrar(); await si('dos')
+    expect(S.envios).toHaveLength(0); expect(aviso()).toContain('No se confirmó «Harina blanca»: «Harina blanca fina» ahora se llama «Azúcar». Mirá cómo quedó')
+    expect(within(fila('dos')).getByText('Azúcar')).toBeTruthy(); await si('dos'); expect(mandados('dos')).toEqual(['pdos'])
+  })
+  it('también al mandar de nuevo uno que no había entrado', async () => {
+    await abrir(); S.corta = 'antes'; await si('dos'); S.corta = null; renombrar()
+    await clic(screen.getByRole('button', { name: 'Mandar de nuevo' })); expect(S.envios).toHaveLength(0); expect(aviso()).toContain('ahora se llama «Azúcar»')
+    await clic(screen.getByRole('button', { name: 'Mandar de nuevo' })); expect(mandados('dos')).toEqual(['pdos'])
+  })
+})
+
+it('sin ingredientes en las fichas: lo dice, no «todos tienen su producto»', async () => {
+  S.tablas.inv_receta_lineas = []; await abrir()
+  expect(screen.getByTestId('ing-resumen').textContent).toContain('Todavía no hay ingredientes'); expect(document.body.textContent).toContain('Las fichas todavía no tienen ingredientes'); expect(document.body.textContent).not.toContain('Todos los ingredientes')
+})
+it('falta un dato y el producto solo se parece: lo dice y no lleva el «Sí» fuerte; con el mismo nombre, sí', async () => {
+  S.tablas.inv_productos = [...PRO.slice(0, 2), { ...PRO[2], nombre: 'Salsa Y' }]
+  await abrir(); expect(screen.getByTestId('seccion-dato')).toBeTruthy()
+  expect(within(fila('tres')).getByTestId('ing-parecido')).toBeTruthy(); expect(boton1('tres')!.textContent).toBe('Sí, es ese'); expect(boton1('tres')!.className).not.toContain('fuerte')
+  cleanup(); S.tablas.inv_productos = PRO; await abrir(); expect(within(fila('tres')).queryByTestId('ing-parecido')).toBeNull(); expect(boton1('tres')!.className).toContain('fuerte')
+})
+
 describe('un corte o dos personas a la vez', () => {
+  it('el corte llega como error sin código, no como excepción: queda en duda, no «guardado» ni «rechazado»', async () => {
+    await abrir(); S.corta = 'error'; await si('uno')
+    expect(duda()).toContain('No entró «Queso azul»'); expect(fija('uno')).toBe(true); expect(screen.queryByTestId('ing-aviso')).toBeNull(); expect(screen.queryByTestId('ing-hecha')).toBeNull()
+  })
+  it('lo que se había elegido se descarta mientras se relee (lo confirmó otro): no se manda aunque el producto siga igual', async () => {
+    await abrir(); await buscarEn('dos', 'Otro producto…', 'queso', /Queso azul/); poner({ insumo_id: 'dos', insumo: 'Harina blanca', producto_id: 'pdos', lote: 'ajeno' })
+    await si('dos'); expect(S.envios).toHaveLength(0); expect(aviso()).toContain('No se confirmó «Harina blanca»: algo cambió'); expect(S.vinculos[0].lote).toBe('ajeno')
+  })
   it('se perdió la respuesta: mira si entró, lo dice y no confirma de nuevo', async () => {
     await abrir(); S.corta = 'despues'
     await si('uno')
@@ -191,7 +262,7 @@ describe('un corte o dos personas a la vez', () => {
     await abrir(); S.corta = 'antes'
     const ids: string[] = []; const uuid = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => { const x = `00000000-0000-4000-8000-00000000000${ids.length}` as const; ids.push(x); return x })
     await si('uno')
-    await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+    await waitFor(() => expect(duda()).toContain('No entró «Queso azul»'))
     expect(fija('uno')).toBe(true); expect(screen.queryByTestId('ing-hecha')).toBeNull(); expect(S.vinculos).toEqual([])
     S.corta = null; await clic(screen.getByRole('button', { name: 'Mandar de nuevo' })); uuid.mockRestore()
     expect(ids).toHaveLength(1)
@@ -361,7 +432,7 @@ describe('un envío sin respuesta: fijo hasta saber si entró', () => {
   }
   const boton = (n: string) => clic(screen.getByRole('button', { name: n }))
   /** Vence el envío de «uno» (Queso azul → puno). */
-  const vencer = async () => { await abrir(); await TOPE(() => si('uno')); await waitFor(() => expect(duda()).toContain('No entró el que mandaste')) }
+  const vencer = async () => { await abrir(); await TOPE(() => si('uno')); await waitFor(() => expect(duda()).toContain('No entró «Queso azul»')) }
   const llegaTarde = () => act(async () => { await S.enCamino[0]() })
   const de = (id: string) => S.vinculos.find(v => v.insumo_id === id)?.producto_id
   const eligeB = async () => { await buscarEn('uno', 'Otro producto…', 'harina', /Harina blanca fina/) }
@@ -386,13 +457,13 @@ describe('un envío sin respuesta: fijo hasta saber si entró', () => {
     expect(new Set(S.envios.map(e => e.lote)).size).toBe(1); expect(S.lotes).toHaveLength(1); expect(de('uno')).toBe('puno')
   })
   it('dos cortes seguidos: sigue fijo con el mismo id', async () => {
-    await vencer(); await TOPE(() => boton('Mandar de nuevo')); await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+    await vencer(); await TOPE(() => boton('Mandar de nuevo')); await waitFor(() => expect(duda()).toContain('No entró «Queso azul»'))
     await boton('Mandar de nuevo')
     expect(S.enCamino).toHaveLength(2); await act(async () => { for (const f of S.enCamino) await f() })
     expect(S.lotes).toHaveLength(1); expect(new Set(S.envios.map(e => e.lote)).size).toBe(1)
   })
   it('salir y volver: sigue fijo; si entró mientras tanto, lo cuenta', async () => {
-    await vencer(); cleanup(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró el que mandaste')); expect(fija('uno')).toBe(true)
+    await vencer(); cleanup(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró «Queso azul»')); expect(fija('uno')).toBe(true)
     cleanup(); await S.enCamino[0](); await abrir()
     await waitFor(() => expect(aviso()).toContain('Lo que mandaste sí llegó: 1 ingrediente confirmado.')); expect(screen.queryByTestId('envio-en-duda')).toBeNull()
   })
@@ -452,7 +523,7 @@ describe('un envío sin respuesta: fijo hasta saber si entró', () => {
     it('al volver, la fila está fija con lo que se mandó, se comprueba sola y se manda lo mismo con el mismo id', async () => {
       await abrir(); await eligeB(); await clic(within(fila('uno')).getByRole('button', { name: /^Se aprovecha/ })); await clic(within(fila('uno')).getByRole('button', { name: '80 %' }))
       await TOPE(() => si('uno')); await waitFor(() => expect(duda()).toContain('No entró'))
-      cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró el que mandaste'))
+      cerrarLaApp(); await abrir(); await waitFor(() => expect(duda()).toContain('No entró «Queso azul»'))
       expect([fija('uno'), boton1('dos')!.disabled]).toEqual([true, true])
       expect(within(fila('uno')).getByText('Harina blanca fina')).toBeTruthy(); expect(fila('uno').textContent).toContain('Se aprovecha 80 %')
       await boton('Mandar de nuevo'); expect(S.envios[0].filas[0].productos).toEqual([{ producto_id: 'pdos', producto_base: 'g', rendimiento: 0.8 }])

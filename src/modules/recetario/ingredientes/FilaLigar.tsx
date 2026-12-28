@@ -13,7 +13,7 @@ const RAPIDOS = ['100', '90', '80', '75', '70', '60']
 const NOMBRE_TIPO: Record<TipoPregunta, string> = { con_que_producto: 'con qué lo hacen', peso_litro: 'cuánto pesa 1 litro', peso_unidad: 'cuánto pesa 1 unidad', ml_unidad: 'cuántos ml tiene 1 unidad' }
 const BASE_TXT = { g: 'gramos', ml: 'mililitros', ud: 'unidades' } as const
 
-export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, lista, puedeAprovecha, ocupado, sinSenal, onConfirmar, onEditar, onPreguntar, onRetirar, onCancelar }: {
+export default function FilaLigar({ f, e, cambio, enDuda, mandando, enEspera, productos, lista, puedeAprovecha, ocupado, sinSenal, sinSi, onConfirmar, onEditar, onPreguntar, onRetirar, onCancelar }: {
   f: FilaIngrediente; e: Edicion | null; productos: ReadonlyMap<string, Producto>; lista: readonly Producto[]
   /** Nadie la tocó y la sugerencia cambió al releer. */
   cambio: boolean
@@ -21,7 +21,9 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, l
   enDuda: boolean
   /** Es la que se está guardando ahora. */
   mandando: boolean
-  puedeAprovecha: boolean; ocupado: boolean; sinSenal: boolean
+  /** Ya se tocó: sale cuando termina la que se está guardando. */
+  enEspera: boolean
+  puedeAprovecha: boolean; ocupado: boolean; sinSenal: boolean; /** No se puede tocar el «Sí» (sin señal, o hay un envío en duda). */ sinSi: boolean
   /** Guarda lo que se ve en la línea. */
   onConfirmar: () => void
   onEditar: (e: Edicion) => void
@@ -64,7 +66,9 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, l
   const boton = enDuda || buscando ? null :   // buscando otro, un «Sí» guardaría el que se está por cambiar
      llevaSi(f, e)
   const nombres = elegidos.map(x => productos.get(x.id)?.nombre ?? '').join(' y ')
-  const textoBoton = mandando ? 'Guardando…' : r.raro ? (boton === 'si' ? 'Sí, está bien así' : 'Confirmar así') : boton === 'si' ? 'Sí' : 'Confirmar'
+  // «Falta un dato para convertir» junta los del mismo nombre con los que solo se parecen: a estos hay que mirarlos
+  const parecido = boton === 'si' && f.seccion === 'dato' && base.sugerencia === 'se_parece'
+  const textoBoton = mandando ? 'Guardando…' : enEspera ? 'En espera…' : r.raro ? (boton === 'si' ? 'Sí, está bien así' : 'Confirmar así') : parecido ? 'Sí, es ese' : boton === 'si' ? 'Sí' : 'Confirmar'
   // con una propuesta para aceptar, lo demás no compite con el «Sí»
   const todas = boton !== 'si' || mas
   // lo que no sirve ya lo dice cada producto al lado de su número; acá, solo lo que no dijo nadie
@@ -98,6 +102,7 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, l
         ))}
 
         {noSeCompra && <div className="ing-elegido">No se compra (como el agua o el hielo): cuesta cero por decisión.</div>}
+        {parecido && <div className="ing-falta" data-testid="ing-parecido">El nombre se parece, no es el mismo: fijate si es ese producto.</div>}
         {!noSeCompra && opciones.map(id => {
           const p = productos.get(id)
           const x = elegidos.find(y => y.id === id)
@@ -126,8 +131,8 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, productos, l
         {!r.ok && r.error && elegidos.length > 0 && !yaDicho && <p className="field-error" role="alert">{r.error}</p>}
         <div className="ing-botones">
           {boton && (
-            <button type="button" className="ing-btn fuerte ing-si" data-testid="ing-si" disabled={ocupado || sinSenal || !r.ok} onClick={onConfirmar}
-              aria-label={mandando ? undefined : `${textoBoton}: ${ing.nombre} ${noSeCompra ? 'no se compra' : `se hace con ${nombres}`}`}>{textoBoton}</button>
+            <button type="button" className={`ing-btn ${parecido ? 'si' : 'fuerte'} ing-si`} data-testid="ing-si" disabled={ocupado || sinSi || !r.ok} onClick={onConfirmar}
+              aria-label={mandando || enEspera ? undefined : `${textoBoton}: ${ing.nombre} ${noSeCompra ? 'no se compra' : `se hace con ${nombres}`}`}>{textoBoton}</button>
           )}
           {!buscando && !noSeCompra && opciones.length > 0 && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => setBuscando('cambiar')}>Otro producto…</button>}
           {noSeCompra

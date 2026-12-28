@@ -94,6 +94,14 @@ export const contarSinProducto = (local: string): Promise<CuentaIngredientes | n
   conTope(Promise.all([leerFichas(), leerVinculos(local)])
     .then(([f, v]) => (f && v.ok ? cuentaDe(ingredientesDe(f, local, new Map()), v.dato) : null)).catch(() => null), TOPE_LEER_MS, null)
 
+const aProducto = (p: Record<string, unknown>, compras: number | null): Producto =>
+  ({ id: String(p.id), nombre: String(p.nombre), unidad: String(p.unidad), base: baseDeTexto(p.unidad_base), contenido: num(p.contenido_base), compras })
+/** Cómo están ahora esos productos (los activos del local): para comparar con lo que se veía, justo antes de guardar. */
+export const leerProductosDe = (local: string, ids: readonly string[]): Promise<Producto[] | null> =>
+  ids.length === 0 ? Promise.resolve([]) : conTope(
+    leerTodo((d, h) => sb.from('inv_productos').select(COLS_PRODUCTOS).eq('location_id', local).eq('activo', true).in('id', [...ids]).order('id').range(d, h))
+      .then(ps => ps && ps.map(p => aProducto(p, null))).catch(() => null), TOPE_LEER_MS, null)
+
 export const leerIngredientes = (local: string): Promise<Res<DatosIngredientes>> => conTope(pedirIngredientes(local), TOPE_LEER_MS, VENCIDO)
 async function pedirIngredientes(local: string): Promise<Res<DatosIngredientes>> {
   const error = 'No se pudieron leer los ingredientes. Probá de nuevo en un rato.'
@@ -115,8 +123,7 @@ async function pedirIngredientes(local: string): Promise<Res<DatosIngredientes>>
       ok: true,
       dato: {
         ingredientes: ingredientesDe(fichas, local, venta),
-        productos: productos.map(p => ({ id: String(p.id), nombre: String(p.nombre), unidad: String(p.unidad), base: baseDeTexto(p.unidad_base),
-          contenido: num(p.contenido_base), compras: compras ? n.get(String(p.id)) ?? 0 : null })),
+        productos: productos.map(p => aProducto(p, compras ? n.get(String(p.id)) ?? 0 : null)),
         vinculos: vinculos.dato, preguntas: preguntas.dato, conVenta: frena.ok ? venta.size > 0 : null,
       },
     }

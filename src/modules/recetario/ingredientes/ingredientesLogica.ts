@@ -7,7 +7,7 @@
  *  · «Se aprovecha» se manda solo si alguien lo tocó: lo que no se tocó sigue «sin revisar» en la base.
  * La base (mig 298) vuelve a validar cada fila; acá se arma lo que se manda y se explica en palabras. Sin plata (RC-1).
  */
-import { normalizar, similitud } from '../../../shared/fe/sugerencias'
+import { diceDe, normalizar, palabras } from '../../../shared/fe/sugerencias'
 import { aBase, type BaseInsumo } from '../logica/unidades'
 
 export type AreaPregunta = 'cocina' | 'barra'
@@ -393,6 +393,16 @@ export interface FilaIngrediente {
   /** «Lo dijo Ana P., desde la tablet «…»» o «Cocina contestó «No sé»». */
   dijo: string | null
 }
+/** Cada nombre se normaliza una sola vez, aunque la lista se relea: comparar todos los ingredientes con todos los productos lo pide cientos de miles de veces. */
+const NOMBRES = new Map<string, { norm: string | null; palabras: ReadonlySet<string> }>()
+function deNombre(s: string) {
+  let x = NOMBRES.get(s)
+  if (!x) {
+    if (NOMBRES.size > 20_000) NOMBRES.clear()   // una sesión larga no junta nombres para siempre
+    x = { norm: normalizar(s), palabras: palabras(s) }; NOMBRES.set(s, x)
+  }
+  return x
+}
 export const UMBRAL_PARECIDO = 0.5
 const TOPE_CANDIDATOS = 6
 
@@ -480,7 +490,8 @@ function filaDe(ing: Ingrediente, productos: ReadonlyMap<string, Producto>, jueg
   }
 
   const todos = [...productos.values()]
-  const parecidos = todos.map(p => ({ p, s: similitud(ing.nombre, p.nombre) })).filter(x => x.s >= UMBRAL_PARECIDO || normalizar(x.p.nombre) === normalizar(ing.nombre))
+  const suyo = deNombre(ing.nombre)
+  const parecidos = todos.map(p => ({ p, s: diceDe(suyo.palabras, deNombre(p.nombre).palabras) })).filter(x => x.s >= UMBRAL_PARECIDO || deNombre(x.p.nombre).norm === suyo.norm)
     .sort((a, b) => b.s - a.s || (b.p.compras ?? 0) - (a.p.compras ?? 0) || a.p.nombre.localeCompare(b.p.nombre, 'es')).map(x => x.p)
   const candidatos = parecidos.slice(0, TOPE_CANDIDATOS).map(p => p.id)
   const propone = (ps: string[], sugerencia: Edicion['sugerencia'], preguntaId: string | null = null): Edicion =>
@@ -492,7 +503,7 @@ function filaDe(ing: Ingrediente, productos: ReadonlyMap<string, Producto>, jueg
     return fila('jefe', conDatosDelJefe(propone(delJefe, 'jefe', conQue.id)).e, [...new Set([...delJefe, ...candidatos])], conQue)
   }
   // 2) por nombre
-  const iguales = parecidos.filter(p => normalizar(p.nombre) === normalizar(ing.nombre))
+  const iguales = parecidos.filter(p => deNombre(p.nombre).norm === suyo.norm)
   const unico = iguales.length === 1 ? iguales[0] : iguales.length === 0 && parecidos.length === 1 ? parecidos[0] : null
   if (!unico) return parecidos.length === 0 ? fila('sin', null, []) : fila('varios', propone([], 'varios'), candidatos)
   const igual = iguales.length === 1
@@ -527,6 +538,13 @@ export function conOrigen(e: Edicion, f: Pick<FilaIngrediente, 'propuesta' | 'ca
   if (mismos) return { ...e, sugerencia: p.sugerencia, preguntaId: p.preguntaId }
   const varios = p?.sugerencia === 'varios' && e.destino === 'producto' && e.productos.every(x => f.candidatos.includes(x.id))
   return { ...e, sugerencia: varios ? 'varios' : 'manual', preguntaId: null }
+}
+
+/** Por qué lo que se veía de un producto ya no es eso. null = sigue igual. La base mira la medida y si está activo; el nombre, solo esto. */
+export function cambioDe(antes: Producto, ahora: Producto | undefined): string | null {
+  if (!ahora) return `«${antes.nombre}» ya no está activo`
+  if (ahora.nombre !== antes.nombre) return `«${antes.nombre}» ahora se llama «${ahora.nombre}»`
+  return ahora.unidad !== antes.unidad || ahora.base !== antes.base || ahora.contenido !== antes.contenido ? `cambió cómo se compra «${antes.nombre}»` : null
 }
 
 export interface Lectura { ingredientes: readonly Ingrediente[]; productos: readonly Producto[]; vinculos: Vinculos; preguntas: readonly Pregunta[]; revisados?: ReadonlyMap<string, number> }
@@ -624,7 +642,7 @@ export const aprovechaDistinto = (mandado: ReadonlyMap<string, Edicion>, lote: s
 export function buscarNombre<T extends { nombre: string }>(xs: readonly T[], texto: string, tope = Infinity): T[] {
   const pal = (normalizar(texto) ?? '').split(' ').filter(Boolean)
   if (pal.length === 0) return []
-  return xs.filter(x => { const n = normalizar(x.nombre) ?? ''; return pal.every(w => n.includes(w)) }).slice(0, tope)
+  return xs.filter(x => { const n = deNombre(x.nombre).norm ?? ''; return pal.every(w => n.includes(w)) }).slice(0, tope)
 }
 
 // ── Frases ───────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 // persona toca «Es esta recepción». Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import type { ComprobanteCruce, Conciliacion, RecepcionCruce } from '../../shared/fe/cruce'
 
 const H = vi.hoisted(() => ({ conc: null as unknown, error: null as string | null, servicios: null as unknown, candidatos: { rol: 'owner', facturas: [] } as unknown,
@@ -25,6 +26,7 @@ const api = vi.hoisted(() => ({
   getCruceAlDia: vi.fn(async () => (H.error ? { ok: false, error: H.error }
     : { ok: true, data: { conc: H.conc, exactas: X.exactas, app: X.app, soltadas: X.soltadas, errorUnir: X.errorUnir } })),
   getPagosConFacturas: vi.fn(async (movs: string[]) => new Map(movs.map(m => [m, { crc: 8000, usd: null, comprobantes: [m.replace('mu', 'u')] }]))),
+  getPagosSinUnir: vi.fn(async (): Promise<unknown> => []),   // 308
   deshacerPagoGrupo: vi.fn(async () => ({ ok: true, data: { resultado: 'deshecho' } })),
   getExactasLocales: vi.fn(async () => ({ ok: true, data: [{ location_id: 'local-a', exactas_solas: false }] })),
   setExactasSolas: vi.fn(async () => ({ ok: true, data: null })),
@@ -62,6 +64,9 @@ vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () =>
 // 288: después de «Deshacer», ¿quedó en «Facturas sueltas»?
 const sueltas = vi.hoisted(() => ({ getEstadoSuelta: vi.fn(async (...args: unknown[]) => { void args; return ({ ok: true, data: { suelta: true, caso: 'sin_foto', pospuesta_hasta: null } }) as unknown } ) }))
 vi.mock('../../shared/api/feSueltas', () => sueltas)
+// 308: proveedores que se pagan sin factura física (null = no se pudo leer)
+const marcas = vi.hoisted(() => ({ m: new Map() as Map<string, number> | null }))
+vi.mock('../proveedores/sinFacturaFisica', () => ({ leerMarcasSinPapel: vi.fn(async () => marcas.m) }))
 
 import InvCruceFe from './InvCruceFe'
 
@@ -667,7 +672,8 @@ describe('InvCruceFe', () => {
     const forma = () => [
       ...Array.from({ length: 48 }, (_, i) => fe({ id: `u${i}`, consecutivo: `${1000 + i}`, estado: 'fe_sin_recepcion', emisor_cedula: '900000001', emisor_nombre: 'Verdulería ficticia',
         pago_via: 'grupo', pago_movimiento: `mu${i}`, pago_estado: i % 3 ? 'aprobado' : 'pendiente' })),
-      ...Array.from({ length: 24 }, (_, i) => fe({ id: `f${i}`, consecutivo: `${2000 + i}`, estado: 'fe_sin_recepcion', emisor_cedula: '900000002', emisor_nombre: 'Ferretería ficticia' })),
+      ...Array.from({ length: 24 }, (_, i) => fe({ id: `f${i}`, consecutivo: `${2000 + i}`, estado: 'fe_sin_recepcion', emisor_cedula: '900000002', emisor_nombre: 'Ferretería ficticia',
+        supplier_id: 'sup-fer', fecha_emision: `2026-11-${String(3 + i).padStart(2, '0')}` })),   // de 31 a 54 días
       // en espera: 5 del 3-dic (24 días), 18 de 15 días, 24 de 14 o menos, y 6 que ya tienen su pago (no cuentan)
       ...Array.from({ length: 24 }, (_, i) => fe({ id: `n${i}`, consecutivo: `${5000 + i}`, fecha_emision: `2026-12-${13 + i % 14}` })),
       ...Array.from({ length: 18 }, (_, i) => fe({ id: `q${i}`, consecutivo: `${6000 + i}`, fecha_emision: '2026-12-12' })),
@@ -677,7 +683,7 @@ describe('InvCruceFe', () => {
     ]
     const bloque = () => document.querySelector('[data-bloque="sin-foto-ni-pago"]') as HTMLElement
     const kpi = (t: string) => screen.getByText(t, { selector: '.vt-kpi-label' }).parentElement?.querySelector('.vt-kpi-val')?.textContent
-    afterEach(() => { X.exactas = new Map() })
+    afterEach(() => { X.exactas = new Map(); marcas.m = new Map() })
 
     it.each(['owner', 'contador', 'manager'])('%s: 93 pasa a 45, cada una una sola vez; las otras 48 se encuentran como «Con pago unido»', async rol => {
       H.conc = conc({ hoy: '2026-12-27', rol, avisos_locales: rol === 'manager' ? [] : ['*'], comprobantes: forma(), recepciones: [] })
@@ -740,6 +746,86 @@ describe('InvCruceFe', () => {
       api.getPagosConFacturas.mockResolvedValueOnce(null as never)
       render(<InvCruceFe rol="contador" />)
       expect(await screen.findByText('no se pudo comparar con el monto del pago')).toBeTruthy()
+    })
+    describe('proveedor marcado «se paga sin factura física» (308)', () => {
+      const renglon = () => document.querySelector('[data-sin-papel="sup-fer"]') as HTMLElement
+      const montar = async (rol: string, dias: number, pagos: unknown) => {
+        marcas.m = new Map([['sup-fer', dias]]); api.getPagosSinUnir.mockResolvedValue(pagos)
+        H.conc = conc({ hoy: '2026-12-27', rol, comprobantes: forma(), recepciones: [] })
+        render(<MemoryRouter><InvCruceFe rol={rol} /></MemoryRouter>)
+        await screen.findByText(/21 facturas sin foto ni pago hace más de 30 días: ¿llegó el producto\?/)
+        await waitFor(() => expect(renglon().textContent).not.toContain('Leyendo'))
+      }
+      const pago = (fecha: string, o = {}) => ({ supplier_id: 'sup-fer', location_id: 'local-a', fecha, estado: 'aprobado', moneda: 'CRC', monto: 100000, ...o })
+      afterEach(() => { api.getPagosSinUnir.mockResolvedValue([]) })
+      // de 31 a 54 días: con 30 pasaron todas; con 45, diez; con 60, ninguna
+      it.each([['owner', 30, 24], ['contador', 45, 10], ['manager', 60, 0]] as const)('%s, plazo %i: 45 baja a 21 y las 24 quedan en UN renglón, con cantidad y total, arriba de las otras; pasaron %i', async (rol, dias, vencidas) => {
+        await montar(rol, dias, [])
+        expect(kpi('Sin foto ni pago, vencidas')).toBe('21'); expect(bloque().textContent).not.toContain('Ferretería')
+        expect(document.querySelectorAll('[data-sin-papel]')).toHaveLength(1)
+        expect(renglon().textContent).toContain('Ferretería ficticia · 24 facturas sin pago unido · ₡192.000')
+        expect(renglon().dataset.tono).toBe(vencidas ? 'rojo' : 'gris')
+        expect(renglon().textContent).toContain(vencidas ? `${vencidas} pasaron el plazo de ${dias} días. Vencido ₡${vencidas * 8}.000 · pagos sin unir ₡0. ⚠ No hay ningún pago desde entonces.` : 'Todavía en plazo (60 días).')
+        expect(renglon().compareDocumentPosition(bloque()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        fireEvent.click(within(renglon()).getByRole('button', { name: 'Ver las de Ferretería ficticia' }))
+        expect(renglon().querySelectorAll('[data-comprobante]')).toHaveLength(24)
+        // solo se ven: ni ahí ni en la lista de abajo hay cómo sacarlas sin un pago
+        expect(within(renglon()).getAllByRole('button').map(b => b.textContent)).toEqual(['Ocultar'])
+        fireEvent.change(screen.getByLabelText('Filtrar por estado'), { target: { value: '__sin_papel' } })
+        const filas = [...document.querySelectorAll<HTMLElement>('tr[data-comprobante]')]
+        expect(filas).toHaveLength(24)
+        for (const f of filas) expect(within(f).queryByRole('button', { name: /Opciones|Descartar|Resolver/ })).toBeNull()
+        expect(filas.filter(f => f.textContent?.includes('sin pago unido, pasado su plazo'))).toHaveLength(vencidas)
+        fireEvent.change(screen.getByLabelText('Filtrar por estado'), { target: { value: 'fe_sin_recepcion' } })
+        expect(document.querySelectorAll('tr[data-comprobante]')).toHaveLength(21)
+      })
+      it('con pagos sin unir posteriores a todas: ámbar, dice cuántos y nunca que estén pagadas', async () => {
+        await montar('contador', 30, [pago('2026-12-01'), pago('2026-12-15'), pago('2026-12-20', { estado: 'pendiente' })])
+        expect(renglon().dataset.tono).toBe('ambar')
+        expect(renglon().querySelector('[data-sumas]')!.textContent).toBe('Vencido ₡192.000 · pagos sin unir ₡200.000. ')
+        expect(renglon().textContent).toContain('Hay 2 pagos sin unir a sus facturas.'); expect(renglon().textContent).toContain('La app no sabe cuáles cubren')
+        expect(renglon().textContent).not.toMatch(/pagadas|ningún pago|alcanzan/)
+        expect(screen.getByRole('link', { name: 'Caja → Pendientes' }).getAttribute('href')).toBe('/caja?vista=pendientes')
+        expect(api.getPagosSinUnir).toHaveBeenCalledWith(expect.arrayContaining(['sup-fer']), '2026-11-03', expect.any(Set))
+      })
+      it('pagos chicos no bajan el rojo: dice las dos sumas y que no alcanzan', async () => {
+        await montar('contador', 30, [pago('2026-12-01', { monto: 1 }), pago('2026-12-15', { monto: 3647 })])   // 1,9 % de lo vencido
+        expect(renglon().dataset.tono).toBe('rojo')
+        expect(renglon().textContent).toContain('Vencido ₡192.000 · pagos sin unir ₡3.648. ⚠ No alcanzan para todo lo vencido. Hay 2 pagos sin unir')
+      })
+      it('un pago de ₡80 contra facturas de ₡150 y ₡80: rojo, las dos sumas y ningún conteo (cubre una de las dos)', async () => {
+        marcas.m = new Map([['sup-fer', 30]]); api.getPagosSinUnir.mockResolvedValue([pago('2026-12-01', { monto: 80 })])
+        H.conc = conc({ hoy: '2026-12-27', recepciones: [], comprobantes: [['a', 3, 150], ['b', 4, 80]].map(([id, d, esperado]) =>
+          fe({ id: `${id}`, estado: 'fe_sin_recepcion', supplier_id: 'sup-fer', fecha_emision: `2026-11-0${d}`, esperado: Number(esperado) })) })
+        render(<MemoryRouter><InvCruceFe rol="contador" /></MemoryRouter>)
+        await waitFor(() => expect(renglon()?.dataset.tono).toBe('rojo'))
+        expect(renglon().textContent).toContain('Vencido ₡230 · pagos sin unir ₡80. ⚠ No alcanzan para todo lo vencido. Hay 1 pago sin unir a sus facturas.')
+        expect(renglon().textContent).not.toMatch(/ninguna|\d+ de las/)
+      })
+      it('si alguna es posterior al último pago, sigue en rojo', async () => {
+        await montar('contador', 30, [pago('2026-11-10')])
+        expect(renglon().dataset.tono).toBe('rojo')
+        expect(renglon().textContent).toContain('No alcanzan para todo lo vencido. Hay 1 pago sin unir a sus facturas.')
+      })
+      it('si los pagos del proveedor no se leyeron: rojo y lo dice, sin afirmar que no hubo', async () => {
+        await montar('contador', 30, null)
+        expect(renglon().dataset.tono).toBe('rojo'); expect(renglon().textContent).toContain('No se pudieron leer los pagos a este proveedor')
+        expect(renglon().textContent).not.toContain('ningún pago')
+      })
+      it('si la marca no se pudo leer: no se esconde ninguna y lo dice', async () => {
+        marcas.m = null
+        H.conc = conc({ hoy: '2026-12-27', comprobantes: forma(), recepciones: [] })
+        render(<InvCruceFe rol="contador" />)
+        expect(await screen.findByText(/No se pudo leer qué proveedores se pagan sin factura física/)).toBeTruthy()
+        expect(screen.getByText(/45 facturas sin foto ni pago/)).toBeTruthy(); expect(renglon()).toBeNull()
+      })
+      it('sin ninguna marca, la pantalla queda como estaba y no se piden pagos', async () => {
+        api.getPagosSinUnir.mockClear(); H.conc = conc({ hoy: '2026-12-27', comprobantes: forma(), recepciones: [] })
+        render(<InvCruceFe rol="contador" />)
+        await screen.findByText(/45 facturas sin foto ni pago/)
+        expect([document.querySelector('[data-bloque="sin-papel"]'), document.querySelector('[data-bloque="marcas-sin-leer"]')]).toEqual([null, null])
+        expect(api.getPagosSinUnir).not.toHaveBeenCalled()
+      })
     })
     it('si los pagos no se pudieron leer: no se esconde ninguna y lo dice', async () => {
       X.exactas = null

@@ -4,18 +4,19 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const H = vi.hoisted(() => ({ llamadas: [] as { fn: string; args: Record<string, unknown> }[], resp: { data: null as unknown, error: null as unknown }, lanza: false }))
+const H = vi.hoisted(() => ({ llamadas: [] as { fn: string; args: Record<string, unknown> }[], resp: { data: null as unknown, error: null as unknown }, lanza: false, filtros: [] as [string, unknown][] }))
 vi.mock('../../shared/api/supabase', () => ({
   supabase: {
     rpc: vi.fn(async (fn: string, args: Record<string, unknown>) => { H.llamadas.push({ fn, args }); return H.resp }),
-    from: () => { const q = { select: () => q, eq: () => q, maybeSingle: async () => { if (H.lanza) throw new Error('se cortó'); return H.resp } }; return q },
+    from: () => { const q = { select: () => q, eq: (c: string, v: unknown) => { H.filtros.push([c, v]); return q }, maybeSingle: async () => { if (H.lanza) throw new Error('se cortó'); return H.resp },
+      then: (si: (r: unknown) => void, no: (e: unknown) => void) => (H.lanza ? no(new Error('se cortó')) : si(H.resp)) }; return q },
   },
 }))
-import { cambiarMarcaSinPapel, DIAS_OPCIONES, DIAS_POR_DEFECTO, leerMarcaSinPapel, TEXTO_NO_DISPONIBLE, TEXTO_NO_SE_GUARDO } from './sinFacturaFisica'
+import { cambiarMarcaSinPapel, DIAS_OPCIONES, DIAS_POR_DEFECTO, leerMarcaSinPapel, leerMarcasSinPapel, TEXTO_NO_DISPONIBLE, TEXTO_NO_SE_GUARDO } from './sinFacturaFisica'
 import { leerResumen, leerSuelta } from '../../shared/fe/sueltas'
 
 const sql = fs.readFileSync(path.resolve(__dirname, '../../../supabase/migrations/308_proveedor_sin_factura_fisica.sql'), 'utf8')
-beforeEach(() => { H.lanza = false; H.llamadas = []; H.resp = { data: null, error: null } })
+beforeEach(() => { H.lanza = false; H.filtros = []; H.llamadas = []; H.resp = { data: null, error: null } })
 
 describe('308 · contrato', () => {
   it('la RPC y sus parámetros son los de la 308, con grant a authenticated y revoke a anon', async () => {
@@ -46,6 +47,22 @@ describe('308 · contrato', () => {
     const codigo = sql.split('\n').filter(l => !l.trim().startsWith('--')).join('\n')   // el encabezado dice lo que NO toca
     expect(codigo).not.toMatch(/(insert into|update|delete from)\s+public\.cash_movements/i)
     expect(codigo).not.toMatch(/pg_net|net\.http/i)
+  })
+  it('todas las marcas (Cruce de compras): con cualquier error o una fila que no se entiende, null; nunca «ninguna marcada»', async () => {
+    const leer = (data: unknown, error: unknown = null) => { H.resp = { data, error }; return leerMarcasSinPapel() }
+    expect(await leer([])).toEqual(new Map())
+    expect(await leer([{ supplier_id: 'a', dias: 30 }, { supplier_id: 'b', dias: 45 }])).toEqual(new Map([['a', 30], ['b', 45]]))
+    expect(await leer([{ supplier_id: 'a', dias: 30 }, { supplier_id: 'b', dias: 3 }])).toBeNull()
+    expect(await leer([{ dias: 30 }])).toBeNull()
+    expect(await leer(null)).toBeNull()
+    expect(await leer(null, { code: 'PGRST205', message: 'no table' })).toBeNull()   // la base todavía sin la 308
+    H.lanza = true
+    expect(await leer([])).toBeNull()
+  })
+  it('una marca sacada no aparta: el Cruce pide solo la fila vigente y puesta (la sacada queda vigente con activo = false)', async () => {
+    const filas = [{ supplier_id: 'puesta', dias: 30, vigente: true, activo: true }, { supplier_id: 'sacada', dias: 30, vigente: true, activo: false }, { supplier_id: 'vieja', dias: 30, vigente: false, activo: true }]
+    H.resp = { get data() { return filas.filter(f => H.filtros.every(([c, v]) => f[c as 'activo'] === v)) }, error: null }
+    expect([...(await leerMarcasSinPapel())!.keys()]).toEqual(['puesta'])
   })
   it('leer: sin fila es «sin marca»; un error o un dato raro NO es «sin marca»; sin la 308, no disponible', async () => {
     const leer = (data: unknown, error: unknown = null) => { H.resp = { data, error }; return leerMarcaSinPapel('p1') }

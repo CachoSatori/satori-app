@@ -13,6 +13,10 @@
  *    bloque, un renglón con las que siguen EN ESPERA sin foto ni pago (cuántas, y cuántas de más de 14 días), que abre su
  *    lista, la más vieja primero. Las que ya tienen su pago unido no se preguntan: quedan en la lista de abajo, con el
  *    filtro «Con pago unido», y ahí se dice si el pago no da el monto. Si los pagos no se pudieron leer, no se aparta ninguna y se dice.
+ *  · «Se paga sin factura física» (marca de la 308, 28-dic): las facturas de esos proveedores no preguntan si llegó el producto.
+ *    La marca explica que falta la foto, no el pago: van en un renglón por proveedor, con cantidad y total, arriba de
+ *    las que sí preguntan. Rojo mientras los pagos sin unir no alcancen a cubrir lo vencido; ámbar si alcanzarían (nunca
+ *    se dice que estén pagadas). Ahí no se descarta ni se elige foto: solo un pago unido las saca. Si la marca no se pudo leer, no se aparta ninguna y se dice.
  *  · Avisos («falta FE» vencida): al manager solo si el owner los encendió para su local (§12.1: arrancan apagados). «Pagada con NC posterior» se retiró (hallazgo 372, 6-dic): ver «Saldos a favor» abajo.
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): «Proveedores de servicios por confirmar» (owner y contador confirman
  *    con un toque: cómo se paga y la cuenta; el manager ve la lista sin botones). Sus facturas (todas las líneas de
@@ -40,8 +44,9 @@
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
-  cruzarGemelas, getPagosConFacturas, deshacerCruce, deshacerPagoGrupo, getAvisosLocales, getConfigCompras, getCruceAlDia, getExactasLocales, getGemelas, getVinculosEmisor,
+  cruzarGemelas, getPagosConFacturas, getPagosSinUnir, deshacerCruce, deshacerPagoGrupo, getAvisosLocales, getConfigCompras, getCruceAlDia, getExactasLocales, getGemelas, getVinculosEmisor,
   guardarConfigCompras, reclasificar,
   resolverCruce, setAvisosManager, setExactasSolas, vincularEmisor, type AvisosLocal, type ConfigCompras, type ExactasLocal, type VinculoEmisor,
 } from '../../shared/api/feCruce'
@@ -59,11 +64,12 @@ import {
 } from '../../shared/fe/servicios'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  agruparPorEmisor, avisosCompras, CLASES, DETALLE_ESTADO, diasDesde, DIAS_ESPERA_LARGA, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, repartirSinFoto, textoErrorUnir, textoOtroPago, textoPagoDistinto, textoPagoSuelto, type ClaseComprobante,
-  type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type PagoConFacturas, type ParGemelas, type RecepcionCruce,
+  agruparPorEmisor, agruparSinPapel, apartarSinPapel, avisosCompras, CLASES, DETALLE_ESTADO, diasDesde, DIAS_ESPERA_LARGA, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, repartirSinFoto, textoErrorUnir, textoOtroPago, textoPagoDistinto, textoPagoSuelto, type ClaseComprobante,
+  type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type PagoConFacturas, type PagoSinUnir, type TotalMoneda, type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
 import { getEstadoSuelta } from '../../shared/api/feSueltas'
+import { leerMarcasSinPapel } from '../proveedores/sinFacturaFisica'
 import { useAngosto } from './useAngosto'
 import { olvidarMemoriaSueltas, textoDeshacerCruce } from '../../shared/fe/sueltas'
 
@@ -81,10 +87,14 @@ export function Estado({ e }: { e: EstadoRecepcion }) {
   return <span data-estado={e} title={DETALLE_ESTADO[e]} style={{ color: COLOR[i.tono], fontWeight: 600, whiteSpace: 'nowrap' }}>{i.texto}</span>
 }
 
+const plata = (ts: readonly TotalMoneda[]) => (ts.length ? ts.map(t => monto(t.total, t.moneda)).join(' + ') : monto(0, 'CRC'))
 const numeroFe = (c: ComprobanteCruce) => (c.consecutivo ? `fact ${c.consecutivo.replace(/^0+(?=.)/, '')}` : 'sin número')
 const nombreFe = (c: ComprobanteCruce) => `${c.emisor_nombre ?? 'Emisor sin nombre'}${c.consecutivo ? ` · ${numeroFe(c)}` : ''}`
 /** Filtro de la lista de abajo: las que no tienen foto pero sí su pago unido (no es un estado de la base). */
 const CON_PAGO = '__con_pago'
+/** 308: las de proveedores que se pagan sin factura física, sin pago unido (en plazo o no). */
+const SIN_PAPEL = '__sin_papel'
+const TONO_SIN_PAPEL = { rojo: 'var(--c-laca)', ambar: 'var(--c-oro-texto)', gris: 'var(--c-gris)' } as const
 
 export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: string; verNuevo226?: boolean }) {
   const [cruce, setCruce] = useState<CruceAlDia | null>(null)
@@ -95,6 +105,9 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   const [filtro, setFiltro] = useState<string>('')
   const [resolviendo, setResolviendo] = useState<string | null>(null)   // la factura sin foto con sus opciones abiertas
   const [verEspera, setVerEspera] = useState(false)
+  const [marcas, setMarcas] = useState<Map<string, number> | null>(null)   // 308; null = no se pudo leer
+  const [provAbierto, setProvAbierto] = useState<string | null>(null)   // 308: el proveedor con su lista abierta
+  const [sinUnir, setSinUnir] = useState<PagoSinUnir[] | null | undefined>(undefined)   // undefined = leyendo; null = no se pudo
   const [pagos, setPagos] = useState<Map<string, PagoConFacturas> | null | undefined>(undefined)   // undefined = leyendo; null = no se pudo
   const angosto = useAngosto()
   const listaRef = useRef<HTMLDivElement>(null)
@@ -116,7 +129,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2 y cuenta corriente §2.4: el manager no ve saldos a favor
 
   const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct, pc, gm, ex] = await Promise.all([
+    const [c, s, l, k, v, a, sv, ct, pc, gm, ex, mk] = await Promise.all([
       getCruceAlDia(null), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
       getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
       getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
@@ -126,12 +139,13 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
       nuevo226 ? getGemelas(null).catch(() => ({ ok: false as const, error: '' }))
                : Promise.resolve({ ok: true as const, data: [] as ParGemelas[] }),
       getExactasLocales(),   // 300
+      leerMarcasSinPapel(),   // 308
     ])
-    return { c, s, l, k, v, a, sv, ct, pc, gm, ex }
+    return { c, s, l, k, v, a, sv, ct, pc, gm, ex, mk }
   }, [nuevo226])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
-    setError(null); setCruce(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
+    setError(null); setMarcas(r.mk); setCruce(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
     if (r.k.ok) setConfig(r.k.data)
     if (r.v.ok) setVinculos(r.v.data)
     if (r.a.ok) setAvisosLoc(r.a.data)
@@ -159,7 +173,8 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   // 27-dic: sin foto NI pago vencidas, las que siguen en espera y las que ya tienen su pago. `exactas` en null = la lectura
   // de los pagos falló (solo se pudo leer el cruce): no se aparta ninguna
   const pagosLeidos = !!cruce?.exactas
-  const { faltan, conPago, enEspera } = useMemo(() => repartirSinFoto(facturas, pagosLeidos), [facturas, pagosLeidos])
+  const { faltan, conPago, enEspera, sinPago, enPlazo } = useMemo(() => apartarSinPapel(repartirSinFoto(facturas, pagosLeidos), marcas, pagosLeidos, conc?.hoy ?? null),
+    [facturas, pagosLeidos, marcas, conc])
   useEffect(() => {
     const movs = conPago.map(c => c.pago_movimiento).filter((x): x is string => x !== null)
     if (!movs.length) return
@@ -167,6 +182,20 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
     void getPagosConFacturas(movs).then(m => { if (vivo) setPagos(m) })
     return () => { vivo = false }
   }, [conPago])
+
+  // 308: ¿hubo pagos a esos proveedores que nadie unió a sus facturas? Solo si alguna pasó su plazo
+  useEffect(() => {
+    if (!sinPago.length || !conc) return
+    const provs = sinPago.map(c => c.supplier_id).filter((x): x is string => x !== null)
+    const desde = sinPago.map(c => c.fecha_emision).filter((x): x is string => x !== null).sort()[0]
+    const unidos = new Set([...conc.comprobantes.map(c => c.pago_movimiento), ...conc.recepciones.filter(x => x.comprobante_id).map(x => x.movimiento)].filter((x): x is string => x !== null))
+    let vivo = true
+    void (desde ? getPagosSinUnir(provs, desde, unidos) : Promise.resolve([])).then(x => { if (vivo) setSinUnir(x) })
+    return () => { vivo = false }
+  }, [sinPago, conc])
+  const leyendoPagos = sinPago.length > 0 && sinUnir === undefined   // el renglón ya se ve, todavía sin color
+  const sinPapelProv = useMemo(() => agruparSinPapel({ sinPago, enPlazo }, sinUnir ?? null, supNombre).map(g => (leyendoPagos ? { ...g, tono: 'gris' as const } : g)),
+    [sinPago, enPlazo, sinUnir, supNombre, leyendoPagos])
 
   async function correr(clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) {
     setOcupado(clave); setAviso(null)
@@ -239,6 +268,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   // 216 (D2): misma plata y a 3 días o menos, sin otra que calce así: se confirma con un toque («Es esta recepción»)
   const exactas = facturas.filter(c => c.estado === 'exacta_por_confirmar')
   const idsConPago = new Set(conPago.map(c => c.id))
+  const idsSinPago = new Set(sinPago.map(c => c.id)), idsSinPapel = new Set([...sinPago, ...enPlazo].map(c => c.id))
   const grupos = agruparPorEmisor(faltan)
   const esperaLarga = enEspera.filter(c => (diasDesde(c.fecha_emision, conc.hoy) ?? 0) > DIAS_ESPERA_LARGA).length
   const distintos = facturas.filter(c => c.estado === 'montos_distintos')
@@ -251,7 +281,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   const soltadas = [...(cruce?.soltadas.values() ?? [])]
   const deQuien = (comprobante: string) => { const f = porId.get(comprobante); return f ? nombreFe(f) : 'Factura electrónica' }
   const visibles = (conc.comprobantes).filter(c => !filtro || (filtro === '__notas' ? notaPorResolver(c) : filtro === CON_PAGO ? idsConPago.has(c.id)
-    : c.estado === filtro && !idsConPago.has(c.id)))
+    : filtro === SIN_PAPEL ? idsSinPapel.has(c.id) : c.estado === filtro && !idsConPago.has(c.id) && !idsSinPapel.has(c.id)))
   const decideNotas = DECIDEN_NOTAS.includes(rol)   // 212 (D8)
   const notasPend = conc.comprobantes.filter(notaPorResolver).length
   const multilocal = new Set(conc.comprobantes.map(c => c.location_id)).size > 1
@@ -313,18 +343,19 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
   }
 
   // una factura sin foto, en una línea. Las vencidas, con «Resolver»; las que siguen en plazo (`conEmisor`), solo para mirar
-  const filaSinFoto = (c: ComprobanteCruce, conEmisor: boolean) => {
+  const filaSinFoto = (c: ComprobanteCruce, como: 'resolver' | 'espera' | 'sin-papel') => {
+    const conEmisor = como === 'espera', soloVer = como !== 'resolver'   // sin papel: solo se ve; nada la saca de la vista sin un pago
     const dias = diasDesde(c.fecha_emision, conc.hoy)
     return (
       <div key={c.id} data-comprobante={c.id} style={{ fontSize: '0.85rem', marginTop: '0.3rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
           <span style={ENVUELVE}>{conEmisor ? <><strong>{c.emisor_nombre ?? 'Emisor sin nombre'}</strong> · </> : null}{numeroFe(c)} · {monto(c.esperado ?? c.total, c.moneda)} · {c.fecha_emision ?? 'sin fecha'}
-            {conEmisor && dias !== null ? ` · ${dias} ${dias === 1 ? 'día' : 'días'}` : ''}
+            {soloVer && dias !== null ? ` · ${dias} ${dias === 1 ? 'día' : 'días'}` : ''}
             {multilocal && c.location_id ? ` · ${locNombre.get(c.location_id) ?? c.location_id}` : ''}{c.motivo ? ` · ${c.motivo}` : ''}
             {c.pago_via === 'grupo' ? ` · pago unido: ${c.pago_estado ?? 'sin estado'}` : ''}</span>
-          {conEmisor ? null : botonOpciones(c, 'Resolver')}
+          {soloVer ? null : botonOpciones(c, 'Resolver')}
         </div>
-        {!conEmisor && resolviendo === c.id && opciones(c)}
+        {!soloVer && resolviendo === c.id && opciones(c)}
       </div>
     )
   }
@@ -335,6 +366,49 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
       <div className={`vt-kpi${faltan.length ? ' red' : ''}`}><div className="vt-kpi-label">{pagosLeidos ? 'Sin foto ni pago, vencidas' : 'Sin foto, vencidas'}</div><div className="vt-kpi-val">{faltan.length}</div></div>
       <div className={`vt-kpi${distintos.length ? ' red' : ''}`}><div className="vt-kpi-label">Montos distintos</div><div className="vt-kpi-val">{distintos.length}</div></div>
     </div>
+  )
+  // 308: de proveedores que se pagan sin factura física. Lo que falta es el pago, no la foto
+  const sinPapel = (
+    <>
+      {marcas === null && (
+        <div data-bloque="marcas-sin-leer" role="alert" className="tips-error" style={{ margin: '0.75rem 0' }}>
+          <span>No se pudo leer qué proveedores se pagan sin factura física. Sus facturas salen con las demás, como si faltara la foto. Tocá «Actualizar» para probar de nuevo.</span>
+        </div>
+      )}
+      {sinPapelProv.length > 0 && (
+        <div data-bloque="sin-papel" style={{ border: sinPapelProv[0].tono === 'gris' ? '1px solid var(--c-linea)' : `2px solid ${TONO_SIN_PAPEL[sinPapelProv[0].tono]}`, borderRadius: 8, padding: '0.6rem 1rem', margin: '1rem 0' }}>
+          <div style={{ fontWeight: 600, ...ENVUELVE }}>Se pagan sin factura física: falta unir su pago</div>
+          {sinPapelProv.map(g => {
+            const abierto = provAbierto === g.supplier_id, n = g.facturas.length, plazo = marcas?.get(g.supplier_id)
+            const hechos = g.pagosSinUnir, porPagar = g.porPagarSinUnir ?? 0
+            return (
+              <div key={g.supplier_id} data-sin-papel={g.supplier_id} data-tono={g.tono} style={{ borderTop: '1px solid var(--c-linea)', padding: '0.4rem 0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ fontSize: '0.85rem', ...ENVUELVE }}><strong>{g.nombre}</strong> · {n} {n === 1 ? 'factura' : 'facturas'} sin pago unido
+                    {g.totales.length > 0 && ` · ${plata(g.totales)}`}{g.sinMonto > 0 && ` · ${g.sinMonto} sin monto`}</span>
+                  <button className="tips-btn-ghost" style={{ flexShrink: 0 }} aria-expanded={abierto} aria-label={`${abierto ? 'Ocultar' : 'Ver'} las de ${g.nombre}`}
+                    onClick={() => setProvAbierto(abierto ? null : g.supplier_id)}>{abierto ? 'Ocultar' : 'Ver'}</button>
+                </div>
+                <div style={{ fontSize: '0.8rem', color: TONO_SIN_PAPEL[g.tono], ...ENVUELVE }}>
+                  {g.vencidas === 0 ? `Todavía en plazo (${plazo} días).` : <>
+                    {g.vencidas} {g.vencidas === 1 ? 'pasó' : 'pasaron'} el plazo de {plazo} días.{' '}
+                    {leyendoPagos ? 'Leyendo sus pagos en Caja…' : hechos === null ? '⚠ No se pudieron leer los pagos a este proveedor.' : <>
+                      <span data-sumas>Vencido {plata(g.vencido)} · pagos sin unir {plata(g.pagado)}. </span>
+                      {hechos === 0 ? <strong>⚠ No hay ningún pago desde entonces. </strong> : <strong>
+                        {g.tono === 'rojo' && '⚠ No alcanzan para todo lo vencido. '}
+                        Hay {hechos} {hechos === 1 ? 'pago' : 'pagos'} sin unir a sus facturas. </strong>}
+                      {hechos > 0 && 'La app no sabe cuáles cubren. Uno ya pagado todavía no se puede unir a varias facturas desde la app. '}
+                      {porPagar > 0 && <>Además, {porPagar} por pagar sin unir: si cubren varias facturas, se unen en <Link to="/caja?vista=pendientes">Caja → Pendientes</Link>.</>}
+                    </>}
+                  </>}
+                </div>
+                {abierto && g.facturas.map(c => filaSinFoto(c, 'sin-papel'))}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </>
   )
   const que = pagosLeidos ? 'sin foto ni pago' : 'sin foto'
   const sinFotoNiPago = (
@@ -362,7 +436,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
               </div>
               {verEspera && <div data-lista="en-espera">
                 <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.2rem 0' }}>La más vieja primero. Se cruzan solas cuando llega su foto o su pago; si se vence el plazo, pasan abajo.</p>
-                {enEspera.map(c => filaSinFoto(c, true))}
+                {enEspera.map(c => filaSinFoto(c, 'espera'))}
               </div>}
             </div>
           )}
@@ -374,7 +448,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           {grupos.map(g => (
             <div key={g.clave} data-emisor={g.clave} style={{ borderTop: '1px solid var(--c-linea)', padding: '0.4rem 0' }}>
               <strong style={ENVUELVE}>{g.nombre} ({g.facturas.length})</strong>
-              {g.facturas.map(c => filaSinFoto(c, false))}
+              {g.facturas.map(c => filaSinFoto(c, 'resolver'))}
             </div>
           ))}
         </div>
@@ -394,11 +468,11 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
 
       {/* 27-dic: en el celular, lo que falta va antes que los números */}
-      {angosto ? <>{sinFotoNiPago}{numeros}</> : <>{numeros}{sinFotoNiPago}</>}
+      {angosto ? <>{sinPapel}{sinFotoNiPago}{numeros}</> : <>{numeros}{sinPapel}{sinFotoNiPago}</>}
       {conPago.length > 0 && (
         <p data-bloque="con-pago-unido" style={{ fontSize: '0.85rem', margin: '0 0 1rem' }}>
           ✓ Con pago unido: {conPago.length} {conPago.length === 1 ? 'factura' : 'facturas'} sin foto, con su pago ya unido en Caja (pagado o pendiente). No hay nada que decidir.{' '}
-          <button className="tips-btn-ghost" onClick={verConPago}>Ver con pago unido</button>
+          <button className="tips-btn-ghost" onClick={() => verConPago()}>Ver con pago unido</button>
         </p>
       )}
 
@@ -474,6 +548,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           <option value="">Todos los estados</option>
           <option value="__notas">Notas por resolver ({notasPend})</option>
           <option value={CON_PAGO}>Con pago unido, sin foto ({conPago.length})</option>
+          <option value={SIN_PAPEL}>Sin factura física, sin pago ({idsSinPapel.size})</option>
           {(Object.keys(ESTADOS) as EstadoRecepcion[]).filter(e => !['falta_fe', 'falta_fe_vencida', 'recibo_sin_fe', 'fe_historica', 'anterior_al_corte'].includes(e))
             .map(e => <option key={e} value={e}>{ESTADOS[e].texto}</option>)}
         </select>
@@ -493,7 +568,9 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
               <td className="r">{monto(c.esperado ?? c.total, c.moneda)}</td>
               <td>{idsConPago.has(c.id)
                 ? <span data-estado="con_pago_unido" title="No tiene foto, pero su pago ya está unido en Caja: no hay nada que decidir." style={{ color: COLOR.ok, fontWeight: 600 }}>✓ Con pago unido · sin foto</span>
-                : <Estado e={c.estado} />}{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}
+                : idsSinPapel.has(c.id)
+                  ? <span data-estado="sin_papel" style={{ color: idsSinPago.has(c.id) ? COLOR.alerta : COLOR.neutro, fontWeight: 600 }}>Sin factura física · {idsSinPago.has(c.id) ? 'sin pago unido, pasado su plazo' : 'en plazo de pago'}</span>
+                  : <Estado e={c.estado} />}{c.metodo === 'manual' ? ' · a mano' : c.metodo === 'exacta' ? ' · exacta' : ''}
                 {/* 273: la foto no trae total o lo leyó mal: cruzó por el monto del pago que cargó el cajero */}
                 {c.monto_fuente === 'pago' ? ' · por monto del pago' : ''}
                 {/* 273 ronda 2: la foto SÍ trae un total legible que no calza con la factura: no es una conciliada limpia */}

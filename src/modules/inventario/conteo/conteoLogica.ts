@@ -514,10 +514,8 @@ export function mover<T>(lista: readonly T[], desde: number, hasta: number): T[]
 export const RUTA_APARATO = '/aparato/conteo'
 
 /** Subpestañas de «Stock y conteos» por rol: Aparatos y Áreas solo owner y manager (la base igual valida). */
-export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision'
-export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null; sin?: readonly string[] }[] = [
-  // 254: el contador lee (Lugares y Ver conteos) pero no cuenta; la base lo rechaza igual.
-  { id: 'contar', label: 'Contar', roles: null, sin: ['contador', 'proveedor'] },
+export type SubConteo = 'lugares' | 'aparatos' | 'areas' | 'revision'
+export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null }[] = [
   { id: 'lugares', label: 'Lugares', roles: null },
   { id: 'aparatos', label: 'Aparatos', roles: ['owner', 'manager'] },
   { id: 'areas', label: 'Áreas', roles: ['owner', 'manager'] },
@@ -525,7 +523,7 @@ export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readon
   { id: 'revision', label: 'Ver conteos', roles: ['owner', 'manager', 'contador'] },
 ]
 export const subsDeRol = (rol: string): SubConteo[] =>
-  SUBS_CONTEO.filter(x => (!x.roles || x.roles.includes(rol)) && !x.sin?.includes(rol)).map(x => x.id)
+  SUBS_CONTEO.filter(x => !x.roles || x.roles.includes(rol)).map(x => x.id)
 
 /** Buscador del lugar (14-dic): minúsculas y sin tildes, para comparar «Jalapeño» con «jalapeno». */
 export const textoBusqueda = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()

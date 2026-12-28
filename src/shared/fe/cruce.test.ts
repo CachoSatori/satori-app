@@ -4,7 +4,7 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  agruparPorEmisor, apartarSinPapel, avisosCompras, diasDesde, textoPagoDistinto, type PagoConFacturas, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
+  agruparPorEmisor, agruparSinPapel, apartarSinPapel, type PagoSinUnir, avisosCompras, diasDesde, textoPagoDistinto, type PagoConFacturas, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
   senalPendiente,
   sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
@@ -438,6 +438,18 @@ describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
       expect(ids(r.enPlazo).sort()).toEqual(['de-60', 'en-plazo'])
       expect(ids(r.conPago)).toEqual(['pagada'])
       expect(Object.values(r).flat()).toHaveLength(fs.length)   // ninguna se pierde
+    })
+    it('un renglón por proveedor (aunque facture con dos cédulas); solo un pago hecho, del mismo local y desde la fecha baja el rojo', () => {
+      const v = [sf('a', { supplier_id: 's', emisor_cedula: '1', fecha_emision: '2026-11-01', location_id: 'l1', esperado: 100 }), sf('b', { supplier_id: 's', emisor_cedula: '2', fecha_emision: '2026-11-20', location_id: 'l1', esperado: null, total: null })]
+      const p = (fecha: string, o: Partial<PagoSinUnir> = {}): PagoSinUnir => ({ supplier_id: 's', location_id: 'l1', fecha, estado: 'aprobado', ...o })
+      const ver = (pagos: PagoSinUnir[] | null) => { const g = agruparSinPapel({ sinPago: v, enPlazo: [] }, pagos, new Map([['s', 'Prov']])); expect(g).toHaveLength(1); return [g[0].tono, g[0].sinNingunPago, g[0].pagosSinUnir] }
+      expect(ver([p('2026-11-20')])).toEqual(['ambar', 0, 1])
+      expect(ver([p('2026-11-19')])).toEqual(['rojo', 1, 1])
+      expect(ver([p('2026-10-31')])).toEqual(['rojo', 2, 0])
+      for (const o of [{ estado: 'pendiente' as const }, { location_id: 'l2' }, { location_id: null }, { supplier_id: 'otro' }]) expect(ver([p('2026-12-01', o)])).toEqual(['rojo', 2, 0])
+      expect(ver(null)).toEqual(['rojo', 2, null])
+      const g = agruparSinPapel({ sinPago: [], enPlazo: v }, null, new Map())[0]
+      expect([g.tono, g.totales, g.sinMonto, g.vencidas]).toEqual(['gris', [{ moneda: 'CRC', total: 100 }], 1, 0])
     })
     it('sin saber qué día es hoy no se da ninguna por «en plazo»', () => {
       expect(apartarSinPapel(repartirSinFoto(fs, true), M, true, null).enPlazo).toEqual([])

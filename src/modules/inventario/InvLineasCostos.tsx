@@ -6,7 +6,8 @@
  *    catálogo está en UN solo lugar, «Productos» (InvProductos), con el costo a mano y «Desactivar» en la ficha.
  *  · Avisos de precio: suba o baja > 8 % contra las 3 compras anteriores, ordenados por plata (impacto del mes).
  *    «Visto» o «Copiar texto para el proveedor» (la app nunca envía, principio 6). Los chicos (`separarCambios`) van
- *    plegados, con su cantidad a la vista y «Marcar vistos» (el mismo «Visto» de la 208, uno por uno).
+ *    plegados, con su cantidad a la vista; con la lista abierta, «Marcar vistos» marca los que se ven (el mismo «Visto» de
+ *    la 208, uno por uno; vale para todos y no se deshace: la base no tiene cómo).
  *  · Factor a confirmar: compras que se alejan más de 3× del último costo; no cuentan hasta que alguien las confirme.
  *  · Mig 214 (D6): «Por factura» trae solo lo de desde el corte FE; lo anterior va aparte, plegado y solo para ver.
  *  · v2 Fase 0 (SPEC-lineas-y-costos-v2, D1–D5 del 30-nov): las líneas sin asociar se ven POR FACTURA, con el
@@ -140,7 +141,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
 
   // 27-dic: «Marcar vistos» los chicos, por el mismo camino que «Visto» (208), en fila. Si uno falla, para y dice cuántos quedaron
   const marcarVistos = useCallback(async (chicos: AvisoPrecio[]) => {
-    if (!window.confirm(`¿Marcar como vistos los ${chicos.length} cambios chicos?\n\nDejan de salir para todos. No cambia ningún costo; queda con tu nombre y la hora.`)) return
+    if (!window.confirm(`¿Marcar como vistos los ${chicos.length} cambios de precio de la lista?\n\nVale para todos: dejan de salirle también al dueño, al contador y al encargado. No se puede deshacer. No cambia ningún costo; queda con tu nombre y la hora.`)) return
     setOcupado('vistos'); setAviso(null)
     let hechos = 0
     let falla: string | null = null
@@ -272,11 +273,15 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                 <button className="tips-btn-ghost" aria-expanded={verChicos} onClick={() => setVerChicos(v => !v)}>
                   {verChicos ? `Ocultar los chicos (${cambios.chicos.length})` : `Ver los chicos (${cambios.chicos.length})`}</button>
-                <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void marcarVistos(cambios.chicos)}>
-                  {ocupado === 'vistos' ? 'Marcando…' : `Marcar vistos los ${cambios.chicos.length} chicos`}</button>
               </div>
               <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.3rem 0' }}>{TEXTO_CAMBIO_CHICO}</p>
-              {verChicos && cambios.chicos.map(filaCambio)}
+              {verChicos && (
+                <>
+                  {cambios.chicos.map(filaCambio)}
+                  <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void marcarVistos(cambios.chicos)}>
+                    {ocupado === 'vistos' ? 'Marcando…' : `Marcar vistos estos ${cambios.chicos.length}, para todos`}</button>
+                </>
+              )}
             </div>
           )}
         </div>

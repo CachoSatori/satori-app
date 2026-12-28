@@ -173,14 +173,20 @@ describe('InvLineasCostos', () => {
     await waitFor(() => expect(api.avisoVisto).toHaveBeenCalledWith('m1'))
   })
 
-  it('27-dic · «Marcar vistos»: solo los chicos, uno por uno y con confirmación; si uno falla, para y dice cuántos quedaron', async () => {
+  it('27-dic · «Marcar vistos»: recién con la lista abierta; solo los que se ven, uno por uno y con confirmación; si uno falla, para y dice cuántos quedaron', async () => {
     const chicos = ['c1', 'c2', 'c3'].map(movimiento_id => aviso({ movimiento_id, impacto_mensual: 300 }))
-    H.avisos = [aviso({ movimiento_id: 'm1' }), ...chicos]
+    H.avisos = [aviso({ movimiento_id: 'm1' }), ...chicos, aviso({ movimiento_id: 'salto', impacto_mensual: 300, pct: 47.9 })]
     render(<InvLineasCostos rol="contador" />)
-    const boton = await screen.findByRole('button', { name: 'Marcar vistos los 3 chicos' })
-    expect(screen.getByText(/mueve menos de ₡5\.000 por mes/)).toBeTruthy()
+    const abrir = await screen.findByRole('button', { name: 'Ver los chicos (3)' })
+    expect(screen.queryByRole('button', { name: /Marcar vistos/ })).toBeNull()   // cerrada: no se marca lo que no se vio
+    expect(document.querySelector('[data-aviso="salto"]')).toBeTruthy()   // +47,9 %: a la vista aunque pese poco
+    expect(screen.getByText(/cambió menos de 15 % y mueve menos de ₡5\.000 por mes/)).toBeTruthy()
+    fireEvent.click(abrir)
+    expect(document.querySelectorAll('[data-bloque="cambios-chicos"] [data-aviso]')).toHaveLength(3)
+    const boton = screen.getByRole('button', { name: 'Marcar vistos estos 3, para todos' })
     vi.mocked(window.confirm).mockReturnValueOnce(false)
     fireEvent.click(boton)
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/los 3 cambios[\s\S]*Vale para todos[\s\S]*No se puede deshacer/)
     expect(api.avisoVisto).not.toHaveBeenCalled()
     api.avisoVisto.mockResolvedValueOnce({ ok: true, data: {} }).mockResolvedValueOnce({ ok: false, error: 'No se pudo marcar como visto.' } as never)
     fireEvent.click(boton)
@@ -188,9 +194,9 @@ describe('InvLineasCostos', () => {
     expect((api.avisoVisto.mock.calls as unknown as string[][]).map(c => c[0])).toEqual(['c1', 'c2'])
     await waitFor(() => expect(api.getAvisosPrecio).toHaveBeenCalledTimes(2))
     api.avisoVisto.mockClear()
-    fireEvent.click(screen.getByRole('button', { name: 'Marcar vistos los 3 chicos' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar vistos estos 3, para todos' }))
     expect(await screen.findByText('Listo: 3 marcados como vistos.')).toBeTruthy()
-    expect((api.avisoVisto.mock.calls as unknown as string[][]).map(c => c[0])).toEqual(['c1', 'c2', 'c3'])   // nunca m1
+    expect((api.avisoVisto.mock.calls as unknown as string[][]).map(c => c[0])).toEqual(['c1', 'c2', 'c3'])   // nunca m1 ni el salto
   })
 
   it('ronda 2 (D4/D5): solo «recibo sin FE» de los últimos 45 días; las «falta FE» no se ofrecen y el texto dice de dónde sale su costo', async () => {

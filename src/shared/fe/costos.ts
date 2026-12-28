@@ -468,14 +468,17 @@ export function parsearAvisos(d: unknown): AvisoPrecio[] {
   })
 }
 
-/** 27-dic: un cambio de precio es «chico» si mueve menos de esto por mes (₡), para arriba o para abajo. */
+/** 27-dic: un cambio de precio es «chico» si mueve menos de esto por mes (₡) Y el precio cambió menos de este %, para arriba
+ *  o para abajo. Un salto grande de precio se mira aunque hoy se compre poco. */
 export const CAMBIO_CHICO_CRC = 5_000
+export const CAMBIO_CHICO_PCT = 15
 /** La regla, como la lee la persona en la pantalla. */
-export const TEXTO_CAMBIO_CHICO = 'Chico: mueve menos de ₡5.000 por mes, según lo comprado en los últimos 30 días.'
+export const TEXTO_CAMBIO_CHICO = 'Chico: el precio cambió menos de 15 % y mueve menos de ₡5.000 por mes, según lo comprado en los últimos 30 días.'
 /** Aparta los cambios chicos sin perder ninguno y sin cambiar el orden de la base (por plata). Si en 30 días no se compró,
- *  o el impacto no vino, no se sabe cuánto pesa: NO es chico y queda a la vista. */
+ *  o el impacto o el % no vinieron, no se sabe cuánto pesa: NO es chico y queda a la vista. */
 export function separarCambios(avisos: readonly AvisoPrecio[]): { grandes: AvisoPrecio[]; chicos: AvisoPrecio[] } {
   const chico = (a: AvisoPrecio) => a.impacto_mensual !== null && (a.cantidad_30d ?? 0) > 0 && Math.abs(a.impacto_mensual) < CAMBIO_CHICO_CRC
+    && a.pct !== null && Math.abs(a.pct) < CAMBIO_CHICO_PCT
   return { grandes: avisos.filter(a => !chico(a)), chicos: avisos.filter(chico) }
 }
 

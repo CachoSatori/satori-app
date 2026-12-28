@@ -101,6 +101,12 @@ export interface MiCompetencia {
   lider_puntos?:   number | null
   mediana_puntos?: number | null
   sin_resolver?:   number
+  /** Mig 313, solo con mínimos: si `lider_nombre` califica. `null` = no se sabe; falta antes de la 313. */
+  lider_califica?: boolean | null
+  /** Mig 313, solo con mínimos y terminada. `null` = hay participantes sin login del PoS: no se afirma nada. */
+  resultado?:      'ganador' | 'empate' | 'nadie' | null
+  /** Mig 313: solo con `resultado = 'ganador'` (en un empate no salen los nombres). */
+  ganador_nombre?: string | null
 }
 
 /** Agregados del equipo en `[desde, hasta]` (días CR, inclusivos). `null` si la función no está o falla. */

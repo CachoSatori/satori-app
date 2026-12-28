@@ -1068,8 +1068,8 @@ function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setS
  * Con mínimos (dueño, 28-dic): si ya califico o qué me falta. Terminada, no se le dice a nadie que ganó.
  * `leidas = false`: no hay con qué afirmarlo (ventas sin leer): se dice, en vez de un «te falta» falso.
  */
-function MiCalificacion({ comp, mia, status, leidas }: {
-  comp: Comp; mia: { pts: number; uds: number }; status: 'finished' | 'upcoming' | 'active'; leidas: boolean
+function MiCalificacion({ comp, mia, status, leidas, delServidor }: {
+  comp: Comp; delServidor?: MiCompetencia | null; mia: { pts: number; uds: number }; status: 'finished' | 'upcoming' | 'active'; leidas: boolean
 }) {
   const m = minimosDe(comp)
   if (!tieneMinimos(m)) return null
@@ -1079,12 +1079,21 @@ function MiCalificacion({ comp, mia, status, leidas }: {
       {status !== 'upcoming' && (leidas
         ? <div className={`mr-comp-estado ${calificar(mia, m).califica ? 'si' : ''}`}>{textoMiEstado(mia, comp, terminada)}</div>
         : <div className="mr-comp-nota">No pudimos confirmar tus ventas ahora: volvé a abrir la pantalla en un rato para ver si calificás.</div>)}
+      {terminada && <ResultadoPersonal mia={delServidor} />}
       <div className="mr-comp-nota">
         Para calificar: {textoMinimos(comp, m)}.{' '}
         {terminada ? 'El resultado lo confirma gerencia.' : 'Gana quien tenga más puntos entre los que califican.'}
       </div>
     </div>
   )
+}
+
+/** Cómo salió, dicho por la base (313). Antes de la 313, o si no se sabe, no se dice nada. */
+function ResultadoPersonal({ mia }: { mia: MiCompetencia | null | undefined }) {
+  const texto = mia?.resultado === 'nadie' ? 'Nadie calificó: no hay premio.'
+    : mia?.resultado === 'empate' ? 'Empate entre los que calificaron: lo define gerencia.'
+    : mia?.resultado === 'ganador' && mia.ganador_nombre ? `Ganó ${mia.ganador_nombre}.` : null
+  return texto ? <div className="mr-comp-estado">{texto}</div> : null
 }
 
 const medalla = (pos: number) => (pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `#${pos}`)
@@ -1094,9 +1103,9 @@ function CompetenciaPersonal({ mia, myPts, comp, status }: {
   mia: MiCompetencia | null | undefined; myPts: number; comp: Comp; status: 'finished' | 'upcoming' | 'active'
 }) {
   const m = minimosDe(comp)
-  // Del líder llegan solo los puntos: se afirma que no califica ÚNICAMENTE si no llega en puntos. Si llega, no se dice
-  // nada (podrían faltarle unidades, y eso acá no se sabe).
-  const liderNoLlega = !!mia?.participa && m.puntos !== null && typeof mia.lider_puntos === 'number' && mia.lider_puntos < m.puntos
+  // La 313 dice si el líder califica. Sin ese dato llegan solo sus puntos: se afirma que no califica ÚNICAMENTE si no
+  // llega en puntos (si llega, podrían faltarle unidades, y eso acá no se sabe).
+  const liderNoLlega = mia?.lider_califica !== undefined ? mia.lider_califica === false : !!mia?.participa && m.puntos !== null && typeof mia.lider_puntos === 'number' && mia.lider_puntos < m.puntos
   // Terminada con mínimos, la medalla parecería un premio: el puesto va en número.
   const enNumero = tieneMinimos(m) && status === 'finished'
   const caja = { background: 'var(--c-panel)', borderRadius: 3, padding: '0.5rem', textAlign: 'center' as const }
@@ -1179,7 +1188,7 @@ function CompetenciasTab({ comps, activeName, dias, pm, today, delServidor }: {
               </div>
               <span style={{ fontSize: '0.66rem', color: statusColor, fontWeight: 700 }}>{statusLabel}</span>
             </div>
-            <MiCalificacion comp={comp} mia={mio} status={status} leidas={leidas} />
+            <MiCalificacion comp={comp} mia={mio} status={status} leidas={leidas} delServidor={mia} />
             {!conEquipo && <CompetenciaPersonal mia={mia} myPts={myPts} comp={comp} status={status} />}
             {conEquipo && <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '0.5rem', marginBottom: '0.75rem' }}>

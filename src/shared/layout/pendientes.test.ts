@@ -42,6 +42,15 @@ describe('B4 · Para hacer hoy', () => {
     expect(p[0].detalle).toBe('19 en total: 19 sin foto')
     expect(ids({ sueltasViejas: null })).toEqual([])
   })
+  it('308: las de un proveedor sin factura física no dicen «de más de 7 días» (su plazo es otro)', () => {
+    const de = (viejas: number, sinPago: number) => {
+      const p = calcularPendientes({ ...TRANQUILO, sueltasViejas: { viejas, sinPago, total: '9', detalle: 'x' } }, visibles('owner'))[0]
+      return [p.estado, p.detalle]
+    }
+    expect(de(2, 0)).toEqual(['2 de más de 7 días', '9 en total: x'])
+    expect(de(1, 1)).toEqual(['1 atrasada', '9 en total: x. En rojo: 1 sin pago con su espera vencida hace más de 7 días'])
+    expect(de(3, 1)).toEqual(['3 atrasadas', '9 en total: x. En rojo: 2 de más de 7 días y 1 sin pago con su espera vencida hace más de 7 días'])
+  })
   it('307: conteo sin cerrar y correo que no salió, en rojo, para la gerencia; sin leer, «sin comprobar»', () => {
     const c = { clave: 'l-cocina', area: 'Cocina', local: 'Local Ficticio', fecha: 'lunes 28 de diciembre', que: 'sin_cerrar' as const, reabierto: false }
     const p = calcularPendientes({ ...TRANQUILO, conteos: [c, { ...c, clave: 'l-barra', area: 'Barra', que: 'correo' }] }, visibles('contador'))

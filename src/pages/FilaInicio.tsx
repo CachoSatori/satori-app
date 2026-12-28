@@ -13,12 +13,14 @@ export interface ResumenTarjeta {
   nota?: string
   /** Cuántas están en rojo: van en «Para hacer hoy» y la fila de abajo no se muestra. */
   rojas?: number
+  /** De las rojas, las de proveedores que se pagan sin factura física (mig 308): su plazo es otro. */
+  rojasSinPago?: number
   detalle?: string
   /** Una parte se leyó y otra no: se muestra lo leído y se dice «sin comprobar». */
   incompleta?: boolean
 }
 /** Cómo avisa cada tarjeta. Con valores sueltos, para que sirvan de dependencia de un efecto. */
-export type AvisarTarjeta = (estado: ResumenTarjeta['estado'], texto?: string, rojas?: number, detalle?: string) => void
+export type AvisarTarjeta = (estado: ResumenTarjeta['estado'], texto?: string, rojas?: number, detalle?: string, rojasSinPago?: number) => void
 
 export function FilaInicio({ id, titulo, resumen, oculta = false, onReintentar, children }: {
   /** Lo suyo ya está en «Para hacer hoy»: la tarjeta sigue montada (es la que lee), pero la fila no se ve. */

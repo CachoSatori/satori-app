@@ -74,8 +74,9 @@ export interface SenalesInicio {
   conteos?:       readonly ConteoPendiente[]
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
-  /** Facturas electrónicas sueltas de más de 7 días (lo rojo de esa fila). Solo viene si el rol las ve. */
-  sueltasViejas?: { viejas: number; total: string; detalle: string } | null
+  /** Facturas electrónicas sueltas en rojo. «sinPago» (mig 308): las de proveedores que se pagan sin factura física, que no
+   *  se cuentan desde la emisión sino desde que venció su espera. Solo viene si el rol las ve. */
+  sueltasViejas?: { viejas: number; sinPago?: number; total: string; detalle: string } | null
 }
 
 /** Caja → pestaña «Pendientes» (movimientos con estado `pendiente`, los mismos que cuenta el Inicio). */
@@ -92,6 +93,17 @@ export function rutaClubExcepciones(local?: string | null): string {
 export const HORAS_TURNO_LARGO = 20
 
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
+
+/** El renglón de las facturas sueltas en rojo. «De más de 7 días» solo vale para las que se cuentan desde la emisión; con
+ *  alguna de un proveedor que se paga sin factura física (su plazo es la espera elegida + 7), se dice cuántas y por qué. */
+export function textoSueltasViejas(v: { viejas: number; sinPago?: number; total: string; detalle: string }): { detalle: string; estado: string } {
+  const detalle = `${v.total} en total: ${v.detalle}`
+  const sinPago = v.sinPago ?? 0
+  if (sinPago <= 0) return { detalle, estado: `${v.viejas} de más de 7 días` }
+  const normales = v.viejas - sinPago
+  const partes = [normales > 0 ? `${normales} de más de 7 días` : '', `${sinPago} sin pago con su espera vencida hace más de 7 días`]
+  return { detalle: `${detalle}. En rojo: ${partes.filter(Boolean).join(' y ')}`, estado: v.viejas === 1 ? '1 atrasada' : `${v.viejas} atrasadas` }
+}
 
 export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySet<string>): Pendiente[] {
   const out: Pendiente[] = []
@@ -152,8 +164,7 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
   // Quién las ve lo decide `veSueltas`, no la grilla: por eso no pasa por `add`.
   if (s.sueltasViejas) {
     out.push({ id: 'sueltas-viejas', modulo: 'inventario', path: RUTA_SUELTAS, tono: 'malo',
-      texto: 'Revisar las facturas sueltas', detalle: `${s.sueltasViejas.total} en total: ${s.sueltasViejas.detalle}`,
-      estado: `${s.sueltasViejas.viejas} de más de 7 días` })
+      texto: 'Revisar las facturas sueltas', ...textoSueltasViejas(s.sueltasViejas) })
   }
 
   // ── Conteo: el jefe del área no cerró, o cerró y el correo al contador no salió (mig 307) ──

@@ -6,8 +6,9 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { dateCR } from '../utils'
 import { parsearConciliacion, parsearGemelas, parsearPagoExactas, parsearUnionesApp, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type CruceAlDia,
-         type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
+         type PagoConFacturas, type PagoSinUnir, type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -92,6 +93,55 @@ export async function getCruceAlDia(local: string | null = null): Promise<Result
   if (c) return { ok: true, data: c }
   const r = await getConciliacion(local, 120)
   return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map(), errorUnir } } : r
+}
+
+/** Monto de cada pago y las facturas que cubre (vínculos vigentes), para decir si no coinciden. Solo lectura, por RLS (owner,
+ *  contador y manager de su local). null si no se pudo leer: la pantalla dice que no pudo comparar. */
+export async function getPagosConFacturas(movimientos: readonly string[]): Promise<Map<string, PagoConFacturas> | null> {
+  const ids = [...new Set(movimientos)].sort()
+  const m = new Map<string, PagoConFacturas>()
+  const n = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v))
+  try {
+    for (let i = 0; i < ids.length; i += 50) {
+      const trozo = ids.slice(i, i + 50)
+      const [p, g] = await Promise.all([
+        sb.from('cash_movements').select('id, amount_crc, amount_usd').in('id', trozo),
+        sb.from('fe_pago_grupos').select('cash_movement_id, comprobante_id').eq('vigente', true).in('cash_movement_id', trozo),
+      ])
+      if (p.error || g.error) return null
+      for (const x of (p.data ?? []) as Record<string, unknown>[]) m.set(String(x.id), { crc: n(x.amount_crc), usd: n(x.amount_usd), comprobantes: [] })
+      for (const x of (g.data ?? []) as Record<string, unknown>[]) m.get(String(x.cash_movement_id))?.comprobantes.push(String(x.comprobante_id))
+    }
+    return m
+  } catch {
+    return null
+  }
+}
+
+/** Los pagos de Caja a esos proveedores desde un día que no están unidos a ninguna factura (ni por grupo ni por su foto: esos
+ *  vienen en `unidos`). Solo lectura, por RLS. null si algo no se pudo leer entero: la pantalla no supone que no hubo pagos. */
+export async function getPagosSinUnir(proveedores: readonly string[], desde: string, unidos: ReadonlySet<string>): Promise<PagoSinUnir[] | null> {
+  const TOPE = 1000
+  try {
+    const { data, error } = await sb.from('cash_movements').select('id, supplier_id, location_id, status, created_at, currency, amount_crc, amount_usd')
+      .in('supplier_id', [...new Set(proveedores)].sort()).in('movement_type', ['egreso_mercaderia', 'egreso_operativo']).in('status', ['aprobado', 'pendiente'])
+      .gte('created_at', `${desde}T06:00:00Z`).order('created_at', { ascending: false }).limit(TOPE)   // 00:00 de Costa Rica
+    if (error || !Array.isArray(data) || data.length >= TOPE) return null
+    const filas = (data as Record<string, unknown>[]).filter(x => !unidos.has(String(x.id)))
+    const enGrupo = new Set<string>()
+    for (let i = 0; i < filas.length; i += 50) {
+      const g = await sb.from('fe_pago_grupos').select('cash_movement_id').eq('vigente', true).in('cash_movement_id', filas.slice(i, i + 50).map(x => String(x.id)))
+      if (g.error) return null
+      for (const x of (g.data ?? []) as Record<string, unknown>[]) enGrupo.add(String(x.cash_movement_id))
+    }
+    // un pago en dólares puede traer también sus colones: cuenta una vez, en la moneda en que se pagó
+    const enDolares = (x: Record<string, unknown>) => Number(x.amount_usd) !== 0 && x.amount_usd !== null && (x.currency === 'USD' || !Number(x.amount_crc))
+    const plata = (x: Record<string, unknown>) => (enDolares(x) ? { moneda: 'USD', monto: Math.abs(Number(x.amount_usd) || 0) } : { moneda: 'CRC', monto: Math.abs(Number(x.amount_crc) || 0) })
+    return filas.filter(x => !enGrupo.has(String(x.id))).map(x => ({ ...plata(x), supplier_id: String(x.supplier_id), location_id: typeof x.location_id === 'string' ? x.location_id : null,
+      fecha: dateCR(String(x.created_at)), estado: x.status === 'aprobado' ? 'aprobado' : 'pendiente' }))
+  } catch {
+    return null
+  }
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */

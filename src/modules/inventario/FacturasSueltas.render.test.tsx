@@ -135,6 +135,19 @@ describe('274 · lista de facturas sueltas', () => {
       cleanup()
     }
   })
+  it('308: las de un proveedor «sin factura física» van en su grupo, con su línea y el rojo una semana después de la espera', async () => {
+    H.respuestas.fe_sueltas = lista([fila('a1', 'sin_foto', 4),
+      fila('f1', 'sin_foto', 33, { sin_papel: true, dias_aviso: 30 }), fila('f2', 'sin_foto', 40, { sin_papel: true, dias_aviso: 30 })])
+    pantalla()
+    const g = (await screen.findByText('Sin factura física y sin pago (2)')).closest('section') as HTMLElement
+    expect(g.getAttribute('data-grupo')).toBe('sin_pago')
+    expect(within(g).getAllByRole('row').slice(1).map(r => r.getAttribute('data-fe'))).toEqual(['f2', 'f1'])
+    expect(within(g).getAllByText('Se paga sin factura física: avisa a los 30 días sin pago unido')).toHaveLength(2)
+    expect((within(g).getByText('hace 40 días') as HTMLElement).style.color).toBe('var(--c-laca)')   // 40 > 30 + 7
+    expect((within(g).getByText('hace 33 días') as HTMLElement).style.color).not.toBe('var(--c-laca)')
+    expect(within(g).getAllByRole('button', { name: 'Más tarde' })).toHaveLength(2)
+    expect(screen.getByText('Sin foto, 3 días o más (1)')).toBeTruthy()
+  })
   it('sin sueltas: lo dice', async () => {
     H.respuestas.fe_sueltas = lista([])
     pantalla()

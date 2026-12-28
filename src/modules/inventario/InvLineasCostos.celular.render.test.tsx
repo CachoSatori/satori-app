@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// Inventario → 🧮 Líneas y costos en el CELULAR (9-dic): el catálogo es una lista de tarjetas en celular (≤ 760 px) y la
-// tabla en compu — se dibuja UNA de las dos (no ambas escondidas por CSS); los inactivos se esconden por defecto, con
-// «Ver inactivos (N)» al final; «Proveedores que van solos a una cuenta de gasto» es una fila con «Olvidar» como enlace chico.
+// Inventario → 🧮 Líneas y costos en el CELULAR (9-dic y 27-dic): el catálogo vive solo en «Productos», en tarjetas en el
+// celular (≤ 760 px) y en tabla en la compu — se dibuja UNA de las dos (no ambas escondidas por CSS); los inactivos se
+// esconden por defecto, con «Ver inactivos (N)» al final; «Proveedores que van solos a una cuenta de gasto» es una fila con «Olvidar» como enlace chico.
 // El ancho se fija con window.matchMedia (happy-dom no aplica CSS). Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -18,6 +18,8 @@ const api = vi.hoisted(() => ({
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: H.avisos })),
+  getDetalleProducto: vi.fn(async () => ({ ok: true, data: { asociaciones: [], compras: [], comprasPorRegla: new Map(), nombreProveedor: new Map() } })),
+  getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   activarProducto: vi.fn(async () => ({ ok: true, data: {} })),
@@ -57,7 +59,7 @@ const cola = (o: Partial<Cola> = {}): Cola => ({
 const ancho = (celular: boolean) => {
   window.matchMedia = vi.fn(() => ({ matches: celular, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
 }
-const tarjeta = (id: string) => document.querySelector(`[data-bloque="catalogo-tarjetas"] [data-producto="${id}"]`) as HTMLElement | null
+const fila = (id: string) => document.querySelector(`[data-fila-producto="${id}"]`) as HTMLElement | null
 
 beforeEach(() => {
   H.cola = cola()
@@ -73,76 +75,99 @@ beforeEach(() => {
 })
 afterEach(() => vi.clearAllMocks())
 
-describe('Catálogo con costo de referencia — celular', () => {
-  it('celular: tarjetas (sin tabla) con nombre, unidad · categoría, referencia y último en un renglón, proveedor y acciones abajo', async () => {
+const aProductos = async () => { fireEvent.click(await screen.findByRole('tab', { name: 'Productos' })); await screen.findByText(/Producto C/) }
+const ficha = async (id: string) => {
+  fireEvent.click(within(fila(id) as HTMLElement).getByText('Abrir'))
+  return waitFor(() => { const b = document.querySelector(`[data-ficha-producto="${id}"]`); expect(b).toBeTruthy(); return b as HTMLElement })
+}
+
+describe('27-dic · el catálogo está en un solo lugar: «Productos»', () => {
+  for (const celular of [true, false]) {
+    it(`${celular ? 'celular' : 'compu'}: «Por factura» no dibuja ningún producto; dice cuántos no tienen precio y lleva a ellos`, async () => {
+      ancho(celular)
+      render(<InvLineasCostos rol="contador" />)
+      await waitFor(() => expect(document.querySelector('[data-bloque="por-factura"]')).toBeTruthy())
+      expect(document.querySelector('[data-fila-producto], [data-producto]')).toBeNull()
+      expect(screen.queryByLabelText(/Costo a mano de/)).toBeNull()
+      expect(document.querySelector('[data-bloque="sin-precio"]')?.textContent).toContain('1 producto sin precio')   // el inactivo no cuenta
+      fireEvent.click(screen.getByRole('button', { name: 'Ver sin precio' }))
+      expect([...document.querySelectorAll('[data-fila-producto]')].map(x => x.getAttribute('data-fila-producto'))).toEqual(['pC'])
+    })
+  }
+
+  it('celular: tarjetas (sin tabla) con «Abrir» en cada una; «sin precio» nunca es ₡0; el costo a mano se guarda desde la ficha', async () => {
     ancho(true)
     render(<InvLineasCostos rol="owner" />)
-    await screen.findByText('Producto C')
-    expect(document.querySelector('[data-bloque="catalogo-tabla"]')).toBeNull()
-    expect(document.querySelector('[data-bloque="catalogo-tarjetas"] table')).toBeNull()
-    const a = tarjeta('pA') as HTMLElement
-    expect(a).toBeTruthy()
-    expect(a.tagName).not.toBe('TR')
+    await aProductos()
+    expect(document.querySelector('[data-bloque="productos"] table')).toBeNull()
+    const a = fila('pA') as HTMLElement
     expect(a.textContent).toContain('Producto A con un nombre bastante largo de proveedor')
     expect(a.textContent).toContain('unidad · Alimentos')
-    const renglon = a.querySelector('[data-renglon="costos"]') as HTMLElement
-    expect(renglon.textContent).toContain('₡1.043,24')
-    expect(renglon.textContent).toContain('Último ₡1.100')
-    expect(a.textContent).toContain('Proveedor: Proveedor de prueba 1')
-    // «Costo a mano» y «Desactivar» dentro de la tarjeta, después de los costos
-    const caja = within(a).getByLabelText('Costo a mano de Producto A con un nombre bastante largo de proveedor')
-    expect(renglon.compareDocumentPosition(caja) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(a).getByText('Desactivar')).toBeTruthy()
-    // «sin precio» se sigue viendo como tal en la tarjeta (nunca ₡0)
-    const c = tarjeta('pC') as HTMLElement
+    expect(a.textContent).toContain('₡1.043,24')
+    expect(a.textContent).toContain('último ₡1.100')
+    const c = fila('pC') as HTMLElement
     expect(within(c).getByText('sin precio')).toBeTruthy()
-    expect(c.textContent).toContain('botella · Licores')
     expect(c.textContent).not.toMatch(/₡0(?![\d.,])/)
-    // el costo a mano funciona desde la tarjeta, y cada cuadro existe una sola vez
-    expect(screen.getAllByLabelText('Costo a mano de Producto C')).toHaveLength(1)
-    fireEvent.change(within(c).getByLabelText('Costo a mano de Producto C'), { target: { value: '12500' } })
-    fireEvent.click(within(c).getByText('Guardar'))
+    await ficha('pC')
+    fireEvent.change(screen.getByLabelText('Costo a mano de Producto C'), { target: { value: '12500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar costo' }))
     await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', 12500))
+    expect(await screen.findByText('Listo: costo a mano de Producto C.')).toBeTruthy()
   })
 
-  it('celular, manager: la tarjeta no ofrece costo a mano', async () => {
+  it('la ficha dice de dónde sale el costo, la fecha y el proveedor del último; «Quitar costo a mano» lo quita', async () => {
+    ancho(false)
+    H.costos = [prod({ id: 'pC', nombre: 'Producto C', costo_manual: 900, ultimo: 1100, referencia: 1043.243243, fuente: 'promedio_90', sin_precio: false,
+      ultimo_fecha: '2026-11-27', ultimo_proveedor: 'Proveedor de prueba 1' })]
+    render(<InvLineasCostos rol="contador" />)
+    await aProductos()
+    const f = await ficha('pC')
+    expect(f.textContent).toContain('₡1.043,24 (promedio 90 d)')
+    expect(f.textContent).toContain('último ₡1.100,00 del 2026-11-27 · Proveedor de prueba 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar costo a mano' }))
+    await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', null))
+  })
+
+  it('manager: la ficha no ofrece costo a mano, pero sí «Desactivar» (como antes)', async () => {
     ancho(true)
     render(<InvLineasCostos rol="manager" />)
-    await screen.findByText('Producto C')
-    expect(tarjeta('pC')?.querySelector('[data-celda="costo-a-mano"]')).toBeNull()
+    await aProductos()
+    await ficha('pC')
     expect(screen.queryByLabelText(/Costo a mano de/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Desactivar' }))
+    await waitFor(() => expect(api.activarProducto).toHaveBeenCalledWith('pC', false))
   })
 
-  it('compu: queda la tabla, sin tarjetas', async () => {
-    ancho(false)
-    render(<InvLineasCostos rol="owner" />)
-    await screen.findByText('Producto C')
-    expect(document.querySelector('[data-bloque="catalogo-tarjetas"]')).toBeNull()
-    const tabla = document.querySelector('[data-bloque="catalogo-tabla"]') as HTMLElement
-    expect(tabla.tagName).toBe('TABLE')
-    expect([...tabla.querySelectorAll('th')].map(th => th.textContent)).toEqual(
-      ['Producto', 'Unidad', 'Categoría', 'Referencia', 'Último', 'Proveedor', 'Costo a mano', ''])
-    expect(tabla.querySelector('[data-producto="pA"]')?.tagName).toBe('TR')
+  it('si la base rechaza el costo, lo dice y no se pierde lo escrito', async () => {
+    ancho(true)
+    api.costoManual.mockResolvedValueOnce({ ok: false, error: 'No tenés permiso para esto (o ese local no es tuyo).' } as never)
+    render(<InvLineasCostos rol="contador" />)
+    await aProductos()
+    await ficha('pC')
+    fireEvent.change(screen.getByLabelText('Costo a mano de Producto C'), { target: { value: '800' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar costo' }))
+    expect(await screen.findByText('No tenés permiso para esto (o ese local no es tuyo).')).toBeTruthy()
+    expect((screen.getByLabelText('Costo a mano de Producto C') as HTMLInputElement).value).toBe('800')
   })
 
   for (const celular of [true, false]) {
-    it(`${celular ? 'celular' : 'compu'}: los inactivos no se ven por defecto; «Ver inactivos (N)» al final los muestra después de los activos`, async () => {
+    it(`${celular ? 'celular' : 'compu'}: los inactivos no se ven por defecto; «Ver inactivos (N)» los muestra al final, y buscando aparecen igual`, async () => {
       ancho(celular)
       render(<InvLineasCostos rol="owner" />)
-      await screen.findByText('Producto C')
-      expect(screen.queryByText(/Producto inactivo X/)).toBeNull()
-      expect(document.querySelector('[data-producto="pI"]')).toBeNull()
+      await aProductos()
+      expect(fila('pI')).toBeNull()
+      fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: 'inactivo x' } })
+      expect(fila('pI')).toBeTruthy()
+      fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: '' } })
       const interruptor = screen.getByRole('switch', { name: 'Ver inactivos (1)' })
       expect(interruptor.getAttribute('aria-checked')).toBe('false')
-      // al final: después del último artículo activo
-      const ultimoActivo = document.querySelector('[data-producto="pC"]') as HTMLElement
-      expect(ultimoActivo.compareDocumentPosition(interruptor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       fireEvent.click(interruptor)
-      const inactivo = document.querySelector('[data-producto="pI"]') as HTMLElement
+      const inactivo = fila('pI') as HTMLElement
       expect(inactivo.textContent).toContain('(inactivo)')
-      expect(ultimoActivo.compareDocumentPosition(inactivo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect((fila('pC') as HTMLElement).compareDocumentPosition(inactivo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(screen.getByRole('switch', { name: 'Ocultar inactivos (1)' }).getAttribute('aria-checked')).toBe('true')
-      fireEvent.click(within(inactivo).getByText('Activar'))
+      await ficha('pI')
+      fireEvent.click(screen.getByRole('button', { name: 'Activar' }))
       await waitFor(() => expect(api.activarProducto).toHaveBeenCalledWith('pI', true))
     })
   }
@@ -151,7 +176,7 @@ describe('Catálogo con costo de referencia — celular', () => {
     ancho(true)
     H.costos = (H.costos as CostoProducto[]).filter(p => p.activo)
     render(<InvLineasCostos rol="owner" />)
-    await screen.findByText('Producto C')
+    await aProductos()
     expect(screen.queryByRole('switch')).toBeNull()
   })
 })

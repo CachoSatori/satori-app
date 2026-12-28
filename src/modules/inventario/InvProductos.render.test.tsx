@@ -219,6 +219,8 @@ describe('InvProductos · volumen (P2, fixtures ficticios)', () => {
     let t0 = performance.now()
     montar('owner', muchos)
     const tLista = performance.now() - t0
+    expect(document.querySelectorAll('[data-fila-producto]').length).toBe(60)   // 27-dic: el resto, con «Ver todos»
+    fireEvent.click(screen.getByRole('button', { name: 'Ver todos (300)' }))
     expect(document.querySelectorAll('[data-fila-producto]').length).toBe(300)
     t0 = performance.now()
     fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: '12' } })

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   avisoPrecio, convertirLinea, costoReferencia, costoTexto, guardaFactor, parsearAvisos, parsearCostos, promedio90,
-  textoAvisoProveedor, valorizar,
+  separarCambios, textoAvisoProveedor, valorizar, type AvisoPrecio,
 } from './costos'
 
 describe('convertirLinea (§6.1)', () => {
@@ -138,5 +138,19 @@ describe('avisoPrecio (§6.3)', () => {
     expect(t).toContain('+10 %')
     expect(t).toMatch(/¿Nos confirma/)
     expect(t).not.toMatch(/\b(vos|confirmás|tenés)\b/)
+  })
+})
+
+describe('separarCambios · qué cambio de precio es «chico» (27-dic)', () => {
+  const av = (movimiento_id: string, impacto_mensual: number | null, cantidad_30d: number | null = 10, pct: number | null = 9) => ({ movimiento_id, impacto_mensual, cantidad_30d, pct }) as AvisoPrecio
+  it('menos de ₡5.000 por mes, suba o baja; ₡5.000 justos, sin compras en 30 días o sin dato quedan a la vista; no se pierde ninguno', () => {
+    const r = separarCambios([av('a', 9000), av('b', -9000), av('c', 5000), av('d', 4999.99), av('e', -20), av('f', 0, 0), av('g', null), av('h', 100, null)])
+    expect(r.grandes.map(x => x.movimiento_id)).toEqual(['a', 'b', 'c', 'f', 'g', 'h'])
+    expect(r.chicos.map(x => x.movimiento_id)).toEqual(['d', 'e'])
+  })
+  it('un cambio de 15 % o más nunca es chico, aunque pese poco; sin el %, tampoco', () => {
+    const r = separarCambios([av('sube', 300, 10, 47.9), av('baja', -300, 10, -20), av('justo', 300, 10, 15), av('sin', 300, 10, null), av('chico', 300, 10, -14.9)])
+    expect(r.grandes.map(x => x.movimiento_id)).toEqual(['sube', 'baja', 'justo', 'sin'])
+    expect(r.chicos.map(x => x.movimiento_id)).toEqual(['chico'])
   })
 })

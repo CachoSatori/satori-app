@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: [] })),
+  getDetalleProducto: vi.fn(async () => ({ ok: true, data: { asociaciones: [], compras: [], comprasPorRegla: new Map(), nombreProveedor: new Map() } })),
+  getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   activarProducto: vi.fn(async () => ({ ok: true, data: {} })),
@@ -205,28 +207,30 @@ describe('AUD-262 · «1.250» en Líneas y costos', () => {
   it('Costo a mano «1.250» pregunta; cada opción guarda su valor; sobre ₡2 000 000, aviso y «Guardar» apagado', async () => {
     H.cola = cola([])
     render(<InvLineasCostos rol="owner" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
+    fireEvent.click(await screen.findByText('Abrir'))
     const caja = await screen.findByLabelText('Costo a mano de Producto C')
-    const td = caja.closest('td') as HTMLElement
+    const td = caja.closest('[data-bloque="costo-y-estado"]') as HTMLElement
     fireEvent.change(caja, { target: { value: '1.250' } })
-    fireEvent.click(boton(td, 'Guardar'))
+    fireEvent.click(boton(td, 'Guardar costo'))
     expect(td.querySelector('[data-duda-miles="Costo de Producto C"]')?.textContent).toContain('¿Mil doscientos cincuenta o uno con veinticinco?')
-    expect(boton(td, 'Guardar').disabled).toBe(true)
+    expect(boton(td, 'Guardar costo').disabled).toBe(true)
     expect(api.costoManual).not.toHaveBeenCalled()
     fireEvent.click(boton(td, '1250 (mil doscientos cincuenta)'))
     await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', 1250))
     api.costoManual.mockClear()
     const caja2 = await screen.findByLabelText('Costo a mano de Producto C')
     fireEvent.change(caja2, { target: { value: '1.250' } })
-    const td2 = caja2.closest('td') as HTMLElement
-    fireEvent.click(boton(td2, 'Guardar'))
+    const td2 = caja2.closest('[data-bloque="costo-y-estado"]') as HTMLElement
+    fireEvent.click(boton(td2, 'Guardar costo'))
     fireEvent.click(boton(td2, '1,25 (uno con veinticinco)'))
     await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', 1.25))
     api.costoManual.mockClear()
     fireEvent.change(caja2, { target: { value: '2000001' } })
     expect(td2.textContent).toContain('«Costo de Producto C»: va un número mayor que 0 y hasta 2000000.')
-    expect(boton(td2, 'Guardar').disabled).toBe(true)
+    expect(boton(td2, 'Guardar costo').disabled).toBe(true)
     fireEvent.change(caja2, { target: { value: '1250' } })
-    fireEvent.click(boton(td2, 'Guardar'))
+    fireEvent.click(boton(td2, 'Guardar costo'))
     await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', 1250))
   })
 

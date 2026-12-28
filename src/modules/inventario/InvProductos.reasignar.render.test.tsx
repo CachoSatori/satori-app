@@ -120,6 +120,7 @@ describe('InvProductos · pasar a otro artículo (mig 224)', () => {
 
   it('un artículo inactivo no ofrece pasarse (ya está fuera)', async () => {
     montar('owner')
+    fireEvent.click(screen.getByRole('switch', { name: /^Ver inactivos/ }))   // 27-dic: van detrás del interruptor
     await abrir('Alga vieja (inactivo)')
     expect(screen.queryByText('Fusionar con otro artículo…')).toBeNull()
   })

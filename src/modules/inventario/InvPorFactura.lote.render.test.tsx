@@ -62,10 +62,10 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('InvPorFactura · lote con deshacer (mig 229)', () => {
-  it('«Aceptar las N sugeridas» va en UNA llamada con lo visible (no en fila) y deja «Deshacer el lote»', async () => {
+  it('«Aceptar las N sugeridas» va en UNA llamada (no en fila), sin el producto nuevo, y deja «Deshacer el lote»', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
     expect(api.aceptarLote).toHaveBeenCalledTimes(1)
     expect(api.resolverLinea).not.toHaveBeenCalled()
@@ -73,9 +73,8 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     const [local, items, op] = api.aceptarLote.mock.calls[0] as unknown as [string, Record<string, unknown>[], string]
     expect(local).toBe('local-a')
     expect(op).toMatch(/^[0-9a-f-]{36}$/)
-    expect(items.map(x => [x.linea, x.destino])).toEqual([[1, 'producto'], [4, 'nuevo']])
+    expect(items.map(x => [x.linea, x.destino])).toEqual([[1, 'producto']])
     expect(items[0]).toMatchObject({ proveedor: PROV, codigo: 'C-1', unidad: 'kg', producto_id: 'pA', factor: 1000 })
-    expect(items[1]).toMatchObject({ nuevo: { nombre: 'Producto cuatro', unidad: 'g', area: 'cocina', categoria: 'alimentos', cuenta: 'alimentos' } })
     const banda = document.querySelector('[data-bloque="ultimo-lote"]') as HTMLElement
     expect(banda.textContent).toContain('2 asociada(s) en un solo paso')
     expect(banda.textContent).toContain('Deshacer el lote (2 líneas)')
@@ -84,7 +83,7 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
   it('«Deshacer el lote» es un toque: llama a la base con el id y dice lo que NO se tocó porque cambió después', async () => {
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     fireEvent.click(await screen.findByText('Deshacer el lote (2 líneas)'))
     await waitFor(() => expect(api.deshacerLote).toHaveBeenCalledWith('lote-1'))
     await waitFor(() => expect(screen.queryByText(/Deshacer el lote/)).toBeNull())
@@ -94,7 +93,7 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     expect(onHecho).toHaveBeenCalledTimes(2)
   })
 
-  it('cola (7): dos líneas con el mismo producto nuevo y la misma unidad: cada tarjeta lo dice y van al lote con el MISMO nombre', async () => {
+  it('cola (7): dos líneas con el mismo producto nuevo y la misma unidad: cada tarjeta lo dice, y ninguna va al lote', async () => {
     const r4 = renglon(4, { detalle: 'Producto cuatro' })
     const r5 = renglon(5, { detalle: 'PRODUCTO CUÁTRO' })   // tilde: la base no la sacaría (lower(btrim)): se manda el nombre de la 4
     const r6 = renglon(6, { detalle: 'Producto seis' })
@@ -107,10 +106,7 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
       'La línea 4 también propone el producto nuevo «Producto cuatro»: al aceptar se crea uno solo y las dos quedan asociadas a él.',
     ])
     expect(document.querySelector('[data-bloque="conflicto"]')).toBeNull()
-    fireEvent.click(screen.getByText('Aceptar las 3 sugeridas'))
-    await waitFor(() => expect(api.aceptarLote).toHaveBeenCalledTimes(1))
-    const items = (api.aceptarLote.mock.calls[0] as unknown as [string, { linea: number; nuevo: { nombre: string; unidad: string } }[]])[1]
-    expect(items.map(x => [x.linea, x.nuevo.nombre, x.nuevo.unidad])).toEqual([[4, 'Producto cuatro', 'g'], [5, 'Producto cuatro', 'g'], [6, 'Producto seis', 'g']])
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()
   })
 
   it('cola (7): con otra unidad no dice «se crea uno solo»: queda el aviso de conflicto de siempre', async () => {
@@ -127,7 +123,7 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     api.aceptarLote.mockResolvedValueOnce({ ok: false, error: 'Elegí un producto activo de este local' })
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     expect(await screen.findByText('Elegí un producto activo de este local')).toBeTruthy()
     expect(screen.queryByText(/Deshacer el lote/)).toBeNull()
     expect(api.resolverLinea).not.toHaveBeenCalled()
@@ -138,9 +134,9 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     api.aceptarLote.mockResolvedValueOnce({ ok: false, error: 'No se pudo aceptar: no se guardó nada. Probá de nuevo.' })
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await screen.findByText(/no se guardó nada/)
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(api.aceptarLote).toHaveBeenCalledTimes(2))
     const ops = api.aceptarLote.mock.calls.map(c => (c as unknown as unknown[])[2])
     expect(ops[0]).toBe(ops[1])
@@ -150,9 +146,9 @@ describe('InvPorFactura · lote con deshacer (mig 229)', () => {
     api.aceptarLote.mockResolvedValueOnce({ ok: false, error: 'inv_lote_aceptar no está en esta base' })
     montar()
     fireEvent.click((await screen.findAllByText('Abrir'))[0])
-    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
-    expect(api.resolverLinea).toHaveBeenCalledTimes(2)
+    expect(api.resolverLinea).toHaveBeenCalledTimes(1)
     expect(screen.queryByText(/Deshacer el lote/)).toBeNull()
   })
 })

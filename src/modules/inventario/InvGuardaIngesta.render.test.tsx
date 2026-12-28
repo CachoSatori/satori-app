@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { elegirProducto } from './ficha.testutil'
 import InvPorFactura from './InvPorFactura'
 
 const PROV = '999000000001'
@@ -82,8 +83,8 @@ describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
     expect(g2.textContent).toContain('El nombre de la factura no se parece a “Licor de coco”.')
     expect(linea(3).querySelector('[data-bloque="guarda-presentacion"]')).toBeNull()
     // las dos con aviso no tienen «Aceptar esta»; la sin aviso, sí
-    expect(within(linea(1)).queryByText('Aceptar esta')).toBeNull()
-    expect(within(linea(2)).queryByText('Aceptar esta')).toBeNull()
+    expect(within(linea(1)).queryByText(/^(Aceptar esta|Guardar y seguir)$/)).toBeNull()
+    expect(within(linea(2)).queryByText(/^(Aceptar esta|Guardar y seguir)$/)).toBeNull()
     expect(within(linea(3)).getByText('Aceptar esta')).toBeTruthy()
     // el lote lleva SOLO la leche
     fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
@@ -119,13 +120,13 @@ describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
   it('«Es otro artículo» abre la elección con el foco en el editor (también si ya estaba abierto), y lo elegido a mano también pasa por la guarda', async () => {
     const linea = await abrir()
     fireEvent.click(within(linea(2)).getByText('Es otro artículo'))
-    const sel = screen.getByLabelText('Qué es RON AÑEJO 750ML')
+    const sel = screen.getByLabelText('Buscar producto para RON AÑEJO 750ML')
     await waitFor(() => expect(document.activeElement).toBe(sel))
     ;(document.activeElement as HTMLElement).blur()
     fireEvent.click(within(linea(2)).getByText('Es otro artículo'))   // ya abierto: no lo cierra y vuelve a enfocar
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Qué es RON AÑEJO 750ML')))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Buscar producto para RON AÑEJO 750ML')))
     // a mano también pasa por la guarda: el café sigue avisando
-    fireEvent.change(screen.getByLabelText('Producto para RON AÑEJO 750ML'), { target: { value: 'pCaf' } })
+    elegirProducto('RON AÑEJO 750ML', 'pCaf', 'capsulas')
     expect(linea(2).querySelector('[data-bloque="guarda-presentacion"]')).not.toBeNull()
     expect(screen.getByText('Aceptar las 1 sugeridas')).toBeTruthy()
   })
@@ -141,8 +142,8 @@ describe('pieza 2, ronda 2', () => {
     expect(linea(2).querySelector('[data-bloque="guarda-presentacion"]')?.getAttribute('data-aviso')).toBe('otro_contenido')
     expect(linea(1).querySelector('[data-bloque="guarda-presentacion"]')).toBeNull()
     expect(linea(1).querySelector('[data-bloque="grupo-con-aviso"]')).not.toBeNull()
-    expect(within(linea(1)).queryByText('Aceptar esta')).toBeNull()
-    expect(screen.getByText('Aceptar las 0 sugeridas')).toBeTruthy()
+    expect(within(linea(1)).queryByText(/^(Aceptar esta|Guardar y seguir)$/)).toBeNull()
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()
   })
   it('artículo de MEDIDA con el tamaño en el nombre (litro, «750 ml») contra una factura de 375 ml: avisa', async () => {
     const ron = { id: 'pRon', location_id: 'local-a', nombre: 'Ron añejo 750 ml', unidad: 'litro', area: 'barra', categoria: 'licores', cuenta_pl: 'licores' } as ProductoCat

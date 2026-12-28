@@ -24,7 +24,7 @@ vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.tes
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
-import { abrirSeccion } from './ficha.testutil'
+import { abrirSeccion, elegirProducto, queEs } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const PROV = '999000000007'
@@ -95,7 +95,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar()
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Producto para ron coco lt'), { target: { value: 'pY' } })
+    elegirProducto('ron coco lt', 'pY', 'ron')
     fireEvent.click(screen.getByText('Guardar cambio'))
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Las 3 compras de esta línea pasan de «Sirope de goma» (× 1) a «Ron de coco» (× 1) y se recalcula el costo'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
@@ -113,7 +113,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar()
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Producto para ron coco lt'), { target: { value: 'pY' } })
+    elegirProducto('ron coco lt', 'pY', 'ron')
     fireEvent.click(screen.getByText('Guardar cambio'))
     expect(window.confirm).toHaveBeenCalled()
     expect(api.resolverLinea).not.toHaveBeenCalled()
@@ -132,7 +132,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar()
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Qué es otro detalle'), { target: { value: 'cuenta' } })
+    queEs('otro detalle', 'cuenta')
     fireEvent.change(screen.getByLabelText('Cuenta para otro detalle'), { target: { value: 'servicios' } })
     fireEvent.click(screen.getByText('Guardar cambio'))
     expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('a la cuenta «Servicios»'))
@@ -144,7 +144,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar()
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Producto para ron coco lt'), { target: { value: 'pZ' } })   // botella → g: factor a escribir
+    elegirProducto('ron coco lt', 'pZ', 'limon')   // botella → g: factor a escribir
     fireEvent.change(screen.getByLabelText('Factor de la asociación de ron coco lt'), { target: { value: '1.000' } })
     expect(document.querySelector('[data-duda-miles="Factor"]')).not.toBeNull()
     // pieza 2: «Limón ácido» no se parece a «ron coco lt» → aviso de nombre; sin el factor no se ofrece «Asociar igual»
@@ -170,7 +170,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar()
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Qué es ron coco lt'), { target: { value: 'nuevo' } })
+    queEs('ron coco lt', 'nuevo')
     const de = 'de la asociación de ron coco lt'
     fireEvent.change(screen.getByLabelText(`Nombre del producto nuevo ${de}`), { target: { value: 'Ron coco litro' } })
     fireEvent.change(screen.getByLabelText(`Unidad del producto nuevo ${de}`), { target: { value: 'botella' } })
@@ -187,7 +187,7 @@ describe('InvProductos · «Cambiar»', () => {
     montar('manager')
     await abrir('Sirope de goma')
     fireEvent.click(screen.getByText('Cambiar'))
-    fireEvent.change(screen.getByLabelText('Producto para ron coco lt'), { target: { value: 'pY' } })
+    elegirProducto('ron coco lt', 'pY', 'ron')
     fireEvent.click(screen.getByText('Guardar cambio'))
     expect(await screen.findByText('No tenés permiso para esto (o ese local no es tuyo).')).toBeTruthy()
     expect(onHecho).not.toHaveBeenCalled()

@@ -558,12 +558,16 @@ describe('PR 4 ola 1 · nombreNuevo: qué es + tamaño de UNA pieza', () => {
 describe('9-dic · «Unid» con el contenido de una pieza en la descripción entra en el lote', () => {
   // ficticio, la forma del caso real: «Crema dulce marca x 1L», 12 Unid → 12 L
   const crema = linea({ codigo: null, cabys: '2222900000100', detalle: 'CREMA DULCE MARCA X 1L', unidad: 'Unid', unidad_comercial: 'Unid', cantidad: 12, impuesto_tarifa: 1 })
-  it('producto nuevo en litro, factor 1, confianza alta: completo y sin motivo para quedar fuera del lote', () => {
+  it('producto nuevo en litro, factor 1, confianza alta: completo; al lote no va solo porque es un producto nuevo (28-dic)', () => {
     const p = sugerirLinea(crema, ctx())
     expect(p).toMatchObject({ tipo: 'nuevo', factor: 1, nuevo: { unidad: 'litro' }, leido: { confianza: 'alta', porque: 'cada unidad de la factura es 1 L (lo dice la descripción)' } })
     expect(propuestaCompleta(p)).toBe(true)
     expect(aConfirmarPorDescripcion(p)).toBeNull()
-    expect(motivoFueraDeLote(crema, p, () => null, null)).toBeNull()
+    expect(motivoFueraDeLote(crema, p, () => null, null)).toBe('nuevo')
+    const litro = { id: 'pCr', location_id: crema.location_id, nombre: 'Crema dulce marca', unidad: 'litro', area: 'cocina', categoria: 'alimentos', cuenta_pl: 'alimentos' }
+    const existe = sugerirLinea(crema, ctx({ productos: [litro] }))
+    expect(existe).toMatchObject({ tipo: 'producto', producto_id: 'pCr', factor: 1 })
+    expect(motivoFueraDeLote(crema, existe, () => 'litro', null)).toBeNull()
   })
   it('sin unidad comercial también («Te verde 50g» → 50 g); a un artículo existente pasa por la guarda ×3', () => {
     const te = linea({ codigo: null, cabys: '2391300000000', detalle: 'TE VERDE 50g', unidad: 'Unid', unidad_comercial: null, subtotal: 2000, cantidad: 1 })

@@ -23,6 +23,10 @@
  *    fila en la bitácora cuando exista la migración 222). Decisión del dueño (ronda 2): «Es ese» ya es el segundo toque
  *    del aviso de NOMBRE: la línea queda con un solo «Aceptar esta», que anota el aviso «nombre». «Otro contenido» sigue
  *    pidiendo el segundo toque.
+ *  · 28-dic: el lote lleva SOLO lo seguro (producto que ya existe o gasto); un producto nuevo nunca, ni elegido a mano
+ *    (`motivoFueraDeLote` → «nuevo»). Lo demás va arriba, «una por una»: una pregunta abierta a la vez con los tres parecidos, un
+ *    buscador, «Es un gasto» y «Es un producto nuevo», y lo que dice la factura a la vista. «Guardar y seguir» pasa a la siguiente.
+ *    Qué línea se pregunta lo decide la propuesta de la app, no la respuesta: la tarjeta no salta de lugar al contestar.
  * Owner, contador y manager (su local): la base valida rol y local en cada llamada (42501).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -40,10 +44,11 @@ import { aceptarEnFila, conflictosNuevos, itemsGastoFactura, nuevosCompartidos, 
 const apiGasto = () => import('../../shared/api/feGasto')
 import { GastoFactura, RecordadosGasto } from './InvGastoFactura'
 import {
-  aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, ORIGEN_TEXTO, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
+  aConfirmarPorDescripcion, aConfirmarPorEmpaque, aConfirmarPorFactor, factorPara, nuevoSinConfirmar, ORIGEN_TEXTO, parecidos, propuestaCompleta, sugerirLinea, vistaPrevia, type Contexto, type Historial, type Propuesta,
 } from '../../shared/fe/sugerencias'
 import { aConfirmarPorCodigo, guardaDePropuesta, lineaFe, motivoFueraDeLote, textosGuarda, type GuardaLinea } from '../../shared/fe/guardaIngesta'
 import AvisoGuarda from './AvisoGuarda'
+import ElegirProducto from './ElegirProducto'
 import { claseLinea, esDivision63 } from '../../shared/fe/clasificador'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import PreguntaMiles from './PreguntaMiles'
@@ -243,6 +248,10 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
   const [aviso, setAviso] = useState<string | null>(null)
   // ronda 2 (decisión del dueño): «Es ese» confirma el aviso de NOMBRE de ese artículo en ese grupo (grupo → artículo)
   const [esEse, setEsEse] = useState<Record<string, string>>({})
+  // 28-dic: preguntas que se dejaron para después (en esta apertura)
+  const [saltadas, setSaltadas] = useState<ReadonlySet<string>>(new Set())
+  const columna = useRef<HTMLDivElement>(null)
+  const abiertaAntes = useRef<number | null | undefined>(undefined)
 
   const ctx: Contexto = useMemo(() => ({
     productos, reglas: datos.reglas, reglasCuenta: datos.reglasCuenta, ultimoDe, tipoCambio: f.tipo_cambio, emisores: datos.emisores,
@@ -280,16 +289,35 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
     const p = propuestaDe(r.grupo)
     return guardaDe(r)?.aviso === 'nombre' && p.tipo === 'producto' && esEse[r.grupo] === p.producto_id
   }
+  // 28-dic: qué se pregunta. Lo decide lo que propuso la app (`sugeridas`), no lo contestado
+  const segura = (r: RenglonFe) => {
+    const p = sugeridas.get(r.grupo) ?? { tipo: 'nada' as const }
+    return propuestaCompleta(p) && !motivoFueraDeLote(r, p, id => prodPorId.get(id)?.unidad, guardaDePropuesta(r, p, id => prodPorId.get(id)))
+  }
+  const dudosos = new Set(f.renglones.filter(r => r.pendiente && !segura(r)).map(r => r.grupo))
   // lo que se manda en bloque: los grupos pendientes completos, sin conflicto y sin ningún motivo para ir uno por uno
-  // (solo uno por uno, factor a confirmar, «¿O es X?» sin resolver, aviso de la guarda), en el orden de la factura
+  // (se pregunta, solo uno por uno, factor a confirmar, «¿O es X?» sin resolver, aviso de la guarda), en el orden de la factura
   const aAceptar: ItemAceptar[] = []
   const vistos = new Set<string>()
   for (const r of f.renglones) {
     if (!r.pendiente || vistos.has(r.grupo)) continue
     vistos.add(r.grupo)
     const it = itemDe(r)
-    if (it && !grupoConAviso.has(r.grupo) && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
+    if (it && !dudosos.has(r.grupo) && !grupoConAviso.has(r.grupo) && !motivoFueraDeLote(r, propuestaDe(r.grupo), id => prodPorId.get(id)?.unidad, guardaDe(r))) aAceptar.push(it)
   }
+
+  const porContestar = [...new Set(f.renglones.filter(r => dudosos.has(r.grupo)).map(r => r.grupo))]
+  const preguntaAbierta = editando && dudosos.has(editando) ? editando : porContestar.find(g => !saltadas.has(g)) ?? null
+  // renglones iguales, una sola decisión: se contesta en el que tiene el aviso
+  const delGrupo = f.renglones.filter(r => r.grupo === preguntaAbierta)
+  const lineaAbierta = (delGrupo.find(r => guardaDe(r)?.fueraDeLote) ?? delGrupo[0])?.numero_linea ?? null
+  useEffect(() => {
+    // al abrir la factura no se mueve nada; después, la pregunta que sigue queda a la vista
+    const antes = abiertaAntes.current
+    abiertaAntes.current = lineaAbierta
+    if (antes !== undefined && antes !== lineaAbierta && lineaAbierta !== null) columna.current?.querySelector(`[data-linea="${lineaAbierta}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [lineaAbierta])
+  const saltar = (g: string) => { setEditando(null); setResaltada(null); setSaltadas(x => new Set([...x, g])) }
 
   // mig 229: el mismo op en un reintento sin señal (la base no duplica); se renueva después de una respuesta de la base
   const opRef = useRef<string | null>(null)
@@ -351,10 +379,32 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
         + `${reg?.fallo ? ' No se pudo anotar que se asoció igual (la asociación sí quedó).' : ''}`)
     // si se creó un producto y después se frenó, el reintento tiene que ver el catálogo nuevo (si no, choca con el nombre)
     if (r.creados > 0 && r.frenoEn) setCambios(c => Object.fromEntries(Object.entries(c).filter(([, p]) => p.tipo !== 'nuevo')))
+    if (!r.frenoEn) { setEditando(null); setResaltada(null) }
     if (r.hechas > 0 || r.creados > 0) onHecho()
     return !r.frenoEn
   }
 
+  const tarjeta = (r: RenglonFe) => (
+    <LineaCard key={r.numero_linea} r={r} f={f} p={r.pendiente ? propuestaDe(r.grupo) : null} datos={datos} prodPorId={prodPorId}
+      productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe} sugerida={sugeridas.get(r.grupo) ?? null}
+      resaltada={(resaltada ?? lineaAbierta) === r.numero_linea} dudosa={r.pendiente && dudosos.has(r.grupo)}
+      editando={r.pendiente && (dudosos.has(r.grupo) ? preguntaAbierta === r.grupo && lineaAbierta === r.numero_linea : editando === r.grupo)}
+      conflicto={conflictos.has(r.grupo)} seUneCon={conflictos.has(r.grupo) ? null : (compartidos.get(r.grupo) ?? null)} soloUno={r.pendiente && soloUno(r.grupo)} guarda={guardaDe(r)} ocupado={ocupado}
+      nombreConfirmado={nombreConfirmado(r)} otraLineaAvisa={grupoConAviso.has(r.grupo) && !guardaDe(r)?.fueraDeLote}
+      onEsEse={id => setEsEse(m => ({ ...m, [r.grupo]: id }))}
+      onAceptarEsta={(() => { const it = itemDe(r); return it && !nuevoSinConfirmar(propuestaDe(r.grupo)) ? () => void aceptar([it]) : null })()}
+      onAsociarIgual={(() => {
+        const it = itemDe(r); const g = guardaDe(r); const p = propuestaDe(r.grupo)
+        if (!it || !g?.aviso || p.tipo !== 'producto') return null
+        const igual = { linea: lineaFe(f.clave, r.numero_linea), producto: p.producto_id, aviso: g.aviso }
+        return () => void aceptar([it], igual)
+      })()}
+      onSaltar={porContestar.length > 1 ? () => saltar(r.grupo) : null}
+      onVerFactura={angosto ? () => { setResaltada(r.numero_linea); setPestana('factura') } : null}
+      onTocar={() => setResaltada(r.numero_linea)}
+      onCambiar={() => { setResaltada(r.numero_linea); setEditando(editando === r.grupo ? null : r.grupo); setSaltadas(x => new Set([...x].filter(g => g !== r.grupo))) }}
+      onPropuesta={p => setCambios(c => ({ ...c, [r.grupo]: p }))} />
+  )
   const verFactura = !angosto || pestana === 'factura'
   const verLineas = !angosto || pestana === 'lineas'
   return (
@@ -376,34 +426,31 @@ function VistaFactura({ f, datos, productos, cuentas, ultimoDe, local, onVolver,
       )}
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
       <div style={{ display: 'grid', gridTemplateColumns: angosto ? '1fr' : 'minmax(0, 1fr) minmax(0, 1fr)', gap: '1rem', alignItems: 'start' }}>
-        {verFactura && <Comprobante f={f} resaltada={resaltada} />}
+        {verFactura && <Comprobante f={f} resaltada={resaltada ?? lineaAbierta} />}
         {verLineas && (
-          <div data-bloque="lineas-factura">
-            {f.renglones.map(r => (
-              <LineaCard key={r.numero_linea} r={r} f={f} p={r.pendiente ? propuestaDe(r.grupo) : null} datos={datos} prodPorId={prodPorId}
-                productos={productos.filter(p => p.location_id === r.location_id)} cuentas={cuentas} ultimoDe={ultimoDe}
-                resaltada={resaltada === r.numero_linea} editando={editando === r.grupo && r.pendiente}
-                conflicto={conflictos.has(r.grupo)} seUneCon={conflictos.has(r.grupo) ? null : (compartidos.get(r.grupo) ?? null)} soloUno={r.pendiente && soloUno(r.grupo)} guarda={guardaDe(r)} ocupado={ocupado}
-                nombreConfirmado={nombreConfirmado(r)} otraLineaAvisa={grupoConAviso.has(r.grupo) && !guardaDe(r)?.fueraDeLote}
-                onEsEse={id => setEsEse(m => ({ ...m, [r.grupo]: id }))}
-                onAceptarEsta={(() => { const it = itemDe(r); return it && !ocupado ? () => void aceptar([it]) : null })()}
-                onAsociarIgual={(() => {
-                  const it = itemDe(r); const g = guardaDe(r); const p = propuestaDe(r.grupo)
-                  if (!it || !g?.aviso || p.tipo !== 'producto') return null
-                  const igual = { linea: lineaFe(f.clave, r.numero_linea), producto: p.producto_id, aviso: g.aviso }
-                  return () => void aceptar([it], igual)
-                })()}
-                onTocar={() => setResaltada(r.numero_linea)}
-                onCambiar={() => setEditando(editando === r.grupo ? null : r.grupo)}
-                onPropuesta={p => setCambios(c => ({ ...c, [r.grupo]: p }))} />
-            ))}
+          <div data-bloque="lineas-factura" ref={columna}>
+            {aAceptar.length > 0 && (
+              <div data-bloque="lote" style={{ marginBottom: '1rem' }}>
+                <button className="tips-btn linea-principal" disabled={ocupado} onClick={() => void aceptarTodas(aAceptar)}>
+                  {ocupado ? 'Guardando…' : `Aceptar las ${aAceptar.length} sugeridas`}
+                </button>
+                <div style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginTop: '0.3rem' }}>Van a un producto que ya existe o a un gasto. Un producto nuevo nunca va en lote.</div>
+              </div>
+            )}
+            {porContestar.length > 0 && (
+              <div data-bloque="para-mirar" style={{ scrollMarginTop: 70 }}>
+                <div className="vt-sl">{porContestar.length} para mirar, una por una</div>
+                {f.renglones.filter(r => dudosos.has(r.grupo)).map(tarjeta)}
+              </div>
+            )}
+            {f.renglones.some(r => r.pendiente && !dudosos.has(r.grupo)) && <div className="vt-sl">Sugeridas</div>}
+            {f.renglones.filter(r => r.pendiente && !dudosos.has(r.grupo)).map(tarjeta)}
+            {f.renglones.some(r => !r.pendiente) && <div className="vt-sl">Ya aprendidas</div>}
+            {f.renglones.filter(r => !r.pendiente).map(tarjeta)}
           </div>
         )}
       </div>
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-        <button className="tips-btn" disabled={ocupado || aAceptar.length === 0} onClick={() => void aceptarTodas(aAceptar)}>
-          {ocupado ? 'Guardando…' : `Aceptar las ${aAceptar.length} sugeridas`}
-        </button>
         <button className="tips-btn-ghost" disabled={ocupado} onClick={onSiguiente}>Siguiente factura</button>
       </div>
     </div>
@@ -424,7 +471,7 @@ function Comprobante({ f, resaltada }: { f: Factura; resaltada: number | null })
         <tbody>{f.renglones.map(r => (
           <tr key={r.numero_linea} data-renglon={r.numero_linea} data-resaltado={resaltada === r.numero_linea ? 'si' : undefined}
             style={resaltada === r.numero_linea ? { background: 'var(--c-oro-suave, rgba(201,162,39,0.18))' } : undefined}>
-            <td>{r.numero_linea}</td><td style={ENVUELVE}>{r.codigo ?? '—'}</td><td style={ENVUELVE}>{r.detalle ?? '—'}</td>
+            <td>{r.numero_linea}</td><td style={ENVUELVE}>{r.codigo ?? '—'}</td><td><div style={{ ...ENVUELVE, minWidth: 130 }}>{r.detalle ?? '—'}</div></td>
             <td className="r">{num(r.cantidad, 3)}</td><td>{r.unidad_comercial ?? r.unidad ?? '—'}</td>
             <td className="r">{plata(r.precio_unitario, f.moneda)}</td><td className="r">{r.descuento ? plata(r.descuento, f.moneda) : '—'}</td>
             <td className="r">{r.impuesto_tarifa !== null ? `${num(r.impuesto_tarifa)} %` : '—'}</td>
@@ -469,17 +516,24 @@ interface PropsLinea {
   nombreConfirmado: boolean
   /** ronda 2: otro renglón del mismo grupo tiene aviso: se decide en ése */
   otraLineaAvisa: boolean
+  /** lo que propuso la app para esta línea (para volver a «producto nuevo» ya llenado) */
+  sugerida: Propuesta | null
+  /** 28-dic: no va en el lote: se contesta con una pregunta */
+  dudosa: boolean
+  onSaltar: (() => void) | null
+  /** en el celular: a la pestaña de la factura, con este renglón marcado */
+  onVerFactura: (() => void) | null
   onEsEse: (productoId: string) => void
   onTocar: () => void
   onCambiar: () => void
   onPropuesta: (p: Propuesta) => void
 }
 function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, resaltada, editando, conflicto, seUneCon, soloUno, guarda, ocupado, onAceptarEsta, onAsociarIgual,
-                    nombreConfirmado, otraLineaAvisa, onEsEse, onTocar, onCambiar, onPropuesta }: PropsLinea) {
+                    nombreConfirmado, otraLineaAvisa, sugerida, dudosa, onSaltar, onVerFactura, onEsEse, onTocar, onCambiar, onPropuesta }: PropsLinea) {
   // ronda 2: «Es otro artículo» abre el editor y le pone el foco (también si ya estaba abierto)
   const editorRef = useRef<HTMLDivElement>(null)
   const [enfocar, setEnfocar] = useState(0)
-  useEffect(() => { if (enfocar && editando) editorRef.current?.querySelector<HTMLElement>('select, input')?.focus() }, [enfocar, editando])
+  useEffect(() => { if (enfocar && editando) editorRef.current?.querySelector<HTMLElement>('input, select')?.focus() }, [enfocar, editando])
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const cuentaTxt = (id: string) => cuentas.find(c => c.id === id)?.nombre ?? id
   let estado: 'aprendida' | 'sugerida' | 'falta'
@@ -495,7 +549,7 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
       : rc ? <>ya aprendida → cuenta {cuentaTxt(rc.cuenta_pl)}</>
       : em?.cuenta_pl ? <>servicio → cuenta {cuentaTxt(em.cuenta_pl)} · cuenta del proveedor</> : <>ya aprendida</>
   } else {
-    estado = propuestaCompleta(p) && !conflicto ? 'sugerida' : 'falta'
+    estado = propuestaCompleta(p) && !conflicto && !nuevoSinConfirmar(p) ? 'sugerida' : 'falta'
     texto = <>
       <Resumen r={r} f={f} p={p} prodPorId={prodPorId} cuentaTxt={cuentaTxt} ultimoDe={ultimoDe} />
       {conflicto && <div data-bloque="conflicto">Otra línea de esta factura propone un producto nuevo con el mismo nombre y otra unidad: elegí con «Cambiar» (otro nombre o el producto).</div>}
@@ -546,7 +600,7 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
           onPropuesta({ tipo: 'producto', producto_id: alt.id, factor, origen: 'manual', leidoDelNombre, ...(leido ? { leido } : {}) })
           onEsEse(alt.id)
         }
-        const nuevo = () => { if (p.tipo === 'producto' || p.tipo === 'nuevo') onPropuesta({ ...p, alternativa: undefined }) }
+        const nuevo = () => { if (p.tipo === 'producto' || p.tipo === 'nuevo') onPropuesta({ ...p, alternativa: undefined, ...(p.tipo === 'nuevo' ? { origen: 'manual' as const } : {}) }) }
         return (
           <div data-bloque="alternativa">
             ¿O es «{alt.nombre}»? Tiene el mismo CABYS, pero el nombre no se parece: no se propone. Elegí antes de aceptar (no entra en «Aceptar las N sugeridas»).{' '}
@@ -560,24 +614,39 @@ function LineaCard({ r, f, p, datos, prodPorId, productos, cuentas, ultimoDe, re
         : <div data-bloque="solo-uno">Mismo CABYS pero el nombre no se parece: revisala y aceptala en esta línea (no entra en «Aceptar las N sugeridas»).</div>)}
     </>
   }
+  // un solo «aceptar»: directo, o anotando el aviso de nombre que ya se confirmó con «Es ese»
+  const aceptarla = !p ? null : guarda?.fueraDeLote ? (nombreConfirmado ? onAsociarIgual : null) : otraLineaAvisa ? null : onAceptarEsta
+  const pregunta = dudosa && editando
   const icono = estado === 'aprendida' ? '✓' : estado === 'sugerida' ? '💡' : '✏️'
   return (
     <div data-linea={r.numero_linea} data-estado={estado} className="cd-prov-card" onClick={onTocar}
-      style={{ padding: '0.5rem 0.75rem', marginBottom: '0.5rem', fontSize: '0.82rem', cursor: 'pointer',
+      style={{ padding: '0.5rem 0.75rem', marginBottom: '0.5rem', fontSize: '0.82rem', cursor: 'pointer', scrollMargin: '70px 0 80px',   // el encabezado y la barra de abajo tapan
                outline: resaltada ? '2px solid var(--c-oro)' : undefined, opacity: estado === 'aprendida' ? 0.75 : 1 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
         <span style={ENVUELVE}><span aria-label={estado}>{icono}</span> <strong>{r.numero_linea}. {nombre}</strong></span>
         <span style={{ display: 'flex', gap: '0.3rem' }}>
-          {p && onAceptarEsta && !guarda?.fueraDeLote && !otraLineaAvisa && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAceptarEsta() }}>Aceptar esta</button>}
-          {p && nombreConfirmado && guarda?.fueraDeLote && onAsociarIgual && !ocupado && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onAsociarIgual() }}>Aceptar esta</button>}
-          {p && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : 'Cambiar'}</button>}
+          {!pregunta && aceptarla && <button className="tips-btn-ghost" disabled={ocupado} onClick={e => { e.stopPropagation(); aceptarla() }}>Aceptar esta</button>}
+          {p && !pregunta && <button className="tips-btn-ghost" onClick={e => { e.stopPropagation(); onCambiar() }}>{editando ? 'Listo' : dudosa ? 'Contestar' : 'Cambiar'}</button>}
         </span>
       </div>
-      <div style={{ color: estado === 'falta' ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
+      <div style={{ color: estado === 'falta' && !(p && nuevoSinConfirmar(p)) ? 'var(--c-laca)' : 'var(--c-gris)' }}>{texto}</div>
       {editando && p && (
-        <div ref={editorRef} onClick={e => e.stopPropagation()}>
-          <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta}
+        <div ref={editorRef} onClick={e => e.stopPropagation()} data-pregunta={pregunta ? r.numero_linea : undefined} style={{ cursor: 'default' }}>
+          {pregunta && (
+            <div style={{ marginTop: '0.4rem' }}>
+              En la factura: {num(r.cantidad, 3)} {r.unidad_comercial ?? r.unidad ?? ''} a {plata(r.precio_unitario, f.moneda)} · total {plata(r.total_linea ?? r.subtotal, f.moneda)}
+              {onVerFactura && <> <button type="button" className="ficha-enlace" onClick={onVerFactura}>Ver la factura</button></>}
+            </div>
+          )}
+          <Editor r={r} p={p} productos={productos} cuentas={cuentas} onPropuesta={onPropuesta} sugerida={sugerida}
+            parecidos={parecidos(r, { productos, reglas: datos.reglas }).filter(x => !((p.tipo === 'producto' || p.tipo === 'nuevo') && p.alternativa === x.id))}
             historial={id => ({ ultimo: ultimoDe.get(id) ?? null, tipoCambio: f.tipo_cambio })} />
+          {pregunta && (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
+              {aceptarla && <button className="tips-btn linea-principal" disabled={ocupado} onClick={aceptarla}>{ocupado ? 'Guardando…' : 'Guardar y seguir'}</button>}
+              {onSaltar && <button className="tips-btn-ghost" disabled={ocupado} onClick={onSaltar}>Saltar</button>}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -588,7 +657,7 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
   r: RenglonFe; f: Factura; p: Propuesta; prodPorId: Map<string, ProductoCat>; cuentaTxt: (id: string) => string; ultimoDe: Map<string, number | null>
 }) {
   if (p.tipo === 'nada') return <>Falta elegir qué es (producto o cuenta).</>
-  const origen = ` · ${ORIGEN_TEXTO[p.origen]}`
+  const origen = nuevoSinConfirmar(p) ? '' : ` · ${ORIGEN_TEXTO[p.origen]}`
   if (p.tipo === 'cuenta') {
     if (p.motivo) return <span data-bloque="servicio">Servicio → cuenta {p.cuenta ? <strong>{cuentaTxt(p.cuenta)}</strong> : <em>falta elegir la cuenta</em>} · {p.motivo}{p.origen === 'emisor' ? ' · cuenta del proveedor' : ''}</span>
     return <>→ cuenta {cuentaTxt(p.cuenta)}{origen}</>
@@ -596,14 +665,14 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
   const unidad = p.tipo === 'producto' ? prodPorId.get(p.producto_id)?.unidad ?? '' : p.nuevo.unidad
   const quien = p.tipo === 'producto'
     ? <>→ <NombreProducto id={p.producto_id} nombre={prodPorId.get(p.producto_id)?.nombre ?? 'producto'} /></>
-    : <>→ nuevo: «{p.nuevo.nombre || '(sin nombre)'}»{p.nuevo.categoria ? ` · ${CATEGORIA_TEXTO[p.nuevo.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.nuevo.categoria}` : ' · falta la categoría'}{p.nuevo.cuenta ? '' : ' · falta la cuenta'}</>
+    : <>{nuevoSinConfirmar(p) ? 'No hay uno igual. Si es nuevo:' : '→ nuevo:'} «{p.nuevo.nombre || '(sin nombre)'}»{p.nuevo.categoria ? ` · ${CATEGORIA_TEXTO[p.nuevo.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.nuevo.categoria}` : ' · falta la categoría'}{p.nuevo.cuenta ? '' : ' · falta la cuenta'}</>
   const prev = vistaPrevia(r, p.factor, f.tipo_cambio)
   const ultimo = p.tipo === 'producto' ? ultimoDe.get(p.producto_id) ?? null : null
   const frenado = prev?.costoCrc != null && guardaFactor(prev.costoCrc, ultimo) === 'a_confirmar'
   return (
     <span data-bloque="propuesta">
       {quien}{origen}
-      {p.factor === null
+      {nuevoSinConfirmar(p) ? null : p.factor === null
         ? <> · falta el factor: 1 «{r.unidad ?? r.unidad_llave}» = ¿cuántos {nUnidad(unidad) || 'del producto'}?</>
         : prev
           ? <> · {num(r.cantidad, 3)} {r.unidad} → {num(prev.cantidad, 3)} {nUnidad(unidad)} a {prev.costoCrc !== null ? costoTexto(prev.costoCrc) : '—'}/{unidad}</>
@@ -617,10 +686,14 @@ function Resumen({ r, f, p, prodPorId, cuentaTxt, ultimoDe }: {
 // ── «Cambiar»: otro producto, otro factor, producto nuevo o cuenta ────────────────────────────────────────────────
 // Exportado: «Productos» (InvProductos) lo reusa para «Cambiar» una asociación ya aceptada. `etiqueta` solo cambia los
 // nombres accesibles de los cuadros («de la línea N» por defecto, igual que antes).
-export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, historial }: {
+export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, historial, parecidos: cerca = [], sugerida = null }: {
   r: RenglonFe; p: Propuesta; productos: ProductoCat[]; cuentas: CuentaPl[]; onPropuesta: (p: Propuesta) => void; etiqueta?: string
   /** último costo del producto elegido y tipo de cambio: la guarda ×3 de la confianza alta del factor leído de la descripción */
   historial?: (productoId: string) => Historial
+  /** 28-dic: los que más se parecen, a un toque */
+  parecidos?: readonly ProductoCat[]
+  /** lo que propuso la app: «Es un producto nuevo» vuelve a ese formulario ya llenado */
+  sugerida?: Propuesta | null
 }) {
   const nombre = r.detalle ?? r.codigo ?? `Línea ${r.numero_linea}`
   const de = etiqueta ?? `la línea ${r.numero_linea}`
@@ -628,7 +701,8 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, histor
   // AUD-262: «1.000» tecleado (la pestaña muestra «1 Kg = 1.000 g») no se lee como 1: el factor queda vacío (✏️, fuera de
   // «Aceptar esta» y de «Aceptar las N») hasta elegir mil o uno. Lo que propone la app no pregunta (no pasa por onChange).
   const [duda, setDuda] = useState<DudaMiles | null>(null)
-  const destino = p.tipo === 'nada' ? '' : p.tipo
+  // «producto nuevo» que propuso la app y nadie confirmó: primero se pregunta qué producto es
+  const destino = p.tipo === 'nada' || nuevoSinConfirmar(p) ? 'producto' : p.tipo
   const errFactor = (p.tipo === 'producto' || p.tipo === 'nuevo')
     ? errorDeNumeros([{ nombre: 'Factor', valor: factorTxt, mayorQue: 0, max: 100000, ejemplo: '1000' }]) : null
   const leerFactor = (txt: string) => {
@@ -643,34 +717,33 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, histor
     return { ...base, factor, leidoDelNombre, leido } as Propuesta
   }
   const nuevoBase = { nombre: '', unidad: '' as const, area: 'general', categoria: '', cuenta: '' }
+  // 211: Hacienda la clasifica como servicio → se pregunta antes (uno por uno); «No» la deja como gasto
+  const pasarA = (d: 'producto' | 'nuevo' | 'cuenta') => {
+    if (d !== 'cuenta' && claseLinea(r.cabys, r.unidad)
+        && !window.confirm('Hacienda la clasifica como servicio. ¿Seguro que es un producto que se cuenta en inventario?\n\nAceptar = Sí, es un producto · Cancelar = No, dejarla como gasto')) return
+    setFactorTxt(''); setDuda(null)
+    if (d === 'cuenta') onPropuesta({ tipo: 'cuenta', cuenta: '', origen: 'manual' })
+    else if (d === 'producto') onPropuesta({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
+    else {
+      const base = p.tipo === 'nuevo' ? p : sugerida?.tipo === 'nuevo' ? sugerida : null
+      if (base && base.factor !== null) setFactorTxt(String(base.factor))
+      onPropuesta(base ? { ...base, alternativa: undefined, origen: 'manual' } : { tipo: 'nuevo', nuevo: nuevoBase, factor: null, origen: 'manual' })
+    }
+  }
+  const elegido = p.tipo === 'producto' && p.producto_id ? productos.find(x => x.id === p.producto_id) ?? null : null
+  const otro = (d: 'producto' | 'nuevo' | 'cuenta', texto: string) => destino !== d && (
+    <button type="button" className="tips-btn-ghost" data-que={d} onClick={() => pasarA(d)}>{texto}</button>
+  )
   return (
-    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem', alignItems: 'center' }}>
-      <select aria-label={`Qué es ${nombre}`} value={destino} onChange={e => {
-        const d = e.target.value
-        // 211: Hacienda la clasifica como servicio → se pregunta antes (uno por uno); «No» la deja como gasto
-        if ((d === 'producto' || d === 'nuevo') && claseLinea(r.cabys, r.unidad)
-            && !window.confirm('Hacienda la clasifica como servicio. ¿Seguro que es un producto que se cuenta en inventario?\n\nAceptar = Sí, es un producto · Cancelar = No, dejarla como gasto')) return
-        if (d === 'cuenta') onPropuesta({ tipo: 'cuenta', cuenta: '', origen: 'manual' })
-        else if (d === 'nuevo') onPropuesta({ tipo: 'nuevo', nuevo: p.tipo === 'nuevo' ? p.nuevo : nuevoBase, factor: null, origen: 'manual' })
-        else if (d === 'producto') onPropuesta({ tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
-      }}>
-        <option value="" disabled>¿Qué es?</option>
-        <option value="producto">Producto del catálogo</option>
-        <option value="nuevo">Producto nuevo</option>
-        <option value="cuenta">Es un gasto, no un producto</option>
-      </select>
-      {p.tipo === 'producto' && (
-        <select aria-label={`Producto para ${nombre}`} value={p.producto_id} onChange={e => {
-          const prod = productos.find(x => x.id === e.target.value)
+    <div data-editor={nombre} style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.4rem', alignItems: 'center' }}>
+      {destino === 'producto' && (
+        <ElegirProducto nombre={nombre} productos={productos} parecidos={cerca} elegido={elegido}
           // elegido a mano: la guarda de presentación la corre quien muestra la propuesta (guardaDePropuesta, punto «a_mano»)
-          onPropuesta(prod ? conFactor(prod.unidad, { tipo: 'producto', producto_id: prod.id, factor: null, origen: 'manual' }, prod.id)
-                           : { tipo: 'producto', producto_id: '', factor: null, origen: 'manual' })
-        }}>
-          <option value="">Elegí el producto…</option>
-          {productos.map(x => <option key={x.id} value={x.id}>{x.nombre} ({nUnidad(x.unidad)})</option>)}
-        </select>
+          onElegir={prod => onPropuesta(conFactor(prod.unidad, { tipo: 'producto', producto_id: prod.id, factor: null, origen: 'manual' }, prod.id))} />
       )}
-      {p.tipo === 'nuevo' && (
+      {destino === 'nuevo' && <strong style={{ width: '100%' }}>Producto nuevo</strong>}
+      {destino === 'cuenta' && <strong style={{ width: '100%' }}>Es un gasto. ¿De qué cuenta?</strong>}
+      {p.tipo === 'nuevo' && destino === 'nuevo' && (
         <>
           <input aria-label={`Nombre del producto nuevo de ${de}`} placeholder="Nombre" value={p.nuevo.nombre}
             onChange={e => onPropuesta({ ...p, nuevo: { ...p.nuevo, nombre: e.target.value }, origen: 'manual' })} />
@@ -692,17 +765,17 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, histor
           </select>
         </>
       )}
-      {(p.tipo === 'producto' || p.tipo === 'nuevo') && (
+      {((p.tipo === 'producto' && elegido) || (p.tipo === 'nuevo' && destino === 'nuevo')) && (
         <label>1 «{r.unidad ?? r.unidad_llave}» ={' '}
           <input aria-label={`Factor de ${de}`} type="text" inputMode="decimal" size={7} value={factorTxt}
             onChange={e => {
               const d = dudaDeMiles(e.target.value)
               setFactorTxt(e.target.value); setDuda(d)
               onPropuesta({ ...p, factor: d ? null : leerFactor(e.target.value), leidoDelNombre: false, leido: undefined, origen: 'manual' })
-            }} />
+            }} />{' '}{nUnidad(elegido?.unidad ?? (p.tipo === 'nuevo' ? p.nuevo.unidad : ''))}
         </label>
       )}
-      {(p.tipo === 'producto' || p.tipo === 'nuevo') && p.leido && (
+      {(p.tipo === 'producto' || (p.tipo === 'nuevo' && destino === 'nuevo')) && p.leido && (
         <div data-bloque="leido-editor" style={{ width: '100%', fontSize: '0.8rem', color: p.leido.confianza === 'alta' ? 'var(--c-gris)' : 'var(--c-laca)' }}>
           {p.leido.texto && p.factor !== null
             ? <>Leído de la descripción: {p.leido.texto}{p.leido.confianza !== 'alta' ? ` · a confirmar: ${p.leido.porque}` : ''}</>
@@ -722,6 +795,9 @@ export function Editor({ r, p, productos, cuentas, onPropuesta, etiqueta, histor
           <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
         </select>
       )}
+      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', width: '100%', marginTop: '0.2rem' }}>
+        {otro('producto', 'Es un producto que ya existe')}{otro('cuenta', 'Es un gasto')}{otro('nuevo', 'Es un producto nuevo')}
+      </div>
       {errFactor && factorTxt !== '' && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem', width: '100%' }}>{errFactor}</div>}
     </div>
   )

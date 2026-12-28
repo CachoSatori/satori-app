@@ -14,3 +14,12 @@ export function abrirSeccion(clave: string): HTMLElement {
   if (encabezado(clave).getAttribute('aria-expanded') === 'false') fireEvent.click(encabezado(clave))
   return seccion(clave)
 }
+
+/** «¿Qué producto es?»: toca el producto si está entre los parecidos; si no, lo busca por `buscar`. */
+export function elegirProducto(linea: string, id: string, buscar = ''): void {
+  const caja = document.querySelector(`[aria-label="Producto para ${linea}"]`) as HTMLElement
+  if (!caja.querySelector(`[data-producto="${id}"]`)) fireEvent.change(caja.querySelector('input') as HTMLInputElement, { target: { value: buscar } })
+  fireEvent.click(caja.querySelector(`[data-producto="${id}"]`) as HTMLElement)
+}
+/** «Es un gasto» · «Es un producto nuevo» · «Es un producto que ya existe» en el editor de una línea. */
+export const queEs = (linea: string, que: 'producto' | 'nuevo' | 'cuenta') => fireEvent.click(document.querySelector(`[data-editor="${linea}"] [data-que="${que}"]`) as HTMLElement)

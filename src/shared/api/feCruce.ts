@@ -7,7 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { parsearConciliacion, parsearGemelas, parsearPagoExactas, parsearUnionesApp, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type CruceAlDia,
-         type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
+         type PagoConFacturas, type ParGemelas, type ProveedorDelPago } from '../fe/cruce'
 
 const sb = supabase as unknown as SupabaseClient
 
@@ -92,6 +92,29 @@ export async function getCruceAlDia(local: string | null = null): Promise<Result
   if (c) return { ok: true, data: c }
   const r = await getConciliacion(local, 120)
   return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map(), errorUnir } } : r
+}
+
+/** Monto de cada pago y las facturas que cubre (vínculos vigentes), para decir si no coinciden. Solo lectura, por RLS (owner,
+ *  contador y manager de su local). null si no se pudo leer: la pantalla dice que no pudo comparar. */
+export async function getPagosConFacturas(movimientos: readonly string[]): Promise<Map<string, PagoConFacturas> | null> {
+  const ids = [...new Set(movimientos)].sort()
+  const m = new Map<string, PagoConFacturas>()
+  const n = (v: unknown) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v))
+  try {
+    for (let i = 0; i < ids.length; i += 50) {
+      const trozo = ids.slice(i, i + 50)
+      const [p, g] = await Promise.all([
+        sb.from('cash_movements').select('id, amount_crc, amount_usd').in('id', trozo),
+        sb.from('fe_pago_grupos').select('cash_movement_id, comprobante_id').eq('vigente', true).in('cash_movement_id', trozo),
+      ])
+      if (p.error || g.error) return null
+      for (const x of (p.data ?? []) as Record<string, unknown>[]) m.set(String(x.id), { crc: n(x.amount_crc), usd: n(x.amount_usd), comprobantes: [] })
+      for (const x of (g.data ?? []) as Record<string, unknown>[]) m.get(String(x.cash_movement_id))?.comprobantes.push(String(x.comprobante_id))
+    }
+    return m
+  } catch {
+    return null
+  }
 }
 
 /** «Es esta recepción» (elegir) o «Descartar» (con nota). La decisión queda con quién y cuándo. */

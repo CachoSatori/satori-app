@@ -47,6 +47,12 @@ const valor = (p: string) => screen.getByTestId(`valor-${p}`).textContent ?? ''
 beforeEach(() => { srv = servidorFalso(CRUDO); n = 0; reloj = 0; localStorage.clear() })
 afterEach(() => cleanup())
 
+/** «No está en este lugar» pide un segundo toque, en otra parte de la pantalla. */
+async function noEsta(u: ReturnType<typeof userEvent.setup>, boton: string, doble = false) {
+  await (doble ? u.dblClick : u.click)(screen.getByTestId(boton))
+  await u.click(screen.getByRole('button', { name: 'Sí, no está acá' }))
+}
+
 describe('302 · «No está en este lugar»', () => {
   it('cada producto sin número muestra las dos salidas; un toque contesta; se puede cambiar de idea; NO viaja como 0', async () => {
     const u = userEvent.setup()
@@ -55,9 +61,9 @@ describe('302 · «No está en este lugar»', () => {
     for (const p of ['p1', 'p2', 'p3']) { expect(screen.getByTestId(`no-hay-${p}`)).toBeTruthy(); expect(screen.getByTestId(`no-esta-${p}`)).toBeTruthy() }
     await numero(u, '4')                                        // p1
     expect(screen.queryByTestId('no-esta-p1')).toBeNull()        // con un número mayor que 0, no se ofrece
-    await u.click(screen.getByTestId('no-esta-p2'))
+    await noEsta(u, 'no-esta-p2')
     expect(valor('p2')).toMatch(/^No está acá/)
-    await u.click(screen.getByTestId('no-esta-p3'))
+    await noEsta(u, 'no-esta-p3')
     await u.click(screen.getByTestId('prod-p3'))                 // cambio de idea
     await numero(u, '7')
     expect(valor('p3')).toMatch(/^7/)
@@ -79,7 +85,7 @@ describe('302 · «No está en este lugar»', () => {
     expect(srv.recibidos).toHaveLength(0)
     expect(screen.queryByTestId('guardar-seguir')).toBeNull()    // no hay «guardar» completo mientras falte algo
     await u.click(screen.getByTestId('no-hay-p2'))
-    await u.click(screen.getByTestId('no-esta-p3'))
+    await noEsta(u, 'no-esta-p3')
     await u.click(screen.getByTestId('guardar-seguir'))
     await waitFor(() => expect(srv.recibidos).toHaveLength(1))
     expect(srv.recibidos[0].envio).toMatchObject({ no_esta: ['p3'] })
@@ -117,7 +123,7 @@ describe('302 · «No está en este lugar»', () => {
     expect(si().disabled).toBe(true)
     expect(screen.getByTestId('sin-responder').textContent).toMatch(/^Heladera ficticiaFalta responder 2\./)
     await u.click(screen.getByTestId('no-hay-p2'))
-    await u.click(screen.getByTestId('no-esta-p3'))
+    await noEsta(u, 'no-esta-p3')
     expect(si().disabled).toBe(false)
     await u.click(si())
     await waitFor(() => expect(srv.recibidos).toHaveLength(1))
@@ -145,7 +151,7 @@ describe('302 · «No está en este lugar»', () => {
     render(<ConteoFlujo fuente={fuente(alm)} />)
     await entrar(u)
     srv.senal(false)
-    await u.click(screen.getByTestId('no-esta-p1'))
+    await noEsta(u, 'no-esta-p1')
     await u.click(screen.getByTestId('guardar-seguir'))
     await u.click(screen.getByTestId('guardar-a-medias'))
     await waitFor(() => expect(alm.leer()).toHaveLength(1))
@@ -177,7 +183,7 @@ describe('302 · «No está en este lugar»', () => {
       cambiadas: [{ producto_id: 'p1', nombre: 'Ron ficticio', antes: 5 }] }) }
     render(<ConteoFlujo fuente={f} />)
     await entrar(u)
-    await u.click(screen.getByTestId('no-esta-p1'))
+    await noEsta(u, 'no-esta-p1')
     await u.click(screen.getByTestId('guardar-seguir'))
     await u.click(screen.getByTestId('guardar-a-medias'))
     expect(await screen.findByText(/habían contado 5; quedó «No está en este lugar»/)).toBeTruthy()
@@ -211,7 +217,7 @@ describe('302 · doble toque: el segundo nunca contesta otro producto', () => {
     expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
     await u.click(screen.getByRole('button', { name: 'Cambiar: Vino ficticio' }))
     expect(screen.getByTestId('respuesta-p2').textContent).toBe('Sin responder')
-    await u.click(screen.getByTestId('no-esta-p2'))
+    await noEsta(u, 'no-esta-p2')
     await u.click(screen.getByTestId('no-hay-p3'))
     expect(botones()).toEqual(antes)
     await u.click(screen.getByTestId('guardar-seguir'))
@@ -229,7 +235,7 @@ describe('302 · doble toque: el segundo nunca contesta otro producto', () => {
     await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
     await u.click(await screen.findByRole('button', { name: 'Terminar conteo de Barra' }))
     const antes = botones()
-    await u.dblClick(screen.getByTestId('no-esta-p2'))
+    await noEsta(u, 'no-esta-p2', true)
     expect(botones()).toEqual(antes)
     expect(screen.getByTestId('respuesta-p3').textContent).toBe('Sin responder')
   })

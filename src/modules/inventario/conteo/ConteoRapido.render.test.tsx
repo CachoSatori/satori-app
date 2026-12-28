@@ -234,7 +234,7 @@ describe('sin confirmar no se manda ni se termina', () => {
     expect([enviados.length, activo(), valor('a3')]).toEqual([0, 'prod-a3', '9 botella'])
   })
 
-  it.each([['abrir «Buscar»', () => toca(screen.getByRole('button', { name: /Buscar producto/ }))], ['contestar una fila', () => toca(id('no-esta-a3'))]])('%s mientras «Guardar» espera lo anula', async (_n, hacer) => {
+  it.each([['abrir «Buscar»', () => toca(screen.getByRole('button', { name: /Buscar producto/ }))], ['abrir «No está en este lugar»', () => toca(id('no-esta-a3'))], ['contestar una fila', () => toca(id('no-hay-a3'))]])('%s mientras «Guardar» espera lo anula', async (_n, hacer) => {
     await entrar()
     teclear('5'); toca('Listo ›'); toca(id('guardar-a-medias-ya')); hacer()
     for (const c of consultas) await c.contestar(BIEN)
@@ -370,7 +370,12 @@ describe('tablet horizontal: lista y teclado lado a lado', () => {
   })
   it('«No está en este lugar» del panel: vale para el producto activo, repetirlo no cambia nada, y no se ofrece con un número puesto', async () => {
     pantalla(true); await entrar()
-    toca(id('prod-a3')); toca(id('no-esta-teclado')); toca(id('no-esta-teclado'))
+    toca(id('prod-a3')); toca(id('no-esta-teclado'))
+    expect(borrador()?.a3).toBeUndefined()                                  // el primer toque solo pregunta, con el producto y el lugar
+    expect(screen.getByRole('dialog').textContent).toContain('¿Sacar Producto a3 de Heladera?')
+    toca('No'); expect([screen.queryByRole('dialog'), borrador()?.a3]).toEqual([null, undefined])
+    toca(id('no-esta-teclado')); toca('Sí, no está acá'); toca(id('no-esta-teclado'))
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect([activo(), borrador(), id('no-esta-teclado').getAttribute('aria-pressed')]).toEqual(['prod-a3', { a3: expect.objectContaining({ no_esta: true, cantidad: null }) }, 'true'])
     toca(id('prod-a1')); teclear('5'); expect((id('no-esta-teclado') as HTMLButtonElement).disabled).toBe(true)
   })

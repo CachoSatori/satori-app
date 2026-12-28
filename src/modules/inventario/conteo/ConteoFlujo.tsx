@@ -36,6 +36,7 @@ import { cerrado, noEntraron, sinMandar, type SinMandar } from './cierreLogica'
 import { useCierre } from './useCierre'
 import { conDistintos, esDistinto, sinMarcas, type Consulta, type Distintos } from './distintos'
 import { useAlLado } from './useAlLado'
+import { NoEsta } from './NoEsta'
 import './conteo.css'
 
 type R<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean }
@@ -590,12 +591,12 @@ function ConfirmarTerminar({ conCierre, area, lugares, frenos, onSi, onVolver, o
 const CuantosFaltan = ({ n }: { n: number }) => <span className="cnt-faltan cnt-cuantos" data-testid="cuantos-faltan">{n === 1 ? 'Falta 1 producto' : `Faltan ${n} productos`}</span>
 
 /** 302 · los dos toques de un producto sin número. Ninguno viene marcado; se marca el elegido. */
-function Salidas({ p, valor, onResponder }: { p: ProductoConteo; valor: ValorLinea; onResponder: (producto: string, v: ValorLinea) => void }) {
+function Salidas({ p, lugar, valor, onAbrir, onResponder }: { p: ProductoConteo; lugar: string; valor: ValorLinea; onAbrir?: () => void; onResponder: (producto: string, v: ValorLinea) => void }) {
   // quedan en su lugar después de contestar: un doble toque repite la MISMA respuesta, nunca contesta el producto de abajo
   return (
     <>
       <button type="button" className="cnt-salida" aria-pressed={valor.cantidad === 0} aria-label={`No hay (0): ${p.nombre}`} data-testid={`no-hay-${p.id}`} onClick={() => onResponder(p.id, NO_HAY)}>No hay (0)</button>
-      <button type="button" className="cnt-salida" aria-pressed={valor.no_esta === true} aria-label={`No está en este lugar: ${p.nombre}`} data-testid={`no-esta-${p.id}`} onClick={() => onResponder(p.id, NO_ESTA)}>No está en este lugar</button>
+      <NoEsta key={p.id} p={p} lugar={lugar} puesto={valor.no_esta === true} className="cnt-salida" etiqueta={`No está en este lugar: ${p.nombre}`} testid={`no-esta-${p.id}`} onAbrir={onAbrir} onSi={() => onResponder(p.id, NO_ESTA)} />
     </>
   )
 }
@@ -626,7 +627,7 @@ function SinResponder({ lugar, productos, valores, onResponder, onNumero }: {
             </span>
             <span className="cnt-salidas">
               <button type="button" className="cnt-salida" aria-label={`Poner número: ${p.nombre}`} onClick={() => onNumero(p.id)}>Poner número</button>
-              <Salidas p={p} valor={v} onResponder={onResponder} />
+              <Salidas p={p} lugar={lugar} valor={v} onResponder={onResponder} />
             </span>
           </li>
           )
@@ -1099,7 +1100,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
               )}
               {aceptaNoEsta && !buscando && (v.cantidad === null || v.cantidad === 0) && (
                 <span className="cnt-salidas">
-                  <Salidas p={p} valor={v} onResponder={responderAca} />
+                  <Salidas p={p} lugar={lugar.nombre} valor={v} onAbrir={() => setPorGuardar(null)} onResponder={responderAca} />
                 </span>
               )}
             </li>
@@ -1151,6 +1152,8 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
           (`cnt-al-lado`) va a la derecha de la lista y no tapa nada. */}
       <div className="cnt-hoja" ref={hojaRef} data-testid="hoja-conteo" hidden={buscando}>
         <div className="cnt-hoja-cuerpo">
+          {/* alto fijo lado a lado: con cualquier producto, pregunta o modo, los botones quedan en el mismo píxel */}
+          <div className="cnt-hoja-medio">
           {pregunta?.tipo === 'gramos' && (
             <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
               <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
@@ -1193,6 +1196,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
 
           {enTeclado && teclado && (
             <div className="cnt-teclado-caja" data-testid="teclado-caja" aria-busy={revisando}>
+              <div className={`cnt-teclado-cabeza${teclado.sumando ? ' sumando' : ''}`}>
               <div className="cnt-teclado-titulo">
                 <div className="cnt-teclado-producto">{enTeclado.nombre}{teclado.sumando && ' · sumar'}</div>
                 <span className="cnt-teclado-estado" role="status">{revisando ? 'Revisando…' : apurado ? 'Muy rápido: tecleá de nuevo' : ''}</span>
@@ -1203,6 +1207,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
                     {valorTexto(numeroQueSeVe(teclado, enTeclado))}</strong> <small>{enTeclado.unidad}</small>
                 </p>
               )}
+              </div>
               <Teclado texto={teclado.texto} fraccion={teclado.fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
                 intacto={teclado.cargado && !teclado.tecleado && !revisando}
                 onTecla={k => escribir(enTeclado, conTecla(teclado, k))} onFraccion={f => escribir(enTeclado, conFraccion(teclado, f))}
@@ -1212,13 +1217,14 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
                 onListo={listo} />
               {/* lado a lado, las dos salidas van acá y no en la fila: así nunca aparecen debajo del dedo que la tocó */}
               {alLado && aceptaNoEsta && (
-                <button type="button" className="cnt-accion cnt-no-esta" data-testid="no-esta-teclado" aria-pressed={valores[enTeclado.id]?.no_esta === true}
-                  disabled={teclado.sumando || (valores[enTeclado.id]?.cantidad ?? 0) > 0} onClick={() => responderAca(enTeclado.id, NO_ESTA)}>No está en este lugar</button>
+                <NoEsta key={enTeclado.id} p={enTeclado} lugar={lugar.nombre} puesto={valores[enTeclado.id]?.no_esta === true} className="cnt-accion cnt-no-esta" testid="no-esta-teclado"
+                  disabled={teclado.sumando || (valores[enTeclado.id]?.cantidad ?? 0) > 0} onAbrir={() => setPorGuardar(null)} onSi={() => responderAca(enTeclado.id, NO_ESTA)} />
               )}
             </div>
           )}
 
-          {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
+          </div>
+          {aviso && <div className="cnt-hoja-aviso"><Aviso tipo="atencion" titulo={aviso.texto} /></div>}
           <div className="cnt-pie cnt-pie-guardar">
             {aMedias && <button type="button" className="cnt-accion cnt-a-medias" disabled={enviando || revisando} data-testid="guardar-a-medias-ya"
               onClick={() => guardarYSeguir(true)}>Guardar a medias <small>{faltan.length === 1 ? 'falta 1' : `faltan ${faltan.length}`}</small></button>}

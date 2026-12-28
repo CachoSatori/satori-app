@@ -158,6 +158,45 @@ describe('Conteo · un toque en camino no contesta ni abre otra cosa', () => {
     expect(valor('a3')).toBe('0 botella')
   })
 
+  // El dedo que se corre: el segundo toque cae a 40 px, en otro botón. `clientX/Y` como los manda un dedo.
+  const dedo = (n: string, x: number, y: number) => fireEvent.click(boton(n), { clientX: x, clientY: y })
+  it.each([60, 200, 400, 650])('«Listo» y a los %i ms otro botón a 40 px: no contesta por el producto que recién apareció', async ms => {
+    await entrar(0)
+    await toca('5'); dedo('Listo ›', 300, 400); await pasa(ms)
+    dedo('½', 300, 360); await pasa(0); dedo('No hay (0)', 270, 400); await pasa(0)
+    expect([activo(), valor('a2')]).toEqual(['prod-a2', '— botella'])
+    await pasa(700); dedo('½', 300, 360); expect(valor('a2')).toBe('½ botella')      // después de la pausa, sí
+  })
+  it('lejos del dedo no hay espera: «Listo» y enseguida una tecla a 120 px', async () => {
+    await entrar(0)
+    await toca('5'); dedo('Listo ›', 300, 400); await pasa(50); dedo('7', 200, 300)
+    expect(valor('a2')).toBe('7 botella')
+  })
+  it('la pregunta que se cerró con el toque: el segundo no teclea en lo que quedó debajo', async () => {
+    await entrar(0)
+    await toca('4'); await toca('0'); await toca('Listo ›', 500)
+    fireEvent.click(screen.getByTestId('prod-a1')); await pasa(500)
+    dedo('Sí, son 40', 200, 200); await pasa(500); dedo('4', 210, 210)
+    expect([activo(), valor('a2')]).toEqual(['prod-a2', '— botella'])
+  })
+  it('dos dedos: el que se apoyó con un producto y se levanta con otro no contesta', async () => {
+    await entrar(0)
+    const abajo = (n: string, pointerId: number, isPrimary: boolean) => fireEvent(boton(n), new PointerEvent('pointerdown', { bubbles: true, pointerId, isPrimary }))
+    const arriba = (n: string, pointerId: number) => fireEvent(boton(n), new PointerEvent('click', { bubbles: true, cancelable: true, pointerId }))
+    await toca('5')
+    abajo('No hay (0)', 1, true); abajo('Listo ›', 2, false); arriba('Listo ›', 2); await pasa(800)
+    expect(activo()).toBe('prod-a2')
+    arriba('No hay (0)', 1); await pasa(700)
+    expect([activo(), valor('a2')]).toEqual(['prod-a2', '— botella'])
+    abajo('No hay (0)', 3, true); arriba('No hay (0)', 3)
+    expect(valor('a2')).toBe('0 botella')
+  })
+  it('un estante vacío, a propósito: «No hay (0)» cada medio segundo contesta de a uno', async () => {
+    await entrar(0)
+    for (let i = 0; i < 3; i++) await toca('No hay (0)', 500)
+    expect(['a1', 'a2', 'a3'].map(valor)).toEqual(['0 botella', '0 botella', '0 botella'])
+  })
+
   it('doble toque al abrir un lugar: el segundo no teclea, no abre otro producto ni guarda', async () => {
     abrir(0)
     await pasa(0)

@@ -4,6 +4,8 @@
  * dueño y contador, D-RI-5) y, si la ficha y la compra usan medidas distintas, el dato para convertir. Una línea = un «Sí» =
  * un envío que se deshace solo; nada va en lote. La línea confirmada queda en su lugar, con «Deshacer».
  * Se puede tocar el «Sí» de otra sin esperar: queda en la cola con lo que se veía y sale cuando termina la anterior.
+ * Por eso nada se mueve bajo el dedo: la confirmada conserva su alto, los avisos flotan abajo sin ocupar lugar y, si la lista
+ * cambió al releer, se corrige el desplazamiento (`anclar`). Un toque con el dedo justo después de un cambio no cuenta (`siRecien`).
  *
  *  · Tocar «Sí» o editar fija lo que se estaba viendo: releer la lista no lo cambia por otra sugerencia (`Eleccion`).
  *  · Cada lectura pasa por `reconciliar`: lo que otra persona tocó, un producto que cambió de medida o una sugerencia que ya
@@ -14,10 +16,11 @@
  *  · Salir no pierde nada: lo elegido queda en `borrador.ts`. Los envíos en duda y los cancelados, además, en el aparato: se
  *    anotan antes de mandar y sobreviven a cerrar la app.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type React from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { misLocales } from '../../../shared/api/invConteo'
 import {
-  deshacerLigado, leerIngredientes, leerProductosDe, leerVinculos, ligarLote, preguntar, retirarPregunta, type DatosIngredientes,
+  deshacerLigado, leerIngredientes, leerPreguntas, leerProductosDe, leerVinculos, ligarLote, preguntar, retirarPregunta, type DatosIngredientes,
 } from '../../../shared/api/recetarioIngredientes'
 import AvisoEnDuda from '../envio/AvisoEnDuda'
 import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
@@ -25,7 +28,7 @@ import { fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, type Borrad
 import FilaLigar from './FilaLigar'
 import {
   aprovechaDistinto, buscarNombre, cambiadosDespues, cambioDe, comoSeCompra, conOrigen, cuentaDe, edicionDe, filaEnvio, fraseDeshacer, fraseLote, huellas, juegoDeHoy, listaDe, mismaEdicion, motivoTexto,
-  numero, pisados, quienCambio, reconciliar, recordar, revisar, SECCIONES, vigentesDe,
+  numero, pisados, quienCambio, reconciliar, recordar, respondidas, revisar, SECCIONES, vigentesDe,
   type AreaPregunta, type Edicion, type Eleccion, type FilaIngrediente, type Lectura as LecturaBase, type Producto, type ResultadoLote, type Seccion, type TipoPregunta, type Vinculo,
 } from './ingredientesLogica'
 import './ingredientes.css'
@@ -33,6 +36,8 @@ import './ingredientes.css'
 /** Un envío cancelado que entra lo hace en segundos: se mira cada tanto, por un rato. */
 export const VIGILAR_CADA_MS = 15_000
 export const VIGILAR_HASTA_MS = 180_000
+/** Lo que tarda una persona en darse cuenta de que algo se movió. */
+export const RECIEN_MS = 500
 const nuevoId = () => crypto.randomUUID()
 const cuando = (iso: string) => {
   try { return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) } catch { return '' }
@@ -82,7 +87,7 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
   )
 }
 
-interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; quieto?: boolean; /** Ya se sabe que entró este lote y solo falta releer la lista. */ faltaReleer?: string }
+interface Aviso { tipo: 'ok' | 'error'; texto: string; detalle?: string[]; deshacer?: string; /** Ya se sabe que entró este lote y solo falta releer la lista. */ faltaReleer?: string }
 type Lectura = DatosIngredientes & Pick<LecturaBase, 'revisados'>
 type Ocupado = 'mandando' | 'comprobando' | 'otro'
 
@@ -94,7 +99,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   const borrador = useCallback(() => leerBorrador(usuario, local), [usuario, local])
   const [copia, setCopia] = useState<Borrador>(borrador)
   const guardar = useCallback((x: Partial<Borrador>) => { guardarBorrador(usuario, local, x); setCopia(leerBorrador(usuario, local)) }, [usuario, local])
-  const [retomadas, setRetomadas] = useState<readonly string[]>(() => sinMandar(borrador()))
+  const [retomadas] = useState<readonly string[]>(() => sinMandar(borrador()))
   const [nota, setNota] = useState<string[]>([])
   const [busca, setBusca] = useState('')
   const [aviso, setAviso] = useState<Aviso | null>(null)
@@ -114,11 +119,38 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   const vivo = useRef(true)
   const pedido = useRef(0)
   const datosRef = useRef<Lectura | null>(null)
-  const cartel = useRef<HTMLDivElement>(null)
-  // la línea que se tocó puede estar lejos y el aviso está arriba: se lo trae a la vista, para que nadie se pierda un error
-  useEffect(() => { if (aviso && !aviso.quieto) cartel.current?.scrollIntoView?.({ block: 'center' }) }, [aviso])
-  const seDuda = copia.envio !== null && ocupado === null
-  useEffect(() => { if (seDuda) cartel.current?.scrollIntoView?.({ block: 'center' }) }, [seDuda])
+  const lista = useRef<HTMLDivElement>(null)
+  const cartelDesde = useRef(0)
+  /** La última línea que se tocó: las que hay que cuidar que no se muevan son las que le siguen. */
+  const tocada = useRef<string | null>(null)
+  const movida = useRef(0)
+  const antes = useRef<{ id: string; y: number }[] | null>(null)
+  const lineas = () => [...(lista.current?.querySelectorAll<HTMLElement>('[data-linea]') ?? [])].map(el => ({ id: el.dataset.linea!, r: el.getBoundingClientRect() }))
+  const altoDe = (id: string) => lineas().find(x => x.id === id)?.r.height ?? 0
+  /** Justo antes de cambiar la lista: dónde están las líneas a la vista (las que siguen a la tocada; si no hay, todas). */
+  const anclar = useCallback(() => {
+    const todas = lineas()
+    const seVen = (xs: typeof todas) => xs.filter(x => x.r.bottom > 0 && x.r.top < window.innerHeight)
+    const k = todas.findIndex(x => x.id === tocada.current)
+    const siguen = k < 0 ? [] : seVen(todas.slice(k + 1))
+    antes.current = (siguen.length > 0 && seVen([todas[k]]).length > 0 ? siguen : seVen(todas)).map(x => ({ id: x.id, y: x.r.top + window.scrollY }))   // en la página: si alguien desplaza en el medio, no se le deshace
+  }, [])
+  useLayoutEffect(() => {
+    const viejas = antes.current; antes.current = null
+    if (!viejas || viejas.length === 0) return
+    const ahora = new Map(lineas().map(x => [x.id, x.r.top + window.scrollY]))
+    // la del medio: una línea que se mudó de grupo no arrastra a las demás
+    const difs = viejas.flatMap(v => (ahora.has(v.id) ? [ahora.get(v.id)! - v.y] : [])).sort((a, b) => a - b)
+    const dif = difs[Math.floor(difs.length / 2)] ?? 0
+    if (difs.length < viejas.length || difs.some(x => Math.abs(x) > 1)) movida.current = performance.now()
+    if (Math.abs(dif) > 0.5) window.scrollBy(0, dif)
+  }, [datos])
+  // un cartel nuevo aparece donde quizás ya iba un dedo
+  useLayoutEffect(() => { cartelDesde.current = performance.now() }, [aviso, nota, duda, error, enLinea])
+  /** Un toque con el dedo o el mouse (`detail`; el teclado no apunta a un lugar) apenas cambió lo que hay ahí: no cuenta. */
+  const siRecien = (e: React.MouseEvent, donde: 'lista' | 'cartel') => {
+    if (e.detail > 0 && performance.now() - (donde === 'lista' ? movida : cartelDesde).current < RECIEN_MS) { e.preventDefault(); e.stopPropagation() }
+  }
 
   const puedeAprovecha = rol === 'owner' || rol === 'contador'
   const empezar = (que: Ocupado) => {
@@ -182,10 +214,10 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       ...(x.cambiaron.length > 0 ? [`La sugerencia cambió al releer la lista: ${lista(x.cambiaron)}. Mirala antes de tocar «Sí».`] : []),
     ]
     datosRef.current = d
-    setError(null); setDatos(d)
+    anclar(); setError(null); setDatos(d)
     if (dice.length > 0) setNota(y => [...y, ...dice])
     return d
-  }, [local, borrador, guardar, nombre])
+  }, [local, borrador, guardar, nombre, anclar])
 
   /** Resuelve el envío en duda: lo manda (la primera vez o de nuevo, siempre igual) o solo comprueba si entró. true = entró y no hay nada que mirar. */
   async function resolver(p: Envio, como: typeof mandarEnvio | typeof comprobarEnvio, seccion: Seccion | null = null): Promise<boolean> {
@@ -222,6 +254,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       }
       const suyos = [...p.ediciones.values()].flatMap(e => e.productos.map(y => y.id))
       const otro = suyos.flatMap(k => { const y = antes?.productos.find(q => q.id === k); return (y && cambioDe(y, d.productos.find(q => q.id === k))) ?? [] })[0]
+      const contesto = p.filas.map(f => f.insumo_id).find(k => antes && respondidas(antes.preguntas, k) !== respondidas(d.preguntas, k))
+      if (contesto) { setAviso({ tipo: 'error', texto: `No se mandó de nuevo: el jefe contestó por ${nombre(contesto)} mientras tanto. Si va igual, tocá «Mandar de nuevo»; si no, cancelá el envío.` }); return }
       if (otro) { setAviso({ tipo: 'error', texto: `No se mandó de nuevo: ${otro}. Si va igual, tocá «Mandar de nuevo»; si no, cancelá el envío.` }); return }
       setOcupadoAca('mandando')
       await resolver(p, mandarEnvio)
@@ -231,7 +265,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     const p = borrador().envio
     if (!p || !empezar('otro')) return
     guardar({ envio: null, cancelados: [...borrador().cancelados, { ...p, en: Date.now() }] })
-    setAviso({ tipo: 'ok', quieto: true, texto: 'Envío cancelado: ya podés cambiarlo. Si igual llega tarde, te lo digo acá.' })
+    setAviso({ tipo: 'ok', texto: 'Envío cancelado: ya podés cambiarlo. Si igual llega tarde, te lo digo acá.' })
     try { await cargar() } finally { terminar() }
   }
   const olvidarCancelado = (lote: string) => guardar({ cancelados: borrador().cancelados.filter(c => c.lote !== lote) })
@@ -294,10 +328,10 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     const id = f.ing.id; const visto = edicion(f); const corre = cola.current.length > 0
     if (!visto || !revisar(f.ing, visto, productos).ok || cola.current.some(x => x.id === id) || (!corre && (borrador().envio || !empezar('mandando')))) return
     elegir([[id, { edicion: visto }]])   // queda fijo desde el toque: lo que proponga una lista nueva no lo cambia
-    cola.current.push({ id, seccion: f.seccion, visto, productos: visto.productos.map(x => productos.get(x.id)!) })
+    cola.current.push({ id, seccion: f.seccion, visto, productos: visto.productos.map(x => productos.get(x.id)!), respuestas: respondidas(datos!.preguntas, id), propuesta: mismaEdicion(visto, f.propuesta) })
     setEnEspera(new Set(cola.current.map(x => x.id)))
     if (corre) return
-    setAviso(null); setNota([]); setRetomadas([]); setVoz('')
+    setAviso(null); setNota([]); setVoz('')
     try {
       // de a una y en orden; ante cualquier cosa que haya que mirar se frena, y lo que faltaba no sale sin otro toque
       while (cola.current.length > 0) {
@@ -316,11 +350,15 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     } finally { cola.current = []; if (vivo.current) setEnEspera(new Set()); terminar() }
   }
   /** true = quedó confirmada y no hay nada que mirar. */
-  async function mandar({ id, seccion, visto, productos: vistos }: EnCola): Promise<boolean> {
-    const [d, ahora] = await Promise.all([cargar({ soloVinculos: true }), leerProductosDe(local, vistos.map(p => p.id))])
+  async function mandar({ id, seccion, visto, productos: vistos, respuestas, propuesta }: EnCola): Promise<boolean> {
+    const [d, ahora, qs] = await Promise.all([cargar({ soloVinculos: true }), leerProductosDe(local, vistos.map(p => p.id)), leerPreguntas(local)])
     if (!vivo.current) return false   // salió antes de mandar: lo elegido sigue en el borrador
-    if (!d || !ahora) { setAviso({ tipo: 'error', texto: `No se pudo releer la lista. No se confirmó ${nombre(id)}: probá de nuevo.` }); return false }
+    if (!d || !ahora || !qs.ok) { setAviso({ tipo: 'error', texto: `No se pudo releer la lista. No se confirmó ${nombre(id)}: probá de nuevo.` }); return false }
     const cambio = vistos.flatMap(p => cambioDe(p, ahora.find(x => x.id === p.id)) ?? [])
+    if (respondidas(qs.dato, id) !== respuestas) {
+      cambio.unshift('el jefe contestó mientras tanto')
+      if (propuesta) elegir([[id, null]])   // que la línea muestre lo que dijo, no lo de antes
+    }
     if (cambio.length > 0) await cargar()   // que la línea muestre cómo está ahora
     if (!vivo.current) return false
     if (cambio.length > 0 || !mismaEdicion(borrador().elecciones.get(id)?.edicion ?? null, visto)) {
@@ -335,6 +373,10 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
   /** Lo que pasó con cada fila. */
   async function contar(r: ResultadoLote, p: Envio, seccion: Seccion | null): Promise<boolean> {
     const visto = borrador().visto ?? new Map<string, string>()
+    const id = p.filas[0].insumo_id
+    const enLugar = seccion !== null && !r.repetido && r.ligados === 1
+    // antes de releer: así la línea pasa de una forma a la otra de una sola vez, con el mismo alto
+    if (enLugar) { const alto = altoDe(id); setHechas(m => new Map(m).set(id, { lote: r.lote, seccion, detalle: [], alto })) }
     const d = await cargar({ contado: r, soloVinculos: !r.filas.some(f => f.resultado === 'rechazado') })   // si la base no lo quiso, se relee todo: que se vea por qué
     if (!vivo.current) return false
     nombresLote.current.set(p.lote, p.filas.map(f => nombres.current.get(f.insumo_id) ?? ''))
@@ -342,6 +384,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       setAviso({ tipo: 'error', texto: 'Se confirmó y después alguien lo deshizo: no quedó. Si va igual, tocá de nuevo.' })
       return false
     }
+    const cual = p.filas.length === 1 ? nombre(id) : undefined
     const malas = r.filas.filter(f => f.resultado === 'rechazado')
     const encima = pisados(r.filas, visto)
     const distinto = d ? aprovechaDistinto(p.ediciones, p.lote, d.vinculos) : []
@@ -356,17 +399,16 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
     ]
     if (!d) {
       // Entró, pero no se pudo releer: un solo cartel. Las filas siguen fijas hasta ver cómo quedó.
-      setAviso({ tipo: r.ligados + r.yaEstaban === 0 ? 'error' : 'ok', detalle, faltaReleer: r.lote, texto: `${fraseLote(r)} Falta releer la lista: hasta entonces quedan fijos.` })
+      setAviso({ tipo: r.ligados + r.yaEstaban === 0 ? 'error' : 'ok', detalle, faltaReleer: r.lote, texto: `${fraseLote(r, cual)} Falta releer la lista: hasta entonces ${cual ? 'queda fijo' : 'quedan fijos'}.` })
       return false
     }
-    if (seccion && !r.repetido && quedan === 1 && malas.length === 0) {
+    if (enLugar && quedan === 1) {
       // todo bien: lo dice la línea, en su lugar, sin mover la pantalla
-      const id = p.filas[0].insumo_id
-      setHechas(m => new Map(m).set(id, { lote: r.lote, seccion, detalle })); setAviso(null); setVoz(`${nombre(id)}: confirmado.`)
+      setHechas(m => { const h = m.get(id); return h ? new Map(m).set(id, { ...h, detalle }) : m }); setAviso(null); setVoz(`${nombre(id)}: confirmado.`)
       return true
     }
     setAviso({ tipo: quedan + r.yaEstaban === 0 ? 'error' : 'ok', detalle, deshacer: quedan > 0 ? r.lote : undefined,
-      texto: (r.repetido ? 'Lo que mandaste sí llegó: ' : '') + fraseLote(r)
+      texto: (r.repetido ? 'Lo que mandaste sí llegó: ' : '') + fraseLote(r, cual)
         + (despues.length > 0 ? ` Ojo: ${quedan === 0 ? 'ya no vale lo tuyo' : despues.length === 1 ? '1 ya cambió después' : `${despues.length} ya cambiaron después`} (abajo).` : '') })
     return false
   }
@@ -396,7 +438,7 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
       if (!vivo.current) return
       if (r.ok || !r.red) idsPregunta.current.delete(k)
       if (!r.ok) { setAviso({ tipo: 'error', texto: r.error }); return }
-      setAviso({ tipo: 'ok', quieto: true, texto: r.dato.yaEstaba ? 'Esa pregunta ya estaba hecha: falta que la contesten.' : `Pregunta guardada para el jefe de ${area === 'barra' ? 'Barra' : 'Cocina'}. Lo que conteste vuelve acá como sugerencia.` })
+      setAviso({ tipo: 'ok', texto: r.dato.yaEstaba ? 'Esa pregunta ya estaba hecha: falta que la contesten.' : `Pregunta guardada para el jefe de ${area === 'barra' ? 'Barra' : 'Cocina'}. Lo que conteste vuelve acá como sugerencia.` })
       await cargar()
     } finally { terminar() }
   }
@@ -413,8 +455,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
 
   const enLista = new Map(datos.ingredientes.map((i, n) => [i.id, n]))
   // las confirmadas acá que siguen valiendo: si alguien la cambió o se deshizo, ya no es la de ese envío
-  const hechasDe = (s: Seccion) => [...hechas].filter(([id, h]) => h.seccion === s && enLista.has(id) && !cambiando.has(id) && datos.vinculos.ingredientes.some(v => v.insumoId === id && v.lote === h.lote))
-    .map(([id, h]) => ({ id, h, ing: datos.ingredientes[enLista.get(id)!] }))
+  const valen = new Map([...hechas].filter(([id, h]) => enLista.has(id) && !cambiando.has(id) && datos.vinculos.ingredientes.some(v => v.insumoId === id && v.lote === h.lote)))
+  const hechasDe = (s: Seccion) => [...valen].filter(([, h]) => h.seccion === s).map(([id, h]) => ({ id, h, ing: datos.ingredientes[enLista.get(id)!] }))
   const visibles = busca.trim() ? new Set(buscarNombre(datos.ingredientes.concat(filas.map(f => f.ing)), busca).map(x => x.id)) : null
   const seVe = (id: string) => !visibles || visibles.has(id)
   const lotes = datos.vinculos.lotes.filter(l => l.tipo === 'ingredientes' && l.ligados > 0)
@@ -431,11 +473,66 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
         {sinProducto > 0 && datos.conVenta === null && ' Cuánta venta frena cada uno: sin comprobar. Van por cuántas fichas los llevan.'}
       </p>
       {!puedeAprovecha && <p className="ing-nota">«Se aprovecha» lo cargan el dueño y el contador.</p>}
+      {retomadas.length > 0 && <p role="status" data-testid="ing-retomadas" className="ing-nota">{siguenSin === 0 ? 'Ya no queda nada de lo que habías elegido antes.'
+        : `Seguís donde habías quedado: tenés ${siguenSin === 1 ? '1 ingrediente elegido' : `${siguenSin} ingredientes elegidos`} sin confirmar.`}</p>}
+      <input type="search" className="ing-campo ing-buscar" aria-label="Buscar ingrediente" placeholder="🔍 Buscar ingrediente" value={busca} onChange={e => setBusca(e.target.value)} />
+
+      <p role="status" className="ing-voz">{voz}</p>
+      <div ref={lista} onClickCapture={e => siRecien(e, 'lista')} onPointerDownCapture={e => { tocada.current = (e.target as Element).closest<HTMLElement>('[data-linea]')?.dataset.linea ?? null }}>
+      {SECCIONES.map(s => {
+        // la que quedó sin un dato no aparece además en «Ya confirmados, falta un dato»: correría las de abajo
+        const fs = filas.filter(f => f.seccion === s.id && !valen.has(f.ing.id) && seVe(f.ing.id))
+        const hs = hechasDe(s.id).filter(h => seVe(h.id))
+        if (fs.length + hs.length === 0) return null
+        const orden = (id: string) => enLista.get(id) ?? -1
+        const lineas = [...fs.map(f => ({ id: f.ing.id, f, hecha: null })), ...hs.map(h => ({ id: h.id, f: null, hecha: h }))].sort((a, b) => orden(a.id) - orden(b.id))
+        return (
+          <section key={s.id} data-testid={`seccion-${s.id}`} aria-label={s.titulo} className="ing-seccion">
+            <h3>{s.titulo} · {fs.length}</h3>
+            <p className="ing-nota">{s.nota}</p>
+            <ul className="ing-lista">
+              {lineas.map(({ id, f, hecha }) => (hecha ? (
+                <FilaHecha key={`hecha-${id}`} id={id} alto={hecha.h.alto} nombre={hecha.ing.nombre} detalle={hecha.h.detalle} productos={productos} sinSenal={bloqueado}
+                  juego={juegoDeHoy(datos.vinculos.ingredientes.filter(v => v.insumoId === id), datos.vinculos.hoy)} onDeshacer={() => void deshacer(hecha.h.lote)} />
+              ) : f && (
+                <FilaLigar key={id} f={f} e={edicion(f)} cambio={elecciones.get(id)?.cambio === true} productos={productos} lista={datos.productos} mandando={mandando === id} enEspera={enEspera.has(id)}
+                  puedeAprovecha={puedeAprovecha} ocupado={(quieto && ocupado !== 'mandando') || mandando === id || enEspera.has(id) || fijas.has(id)} enDuda={fijas.has(id) && mandando !== id} sinSenal={bloqueado} sinSi={ocupado === 'mandando' ? !enLinea : bloqueado}
+                  onConfirmar={() => void confirmar(f)} onEditar={e => editar(f, e)}
+                  onPreguntar={(a, t, p) => void pedirAlJefe(f, a, t, p)} onRetirar={x => void retirar(x)}
+                  onCancelar={cambiando.has(id) ? () => soltar([id]) : undefined} />
+              )))}
+            </ul>
+          </section>
+        )
+      })}
+      </div>
+      {total === 0 && <p>Las fichas todavía no tienen ingredientes: cuando los tengan, aparecen acá.</p>}
+      {total > 0 && filas.length === 0 && <p>Todos los ingredientes de las fichas tienen su producto y no falta ningún dato.</p>}
+      {filas.length > 0 && visibles && !filas.some(f => visibles.has(f.ing.id)) && <p>Ninguno de los que faltan se llama así. Puede estar en «Ya confirmados».</p>}
+
+      <YaLigados vinculos={datos.vinculos.ingredientes} hoy={datos.vinculos.hoy} productos={productos} busca={busca}
+        ocultar={new Set(filas.map(f => f.ing.id).filter(id => !valen.has(id)))} ocupado={quieto} onCambiar={id => { guardar({ cambiando: new Set([...cambiando, id]) }); setIrACambiar(n => n + 1) }} />
+
+      {lotes.length > 0 && (
+        <details data-testid="ing-lotes" className="ing-seccion">
+          <summary><h3>Lo último que se confirmó (30 días) · {lotes.length}</h3></summary>
+          <ul className="ing-lista">
+            {lotes.map(l => {
+              const quienes = [...new Set(datos.vinculos.ingredientes.filter(v => v.lote === l.id).map(v => v.insumo))]
+              return (
+                <li key={l.id} className="ing-lote">
+                  <span>{cuando(l.hechoEn)} · {quienes.length > 0 ? quienes.join(', ') : l.ligados === 1 ? '1 ingrediente' : `${l.ligados} ingredientes`}{l.yo ? ' · lo hiciste vos' : ''}</span>
+                  {(l.yo || puedeAprovecha) && <button type="button" className="ing-btn" disabled={bloqueado} onClick={() => void deshacer(l.id)}>Deshacer</button>}
+                </li>
+              )
+            })}
+          </ul>
+        </details>
+      )}
+      <div className="ing-carteles" data-testid="ing-carteles" onClickCapture={e => siRecien(e, 'cartel')}><div>
       {!enLinea && <p role="status" className="ing-aviso error">Sin señal: ves la última lista. Confirmar, deshacer y preguntar esperan la señal.</p>}
       {error && enLinea && !aviso?.faltaReleer && <Fallo texto={`${error} Lo que ves es la última lista.`} onReintentar={() => void (borrador().envio ? comprobar() : cargar())} />}
-      {siguenSin > 0 && <p role="status" data-testid="ing-retomadas" className="ing-nota">Seguís donde habías quedado: tenés {siguenSin === 1 ? '1 ingrediente elegido' : `${siguenSin} ingredientes elegidos`} sin confirmar.</p>}
       {nota.length > 0 && <div role="status" data-testid="ing-nota" className="ing-aviso error"><div>{nota.map((t, i) => <p key={i} style={{ margin: 0 }}>{t}</p>)}</div></div>}
-      <div ref={cartel}>
       {copia.envio && ocupado !== 'mandando' && aviso?.faltaReleer !== copia.envio.lote && (
         <AvisoEnDuda cuantos={copia.envio.filas.length} duda={duda?.lote === copia.envio.lote ? duda.que : 'sin_saber'} comprobando={ocupado === 'comprobando'} cual={copia.envio.filas.length === 1 ? nombreDe(copia.envio.filas[0].insumo_id) : undefined} bloqueado={quieto || !enLinea} clase="ing-aviso error" claseBoton="ing-btn"
           onComprobar={() => void comprobar()} onReintentar={() => void reintentar()} onCancelar={() => void cancelar()} />
@@ -457,58 +554,8 @@ function DelLocal({ local, rol, usuario, onOcupado }: { local: string; rol: stri
           {aviso.deshacer && <button type="button" className="ing-btn" disabled={bloqueado} onClick={() => void deshacer(aviso.deshacer!)}>Deshacer</button>}
         </div>
       )}
-      </div>
-      <input type="search" className="ing-campo ing-buscar" aria-label="Buscar ingrediente" placeholder="🔍 Buscar ingrediente" value={busca} onChange={e => setBusca(e.target.value)} />
-
-      <p role="status" className="ing-voz">{voz}</p>
-      {SECCIONES.map(s => {
-        const fs = filas.filter(f => f.seccion === s.id && seVe(f.ing.id))
-        const hs = hechasDe(s.id).filter(h => seVe(h.id))
-        if (fs.length + hs.length === 0) return null
-        const orden = (id: string) => enLista.get(id) ?? -1
-        const lineas = [...fs.map(f => ({ id: f.ing.id, f, hecha: null })), ...hs.map(h => ({ id: h.id, f: null, hecha: h }))].sort((a, b) => orden(a.id) - orden(b.id))
-        return (
-          <section key={s.id} data-testid={`seccion-${s.id}`} aria-label={s.titulo} className="ing-seccion">
-            <h3>{s.titulo} · {fs.length}</h3>
-            <p className="ing-nota">{s.nota}</p>
-            <ul className="ing-lista">
-              {lineas.map(({ id, f, hecha }) => (hecha ? (
-                <FilaHecha key={`hecha-${id}`} nombre={hecha.ing.nombre} detalle={hecha.h.detalle} productos={productos} sinSenal={bloqueado}
-                  juego={juegoDeHoy(datos.vinculos.ingredientes.filter(v => v.insumoId === id), datos.vinculos.hoy)} onDeshacer={() => void deshacer(hecha.h.lote)} />
-              ) : f && (
-                <FilaLigar key={id} f={f} e={edicion(f)} cambio={elecciones.get(id)?.cambio === true} productos={productos} lista={datos.productos} mandando={mandando === id} enEspera={enEspera.has(id)}
-                  puedeAprovecha={puedeAprovecha} ocupado={(quieto && ocupado !== 'mandando') || mandando === id || enEspera.has(id) || fijas.has(id)} enDuda={fijas.has(id) && mandando !== id} sinSenal={bloqueado} sinSi={ocupado === 'mandando' ? !enLinea : bloqueado}
-                  onConfirmar={() => void confirmar(f)} onEditar={e => editar(f, e)}
-                  onPreguntar={(a, t, p) => void pedirAlJefe(f, a, t, p)} onRetirar={x => void retirar(x)}
-                  onCancelar={cambiando.has(id) ? () => soltar([id]) : undefined} />
-              )))}
-            </ul>
-          </section>
-        )
-      })}
-      {total === 0 && <p>Las fichas todavía no tienen ingredientes: cuando los tengan, aparecen acá.</p>}
-      {total > 0 && filas.length === 0 && <p>Todos los ingredientes de las fichas tienen su producto y no falta ningún dato.</p>}
-      {filas.length > 0 && visibles && !filas.some(f => visibles.has(f.ing.id)) && <p>Ninguno de los que faltan se llama así. Puede estar en «Ya confirmados».</p>}
-
-      <YaLigados vinculos={datos.vinculos.ingredientes} hoy={datos.vinculos.hoy} productos={productos} busca={busca}
-        ocultar={new Set(filas.map(f => f.ing.id))} ocupado={quieto} onCambiar={id => { guardar({ cambiando: new Set([...cambiando, id]) }); setIrACambiar(n => n + 1) }} />
-
-      {lotes.length > 0 && (
-        <details data-testid="ing-lotes" className="ing-seccion">
-          <summary><h3>Lo último que se confirmó (30 días) · {lotes.length}</h3></summary>
-          <ul className="ing-lista">
-            {lotes.map(l => {
-              const quienes = [...new Set(datos.vinculos.ingredientes.filter(v => v.lote === l.id).map(v => v.insumo))]
-              return (
-                <li key={l.id} className="ing-lote">
-                  <span>{cuando(l.hechoEn)} · {quienes.length > 0 ? quienes.join(', ') : l.ligados === 1 ? '1 ingrediente' : `${l.ligados} ingredientes`}{l.yo ? ' · lo hiciste vos' : ''}</span>
-                  {(l.yo || puedeAprovecha) && <button type="button" className="ing-btn" disabled={bloqueado} onClick={() => void deshacer(l.id)}>Deshacer</button>}
-                </li>
-              )
-            })}
-          </ul>
-        </details>
-      )}
+      {(nota.length > 0 || (aviso && !aviso.faltaReleer)) && <button type="button" className="ing-btn" onClick={() => { setNota([]); setAviso(a => (a?.faltaReleer ? a : null)) }}>Cerrar el aviso</button>}
+      </div></div>
     </div>
   )
 }
@@ -519,22 +566,23 @@ const tardios = (d: Lectura, b: Pick<Borrador, 'cancelados'>) => b.cancelados.fl
 })
 
 /** Un «Sí» tocado: lo que se veía en ese momento, con sus productos como estaban. */
-interface EnCola { id: string; seccion: Seccion; visto: Edicion; productos: readonly Producto[] }
-interface Hecha { lote: string; seccion: Seccion; detalle: string[] }
+interface EnCola { id: string; seccion: Seccion; visto: Edicion; productos: readonly Producto[]; respuestas: string; /** Era la propuesta, sin tocar. */ propuesta: boolean }
+/** `alto`: el que tenía la línea, para que las de abajo no suban. */
+interface Hecha { lote: string; seccion: Seccion; detalle: string[]; alto: number }
 const loQueVale = (juego: readonly Vinculo[], productos: ReadonlyMap<string, Producto>) => juego.map(v => {
   const p = productos.get(v.productoId ?? '')
   return v.destino === 'no_se_compra' ? 'no se compra' : `${v.producto ?? ''}${p ? ` (${comoSeCompra(p)})` : ''} · se aprovecha ${numero(v.rendimiento * 100)} %${v.revisado ? '' : ', sin revisar'}`
 }).join(' + ')
 
 /** La línea recién confirmada: qué quedó en la base, y «Deshacer». */
-function FilaHecha({ nombre, detalle, juego, productos, sinSenal, onDeshacer }: {
-  nombre: string; detalle: readonly string[]; juego: readonly Vinculo[]; productos: ReadonlyMap<string, Producto>; sinSenal: boolean; onDeshacer: () => void
+function FilaHecha({ id, alto, nombre, detalle, juego, productos, sinSenal, onDeshacer }: {
+  id: string; alto: number; nombre: string; detalle: readonly string[]; juego: readonly Vinculo[]; productos: ReadonlyMap<string, Producto>; sinSenal: boolean; onDeshacer: () => void
 }) {
   return (
-    <li className="ing-lote ing-hecha" data-testid="ing-hecha">
+    <li className="ing-lote ing-hecha" data-testid="ing-hecha" data-linea={id} style={{ minHeight: alto }}>
       <span>
         ✓ <b>{nombre}</b>{' → '}{loQueVale(juego, productos)}
-        {juego.some(v => v.faltaDato) && <span className="ing-falta"> Le falta un dato para tener costo.</span>}
+        {juego.some(v => v.faltaDato) && <span className="ing-falta"> Le falta un dato para tener costo: se carga con «Cambiar», abajo, en «Ya confirmados».</span>}
         {detalle.map((t, i) => <span key={i} className="ing-falta"> {t}</span>)}
       </span>
       <button type="button" className="ing-btn" aria-label={`Deshacer: ${nombre}`} disabled={sinSenal} onClick={onDeshacer}>Deshacer</button>

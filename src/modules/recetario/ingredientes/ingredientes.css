@@ -1,7 +1,7 @@
 /* Recetario → Salud → «Confirmar con qué producto se hace cada ingrediente» y «Preguntas de gerencia» (PR 8).
    · Sin `align-items: baseline` en grillas con columna `auto`: Safari no vuelve a medir la columna y corta el texto (#644).
-   · Un solo botón fuerte por línea: el «Sí». Lo demás va sin borde (.quieto). */
-.ing { padding: 1rem 1.5rem; max-width: 1000px; }
+   · Nada cambia el alto de una línea mientras se guarda. Un solo botón fuerte por línea: el «Sí». Lo demás va sin borde (.quieto). */
+.ing { padding: 1rem 1.5rem 9rem; max-width: 1000px; overflow-anchor: none; }
 .ing h2 { font-size: 1.05rem; margin: 0.75rem 0 0.25rem; }
 .ing h3 { font-size: 0.95rem; margin: 0; display: inline; }
 .ing-resumen { margin: 0.75rem 0 0.5rem; font-size: 0.9rem; }
@@ -47,15 +47,23 @@
 .ing-btn.si { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
 .ing-btn.fuerte, .ing-chip.activo { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; }
 .ing-btn.quieto { border-color: transparent; color: var(--c-gris); padding: 0.4rem 0.5rem; text-decoration: underline; text-underline-offset: 3px; }
-.ing-si { min-width: 88px; font-size: 0.95rem; }
-.ing-hecha { min-height: 44px; }
+.ing-si { min-width: 8.5rem; font-size: 0.95rem; }   /* «Guardando…» no lo ensancha: los de al lado no saltan de renglón */
+.ing-fija { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 0.8rem; box-sizing: border-box; border: 1px dashed var(--c-laca); border-radius: 8px;
+  font-size: 0.8rem; color: var(--c-laca); }
+.ing-hecha { align-items: flex-start !important; box-sizing: border-box; }
+/* Los avisos: abajo, encima de la lista y sin ocupar lugar. Si empujaran las líneas, un toque caería en otra. */
+.ing-carteles { position: sticky; bottom: 0; z-index: 5; height: 0; }
+.ing-carteles > div { position: absolute; left: 0; right: 0; bottom: 0.5rem; max-height: 45vh; overflow-y: auto; }
+.ing-carteles .ing-aviso { margin: 0.4rem 0 0; background: var(--c-fondo); box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
+.ing-carteles > div > .ing-btn { margin-top: 0.4rem; background: var(--c-fondo); }
+@media (max-width: 1023px) { .shell-contenido .ing-carteles { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); } }
 .ing-voz { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
 .ing-hallado { text-align: left; }
 .ing button:disabled { opacity: 0.45; cursor: default; }
 .ing-lote { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0; border-top: 1px solid var(--c-linea); font-size: 0.85rem; }
 .ing-lote > span { min-width: 0; overflow-wrap: anywhere; }
 .ing-lote .ing-btn { flex: 0 0 auto; }
-@media (max-width: 760px) { .ing { padding: 0.75rem; } .ing-detalle { padding-left: 0; } }
+@media (max-width: 760px) { .ing { padding: 0.75rem 0.75rem 9rem; } .ing-si { flex: 1 0 100%; } .ing-detalle { padding-left: 0; } }
 /* «Preguntas de gerencia» (tablet): sobre las clases de recetasJefe.css */
 /* un nombre de una sola palabra larga se parte: a 390 px no empuja la pantalla */
 .pg, .pg * { overflow-wrap: anywhere; min-width: 0; }

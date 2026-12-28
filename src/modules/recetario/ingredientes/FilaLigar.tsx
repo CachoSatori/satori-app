@@ -63,14 +63,14 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, enEspera, pr
     ))
   }
   const hallados = buscarNombre(lista, busca, 8)
-  const boton = enDuda || buscando ? null :   // buscando otro, un «Sí» guardaría el que se está por cambiar
-     llevaSi(f, e)
+  const lleva = llevaSi(f, e)
+  const boton = enDuda || buscando ? null : lleva   // buscando otro, un «Sí» guardaría el que se está por cambiar
   const nombres = elegidos.map(x => productos.get(x.id)?.nombre ?? '').join(' y ')
   // «Falta un dato para convertir» junta los del mismo nombre con los que solo se parecen: a estos hay que mirarlos
   const parecido = boton === 'si' && f.seccion === 'dato' && base.sugerencia === 'se_parece'
   const textoBoton = mandando ? 'Guardando…' : enEspera ? 'En espera…' : r.raro ? (boton === 'si' ? 'Sí, está bien así' : 'Confirmar así') : parecido ? 'Sí, es ese' : boton === 'si' ? 'Sí' : 'Confirmar'
-  // con una propuesta para aceptar, lo demás no compite con el «Sí»
-  const todas = boton !== 'si' || mas
+  // con algo para guardar, lo demás no compite con el botón (y la línea no cambia de alto al pasar de «Sí» a «Confirmar»)
+  const todas = lleva === null || mas
   // lo que no sirve ya lo dice cada producto al lado de su número; acá, solo lo que no dijo nadie
   const yaDicho = elegidos.some(x => {
     const p = productos.get(x.id)
@@ -80,13 +80,12 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, enEspera, pr
   })
 
   return (
-    <li className="ing-fila" data-testid="ing-fila" data-insumo={ing.id}>
+    <li className="ing-fila" data-testid="ing-fila" data-insumo={ing.id} data-linea={ing.id}>
       <div className="ing-cuerpo">
         <div className="ing-nombre">
           <b>{ing.nombre}</b> <span className="ing-gris">({ing.base})</span>
           <span className="ing-gris"> · {ing.fichas === 1 ? '1 ficha' : `${ing.fichas} fichas`}{ing.frena !== null && <> · frena {numero(ing.frena * 100, 1)} % de la venta</>}</span>
         </div>
-        {enDuda && <div className="ing-falta" data-testid="ing-fija">Mandado: falta saber si entró.</div>}
         {f.dijo && (
           <div className="ing-dijo" data-testid="ing-dijo">{f.dijo}{delJefe && (
             <>: {delJefe.productos.map(x => `${productos.get(x.id)?.nombre ?? ''}${x.datoDelJefe && x.dato ? ` (${x.dato})` : ''}`).join(' + ')}. Elegiste otra cosa.{' '}
@@ -130,6 +129,7 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, enEspera, pr
 
         {!r.ok && r.error && elegidos.length > 0 && !yaDicho && <p className="field-error" role="alert">{r.error}</p>}
         <div className="ing-botones">
+          {enDuda && <span className="ing-si ing-fija" data-testid="ing-fija">Mandado: falta saber si entró</span>}
           {boton && (
             <button type="button" className={`ing-btn ${parecido ? 'si' : 'fuerte'} ing-si`} data-testid="ing-si" disabled={ocupado || sinSi || !r.ok} onClick={onConfirmar}
               aria-label={mandando || enEspera ? undefined : `${textoBoton}: ${ing.nombre} ${noSeCompra ? 'no se compra' : `se hace con ${nombres}`}`}>{textoBoton}</button>
@@ -138,7 +138,7 @@ export default function FilaLigar({ f, e, cambio, enDuda, mandando, enEspera, pr
           {noSeCompra
             ? <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => onEditar({ ...(f.propuesta?.destino === 'producto' ? f.propuesta : base), destino: 'producto' })}>Volver: se compra</button>
             : <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => onEditar({ ...base, destino: 'no_se_compra', productos: [] })}>No se compra</button>}
-          {!todas && <button type="button" className="ing-btn quieto" aria-expanded={false} disabled={ocupado} onClick={() => setMas(true)}>Más…</button>}
+          {!todas && !noSeCompra && <button type="button" className="ing-btn quieto" aria-expanded={false} disabled={ocupado} onClick={() => setMas(true)}>Más…</button>}
           {todas && !buscando && !noSeCompra && elegidos.length > 0 && elegidos.length < 10 && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => setBuscando('sumar')}>+ Sumar otro producto</button>}
           {buscando && <button type="button" className="ing-btn quieto" disabled={ocupado} onClick={() => { setBuscando(null); setBusca('') }}>No buscar</button>}
           {todas && !noSeCompra && preguntas('con_que_producto', null, 'Que lo diga')}

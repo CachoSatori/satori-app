@@ -547,6 +547,9 @@ export function cambioDe(antes: Producto, ahora: Producto | undefined): string |
   return ahora.unidad !== antes.unidad || ahora.base !== antes.base || ahora.contenido !== antes.contenido ? `cambió cómo se compra «${antes.nombre}»` : null
 }
 
+/** Lo que el jefe ya contestó de un ingrediente: si al releer es otra cosa, hay una respuesta que no se vio. */
+export const respondidas = (qs: readonly Pregunta[], insumo: string) => qs.filter(q => q.insumoId === insumo && q.estado === 'respondida').map(q => q.id).sort().join('|')
+
 export interface Lectura { ingredientes: readonly Ingrediente[]; productos: readonly Producto[]; vinculos: Vinculos; preguntas: readonly Pregunta[]; revisados?: ReadonlyMap<string, number> }
 /** Todas las filas: los que esperan algo y, arriba, los ya ligados que se están cambiando. */
 export function listaDe(d: Lectura, cambiando: ReadonlySet<string>): FilaIngrediente[] {
@@ -657,7 +660,9 @@ const MOTIVO: Record<string, string> = {
 export const motivoTexto = (m: string | null) => MOTIVO[m ?? ''] ?? 'la base no lo aceptó: probá de nuevo'
 const n1 = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 
-export function fraseLote(r: Pick<ResultadoLote, 'ligados' | 'yaEstaban' | 'rechazados' | 'faltaUnDato'>): string {
+/** `cual`: el nombre, cuando el envío era de uno solo. */
+export function fraseLote(r: Pick<ResultadoLote, 'ligados' | 'yaEstaban' | 'rechazados' | 'faltaUnDato'>, cual?: string): string {
+  if (cual) return (r.ligados > 0 ? `${cual} quedó confirmado.` : r.yaEstaban > 0 ? `${cual} ya estaba igual.` : `No se confirmó ${cual}.`) + (r.faltaUnDato > 0 ? ' Le falta un dato para tener costo.' : '')
   const p = [r.ligados === 0 ? 'No se confirmó ninguno.' : `${n1(r.ligados, 'ingrediente confirmado', 'ingredientes confirmados')}.`]
   if (r.yaEstaban > 0) p.push(`${n1(r.yaEstaban, 'ya estaba igual', 'ya estaban igual')}.`)
   if (r.faltaUnDato > 0) p.push(`A ${r.faltaUnDato} le${r.faltaUnDato === 1 ? '' : 's'} falta un dato para tener costo.`)

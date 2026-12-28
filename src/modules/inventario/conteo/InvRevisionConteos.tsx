@@ -20,6 +20,7 @@ import { compartidosLeer } from '../../../shared/api/invCompartidos'
 import { compartidosEntre, otraArea } from './compartidosLogica'
 import { ConsumoArea } from './ConsumoArea'
 import { SinContar } from './SinContar'
+import NombreProducto from '../NombreProducto'
 import { CierreGerencia } from './CierreGerencia'
 import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
 import { DescargarConteos } from './DescargarConteos'
@@ -438,7 +439,7 @@ function StockArea({ local, area }: { local: string; area: Area }) {
                   const est = estadoStock(f)
                   return (
                     <tr key={f.producto_id} data-testid={`stock-${f.producto_id}`} className={est === 'negativo' ? 'rev-negativo' : undefined}>
-                      <td>{f.nombre} <small>{f.unidad}</small></td>
+                      <td><NombreProducto id={f.producto_id} nombre={f.nombre} /> <small>{f.unidad}</small></td>
                       <td>{celda(f.conteo)}{f.ancla && <small> ({fechaCorta(f.ancla)})</small>}</td>
                       <td>{f.sin_total ? '—' : celda(f.flujos)}{est === 'compartido' && !f.sin_total && <small> · de las dos áreas</small>}</td>
                       <td data-testid="stock-valor" className={est === 'negativo' ? 'rev-rojo' : undefined}>{celda(f.stock)}</td>

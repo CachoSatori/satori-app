@@ -32,10 +32,12 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 
+import { abrirSeccion } from './ficha.testutil'
 import InvLineasCostos from './InvLineasCostos'
 
 const prod = (o: Partial<CostoProducto> & { id: string; nombre: string }): CostoProducto => ({
@@ -78,7 +80,7 @@ afterEach(() => vi.clearAllMocks())
 const aProductos = async () => { fireEvent.click(await screen.findByRole('tab', { name: 'Productos' })); await screen.findByText(/Producto C/) }
 const ficha = async (id: string) => {
   fireEvent.click(within(fila(id) as HTMLElement).getByText('Abrir'))
-  return waitFor(() => { const b = document.querySelector(`[data-ficha-producto="${id}"]`); expect(b).toBeTruthy(); return b as HTMLElement })
+  return waitFor(() => { const b = document.querySelector(`[data-ficha-producto="${id}"]`); expect(b).toBeTruthy(); abrirSeccion('cambiar'); return b as HTMLElement })
 }
 
 describe('27-dic · el catálogo está en un solo lugar: «Productos»', () => {
@@ -115,7 +117,7 @@ describe('27-dic · el catálogo está en un solo lugar: «Productos»', () => {
     expect(await screen.findByText('Listo: costo a mano de Producto C.')).toBeTruthy()
   })
 
-  it('la ficha dice de dónde sale el costo, la fecha y el proveedor del último; «Quitar costo a mano» lo quita', async () => {
+  it('la ficha dice de dónde sale el costo y la fecha del último; «Quitar costo a mano» lo quita', async () => {
     ancho(false)
     H.costos = [prod({ id: 'pC', nombre: 'Producto C', costo_manual: 900, ultimo: 1100, referencia: 1043.243243, fuente: 'promedio_90', sin_precio: false,
       ultimo_fecha: '2026-11-27', ultimo_proveedor: 'Proveedor de prueba 1' })]
@@ -123,7 +125,7 @@ describe('27-dic · el catálogo está en un solo lugar: «Productos»', () => {
     await aProductos()
     const f = await ficha('pC')
     expect(f.textContent).toContain('₡1.043,24 (promedio 90 d)')
-    expect(f.textContent).toContain('último ₡1.100,00 del 2026-11-27 · Proveedor de prueba 1')
+    expect(f.textContent).toContain('Último costo₡1.100,00por unidad, sin IVA · 27 de noviembre')
     fireEvent.click(screen.getByRole('button', { name: 'Quitar costo a mano' }))
     await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', null))
   })

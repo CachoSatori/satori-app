@@ -20,9 +20,11 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { abrirSeccion } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const PROV = '999000000007'
@@ -52,6 +54,7 @@ const montar = (rol = 'owner', lista = costos) =>
 const abrir = async (nombre: string) => {
   const fila = screen.getByText(nombre).closest('tr') as HTMLElement
   fireEvent.click(within(fila).getByText('Abrir'))
+  abrirSeccion('compra')
   return screen.findByText('Líneas de proveedor asociadas a este producto')
 }
 
@@ -83,7 +86,7 @@ describe('InvProductos · lista', () => {
     expect(a.textContent).toContain('desde 2026-11-30')
     expect(a.textContent).toContain('la asoció: owner')
     expect(a.textContent).toContain('3 compras cuentan')
-    expect(screen.getByRole('table', { name: 'Últimas compras del producto' }).textContent).toContain('a confirmar')
+    expect(screen.getByRole('list', { name: 'Últimas compras del producto' }).textContent).toContain('a confirmar')
   })
 })
 
@@ -229,6 +232,7 @@ describe('InvProductos · volumen (P2, fixtures ficticios)', () => {
     t0 = performance.now()
     fireEvent.change(screen.getByLabelText('Buscar producto'), { target: { value: '' } })
     fireEvent.click(within(screen.getByText('Producto ficticio 000').closest('tr') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('compra')
     await screen.findByText('Líneas de proveedor asociadas a este producto')
     const tFicha = performance.now() - t0
     expect(document.querySelectorAll('[data-asociacion]').length).toBe(1500)

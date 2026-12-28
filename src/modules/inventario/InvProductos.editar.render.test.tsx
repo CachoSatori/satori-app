@@ -20,9 +20,11 @@ const api = vi.hoisted(() => ({
   getEditable: vi.fn(async () => ({ ok: true, data: { nombre: 'Alga ficticia COD-12', area: 'cocina', categoria: 'alimentos', inventariable: true } })),
   editarProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'editado' } })),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
+import { abrirSeccion } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const costo = (id: string, nombre: string, o: Partial<CostoProducto> = {}): CostoProducto => ({
@@ -37,7 +39,7 @@ const montar = (rol = 'owner') =>
   render(<InvProductos costos={costos} productos={prods} cuentas={[]} rol={rol} local={() => ''} onHecho={onHecho} />)
 const abrir = async (nombre: string) => {
   fireEvent.click(within(screen.getByText(nombre).closest('tr') as HTMLElement).getByText('Abrir'))
-  await screen.findByText('Líneas de proveedor asociadas a este producto')
+  abrirSeccion('cambiar')
 }
 
 beforeEach(() => { H.freno = null; window.confirm = vi.fn(() => true) })

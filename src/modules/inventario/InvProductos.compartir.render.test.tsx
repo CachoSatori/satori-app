@@ -5,12 +5,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CostoProducto } from '../../shared/fe/costos'
 
 const K = vi.hoisted(() => ({ compartidosLeer: vi.fn(), compartirProducto: vi.fn() }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => K)
 vi.mock('../../shared/api/invCompras', () => ({
   getDetalleProducto: vi.fn(async () => ({ ok: true, data: { asociaciones: [], compras: [], comprasPorRegla: new Map(), nombreProveedor: new Map() } })),
   getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })), crearProducto: vi.fn(), resolverLinea: vi.fn(), verReasignar: vi.fn(), reasignarProducto: vi.fn(),
   deshacerReasignacion: vi.fn(), getEditable: vi.fn(), editarProducto: vi.fn(), guardarContenido: vi.fn(),
 }))
+import { abrirSeccion } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const costo = (area: string): CostoProducto => ({
@@ -23,7 +25,7 @@ const marcado = (areas: ('barra' | 'cocina')[]) => ({ ok: true, data: [{ product
 async function abrir(rol = 'owner', area = 'general') {
   render(<InvProductos costos={[costo(area)]} productos={[]} cuentas={[]} rol={rol} local={() => ''} onHecho={vi.fn()} />)
   fireEvent.click(within(screen.getByText('Fruta ficticia').closest('tr') as HTMLElement).getByText('Abrir'))
-  await screen.findByText('Líneas de proveedor asociadas a este producto')
+  abrirSeccion('cuenta')
 }
 const sw = () => screen.getByRole('switch', { name: 'Se cuenta en Barra y en Cocina' }) as HTMLInputElement
 beforeEach(() => { K.compartidosLeer.mockResolvedValue({ ok: true, data: [] }); K.compartirProducto.mockResolvedValue({ ok: true, data: true }) })

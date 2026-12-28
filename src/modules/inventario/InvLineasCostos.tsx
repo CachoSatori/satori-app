@@ -51,6 +51,9 @@ import { agruparFotos, lineasDelProveedor, NO_COMPRA, TEXTO_NO_COMPRA, textoConf
 import { factorUnidad } from '../../shared/fe/sugerencias'
 import InvPorFactura from './InvPorFactura'
 import InvProductos from './InvProductos'
+import ConFicha from './ConFicha'
+import FichaProducto from './FichaProducto'
+import NombreProducto from './NombreProducto'
 import PreguntaMiles from './PreguntaMiles'
 import AvisoGuarda from './AvisoGuarda'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
@@ -188,7 +191,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const filaCambio = (a: AvisoPrecio) => (
     <div key={a.movimiento_id} data-aviso={a.movimiento_id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
       <span style={ENVUELVE}>
-        {a.sentido === 'suba' ? '↑' : '↓'} <strong>{a.producto ?? '—'}</strong> · {a.proveedor_nombre ?? a.proveedor ?? '—'}{local(a.location_id)}: {costoTexto(a.antes)} → {costoTexto(a.despues)} por {nUnidad(a.unidad)}
+        {a.sentido === 'suba' ? '↑' : '↓'} <strong><NombreProducto id={a.producto_id} nombre={a.producto ?? '—'} /></strong> · {a.proveedor_nombre ?? a.proveedor ?? '—'}{local(a.location_id)}: {costoTexto(a.antes)} → {costoTexto(a.despues)} por {nUnidad(a.unidad)}
         {a.pct !== null ? ` (${a.pct > 0 ? '+' : ''}${String(a.pct).replace('.', ',')} %)` : ''} · impacto del mes {fi(a.impacto_mensual)}
       </span>
       <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void correr(`v${a.movimiento_id}`, () => avisoVisto(a.movimiento_id), 'Listo: marcado como visto.')}>Visto</button>
@@ -221,7 +224,16 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     </>
   )
 
+  // la ficha se abre tocando el nombre, acá mismo: la pantalla queda atrás tal como estaba (factura abierta, lo elegido)
+  const ficha = (id: string, volver: () => void) => {
+    const p = costos.find(x => x.id === id)
+    return p ? <FichaProducto key={id} p={p} catalogo={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
+      pendiente={completa && pendientes ? sinContenido.has(id) : null} onVolver={volver} onHecho={() => cargar(false)} />
+      : <p role="alert">Este producto no está en el catálogo que podés ver. <button className="tips-btn-ghost" onClick={volver}>Volver</button></p>
+  }
+
   return (
+    <ConFicha ficha={ficha}>
     <div className="vt-section">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
         <div className="vt-sl" style={{ margin: 0 }}>🧮 Líneas y costos · factura → producto o cuenta</div>
@@ -366,6 +378,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </>
       )}
     </div>
+    </ConFicha>
   )
 }
 
@@ -404,7 +417,7 @@ function ServicioAProductoCard({ x, local, cuentas, ocupado, correr }: { x: Serv
   const [cuenta, setCuenta] = useState(cuentas.some(c => c.id === 'servicios') ? 'servicios' : '')
   return (
     <div data-servicio-producto={x.producto_id} className="cd-prov-card" style={{ padding: '0.5rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
-      <div style={ENVUELVE}><strong>{x.producto ?? '—'}</strong> · {x.emisor_nombre ?? x.proveedor}{local} · {x.lineas} línea(s) · {x.regla.codigo ?? x.regla.detalle ?? '—'}</div>
+      <div style={ENVUELVE}><strong><NombreProducto id={x.producto_id} nombre={x.producto ?? '—'} /></strong> · {x.emisor_nombre ?? x.proveedor}{local} · {x.lineas} línea(s) · {x.regla.codigo ?? x.regla.detalle ?? '—'}</div>
       <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.3rem' }}>
         <select aria-label={`Cuenta para ${x.producto ?? x.proveedor}`} value={cuenta} onChange={e => setCuenta(e.target.value)} disabled={ocupado}>
           <option value="">Elegí la cuenta…</option>{cuentas.map(c => <option key={c.id} value={c.id}>{c.nombre}</option>)}
@@ -434,7 +447,7 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
   if (m.estado === 'sin_documento') {
     return (
       <div data-a-confirmar={m.id} data-estado="sin_documento" className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
-        <div style={ENVUELVE}><strong>{m.producto ?? '—'}</strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
+        <div style={ENVUELVE}><strong><NombreProducto id={m.producto_id} nombre={m.producto ?? '—'} /></strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
         <div>La foto de esta compra se borró en Caja (se borró el pago). {m.cantidad ?? '—'} {nUnidad(m.unidad)} a {costoTexto(m.costo_crc)} c/u: no cuenta para el costo hasta decidir.</div>
         {decide ? (
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.3rem', flexWrap: 'wrap' }}>
@@ -476,7 +489,7 @@ function AConfirmarCard({ m, local, decide, ocupado, correr }: { m: AConfirmar; 
   }
   return (
     <div data-a-confirmar={m.id} className="cd-prov-card" style={{ padding: '0.6rem 1rem', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
-      <div style={ENVUELVE}><strong>{m.producto ?? '—'}</strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
+      <div style={ENVUELVE}><strong><NombreProducto id={m.producto_id} nombre={m.producto ?? '—'} /></strong> · {m.proveedor_nombre ?? '—'} · {m.fecha ?? '—'}{local}</div>
       <div>{m.cantidad_original ?? '—'} {m.unidad_original ?? ''} × {m.factor ?? '—'} = {m.cantidad ?? '—'} {nUnidad(m.unidad)} a {costoTexto(m.costo_crc)} c/u · el último fue {costoTexto(m.ultimo_crc)}</div>
       <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
         <button className="tips-btn-ghost" disabled={ocupado} onClick={() => {

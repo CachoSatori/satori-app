@@ -2,6 +2,7 @@
 // entero (Barra y Cocina juntas): un producto «general» saldría dos veces si se partiera por área. Solo lectura; un error se dice.
 import { useEffect, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
+import NombreProducto from '../NombreProducto'
 import { todayCR } from '../../../shared/utils'
 import { sinContarLeer } from '../../../shared/api/invSinContar'
 import { AREAS, NOMBRE_AREA, fechaLarga } from './conteoLogica'
@@ -74,7 +75,7 @@ export function SinContar({ local, irALugares, irACostos }: {
                 <ul className="cons-tarjetas" data-testid="sin-contar-lista">
                   {filas.map(f => (
                     <li key={f.id} className="cons-tarjeta" data-testid={`sin-contar-${f.id}`}>
-                      <div className="cons-tarjeta-cab"><span>{f.nombre} <small className="cnt-nota">{f.unidad}</small></span><strong>{colonesTexto(f.gasto)}</strong></div>
+                      <div className="cons-tarjeta-cab"><span><NombreProducto id={f.id} nombre={f.nombre} /> <small className="cnt-nota">{f.unidad}</small></span><strong>{colonesTexto(f.gasto)}</strong></div>
                       <p className="cnt-nota">{textoSinContar(f)} · {f.compras} {f.compras === 1 ? 'compra' : 'compras'}</p>
                     </li>
                   ))}

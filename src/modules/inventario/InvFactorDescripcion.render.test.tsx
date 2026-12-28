@@ -24,10 +24,12 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 
 import InvPorFactura from './InvPorFactura'
+import { abrirSeccion } from './ficha.testutil'
 import InvProductos from './InvProductos'
 
 const PROV = '999000000001'
@@ -187,6 +189,7 @@ describe('«Productos» → «Cambiar» · factor leído como sugerencia', () =>
   const abrir = async () => {
     render(<InvProductos costos={[costo]} productos={prods} cuentas={cuentas} rol="owner" local={() => ''} onHecho={onHecho} />)
     fireEvent.click(within(screen.getByText('Cerveza').closest('tr') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('compra')
     await screen.findByText('Líneas de proveedor asociadas a este producto')
     fireEvent.click(screen.getByText('Cambiar'))
   }
@@ -303,6 +306,7 @@ describe('ronda 2 · factor que contradice la descripción (a confirmar, sin blo
     H.det = { asociaciones: [a], compras: [], comprasPorRegla: new Map([['r1', 1]]), nombreProveedor: new Map() } as DetalleProducto
     render(<InvProductos costos={[costo]} productos={[...prods, lav]} cuentas={cuentas} rol="owner" local={() => ''} onHecho={onHecho} />)
     fireEvent.click(within(screen.getByText('Lavaplatos ficticio').closest('tr') as HTMLElement).getByText('Abrir'))
+    abrirSeccion('compra')
     await screen.findByText('Líneas de proveedor asociadas a este producto')
     fireEvent.click(screen.getByText('Cambiar'))
     expect(document.querySelector('[data-bloque="factor-descripcion"]')).toBeNull()   // la regla guardada (× 1000) no se toca

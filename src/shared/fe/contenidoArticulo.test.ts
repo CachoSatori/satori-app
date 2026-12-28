@@ -324,7 +324,7 @@ describe('contrato pieza 2: cada camino que asocia a un artículo existente pasa
     a_mano: [
       // «Por factura»: lo elegido a mano (Editor, «Es ese») es una propuesta con origen «manual» → punto «a_mano»
       { archivo: 'src/shared/fe/guardaIngesta.ts', llamada: /p\.origen === 'manual' \? 'a_mano'/ },
-      { archivo: 'src/modules/inventario/InvProductos.tsx', llamada: /guardaDeLinea\(\s*'a_mano'/ },
+      { archivo: 'src/modules/inventario/FichaAcciones.tsx', llamada: /guardaDeLinea\(\s*'a_mano'/ },
     ],
     foto: [{ archivo: 'src/modules/inventario/InvLineasCostos.tsx', llamada: /guardaDeLinea\(\s*'foto'/ }],
   }

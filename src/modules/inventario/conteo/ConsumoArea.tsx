@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { consumoLeer } from '../../../shared/api/invConsumo'
 import { useAngosto } from '../useAngosto'
+import NombreProducto from '../NombreProducto'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { celda } from './revisionLogica'
 import {
@@ -136,7 +137,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
                 return (
                   <tr key={f.producto_id} data-testid={`consumo-${f.producto_id}`} className={f.negativo ? 'rev-negativo' : undefined}>
                     <td>
-                      {f.nombre} <small>{f.unidad}</small>
+                      <NombreProducto id={f.producto_id} nombre={f.nombre} /> <small>{f.unidad}</small>
                       {motivo && <><br /><span className={`rev-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span></>}
                       {marcasFila(f).map(m => <span key={m} className="rev-marca">{m}</span>)}
                     </td>
@@ -168,7 +169,7 @@ function TarjetaConsumo({ f, motivo }: { f: FilaConsumo; motivo: string | null }
   return (
     <li className={`cons-tarjeta${f.negativo ? ' rev-negativo' : ''}`} data-testid={`consumo-${f.producto_id}`}>
       <div className="cons-tarjeta-cab">
-        <span>{f.nombre} <small>{f.unidad}</small></span>
+        <span><NombreProducto id={f.producto_id} nombre={f.nombre} /> <small>{f.unidad}</small></span>
         <strong data-testid="consumo-colones">{colonesTexto(f.colones)}</strong>
       </div>
       {motivo && <span className={`rev-marca cons-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span>}

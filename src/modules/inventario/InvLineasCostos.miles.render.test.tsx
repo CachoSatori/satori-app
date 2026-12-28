@@ -34,10 +34,12 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/fichaProducto', async () => (await import('./ficha.testutil')).lecturasFalsas())
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 
+import { abrirSeccion } from './ficha.testutil'
 import InvLineasCostos from './InvLineasCostos'
 
 const foto = (o: Partial<FotoCola> = {}): FotoCola => ({
@@ -209,6 +211,7 @@ describe('AUD-262 · «1.250» en Líneas y costos', () => {
     render(<InvLineasCostos rol="owner" />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     fireEvent.click(await screen.findByText('Abrir'))
+    abrirSeccion('cambiar')
     const caja = await screen.findByLabelText('Costo a mano de Producto C')
     const td = caja.closest('[data-bloque="costo-y-estado"]') as HTMLElement
     fireEvent.change(caja, { target: { value: '1.250' } })

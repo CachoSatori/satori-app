@@ -22,6 +22,7 @@ import { getLocalesCorreo } from '../../shared/api/locales'
 import { localActual } from '../../shared/api/club'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import type { Ingredient, InventoryMovement } from '../../shared/types/inventario'
+import ConFicha from './ConFicha'
 import {
   AVISO_PAUSA_TEXTO, AVISO_PAUSA_TITULO, estadoPestana, estaEnPausa, leerVerNovedad, leerVerPausa, puedeVerPausa,
   type PestanaInventario,
@@ -39,6 +40,7 @@ const InvCruceFe      = lazy(() => import('./InvCruceFe'))
 const InvLineasCostos = lazy(() => import('./InvLineasCostos'))
 const InvCoberturaFotos = lazy(() => import('./InvCoberturaFotos'))
 const InvConteos      = lazy(() => import('./conteo/InvConteos'))
+const FichaSuelta     = lazy(() => import('./FichaSuelta'))
 const RecetasLoQueFalta = lazy(() => import('./RecetasLoQueFalta'))
 const RecetarioImportar = lazy(() => import('./RecetarioImportar'))
 
@@ -216,10 +218,11 @@ export default function InventarioModule() {
           <div className="vt-content">
             {tab === 'dashboard'    && verRecetas && localPausa && <RecetasLoQueFalta local={localPausa.id} nombreLocal={localPausa.nombre} />}
             {tab === 'dashboard'    && verImportarFichas && <RecetarioImportar />}
-            {tab === 'dashboard'    && (soloConteos
+            {/* tocar un producto en Stock o en Consumo abre su ficha; «Ver conteos» queda atrás como estaba */}
+            {tab === 'dashboard'    && <ConFicha ficha={(id, volver) => <FichaSuelta key={id} id={id} rol={role} onVolver={volver} />}>{soloConteos
               ? <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')} soloRevision />
               : <InvConteos rol={role} usuario={profile?.id ?? ''} irACostos={() => setTab('costos')}
-                  stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />)}
+                  stockAnterior={() => <InvDashboard ingredients={ingredients} movements={movements} onRefresh={reload} />} />}</ConFicha>}
             {tab === 'revision'     && <InvRevision     ingredients={ingredients} onRefresh={reload} />}
             {tab === 'ingredientes' && <InvIngredientes ingredients={ingredients} onRefresh={reload} profile={profile} />}
             {tab === 'recetas'      && <InvRecetas      ingredients={ingredients} onRefresh={reload} />}

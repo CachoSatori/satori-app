@@ -99,8 +99,8 @@ export interface ValorLinea {
   /** De dónde salió, si no se tecleó tal cual («+ Sumar», «Lo pesé»). Para `propuestaPeso`. Solo vive en el aparato: no viaja. */
   de?: Origen
 }
-/** El número que se tecleó, en qué medida (sin ella, paquetes) y, si se sumó, lo que ya había. */
-export interface Origen { n: number; antes: ValorLinea | null; medida?: Medida }
+/** El número que se tecleó, en qué medida (sin ella, paquetes; `sola`: la adivinó la app) y, si se sumó, lo que ya había. */
+export interface Origen { n: number; antes: ValorLinea | null; medida?: Medida; sola?: boolean }
 export const VACIO: ValorLinea = Object.freeze({
   cantidad: null, cerradas: null, fraccion: null, gramos_confirmado: false, fuera: false, fuera_confirmado: false,
 }) as ValorLinea
@@ -271,20 +271,23 @@ export const umbralPaquete = (p: ProductoConteo): number | null =>
 /** ¿Demasiados para ser paquetes? */
 export const dudoso = (n: number, p: ProductoConteo): boolean => { const u = umbralPaquete(p); return u !== null && n >= u }
 /**
- * Lo contrario: casi nada. Menos de la centésima parte de un paquete (1,5 «gramos» en uno de 1 kg eran kilos; en los conteos de
- * prod no hay ninguno), o un número chico en gramos o ml que tampoco llega a la vigésima parte (12 g: ¿12 g o 12 kilos?).
+ * Un número pesado se puede leer de dos formas. Cada una es posible o no:
+ *   · en gramos (o ml): si es entero y de 10 para arriba, o si llega a la centésima parte de un paquete;
+ *   · en kilos (o litros): si no da demasiados paquetes (`dudoso`).
  */
-const MINIMO = 0.01
-const DUDOSO_CHICO = 0.05
-function casiNada(v: ValorLinea, p: ProductoConteo): boolean {
-  if (!porPaquete(p) || !v.cantidad) return false
-  const { n, medida } = v.de ?? {}
-  if (n && (medida === 'g' || medida === 'ml')) return n / p.contenido_base < (n < UMBRAL_GRAMOS ? DUDOSO_CHICO : MINIMO)
-  return v.cantidad < MINIMO
+function lecturas(n: number, p: ProductoConteo): { chica: boolean; grande: boolean } {
+  if (!porPaquete(p) || n <= 0) return { chica: true, grande: false }
+  return { chica: (Number.isInteger(n) && n >= 10) || n / p.contenido_base >= 0.01, grande: !dudoso(n * 1000 / p.contenido_base, p) }
 }
+/** La medida la adivinó la app y pueden ser las dos: 20 en uno de 2,268 kg. */
+export const ambiguo = (n: number, p: ProductoConteo): boolean => { const l = lecturas(n, p); return l.chica && l.grande }
+const enChica = (de: Origen | undefined): de is Origen => de?.medida === 'g' || de?.medida === 'ml'
+/** Lo adivinado pregunta si es ambiguo; lo que eligió la persona, solo si da imposible (1,5 g de un paquete de 1 kg). */
+const dudaDeMedida = (de: Origen | undefined, p: ProductoConteo): boolean =>
+  !!de?.medida && (de.sola ? ambiguo(de.n, p) : enChica(de) && !lecturas(de.n, p).chica)
 /** ¿Hay que preguntar «¿Son N paquetes?» o «¿Eran N kilos?»? No bloquea: con «Sí / No, son N» queda respondido (gramos_confirmado). */
 export function pidePaquete(v: ValorLinea, p: ProductoConteo): boolean {
-  return v.cantidad !== null && !v.gramos_confirmado && (dudoso(v.cantidad, p) || casiNada(v, p))
+  return v.cantidad !== null && !v.gramos_confirmado && (dudoso(v.cantidad, p) || dudaDeMedida(v.de, p))
 }
 
 // ── «Lo pesé» / «Lo medí» (28-dic) ───────────────────────────────────────────────────────────────────────────────────
@@ -294,11 +297,11 @@ const NOMBRE_MEDIDA: Readonly<Record<Medida, string>> = { g: 'gramos', kg: 'kilo
 export const nombreMedida = (m: Medida): string => NOMBRE_MEDIDA[m]
 /** En qué se puede decir lo pesado o medido (la chica y la grande). Vacío: no aplica. */
 export const medidasDe = (p: ProductoConteo): readonly Medida[] => (!porPaquete(p) ? [] : p.unidad_base === 'g' ? ['g', 'kg'] : ['ml', 'L'])
-/** «Lo pesé» elige sola: gramos (o ml), salvo que así sea casi nada (1,5 en uno de 1 kg; 12,5 en una cubeta de 20 L): kilos (o litros). */
+/** «Lo pesé» elige sola: gramos (o ml) si puede ser, y si no, kilos o litros (1,5 en uno de 1 kg). Si es `ambiguo`, después pregunta. */
 export function medidaSola(n: number, p: ProductoConteo): Medida | null {
   if (!porPaquete(p)) return null
   const [chica, grande] = medidasDe(p)
-  return n > 0 && n / p.contenido_base < MINIMO ? grande : chica
+  return lecturas(n, p).chica ? chica : grande
 }
 /**
  * Lo pesado → cuántos paquetes son (1500 g de uno de 1 kg → 1,5). Tres decimales, como el teclado: en uno de 5 kg el redondeo es
@@ -310,27 +313,25 @@ export function enPaquetes(n: number, m: Medida, p: ProductoConteo): number | nu
   return c >= 1_000_000 ? null : n > 0 ? Math.max(c, 0.001) : 0
 }
 /**
- * En el aviso: lo tecleado, leído como peso («Son 1500 g: guardar 1,5»). En gramos o ml si así llega a la vigésima parte de un
- * paquete; si no, en kilos o litros; en el medio, las dos. `probable` (botón destacado): solo si el resultado es creíble; con 40
- * galones no se destaca ninguna. Si se estaba sumando, se convierte SOLO lo sumado (3 + 1500 g = 4,5). Vacío: ninguna sirve.
+ * En el aviso: lo tecleado, leído como peso («Son 1500 g: guardar 1,5»), en las `lecturas` posibles. `probable` (botón destacado):
+ * solo si hay una; con 40 galones no se destaca ninguna. Si se estaba sumando, se convierte SOLO lo sumado (3 + 1500 g = 4,5).
+ * Vacío: ninguna sirve.
  */
 export interface Propuesta { texto: string; valor: ValorLinea; probable: boolean }
-const GRANDE_CREIBLE = 3
 export function propuestasPeso(v: ValorLinea, p: ProductoConteo): Propuesta[] {
   if (v.cantidad === null || !porPaquete(p)) return []
-  const { n, antes, medida } = v.de ?? { n: v.cantidad, antes: null }
-  if (n <= 0 || (!v.de && v.cantidad < MINIMO) || (antes && !medida && !dudoso(n, p))) return []
+  const { n, antes, medida, sola } = v.de ?? { n: v.cantidad, antes: null }
+  if (antes && !medida && !dudoso(n, p)) return []
+  const l = lecturas(n, p)
   const [chica, grande] = medidasDe(p)
-  const parte = n / p.contenido_base
-  const leidas: { m: Medida; probable: boolean }[] = []
-  if (parte < DUDOSO_CHICO) leidas.push({ m: grande, probable: parte < MINIMO && (medida === chica || parte * 1000 <= GRANDE_CREIBLE) })
-  if (parte >= MINIMO) leidas.push({ m: chica, probable: parte >= DUDOSO_CHICO })
-  return leidas.flatMap(({ m, probable }) => {
-    const c = m === medida ? null : enPaquetes(n, m, p)
+  const posibles = [...(l.chica ? [chica] : []), ...(l.grande ? [grande] : [])]
+  return posibles.flatMap(m => {
+    const c = enPaquetes(n, m, p)
     if (c === null) return []
     const nuevo: ValorLinea = { ...VACIO, cantidad: c }
     const valor = antes ? sumarValores(antes, nuevo, admiteFraccion(p)) : nuevo
-    return valor.cantidad === v.cantidad || pidePaquete(valor, p) ? [] : [{ texto: `${numeroTexto(n)} ${m}`, valor, probable }]
+    if ((!sola && valor.cantidad === v.cantidad) || pidePaquete(valor, p)) return []
+    return [{ texto: `${numeroTexto(n)} ${m}`, valor, probable: posibles.length === 1 }]
   })
 }
 const PLURAL: Readonly<Record<string, [string, string]>> = {
@@ -343,17 +344,18 @@ export function nombreUnidad(unidad: string, n: number | null): string {
   const par = PLURAL[unidad.trim().toLowerCase()] ?? [unidad, unidad]
   return n === 1 ? par[0] : par[1]
 }
-/** Textos del aviso (título, explicación y botón de confirmar). El título pregunta lo mismo que contesta «Sí, son N». */
-export function textoPaquete(p: ProductoConteo, v: ValorLinea): { titulo: string; cuerpo: string; si: string } {
+/** Textos del aviso (título, explicación y botón de confirmar; sin él, se elige una de las dos lecturas). El título pregunta lo mismo que contesta «Sí, son N». */
+export function textoPaquete(p: ProductoConteo, v: ValorLinea): { titulo: string; cuerpo: string; si: string | null } {
   const nombre = (n: number | null) => (esUd(p.unidad) ? (n === 1 ? 'unidad' : 'unidades') : nombreUnidad(p.unidad, n))
   const antes = v.de?.antes?.cantidad ?? null
   const sumado = antes === null || v.cantidad === null ? null : Math.round((v.cantidad - antes) * 1000) / 1000
   const son = (n: number | null) => `${numeroTexto(n)} ${nombre(n)}`
-  const { n, medida } = v.de ?? {}
-  if (n && (medida === 'g' || medida === 'ml') && casiNada(v, p)) {
-    const grande = medidasDe(p)[1]
-    return { titulo: `¿Eran ${numeroTexto(n)} ${nombreMedida(grande)}?`,
-      cuerpo: `${numeroTexto(n)} ${medida} es muy poco: cada ${nombre(1)} es de ${contenidoTexto(p)}.`, si: `No, son ${numeroTexto(n)} ${medida}` }
+  if (v.de && dudaDeMedida(v.de, p)) {
+    const { n, medida, sola } = v.de
+    const [chica, grande] = medidasDe(p).map(m => `${numeroTexto(n)} ${nombreMedida(m)}`)
+    const cada = `ada ${nombre(1)} es de ${contenidoTexto(p)}.`
+    return sola ? { titulo: `¿${chica} o ${grande}?`, cuerpo: `C${cada}`, si: null }
+      : { titulo: `¿Eran ${grande}?`, cuerpo: `${numeroTexto(n)} ${medida} es muy poco: c${cada}`, si: `No, son ${numeroTexto(n)} ${medida}` }
   }
   return {
     titulo: sumado === null ? `¿Son ${son(v.cantidad)}?` : `¿Sumaste ${son(sumado)}?`,

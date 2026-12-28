@@ -125,9 +125,24 @@ describe('28-dic · lo pesado se convierte a paquetes', () => {
     expect(medidasDe(prod({ unidad_base: 'ud', contenido_base: 24 }))).toEqual([])
     expect(medidasDe(prod({}))).toEqual([])
   })
-  it('la medida se elige sola: gramos, salvo que así sea casi nada', () => {
-    expect([1500, 90, 10, 1.5, 9].map(n => medidaSola(n, KILO))).toEqual(['g', 'g', 'g', 'kg', 'kg'])
+  it('la medida se elige sola si hay una sola posible', () => {
+    expect([1500, 100, 1.5, 9].map(n => medidaSola(n, KILO))).toEqual(['g', 'g', 'kg', 'kg'])
     expect([12.5, 4, 1500].map(n => medidaSola(n, CUBETA))).toEqual(['L', 'L', 'ml'])
+  })
+  // [número, y por paquete: «g» / «L» = la elige y no pregunta; «?» = pregunta con las dos]
+  const cien = prod({ unidad_base: 'g', contenido_base: 100 })
+  const HONGO = prod({ unidad: 'paquete', unidad_base: 'g', contenido_base: 2268 })
+  it.each([
+    [10, '?', '?', '?', '?', '?'], [20, 'g 0.2', '?', '?', '?', '?'], [50, 'g 0.5', '?', '?', '?', '?'], [80, 'g 0.8', '?', '?', '?', '?'],
+    [150, 'g 1.5', 'g 0.15', 'g 0.066', 'g 0.03', 'ml 0.008'], [300, 'g 3', 'g 0.3', 'g 0.132', 'g 0.06', 'ml 0.015'],
+    [1500, 'g 15', 'g 1.5', 'g 0.661', 'g 0.3', 'ml 0.075'],
+    [1.5, '?', 'kg 1.5', 'kg 0.661', 'kg 0.3', 'L 0.075'], [12.5, '?', '?', 'kg 5.511', 'kg 2.5', 'L 0.625'],
+  ] as const)('tabla: %d en 100 g, 1 kg, 2,268 kg, 5 kg y 20 L', (n, ...espera) => {
+    expect([cien, KILO, HONGO, QUESO, CUBETA].map(p => {
+      const medida = medidaSola(n, p)!
+      const v = val(enPaquetes(n, medida, p), { de: { n, antes: null, medida, sola: true } })
+      return pendienteDe(v, p) ? '?' : `${medida} ${v.cantidad}`
+    })).toEqual(espera)
   })
   it('tres decimales; algo que hay nunca queda en 0; lo que no entra en la base, null', () => {
     expect(enPaquetes(1500, 'g', KILO)).toBe(1.5)
@@ -148,9 +163,8 @@ describe('28-dic · lo pesado se convierte a paquetes', () => {
     expect(lee(val(235), prod({ unidad_base: 'g', contenido_base: 2268 }))).toEqual([['235 g', 0.104, true]])
   })
   it('si ninguna lectura es creíble, se ofrecen sin destacar: 40 galones, 50 paquetes de 5 kg', () => {
-    expect(lee(val(40), prod({ unidad: 'galon', unidad_base: 'ml', contenido_base: 3785 }))).toEqual([['40 L', 10.568, false], ['40 ml', 0.011, false]])
-    expect(lee(val(50), QUESO)).toEqual([['50 kg', 10, false], ['50 g', 0.01, false]])
-    expect(lee(val(50), prod({ unidad_base: 'g', contenido_base: 9000 }))).toEqual([['50 kg', 5.556, false]])
+    expect(lee(val(40), prod({ unidad: 'galon', unidad_base: 'ml', contenido_base: 3785 }))).toEqual([['40 ml', 0.011, false], ['40 L', 10.568, false]])
+    expect(lee(val(50), QUESO)).toEqual([['50 g', 0.01, false], ['50 kg', 10, false]])
   })
   it('sumando: se convierte solo lo sumado (3 + 1500 g = 4,5, no 1,503)', () => {
     expect(lee(val(1503, { de: { n: 1500, antes: val(3) } }), KILO)).toEqual([['1500 g', 4.5, true]])
@@ -159,22 +173,24 @@ describe('28-dic · lo pesado se convierte a paquetes', () => {
     expect(propuestasPeso(val(6002, { de: { n: 2, antes: val(6000, { gramos_confirmado: true }) } }), KILO)).toEqual([])
     expect(propuestasPeso(val(500000), KILO)).toEqual([])
   })
-  it('casi nada: 1,5 «gramos» de 1 kg pregunta por los kilos; 12 g también, sin destacar; 90 g y 50 g de 5 kg no', () => {
-    const g = (n: number, p: ProductoConteo) => val(enPaquetes(n, 'g', p), { de: { n, antes: null, medida: 'g' } })
-    expect(pendienteDe(g(1.5, KILO), KILO)).toBe('paquete')
-    expect(textoPaquete(KILO, g(1.5, KILO))).toEqual({ titulo: '¿Eran 1,5 kilos?', cuerpo: '1,5 g es muy poco: cada unidad es de 1 kg.', si: 'No, son 1,5 g' })
-    expect(lee(g(1.5, KILO), KILO)).toEqual([['1,5 kg', 1.5, true]])
-    expect(pendienteDe(g(12, KILO), KILO)).toBe('paquete')
-    expect(lee(g(12, KILO), KILO)).toEqual([['12 kg', 12, false]])
-    expect(pendienteDe(g(90, KILO), KILO)).toBeNull()
-    expect(pendienteDe(g(50, QUESO), QUESO)).toBeNull()
-    expect(pendienteDe({ ...g(1.5, KILO), gramos_confirmado: true }, KILO)).toBeNull()
+  const pesado = (n: number, medida: 'g' | 'kg', p: ProductoConteo, sola = false) => val(enPaquetes(n, medida, p), { de: { n, antes: null, medida, sola } })
+  it('adivinado y ambiguo: «¿20 gramos o 20 kilos?», las dos a un toque, ninguna destacada; al sumar también', () => {
+    const v = pesado(20, 'g', HONGO, true)
+    expect(textoPaquete(HONGO, v)).toEqual({ titulo: '¿20 gramos o 20 kilos?', cuerpo: 'Cada paquete es de 2,268 kg.', si: null })
+    expect(lee(v, HONGO)).toEqual([['20 g', 0.009, false], ['20 kg', 8.818, false]])
+    for (const x of propuestasPeso(v, HONGO)) expect(pendienteDe(x.valor, HONGO)).toBeNull()
+    expect(lee(val(3.009, { de: { n: 20, antes: val(3), medida: 'g', sola: true } }), HONGO)).toEqual([['20 g', 3.009, false], ['20 kg', 11.818, false]])
   })
-  it('casi nada también sin saber de dónde salió (borrador viejo): 0,002 pregunta; 0,01 y 0 no', () => {
-    expect(pendienteDe(val(0.002), KILO)).toBe('paquete')
-    expect(propuestasPeso(val(0.002), KILO)).toEqual([])
-    expect(pendienteDe(val(0.01), KILO)).toBeNull()
-    expect(pendienteDe(val(0), KILO)).toBeNull()
+  it('si la eligió la persona, no pregunta: ni 20 g ni 20 kilos', () => {
+    expect(pendienteDe(pesado(20, 'g', HONGO), HONGO)).toBeNull()
+    expect(pendienteDe(pesado(20, 'kg', HONGO), HONGO)).toBeNull()
+  })
+  it('salvo que dé imposible: 1,5 g de 1 kg pregunta por los kilos; 1500 kilos, por los gramos', () => {
+    const v = pesado(1.5, 'g', KILO)
+    expect(textoPaquete(KILO, v)).toEqual({ titulo: '¿Eran 1,5 kilos?', cuerpo: '1,5 g es muy poco: cada unidad es de 1 kg.', si: 'No, son 1,5 g' })
+    expect(lee(v, KILO)).toEqual([['1,5 kg', 1.5, true]])
+    expect(pendienteDe({ ...v, gramos_confirmado: true }, KILO)).toBeNull()
+    expect(lee(pesado(1500, 'kg', KILO), KILO)).toEqual([['1500 g', 1.5, true]])
   })
   it('de dónde salió el número no viaja', () => {
     const lugar: LugarConteo = { id: 'L', nombre: 'Estante ficticio', orden: 1, envio: null, productos: [KILO] }

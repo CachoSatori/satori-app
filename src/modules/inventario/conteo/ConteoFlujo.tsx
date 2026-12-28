@@ -16,7 +16,7 @@ import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
   admiteFraccion, eranKilos, pendienteDe, textoEstado, valorTexto, valoresIniciales, buscarEnLugar, buscarEnOtros,
-  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, medidasDe, propuestasPeso, nombreUnidad,
+  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, medidasDe, propuestasPeso, ambiguo, leerTecleado, nombreMedida, nombreUnidad,
   type Area, type CatalogoConteo, type EstadoLugar, type LugarConteo, type Respuesta, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -1018,6 +1018,8 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
 
   const marcados = new Set(aviso?.productos ?? [])
   const pesos = pregunta?.tipo === 'paquete' ? propuestasPeso(pregunta.valor, pregunta.producto) : []
+  // «Lo pesé» sin decir en qué, y pueden ser las dos: no se muestra una como si se supiera
+  const sinDecidir = teclado?.medida === 'sola' && !!enTeclado && ambiguo(leerTecleado(teclado.texto) ?? 0, enTeclado)
   const deLaPregunta = pregunta ? distintos[pregunta.producto.id] : undefined
   const vez = pregunta && esDistinto(pregunta.valor, deLaPregunta) ? deLaPregunta : undefined
   // empezado y con productos sin responder: se puede guardar a medias desde acá, sin pasar por la lista de los que faltan
@@ -1177,9 +1179,9 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
                 {pesos.map(peso => <button key={peso.texto} type="button" className={`cnt-accion${peso.probable ? ' primaria' : ''}`} data-testid="guardar-peso" onClick={() => revisar(pregunta.producto, peso.valor)}>
                   Son {peso.texto}: guardar {valorTexto(peso.valor)}
                 </button>)}
-                <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
+                {textoPaquete(pregunta.producto, pregunta.valor).si && <button type="button" className="cnt-accion" onClick={() => revisar(pregunta.producto, { ...pregunta.valor, gramos_confirmado: true })}>
                   {textoPaquete(pregunta.producto, pregunta.valor).si}
-                </button>
+                </button>}
                 <button type="button" className="cnt-accion" onClick={() => abrir(pregunta.producto)}>Corregir</button>
               </div>
             </div>
@@ -1215,8 +1217,8 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
               </div>
               <Teclado texto={teclado.texto} fraccion={teclado.fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
                 intacto={teclado.cargado && (!teclado.tecleado || !!teclado.pesado) && !revisando}
-                medidas={medidasDe(enTeclado)} pesando={teclado.medida !== null} medida={medidaEnUso(teclado, enTeclado)}
-                equivale={teclado.tecleado ? `= ${valorTexto(tecleadoEnPaquetes(teclado, enTeclado))} ${nombreUnidad(enTeclado.unidad, tecleadoEnPaquetes(teclado, enTeclado).cantidad)}`
+                medidas={medidasDe(enTeclado)} pesando={teclado.medida !== null} medida={sinDecidir ? null : medidaEnUso(teclado, enTeclado)}
+                equivale={sinDecidir ? `¿${medidasDe(enTeclado).map(nombreMedida).join(' o ')}?` : teclado.tecleado ? `= ${valorTexto(tecleadoEnPaquetes(teclado, enTeclado))} ${nombreUnidad(enTeclado.unidad, tecleadoEnPaquetes(teclado, enTeclado).cantidad)}`
                   : teclado.antes.cantidad !== null && !teclado.sumando ? `hay ${valorTexto(teclado.antes)} ${nombreUnidad(enTeclado.unidad, teclado.antes.cantidad)}` : enTeclado.unidad_base === 'g' ? 'poné el peso' : 'poné la medida'}
                 onMedida={m => {
                   if (teclado.tecleado && teclado.medida === null) consultar(enTeclado, valores[enTeclado.id] ?? VACIO)      // lo que ya estaba tecleado queda anotado: se pregunta igual que al irse sin «Listo»

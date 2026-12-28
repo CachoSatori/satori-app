@@ -16,7 +16,7 @@ export interface Tecleo {
   /** «Lo pesé» / «Lo medí»: lo tecleado se guarda convertido a paquetes. 'sola': la elige `medidaSola` según el número. null: son paquetes. */
   medida: Medida | 'sola' | null
   /** Al volver con «‹ Contar», de qué peso salió el número que quedó (hasta la próxima tecla). */
-  pesado?: { n: number; medida: Medida }
+  pesado?: { n: number; medida: Medida; sola: boolean }
 }
 export type Tecla = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | ',' | 'borrar'
 
@@ -68,7 +68,7 @@ export function conMedida(t: Tecleo, p: ProductoConteo, medida: Medida | 'sola' 
     const n = leerTecleado(t.texto)
     const en = medidaEnUso(t, p)
     if (!t.tecleado || nuevo === null || n === null || en === null) return { ...alAbrir(p, t.antes, t.sumando), tecleado: t.tecleado }
-    return { ...t, medida: null, texto: numeroTexto(nuevo), cargado: true, pesado: { n, medida: en } }
+    return { ...t, medida: null, texto: numeroTexto(nuevo), cargado: true, pesado: { n, medida: en, sola: t.medida === 'sola' } }
   }
   if (t.medida !== null) return { ...t, medida }
   if (t.tecleado && t.fraccion === null && dudoso(leerTecleado(t.texto) ?? 0, p)) return { ...t, medida }
@@ -92,7 +92,7 @@ export function numeroQueSeVe(t: Tecleo, p: ProductoConteo): ValorLinea {
   // si va a preguntar, el aviso necesita saber qué se tecleó: en 3 + 1500 lo pesado son los 1500, no los 1503
   const n = leerTecleado(t.texto)
   const medida = medidaEnUso(t, p)
-  const pesado = t.pesado ?? (n !== null && medida ? { n, medida } : null)
+  const pesado = t.pesado ?? (n !== null && medida ? { n, medida, sola: t.medida === 'sola' } : null)
   if (n === null || (!pesado && !t.sumando)) return v
   const de: Origen = { n, antes: t.sumando ? t.antes : null, ...pesado }
   return pidePaquete({ ...v, de }, p) ? { ...v, de } : v

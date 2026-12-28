@@ -3,13 +3,13 @@
 // Reglas duras: sin «Hay» no hay número; «A ojo» y «Sin datos», casillero vacío; el número vale solo con el «Hay» que se ve;
 // nada se guarda en la base y la app no manda nada. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const rpc = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc } }))
 import { QuePedir } from './QuePedir'
-import type { UltimoConteo } from './quePedirLogica'
+import { leerCopiado, marcarCopiado, type UltimoConteo } from './quePedirLogica'
 import { CASOS, cuentaBase, pedidoBase, productoBase } from './quePedir.testutil'
 
 const LISTA = { local: 'local-ficticio', hoy: '2026-12-14', semanas: 13, proveedores: [
@@ -184,7 +184,7 @@ describe('el pedido', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: escribe }, configurable: true })
     await abrir(); escribir('Hay de Producto A', '5')
     fireEvent.click(await screen.findByRole('button', { name: 'Copiar para WhatsApp' }, { timeout: 2000 }))
-    expect(await screen.findByText(/Copiado/)).toBeTruthy(); expect(escribe).toHaveBeenCalledWith(campo('Texto del pedido').value)
+    expect(await screen.findByText(/✓ Copiado/)).toBeTruthy(); expect(escribe).toHaveBeenCalledWith(campo('Texto del pedido').value)
     escribe.mockRejectedValueOnce(new Error('no'))
     const sel = vi.spyOn(campo('Texto del pedido'), 'select')
     fireEvent.click(screen.getByRole('button', { name: 'Copiar para WhatsApp' }))
@@ -233,18 +233,25 @@ describe('activar desde la lista (28-dic)', () => {
     })
   })
   const escrituras = () => rpc.mock.calls.filter(c => c[0] === 'inv_que_pedir_dias').map(c => c[1])
-  it('los días vienen propuestos, la demora no; con un toque queda activado sin salir de la lista y sin perder lo marcado en las otras', async () => {
+  const pulsados = (id: string) => within(fila(id)).queryAllByRole('button', { pressed: true }).map(b => b.getAttribute('aria-label'))
+  const demora = (id: string, v: string) => fireEvent.change(within(fila(id)).getByRole('combobox'), { target: { value: v } })
+  it('propone el día en que se pide: el de la factura menos la demora; lo que tocó la persona no se pisa', async () => {
     montar(); fireEvent.click(await screen.findByText('Activar proveedores (3)'))
-    expect(within(fila('a')).getAllByRole('button', { pressed: true }).map(b => b.getAttribute('aria-label'))).toEqual(['lunes', 'jueves'])
+    expect(pulsados('a')).toEqual([])                                                    // sin la demora no se sabe
     expect(boton('a').disabled).toBe(true)
-    expect(within(fila('c')).queryAllByRole('button', { pressed: true })).toHaveLength(0)
-    fireEvent.click(within(fila('b')).getByRole('button', { name: 'viernes' }))
-    fireEvent.change(within(fila('a')).getByRole('combobox'), { target: { value: '0' } })
-    fireEvent.click(boton('a'))
+    demora('a', '0'); expect(pulsados('a')).toEqual(['lunes', 'jueves'])
+    demora('a', '1'); expect(pulsados('a')).toEqual(['miércoles', 'domingo'])          // factura lunes y jueves
+    demora('a', '7'); expect(pulsados('a')).toEqual(['lunes', 'jueves'])
+    demora('a', '1'); fireEvent.click(within(fila('a')).getByRole('button', { name: 'domingo' })); demora('a', '2')
+    expect(pulsados('a')).toEqual(['miércoles'])
+  })
+  it('con un toque queda activado sin salir de la lista y sin perder lo marcado en las otras', async () => {
+    montar(); fireEvent.click(await screen.findByText('Activar proveedores (3)'))
+    demora('b', '0'); fireEvent.click(within(fila('b')).getByRole('button', { name: 'viernes' }))
+    demora('a', '1'); fireEvent.click(boton('a'))
     expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy toca pedir a 1 proveedor.')
-    expect(escrituras()).toEqual([{ p_local: 'local-ficticio', p_supplier: 'a', p_dias: [1, 4], p_demora: 0 }])
-    expect(fila('a')).toBeNull()
-    expect(within(fila('b')).getAllByRole('button', { pressed: true })).toHaveLength(2)
+    expect(escrituras()).toEqual([{ p_local: 'local-ficticio', p_supplier: 'a', p_dias: [3, 7], p_demora: 1 }])
+    expect(fila('a')).toBeNull(); expect(pulsados('b')).toEqual(['martes', 'viernes'])
     expect(screen.getByText('Activar proveedores (2)').closest('details')!.open).toBe(true)
   })
   it('sin ningún día no deja activar; si la base lo rechaza, lo dice en su fila', async () => {
@@ -267,16 +274,44 @@ describe('activar desde la lista (28-dic)', () => {
 describe('copiado y último conteo (28-dic)', () => {
   const copiar = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Copiar para WhatsApp' }, { timeout: 2000 })); await screen.findByText(/✓ Copiado/) }
   beforeEach(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} }, configurable: true }))
-  it('copiado: la lista lo dice y deja de contarlo; si se cambia el pedido, vuelve a faltar', async () => {
+  const estado = () => document.querySelector('[data-estado-pedido]')!
+  const titular = async () => (await screen.findByTestId('qp-titular')).textContent
+  it('copiar no es mandar: sigue faltando hasta confirmarlo; se dice que es solo en este teléfono; se puede volver atrás', async () => {
     productos = h => [A(h)]
     await abrir(); escribir('Hay de Producto A', '5'); await copiar()
-    fireEvent.click(screen.getByRole('button', { name: 'Listo: volver a Proveedores' }))
-    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy tocaba pedir a 1 proveedor: ya está copiado en este aparato.')
-    expect(document.querySelector('[data-estado-pedido="copiado"]')!.textContent).toMatch(/Pedido copiado a las/)
-    fireEvent.click(screen.getByRole('button', { name: /Proveedor de prueba 1/ })); await screen.findByTestId('que-pedir-pedido')
-    escribir('Pedir de Producto A', '9'); fireEvent.click(screen.getByRole('button', { name: '← Proveedores' }))
-    expect((await screen.findByTestId('qp-titular')).textContent).toBe('Hoy toca pedir a 1 proveedor.')
-    expect(document.querySelector('[data-estado-pedido="falta"]')!.textContent).toBe('Empezado: «Hay» en 1 producto')
+    expect(screen.getByTestId('qp-marca').textContent).toMatch(/Copiado a las .* · ¿lo mandaste\? Esto se ve solo en este\s+teléfono/)
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a Proveedores' }))
+    expect(await titular()).toBe('Hoy toca pedir a 1 proveedor.')
+    expect(estado().textContent).toMatch(/^Copiado a las .*¿lo mandaste\?$/); expect(screen.getByTestId('qp-solo-aca').textContent).toContain('no sabe si otra persona ya pidió')
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, lo mandé' }))
+    expect(await titular()).toBe('Hoy tocaba pedir a 1 proveedor: lo diste por mandado en este teléfono.')
+    expect(estado().textContent).toMatch(/^Lo diste por mandado/)
+    fireEvent.click(screen.getByRole('button', { name: 'Volver atrás' })); expect(estado().getAttribute('data-estado-pedido')).toBe('copiado')
+    fireEvent.click(screen.getByRole('button', { name: 'No, volver a pedir' })); expect(estado().textContent).toBe('Empezado: «Hay» en 1 producto')
+  })
+  it('cambiar el pedido saca la marca', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5'); await copiar(); escribir('Pedir de Producto A', '9')
+    expect(screen.queryByTestId('qp-marca')).toBeNull(); expect(leerCopiado('u1', 'local-ficticio', 's1', '2026-12-14')).toBeNull()
+  })
+  it('lo copiado o mandado ayer no vale hoy', async () => {
+    marcarCopiado('u1', 'local-ficticio', 's1', '2026-12-13', { en: 1, mandado: 2 })
+    montar(); expect(await titular()).toBe('Hoy toca pedir a 1 proveedor.'); expect(estado().getAttribute('data-estado-pedido')).toBe('falta')
+  })
+  it('abierta de un día para el otro: deja de mostrar la de ayer y relee, sola (reloj) o al volver a la app', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-15T05:30:00Z'))   // 14-dic 23:30 en CR
+      marcarCopiado('u1', 'local-ficticio', 's1', '2026-12-14', { en: 1, mandado: 2 })
+      montar(); expect(await titular()).toMatch(/^Hoy tocaba pedir a 1/)
+      const dos = (hoy: string) => ({ ...LISTA, hoy, proveedores: [{ ...LISTA.proveedores[0], pide: hoy }, { ...LISTA.proveedores[1], pide: hoy }] })
+      lista = dos('2026-12-15'); const antes = rpc.mock.calls.length
+      vi.setSystemTime(new Date('2026-12-15T06:00:30Z')); act(() => { vi.advanceTimersByTime(60_000) })
+      expect(screen.queryByTestId('qp-titular')).toBeNull()   // ni un momento la de ayer
+      expect(await titular()).toBe('Hoy toca pedir a 2 proveedores.'); expect(rpc.mock.calls.length).toBe(antes + 1)
+      fireEvent(document, new Event('visibilitychange')); await waitFor(() => expect(rpc.mock.calls.length).toBe(antes + 2))   // mismo día: relee sin borrar
+      expect(await titular()).toBe('Hoy toca pedir a 2 proveedores.')
+    } finally { vi.useRealTimers() }
   })
   it('después de copiar ofrece el próximo que toca hoy', async () => {
     lista = { ...LISTA, proveedores: [LISTA.proveedores[0], { ...LISTA.proveedores[1], pide: '2026-12-14' }] }; productos = h => [A(h)]

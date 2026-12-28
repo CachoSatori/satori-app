@@ -281,18 +281,23 @@ export function guardarBorrador(clave: string, hoy: string, b: Borrador): void {
 export const vePedidos = (rol: string): boolean => subsDeRol(rol).includes('pedir')
 export const deHoy = (l: ListaPedidos): ProveedorPedido[] => l.proveedores.filter(p => p.activado && p.pide === l.hoy)
 
-/** «Pedido copiado»: marca de este aparato y solo de hoy (la base no guarda pedidos). Devuelve cuándo, o null. */
+/** «Copiado» y «mandado»: marcas de este aparato y solo de hoy (la base no guarda pedidos: otro teléfono no las ve). Copiar no es
+ *  mandar: `mandado` lo pone una persona. */
+export interface MarcaPedido { en: number; mandado: number | null }
 const claveCopiado = (usuario: string, local: string, proveedor: string) => `inv.quepedir.copiado.v1:${usuario}:${local}:${proveedor}`
-export function leerCopiado(usuario: string, local: string, proveedor: string, hoy: string): number | null {
+export function leerCopiado(usuario: string, local: string, proveedor: string, hoy: string): MarcaPedido | null {
   try {
-    const d = o(JSON.parse(almacen()?.getItem(claveCopiado(usuario, local, proveedor)) ?? 'null'))
-    return d.hoy === hoy ? nn(d.en) : null
+    const d = o(JSON.parse(almacen()?.getItem(claveCopiado(usuario, local, proveedor)) ?? 'null')), en = nn(d.en)
+    return d.hoy === hoy && en !== null ? { en, mandado: nn(d.mandado) } : null
   } catch { return null }
 }
-export function marcarCopiado(usuario: string, local: string, proveedor: string, hoy: string, en: number | null): void {
+export function marcarCopiado(usuario: string, local: string, proveedor: string, hoy: string, marca: MarcaPedido | null): void {
   const clave = claveCopiado(usuario, local, proveedor)
-  try { if (en === null) almacen()?.removeItem(clave); else almacen()?.setItem(clave, JSON.stringify({ hoy, en })) } catch { /* sin lugar: sigue como «Hoy» */ }
+  try { if (marca === null) almacen()?.removeItem(clave); else almacen()?.setItem(clave, JSON.stringify({ hoy, ...marca })) } catch { /* sin lugar: sigue como «Hoy» */ }
 }
+/** Los días en que se le pide, si lo que factura un día es lo que entrega ese día: el pedido va `demora` días antes. */
+export const diasParaPedir = (entrega: readonly number[], demora: number): number[] =>
+  [...new Set(entrega.map(d => (((d - 1 - demora) % 7) + 7) % 7 + 1))].sort((a, b) => a - b)
 
 /** El último conteo de un producto, solo de referencia: siempre con su fecha y nunca escrito en «Hay». */
 export interface UltimoConteo { cantidad: number | null; fecha: string | null; compartido: boolean }

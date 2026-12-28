@@ -3,12 +3,15 @@
 // persona lo copia. «Hay» y «Pedir» viven en este aparato y solo por hoy; no se guarda ningún pedido ni se crea un conteo.
 //   · Número escrito solo si es «Aproximado», y solo con el «Hay» que está en pantalla (si cambió, se vuelve a calcular).
 //   · «A ojo» y «Sin datos»: casillero vacío y la última compra a la vista.
-//   · El último conteo se muestra con su fecha y no se escribe en «Hay»: puede ser viejo. «Pedido copiado» es una marca de este
-//     aparato y de hoy; cambiar el pedido la saca. Los que faltan activar se activan en la misma lista (ActivarProveedores).
+//   · El último conteo se muestra con su fecha y no se escribe en «Hay»: puede ser viejo. «Copiado» y «mandado» son marcas de
+//     este aparato y de hoy; copiar no es mandar (lo confirma una persona) y cambiar el pedido las saca.
+//   · Si la pantalla queda abierta, al cambiar el día en Costa Rica y al volver a la app se lee de nuevo. Los que faltan activar se activan en la misma lista (ActivarProveedores).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso, ErrorLectura } from '../../../shared/ui/estandar'
 import { pedidoLeer, pedidosLista } from '../../../shared/api/invQuePedir'
 import { horaCR } from '../../../shared/utils'
+import { useDiaCR } from '../../../shared/hooks/useDiaCR'
+import { ConfirmarMandado } from './ConfirmarMandado'
 import { ActivarProveedores } from './ActivarProveedores'
 import { fechaLarga, numeroTexto } from './conteoLogica'
 import {
@@ -18,6 +21,7 @@ import {
 } from './quePedirLogica'
 
 const ESPERA_MS = 500
+const SOLO_ACA = 'Lo que copiás o das por mandado se ve solo en este teléfono (o compu).'
 
 export function QuePedir({ local, usuario, elegido: pedido, onElegir, ultimoConteo }: {
   local: string; usuario: string
@@ -26,32 +30,35 @@ export function QuePedir({ local, usuario, elegido: pedido, onElegir, ultimoCont
   /** Lee el último conteo de cada producto; null = no se pudo. Sin esto no se muestra. */
   ultimoConteo?: (local: string) => Promise<ReadonlyMap<string, UltimoConteo> | null>
 }) {
-  const [lista, setLista] = useState<ListaPedidos | null>(null)
+  const { dia, regreso } = useDiaCR()
+  const [leida, setLeida] = useState<{ dia: string; lista: ListaPedidos } | null>(null)
+  const lista = leida?.dia === dia ? leida.lista : null   // la de ayer no se muestra: hoy pueden tocar otros
+  const [, repintar] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [vuelta, setVuelta] = useState(0)
   const [interno, setInterno] = useState<string | null>(null)
   const elegido = onElegir ? pedido ?? null : interno, setElegido = onElegir ?? setInterno
   useEffect(() => {
     let vivo = true
-    void pedidosLista(local).then(r => { if (!vivo) return; if (r.ok) { setLista(r.data); setError(null) } else setError(r.error) })
+    void pedidosLista(local).then(r => { if (!vivo) return; if (r.ok) { setLeida({ dia, lista: r.data }); setError(null) } else setError(r.error) })
     return () => { vivo = false }
-  }, [local, vuelta])
+  }, [local, vuelta, dia, regreso])
   const reintentar = () => { setError(null); setVuelta(v => v + 1) }
-  const copiado = (id: string) => (lista ? leerCopiado(usuario, local, id, lista.hoy) : null)
+  const marca = (id: string) => (lista ? leerCopiado(usuario, local, id, lista.hoy) : null)
 
   if (elegido) {
-    const sigue = lista ? deHoy(lista).find(p => p.id !== elegido && copiado(p.id) === null) : undefined
-    return <PedidoProveedor key={elegido} local={local} usuario={usuario} proveedor={elegido} volver={() => setElegido(null)} ultimoConteo={ultimoConteo}
+    const sigue = lista ? deHoy(lista).find(p => p.id !== elegido && marca(p.id) === null) : undefined
+    return <PedidoProveedor key={`${elegido}:${dia}`} local={local} usuario={usuario} proveedor={elegido} volver={() => setElegido(null)} ultimoConteo={ultimoConteo}
       sigue={sigue && { nombre: sigue.nombre, ir: () => setElegido(sigue.id) }} />
   }
   if (error && !lista) return <div className="cnt est"><ErrorLectura titulo={error} onReintentar={reintentar} /></div>
   if (!lista) return <p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>
   const activados = lista.proveedores.filter(p => p.activado), resto = lista.proveedores.filter(p => !p.activado)
   const hoy = deHoy(lista), despues = activados.filter(p => p.pide !== lista.hoy)
-  const faltan = hoy.filter(p => copiado(p.id) === null).length
+  const faltan = hoy.filter(p => marca(p.id)?.mandado == null).length   // copiado sin confirmar sigue faltando
   const como = (p: ProveedorPedido): string => {
-    const hora = copiado(p.id)
-    if (hora !== null) return `✓ Pedido copiado a las ${horaCR(hora)}`
+    const m = marca(p.id)
+    if (m) return m.mandado === null ? `Copiado a las ${horaCR(m.en)} · ¿lo mandaste?` : `Lo diste por mandado a las ${horaCR(m.mandado)}`
     const n = Object.keys(leerBorrador(claveBorrador(usuario, local, p.id), lista.hoy).hay).length
     return n > 0 ? `Empezado: «Hay» en ${n} ${n === 1 ? 'producto' : 'productos'}` : 'Falta escribir cuánto hay'
   }
@@ -62,18 +69,19 @@ export function QuePedir({ local, usuario, elegido: pedido, onElegir, ultimoCont
           <button type="button" className="cnt-lugar" onClick={() => setElegido(p.id)}>
             <span className="cnt-lugar-nombre">{p.nombre}</span>
             <span className="cnt-lugar-detalle">
-              {conEstado && <><strong data-estado-pedido={copiado(p.id) === null ? 'falta' : 'copiado'}>{como(p)}</strong><br /></>}
+              {conEstado && <><strong data-estado-pedido={!marca(p.id) ? 'falta' : marca(p.id)!.mandado === null ? 'copiado' : 'mandado'}>{como(p)}</strong><br /></>}
               Se le pide {diasTexto(p.dias)}{p.pide && p.pide !== lista.hoy ? ` · próximo, ${cuandoTexto(lista.hoy, p.pide)}` : ''}
               {p.llega ? ` · llega ${cuandoTexto(lista.hoy, p.llega)}` : ''} · {p.productos} {p.productos === 1 ? 'producto' : 'productos'}
             </span>
           </button>
+          {conEstado && marca(p.id) && <ConfirmarMandado usuario={usuario} local={local} proveedor={p.id} nombre={p.nombre} hoy={lista.hoy} marca={marca(p.id)!} onCambio={() => repintar(x => x + 1)} />}
         </li>
       ))}
     </ul>
   )
   const n = (k: number) => `${k} ${k === 1 ? 'proveedor' : 'proveedores'}`
   const titular = hoy.length === 0 ? 'Hoy no toca pedirle a ninguno de los activados.'
-    : faltan === 0 ? `Hoy tocaba pedir a ${n(hoy.length)}: ${hoy.length === 1 ? 'ya está copiado' : 'ya están copiados'} en este aparato.`
+    : faltan === 0 ? `Hoy tocaba pedir a ${n(hoy.length)}: ${hoy.length === 1 ? 'lo diste por mandado' : 'los diste por mandados'} en este teléfono.`
       : `Hoy toca pedir a ${n(faltan)}${faltan < hoy.length ? ` más, de ${hoy.length}` : ''}.`
   return (
     <div className="cnt est" data-testid="que-pedir">
@@ -83,6 +91,7 @@ export function QuePedir({ local, usuario, elegido: pedido, onElegir, ultimoCont
       {activados.length === 0 && (
         <Aviso tipo="info" titulo="Todavía no hay proveedores activados.">Sin eso la app no sabe a quién toca pedirle. Se activan abajo, con sus días de pedido.</Aviso>
       )}
+      {hoy.length > 0 && <p className="cnt-nota" data-testid="qp-solo-aca">{SOLO_ACA} La app no sabe si otra persona ya pidió desde otro.</p>}
       {hoy.length > 0 && <section aria-label="Para pedir hoy">{filas(hoy, true)}</section>}
       {despues.length > 0 && (
         <details className="qp-resto"><summary>Otros días ({despues.length})</summary><section aria-label="Otros días">{filas(despues, false)}</section></details>
@@ -107,7 +116,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver, sigue, ultimoConte
   const [error, setError] = useState<string | null>(null)
   const [vuelta, setVuelta] = useState(0)
   const pedido = leido?.pedido ?? null
-  const [copiado, setCopiado] = useState(false)   // recién copiado: ofrece seguir con el próximo
+  const [, repintar] = useState(0)
   // Referencia al lado de «Hay». undefined = sin leer; null = no se pudo (se dice)
   const [conteos, setConteos] = useState<ReadonlyMap<string, UltimoConteo> | null | undefined>(undefined)
   useEffect(() => {
@@ -161,7 +170,8 @@ function PedidoProveedor({ local, usuario, proveedor, volver, sigue, ultimoConte
     guardarBorrador(clave, pedido.hoy, nuevo)
     return nuevo
   })
-  const marcar = (en: number | null) => { marcarCopiado(usuario, local, proveedor, pedido.hoy, en); setCopiado(en !== null) }
+  const marca = leerCopiado(usuario, local, proveedor, pedido.hoy)
+  const marcar = (en: number | null) => { marcarCopiado(usuario, local, proveedor, pedido.hoy, en === null ? null : { en, mandado: null }); repintar(x => x + 1) }
   const cambiar = (que: 'hay' | 'pedir', id: string, v: string | null) => { marcar(null); escribir(que, id, v) }   // lo copiado ya no es esto
   const con = rs.filter(r => r.p.palabra === 'aproximado'), sin = rs.filter(r => r.p.palabra !== 'aproximado')
   const falta = faltaParaCopiar(rs)
@@ -194,8 +204,15 @@ function PedidoProveedor({ local, usuario, proveedor, volver, sigue, ultimoConte
       {error && <Aviso tipo="error" titulo={error}><button type="button" className="cnt-link" onClick={() => { setError(null); setVuelta(v => v + 1) }}>Volver a calcular</button></Aviso>}
       {falta ? <p className="cnt-nota" role="status" data-testid="qp-falta">{falta}</p>
         : <Mensaje key={mensajeWhatsapp(pedido, rs)} texto={mensajeWhatsapp(pedido, rs)} onCopiado={() => marcar(Date.now())} />}
-      {copiado && (sigue ? <button type="button" className="cnt-accion" onClick={sigue.ir}>Seguir con {sigue.nombre}</button>
-        : <button type="button" className="cnt-accion" onClick={volver}>Listo: volver a Proveedores</button>)}
+      {marca && (
+        <div className="cnt-nota" data-testid="qp-marca" role="status">
+          <strong>{marca.mandado === null ? `Copiado a las ${horaCR(marca.en)} · ¿lo mandaste?` : `Lo diste por mandado a las ${horaCR(marca.mandado)}.`}</strong> Esto se ve solo en este
+          teléfono (o compu): en otro sigue por pedir. Avisale a quien también pide.
+          <ConfirmarMandado usuario={usuario} local={local} proveedor={proveedor} nombre={pedido.proveedor.nombre} hoy={pedido.hoy} marca={marca} onCambio={() => repintar(x => x + 1)} />
+        </div>
+      )}
+      {marca && (sigue ? <button type="button" className="cnt-accion" onClick={sigue.ir}>Seguir con {sigue.nombre}</button>
+        : <button type="button" className="cnt-accion" onClick={volver}>Volver a Proveedores</button>)}
       {!falta && vacios.length > 0 && <p className="cnt-nota">No van en el texto, sin cantidad: {vacios.map(r => r.p.nombre).join(', ')}.</p>}
       {(Object.keys(borrador.hay).length > 0 || Object.keys(borrador.pedir).length > 0) && (
         <button type="button" className="cnt-link" onClick={() => { if (window.confirm('¿Borrar lo que escribiste en este pedido?')) { marcar(null); borrarBorrador(clave); setBorrador(BORRADOR_VACIO) } }}>Empezar de nuevo</button>

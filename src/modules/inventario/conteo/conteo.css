@@ -373,3 +373,6 @@
 .qp-dias button[aria-pressed="true"] { border-color: var(--c-oro); background: var(--c-oro-fondo-texto); color: var(--c-oro-texto); font-weight: 700; }
 .qp-activar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .qp-activar select { flex: 1 1 11rem; min-width: 0; min-height: 44px; }
+.qp-activar .cnt-accion { flex: 1; }
+.qp-mandado { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.4rem 0; }
+.qp-mandado button { min-height: 44px; }

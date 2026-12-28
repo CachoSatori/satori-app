@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../shared/hooks/useAuth'
 import type { UserRole } from '../shared/types/database'
@@ -30,6 +30,8 @@ import { veSueltas } from '../shared/fe/sueltas'
 import { vePublicar } from './recetasParaPublicar'
 import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../shared/api/invQuePedir'
 import { leerCopiado, vePedidos } from '../modules/inventario/conteo/quePedirLogica'
+import { ConfirmarMandado } from '../modules/inventario/conteo/ConfirmarMandado'
+import { useDiaCR } from '../shared/hooks/useDiaCR'
 import { cierresPendientes, type CierrePendiente } from '../shared/api/invCierre'
 import { NOMBRE_AREA, fechaLarga } from '../modules/inventario/conteo/conteoLogica'
 import type { AlertaInicio } from '../shared/api/club'
@@ -362,18 +364,35 @@ function Inicio() {
   // «Qué pedir» (310): a quién toca pedirle hoy, en cada local de la persona. Una lectura chica por local, de a una; guardada
   // 5 minutos en memoria. Si falla, se dice: nunca se calla.
   const vePedir = vePedidos(role)
-  const [pedidos, setPedidos] = useState<PedidosDeHoy[] | 'fallo' | null>(() => (vePedir ? pedidosDeHoyGuardados(usuario) : null))
+  // Con el Inicio abierto de un día para el otro, lo de ayer no vale; al volver a la app se relee si pasaron 5 minutos.
+  const { dia, regreso } = useDiaCR()
+  const [leidos, setLeidos] = useState<{ dia: string; datos: PedidosDeHoy[] | 'fallo' } | null>(() => {
+    const g = vePedir ? pedidosDeHoyGuardados(usuario) : null
+    return g && { dia, datos: g }
+  })
+  const pedidos = leidos?.dia === dia ? leidos.datos : null
+  const [marcasPedido, setMarcasPedido] = useState(0)   // «lo mandé» o «volver a pedir» desde acá
   useEffect(() => {
     if (mustLand || !vePedir || pedidosDeHoyGuardados(usuario)) return
     let vivo = true
     const turno = pedirTurno(ORDEN.pedidos, () => pedidosDeHoy(usuario))
-    turno.lectura.then(p => { if (vivo) setPedidos(p) }).catch(() => { if (vivo) setPedidos('fallo') })
+    turno.lectura.then(datos => { if (vivo) setLeidos({ dia, datos }) })
+      .catch(() => { if (vivo) setLeidos(x => (x?.dia === dia && x.datos !== 'fallo' ? x : { dia, datos: 'fallo' })) })   // lo ya leído hoy sigue valiendo
     return () => { vivo = false; turno.soltar() }
-  }, [mustLand, vePedir, usuario])
+  }, [mustLand, vePedir, usuario, dia, regreso])
   const pedir = useMemo<PedidosPendientes[] | 'fallo' | null>(() => (pedidos === null || pedidos === 'fallo' ? pedidos : pedidos.map(l => {
-    const faltan = l.proveedores.filter(p => leerCopiado(usuario, l.local, p.id, l.hoy) === null)
-    return { local: l.local, nombreLocal: pedidos.length > 1 ? l.nombreLocal : null, faltan: faltan.map(p => p.nombre), copiados: l.proveedores.length - faltan.length }
-  })), [pedidos, usuario])
+    void marcasPedido
+    const con = l.proveedores.map(p => ({ ...p, marca: leerCopiado(usuario, l.local, p.id, l.hoy) }))
+    return { local: l.local, nombreLocal: pedidos.length > 1 ? l.nombreLocal : null, faltan: con.filter(p => !p.marca).map(p => p.nombre),
+      copiados: con.flatMap(p => (p.marca && p.marca.mandado === null ? [{ id: p.id, nombre: p.nombre, hora: horaCR(p.marca.en) }] : [])),
+      mandados: con.filter(p => p.marca && p.marca.mandado !== null).length }
+  })), [pedidos, usuario, marcasPedido])
+  const confirmar = (p: Pendiente) => {
+    const c = p.confirmar, l = c && Array.isArray(pedidos) ? pedidos.find(x => x.local === c.local) : undefined
+    const marca = c && l ? leerCopiado(usuario, c.local, c.proveedor, l.hoy) : null
+    if (!c || !l || !marca) return null
+    return <ConfirmarMandado usuario={usuario} local={c.local} proveedor={c.proveedor} nombre={l.proveedores.find(x => x.id === c.proveedor)?.nombre ?? ''} hoy={l.hoy} marca={marca} onCambio={() => setMarcasPedido(n => n + 1)} />
+  }
   // Mientras se lee la alerta, los otros pendientes ya se muestran (sin «Todo en orden» todavía).
   const alertaCargando = veAlerta && !alerta
 
@@ -498,6 +517,7 @@ function Inicio() {
               reserva={reserva}
               listo={listo}
               pendientes={pendientes}
+              confirmar={confirmar}
               onIr={path => navigate(path)}
             />
           )}
@@ -570,7 +590,7 @@ function Inicio() {
 }
 
 // ── Frase, 3 números del día y «Para hacer hoy» (owner, manager y contador) ──
-function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, filas, pasado, reserva, listo, pendientes, onIr }: {
+function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, filas, pasado, reserva, listo, pendientes, confirmar, onIr }: {
   status:         HomeStatus | null
   statusFallo:    boolean
   /** La alerta de días sin cierre todavía no llegó: no se puede decir «Todo en orden». */
@@ -585,6 +605,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
   reserva:        number
   listo:          boolean
   pendientes:     Pendiente[] | null
+  /** Los botones de un pedido copiado sin confirmar. */
+  confirmar:      (p: Pendiente) => ReactNode
   onIr:        (path: string) => void
 }) {
   const cargando = !pendientes
@@ -671,6 +693,7 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
                   <span className={`pildora pildora-${p.tono}`}>{p.estado}</span>
                   <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
                 </button>
+                {p.confirmar && confirmar(p)}
               </li>
             ))}
           </ul>

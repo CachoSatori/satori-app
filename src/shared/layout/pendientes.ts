@@ -25,6 +25,8 @@ export interface Pendiente {
   /** Texto corto de la píldora de estado. */
   estado:  string
   tono:    Tono
+  /** Un pedido copiado que falta confirmar: el Inicio pone «Sí, lo mandé» y «No, volver a pedir» debajo. */
+  confirmar?: { local: string; proveedor: string }
 }
 
 /**
@@ -56,10 +58,14 @@ export interface ConteoPendiente { clave: string; area: string; local: string; f
 export const RUTA_VER_CONTEOS = '/inventario?vista=dashboard'
 
 /** Proveedores → «Qué pedir hoy», en ese local. */
-export const rutaPedir = (local?: string | null): string => (local ? `/proveedores?${new URLSearchParams({ local }).toString()}` : '/proveedores')
+export const rutaPedir = (local?: string | null, proveedor?: string): string =>
+  (local ? `/proveedores?${new URLSearchParams({ local, ...(proveedor ? { pedir: proveedor } : {}) }).toString()}` : '/proveedores')
 export const ID_PEDIR_SIN_COMPROBAR = 'pedir-sin-comprobar'
-/** A quién toca pedirle hoy en un local (310). `faltan`: sus nombres, sin los que ya se copiaron en este aparato (`copiados`). */
-export interface PedidosPendientes { local: string; nombreLocal: string | null; faltan: readonly string[]; copiados: number }
+/** A quién toca pedirle hoy en un local (310). `faltan`: sus nombres · `copiados`: copiados en este aparato, sin confirmar que se
+ *  mandaron (`hora`, ya escrita): siguen en la lista · `mandados`: los que una persona dio por mandados acá. */
+export interface PedidosPendientes {
+  local: string; nombreLocal: string | null; faltan: readonly string[]; copiados: readonly { id: string; nombre: string; hora: string }[]; mandados: number
+}
 
 /** Las señales que ya trae el Inicio. `null` = el rol no la ve: no se muestra. */
 export interface SenalesInicio {
@@ -187,12 +193,17 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
     add({ id: ID_PEDIR_SIN_COMPROBAR, modulo: 'proveedores', path: rutaPedir(), tono: 'pendiente',
       texto: 'Ver a quién toca pedirle hoy: no se pudo leer', estado: 'sin comprobar' })
   } else for (const p of s.pedidos ?? []) {
+    for (const c of p.copiados) {
+      add({ id: `copiado-${p.local}-${c.id}`, modulo: 'proveedores', path: rutaPedir(p.local, c.id), tono: 'pendiente',
+        texto: `Pedido de ${c.nombre}: copiado a las ${c.hora} · ¿lo mandaste?`, detalle: [p.nombreLocal, 'Se ve solo en este teléfono'].filter(Boolean).join(' · '),
+        estado: 'sin confirmar', confirmar: { local: p.local, proveedor: c.id } })
+    }
     const n = p.faltan.length
     if (n === 0) continue
     const nombres = n <= 3 ? p.faltan.join(', ') : `${p.faltan.slice(0, 2).join(', ')} y ${n - 2} más`
     add({ id: `pedir-${p.local}`, modulo: 'proveedores', path: rutaPedir(p.local), tono: 'pendiente',
       texto: `Pedir a ${plural(n, 'proveedor', 'proveedores')}`,
-      detalle: [p.nombreLocal, nombres, p.copiados > 0 ? `${plural(p.copiados, 'ya copiado', 'ya copiados')}` : ''].filter(Boolean).join(' · '), estado: 'Hoy' })
+      detalle: [p.nombreLocal, nombres, p.mandados > 0 ? plural(p.mandados, 'dado por mandado en este teléfono', 'dados por mandados en este teléfono') : ''].filter(Boolean).join(' · '), estado: 'Hoy' })
   }
 
   // ── Semana (los lunes) ──

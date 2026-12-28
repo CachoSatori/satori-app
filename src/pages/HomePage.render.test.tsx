@@ -170,14 +170,36 @@ beforeEach(() => {
 })
 
 describe('Inicio · qué pedir hoy (310)', () => {
+  beforeEach(() => { PEDIR.pedidosDeHoy.mockReset(); PEDIR.pedidosDeHoy.mockResolvedValue([]) })
   const HOY = [{ local: 'l-1', nombreLocal: 'Local 1', hoy: '2026-11-17', proveedores: [{ id: 's1', nombre: 'Prov uno' }, { id: 's2', nombre: 'Prov dos' }] }]
-  it.each(['owner', 'manager', 'contador'])('%s: un renglón que lleva a Proveedores; lo copiado en este aparato no cuenta', async rol => {
-    role = rol; PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY)
-    localStorage.setItem('inv.quepedir.copiado.v1:p1:l-1:s1', JSON.stringify({ hoy: '2026-11-17', en: 1 }))
-    montar()
-    const r = (await screen.findByText('Pedir a 1 proveedor')).closest('button')!
-    expect(r.textContent).toContain('Prov dos · 1 ya copiado')
-    expect(screen.queryByText('Todo en orden.')).toBeNull()
+  const clave = 'inv.quepedir.copiado.v1:p1:l-1:s1'
+  const copiar = (hoy = '2026-11-17') => localStorage.setItem(clave, JSON.stringify({ hoy, en: Date.parse(`${hoy}T16:15:00Z`), mandado: null }))
+  it.each(['owner', 'manager', 'contador'])('%s: lo copiado no desaparece: pregunta si se mandó; con un toque se da por hecho', async rol => {
+    role = rol; PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY); copiar(); montar()
+    expect(await screen.findByText('Pedir a 1 proveedor')).toBeTruthy()
+    expect(screen.getByText('Pedido de Prov uno: copiado a las 10:15 · ¿lo mandaste?').closest('button')!.textContent).toContain('Se ve solo en este teléfono')
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, lo mandé' }))
+    expect(screen.queryByText(/¿lo mandaste\?/)).toBeNull()
+    expect(screen.getByText('Pedir a 1 proveedor').closest('button')!.textContent).toContain('Prov dos · 1 dado por mandado en este teléfono')
+  })
+  it('«No, volver a pedir» lo devuelve a los que faltan', async () => {
+    PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY); copiar(); montar()
+    fireEvent.click(await screen.findByRole('button', { name: 'No, volver a pedir' }))
+    expect(screen.getByText('Pedir a 2 proveedores')).toBeTruthy(); expect(localStorage.getItem(clave)).toBeNull()
+  })
+  it('lo copiado ayer no cuenta hoy', async () => {
+    PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY); copiar('2026-11-16'); montar()
+    expect(await screen.findByText('Pedir a 2 proveedores')).toBeTruthy(); expect(screen.queryByText(/¿lo mandaste/)).toBeNull()
+  })
+  it('abierto de un día para el otro: al volver a la app relee, y lo de ayer no se muestra mientras tanto', async () => {
+    role = 'contador'; PEDIR.pedidosDeHoy.mockResolvedValueOnce(HOY); montar(); await screen.findByText('Pedir a 2 proveedores')
+    let llega = (_: unknown) => {}
+    PEDIR.pedidosDeHoy.mockImplementationOnce(() => new Promise(r => { llega = r }))
+    vi.setSystemTime(new Date('2026-11-18T14:00:00Z')); fireEvent(document, new Event('visibilitychange'))
+    await waitFor(() => expect(screen.queryByText('Pedir a 2 proveedores')).toBeNull())
+    await waitFor(() => expect(PEDIR.pedidosDeHoy).toHaveBeenCalledTimes(2))
+    llega([{ ...HOY[0], hoy: '2026-11-18', proveedores: [HOY[0].proveedores[0]] }])
+    expect(await screen.findByText('Pedir a 1 proveedor')).toBeTruthy()
   })
   it('mientras no se leyó no dice «Todo en orden»; si falla, lo dice', async () => {
     let falla = () => {}

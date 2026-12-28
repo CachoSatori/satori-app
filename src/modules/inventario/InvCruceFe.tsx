@@ -15,7 +15,7 @@
  *    filtro «Con pago unido», y ahí se dice si el pago no da el monto. Si los pagos no se pudieron leer, no se aparta ninguna y se dice.
  *  · «Se paga sin factura física» (marca de la 308, 28-dic): las facturas de esos proveedores no preguntan si llegó el producto.
  *    La marca explica que falta la foto, no el pago: van en un renglón por proveedor, con cantidad y total, arriba de
- *    las que sí preguntan. Rojo si alguna pasó el plazo y no hubo ningún pago desde su fecha; ámbar si hubo pagos sin unir (nunca
+ *    las que sí preguntan. Rojo mientras los pagos sin unir no alcancen a cubrir lo vencido; ámbar si alcanzarían (nunca
  *    se dice que estén pagadas). Ahí no se descarta ni se elige foto: solo un pago unido las saca. Si la marca no se pudo leer, no se aparta ninguna y se dice.
  *  · Avisos («falta FE» vencida): al manager solo si el owner los encendió para su local (§12.1: arrancan apagados). «Pagada con NC posterior» se retiró (hallazgo 372, 6-dic): ver «Saldos a favor» abajo.
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): «Proveedores de servicios por confirmar» (owner y contador confirman
@@ -65,7 +65,7 @@ import {
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
   agruparPorEmisor, agruparSinPapel, apartarSinPapel, avisosCompras, CLASES, DETALLE_ESTADO, diasDesde, DIAS_ESPERA_LARGA, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, repartirSinFoto, textoErrorUnir, textoOtroPago, textoPagoDistinto, textoPagoSuelto, type ClaseComprobante,
-  type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type PagoConFacturas, type PagoSinUnir, type ParGemelas, type RecepcionCruce,
+  type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type PagoConFacturas, type PagoSinUnir, type TotalMoneda, type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
 import { getEstadoSuelta } from '../../shared/api/feSueltas'
@@ -87,6 +87,7 @@ export function Estado({ e }: { e: EstadoRecepcion }) {
   return <span data-estado={e} title={DETALLE_ESTADO[e]} style={{ color: COLOR[i.tono], fontWeight: 600, whiteSpace: 'nowrap' }}>{i.texto}</span>
 }
 
+const plata = (ts: readonly TotalMoneda[]) => (ts.length ? ts.map(t => monto(t.total, t.moneda)).join(' + ') : monto(0, 'CRC'))
 const numeroFe = (c: ComprobanteCruce) => (c.consecutivo ? `fact ${c.consecutivo.replace(/^0+(?=.)/, '')}` : 'sin número')
 const nombreFe = (c: ComprobanteCruce) => `${c.emisor_nombre ?? 'Emisor sin nombre'}${c.consecutivo ? ` · ${numeroFe(c)}` : ''}`
 /** Filtro de la lista de abajo: las que no tienen foto pero sí su pago unido (no es un estado de la base). */
@@ -384,7 +385,7 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
               <div key={g.supplier_id} data-sin-papel={g.supplier_id} data-tono={g.tono} style={{ borderTop: '1px solid var(--c-linea)', padding: '0.4rem 0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
                   <span style={{ fontSize: '0.85rem', ...ENVUELVE }}><strong>{g.nombre}</strong> · {n} {n === 1 ? 'factura' : 'facturas'} sin pago unido
-                    {g.totales.length > 0 && ` · ${g.totales.map(t => monto(t.total, t.moneda)).join(' + ')}`}{g.sinMonto > 0 && ` · ${g.sinMonto} sin monto`}</span>
+                    {g.totales.length > 0 && ` · ${plata(g.totales)}`}{g.sinMonto > 0 && ` · ${g.sinMonto} sin monto`}</span>
                   <button className="tips-btn-ghost" style={{ flexShrink: 0 }} aria-expanded={abierto} aria-label={`${abierto ? 'Ocultar' : 'Ver'} las de ${g.nombre}`}
                     onClick={() => setProvAbierto(abierto ? null : g.supplier_id)}>{abierto ? 'Ocultar' : 'Ver'}</button>
                 </div>
@@ -392,8 +393,10 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
                   {g.vencidas === 0 ? `Todavía en plazo (${plazo} días).` : <>
                     {g.vencidas} {g.vencidas === 1 ? 'pasó' : 'pasaron'} el plazo de {plazo} días.{' '}
                     {leyendoPagos ? 'Leyendo sus pagos en Caja…' : hechos === null ? '⚠ No se pudieron leer los pagos a este proveedor.' : <>
-                      {g.sinNingunPago > 0 && <strong>⚠ {g.sinNingunPago === g.vencidas ? 'No hay ningún pago desde entonces.' : `${g.sinNingunPago} sin ningún pago desde su fecha.`} </strong>}
-                      {hechos > 0 && <strong>Hay {hechos} {hechos === 1 ? 'pago' : 'pagos'} sin unir a sus facturas. </strong>}
+                      <span data-sumas>Vencido {plata(g.vencido)} · pagos sin unir {plata(g.pagado)}. </span>
+                      {hechos === 0 ? <strong>⚠ No hay ningún pago desde entonces. </strong> : <strong>
+                        {g.sinCubrir > 0 && `⚠ No alcanzan para ${g.sinCubrir === g.vencidas ? 'ninguna' : `${g.sinCubrir} de las ${g.vencidas}`}. `}
+                        Hay {hechos} {hechos === 1 ? 'pago' : 'pagos'} sin unir a sus facturas. </strong>}
                       {hechos > 0 && 'La app no sabe cuáles cubren. Uno ya pagado todavía no se puede unir a varias facturas desde la app. '}
                       {porPagar > 0 && <>Además, {porPagar} por pagar sin unir: si cubren varias facturas, se unen en <Link to="/caja?vista=pendientes">Caja → Pendientes</Link>.</>}
                     </>}

@@ -123,7 +123,7 @@ export async function getPagosConFacturas(movimientos: readonly string[]): Promi
 export async function getPagosSinUnir(proveedores: readonly string[], desde: string, unidos: ReadonlySet<string>): Promise<PagoSinUnir[] | null> {
   const TOPE = 1000
   try {
-    const { data, error } = await sb.from('cash_movements').select('id, supplier_id, location_id, status, created_at')
+    const { data, error } = await sb.from('cash_movements').select('id, supplier_id, location_id, status, created_at, currency, amount_crc, amount_usd')
       .in('supplier_id', [...new Set(proveedores)].sort()).in('movement_type', ['egreso_mercaderia', 'egreso_operativo']).in('status', ['aprobado', 'pendiente'])
       .gte('created_at', `${desde}T06:00:00Z`).order('created_at', { ascending: false }).limit(TOPE)   // 00:00 de Costa Rica
     if (error || !Array.isArray(data) || data.length >= TOPE) return null
@@ -134,7 +134,10 @@ export async function getPagosSinUnir(proveedores: readonly string[], desde: str
       if (g.error) return null
       for (const x of (g.data ?? []) as Record<string, unknown>[]) enGrupo.add(String(x.cash_movement_id))
     }
-    return filas.filter(x => !enGrupo.has(String(x.id))).map(x => ({ supplier_id: String(x.supplier_id), location_id: typeof x.location_id === 'string' ? x.location_id : null,
+    // un pago en dólares puede traer también sus colones: cuenta una vez, en la moneda en que se pagó
+    const enDolares = (x: Record<string, unknown>) => Number(x.amount_usd) !== 0 && x.amount_usd !== null && (x.currency === 'USD' || !Number(x.amount_crc))
+    const plata = (x: Record<string, unknown>) => (enDolares(x) ? { moneda: 'USD', monto: Math.abs(Number(x.amount_usd) || 0) } : { moneda: 'CRC', monto: Math.abs(Number(x.amount_crc) || 0) })
+    return filas.filter(x => !enGrupo.has(String(x.id))).map(x => ({ ...plata(x), supplier_id: String(x.supplier_id), location_id: typeof x.location_id === 'string' ? x.location_id : null,
       fecha: dateCR(String(x.created_at)), estado: x.status === 'aprobado' ? 'aprobado' : 'pendiente' }))
   } catch {
     return null

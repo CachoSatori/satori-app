@@ -705,24 +705,53 @@ export function apartarSinPapel(r: SinFoto, marcas: MarcasSinPapel | null, pagos
 }
 
 /** Un pago de Caja a un proveedor que no está unido a ninguna factura. `fecha`: el día (Costa Rica) en que se registró. */
-export interface PagoSinUnir { supplier_id: string; location_id: string | null; fecha: string; estado: 'aprobado' | 'pendiente' }
+export interface PagoSinUnir { supplier_id: string; location_id: string | null; fecha: string; estado: 'aprobado' | 'pendiente'; moneda: string; monto: number }
+export interface TotalMoneda { moneda: string; total: number }
 /** Un renglón por proveedor marcado, con todo lo suyo sin pago unido. */
 export interface ProveedorSinPapel {
   supplier_id: string; nombre: string
   /** La más vieja primero. */
   facturas: ComprobanteCruce[]
-  totales: { moneda: string; total: number }[]
+  totales: TotalMoneda[]
   sinMonto: number
-  /** Cuántas pasaron el plazo de la marca y, de esas, cuántas no tienen NINGÚN pago suyo sin unir desde su fecha. */
+  /** Cuántas pasaron el plazo de la marca, cuánto suman y, de esas, a cuántas NO alcanzan a cubrir los pagos sin unir. */
   vencidas: number
-  sinNingunPago: number
+  vencido: TotalMoneda[]
+  sinCubrir: number
+  /** Lo que suman esos pagos sin unir (los hechos). */
+  pagado: TotalMoneda[]
   /** Pagos hechos (aprobados) y por pagar (pendientes), sin unir, desde la vencida más vieja. null = no se pudieron leer. */
   pagosSinUnir: number | null
   porPagarSinUnir: number | null
-  /** rojo: alguna vencida sin ningún pago posterior (o no se sabe) · ambar: hubo pagos que pueden cubrirlas · gris: en plazo. */
+  /** rojo: los pagos no alcanzan para alguna vencida (o no se sabe) · ambar: alcanzarían para todas · gris: en plazo. */
   tono: 'rojo' | 'ambar' | 'gris'
 }
-/** Un pago sin unir NO dice qué cubre: con pagos posteriores deja de ser rojo, pero nunca es «pagada». Uno pendiente no es un
+const sumar = (xs: readonly { moneda: string; monto: number | null }[]): TotalMoneda[] => {
+  const m = new Map<string, number>()
+  for (const x of xs) if (x.monto !== null) m.set(x.moneda, (m.get(x.moneda) ?? 0) + x.monto)
+  return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([moneda, total]) => ({ moneda, total }))
+}
+const montoFe = (c: ComprobanteCruce) => c.esperado ?? c.total
+/** A cuántas NO alcanzan los pagos: de la factura más vieja a la más nueva, cada una toma de los pagos hechos desde su fecha, en su
+ *  moneda y su local, primero del más viejo (el nuevo queda para las nuevas). Cada colón se usa una sola vez; la que queda a medias
+ *  no está cubierta y lo que tomó no vuelve. Sin monto o sin fecha, no se puede cubrir. */
+function sinCubrir(vencidas: readonly ComprobanteCruce[], pagos: readonly PagoSinUnir[]): number {
+  const queda = pagos.map(p => ({ p, resto: p.monto })).sort((a, b) => a.p.fecha.localeCompare(b.p.fecha))
+  let n = 0
+  for (const c of vencidas) {
+    const debe = montoFe(c)
+    if (debe === null || c.fecha_emision === null) { n++; continue }
+    let falta = debe
+    for (const q of queda) {
+      if (q.p.moneda !== c.moneda || q.p.location_id === null || q.p.location_id !== c.location_id || q.p.fecha < c.fecha_emision) continue
+      const toma = Math.min(q.resto, Math.max(falta, 0))
+      q.resto -= toma; falta -= toma
+    }
+    if (falta > (c.moneda === 'CRC' ? 1 : 0.01)) n++
+  }
+  return n
+}
+/** Un pago sin unir NO dice qué cubre: si alcanza para todo lo vencido deja de ser rojo, pero nunca es «pagada». Uno pendiente no es un
  *  pago hecho: no baja el rojo. Un pago de otro local, o sin local, tampoco. Con `pagos` null queda en rojo. */
 export function agruparSinPapel(r: Pick<SinFotoConMarca, 'sinPago' | 'enPlazo'>, pagos: readonly PagoSinUnir[] | null, nombres: ReadonlyMap<string, string>): ProveedorSinPapel[] {
   const m = new Map<string, ComprobanteCruce[]>()
@@ -734,19 +763,15 @@ export function agruparSinPapel(r: Pick<SinFotoConMarca, 'sinPago' | 'enPlazo'>,
     const v = facturas.filter(c => vencidas.has(c.id))
     const cubre = (p: PagoSinUnir, c: ComprobanteCruce) => p.supplier_id === supplier_id && p.location_id !== null && p.location_id === c.location_id
       && c.fecha_emision !== null && p.fecha >= c.fecha_emision
-    const cuantos = (estado: PagoSinUnir['estado']) => pagos && pagos.filter(p => p.estado === estado && v.some(c => cubre(p, c))).length
-    const sinNingunPago = v.filter(c => !pagos?.some(p => p.estado === 'aprobado' && cubre(p, c))).length
-    const suma = new Map<string, number>()
-    let sinMonto = 0
-    for (const c of facturas) {
-      const x = c.esperado ?? c.total
-      if (x === null) sinMonto++; else suma.set(c.moneda, (suma.get(c.moneda) ?? 0) + x)
-    }
+    const suyos = (estado: PagoSinUnir['estado']) => pagos?.filter(p => p.estado === estado && v.some(c => cubre(p, c))) ?? null
+    const hechos = suyos('aprobado'), faltan = sinCubrir(v, hechos ?? [])
+    const deFe = (cs: readonly ComprobanteCruce[]) => sumar(cs.map(c => ({ moneda: c.moneda, monto: montoFe(c) })))
     return {
       supplier_id, nombre: nombres.get(supplier_id) ?? facturas[0].emisor_nombre ?? 'Proveedor sin nombre', facturas,
-      totales: [...suma].sort(([a], [b]) => a.localeCompare(b)).map(([moneda, total]) => ({ moneda, total })), sinMonto,
-      vencidas: v.length, sinNingunPago, pagosSinUnir: cuantos('aprobado'), porPagarSinUnir: cuantos('pendiente'),
-      tono: v.length === 0 ? 'gris' : sinNingunPago > 0 ? 'rojo' : 'ambar',
+      totales: deFe(facturas), sinMonto: facturas.filter(c => montoFe(c) === null).length,
+      vencidas: v.length, vencido: deFe(v), sinCubrir: faltan, pagado: sumar(hechos ?? []),
+      pagosSinUnir: hechos && hechos.length, porPagarSinUnir: suyos('pendiente')?.length ?? null,
+      tono: v.length === 0 ? 'gris' : hechos === null || faltan > 0 ? 'rojo' : 'ambar',
     }
   }).sort((a, b) => peso[a.tono] - peso[b.tono] || a.nombre.localeCompare(b.nombre) || a.supplier_id.localeCompare(b.supplier_id))
 }

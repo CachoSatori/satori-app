@@ -756,7 +756,7 @@ describe('InvCruceFe', () => {
         await screen.findByText(/21 facturas sin foto ni pago hace más de 30 días: ¿llegó el producto\?/)
         await waitFor(() => expect(renglon().textContent).not.toContain('Leyendo'))
       }
-      const pago = (fecha: string, o = {}) => ({ supplier_id: 'sup-fer', location_id: 'local-a', fecha, estado: 'aprobado', ...o })
+      const pago = (fecha: string, o = {}) => ({ supplier_id: 'sup-fer', location_id: 'local-a', fecha, estado: 'aprobado', moneda: 'CRC', monto: 100000, ...o })
       afterEach(() => { api.getPagosSinUnir.mockResolvedValue([]) })
       // de 31 a 54 días: con 30 pasaron todas; con 45, diez; con 60, ninguna
       it.each([['owner', 30, 24], ['contador', 45, 10], ['manager', 60, 0]] as const)('%s, plazo %i: 45 baja a 21 y las 24 quedan en UN renglón, con cantidad y total, arriba de las otras; pasaron %i', async (rol, dias, vencidas) => {
@@ -765,7 +765,7 @@ describe('InvCruceFe', () => {
         expect(document.querySelectorAll('[data-sin-papel]')).toHaveLength(1)
         expect(renglon().textContent).toContain('Ferretería ficticia · 24 facturas sin pago unido · ₡192.000')
         expect(renglon().dataset.tono).toBe(vencidas ? 'rojo' : 'gris')
-        expect(renglon().textContent).toContain(vencidas ? `${vencidas} pasaron el plazo de ${dias} días. ⚠ No hay ningún pago desde entonces.` : 'Todavía en plazo (60 días).')
+        expect(renglon().textContent).toContain(vencidas ? `${vencidas} pasaron el plazo de ${dias} días. Vencido ₡${vencidas * 8}.000 · pagos sin unir ₡0. ⚠ No hay ningún pago desde entonces.` : 'Todavía en plazo (60 días).')
         expect(renglon().compareDocumentPosition(bloque()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
         fireEvent.click(within(renglon()).getByRole('button', { name: 'Ver las de Ferretería ficticia' }))
         expect(renglon().querySelectorAll('[data-comprobante]')).toHaveLength(24)
@@ -782,15 +782,21 @@ describe('InvCruceFe', () => {
       it('con pagos sin unir posteriores a todas: ámbar, dice cuántos y nunca que estén pagadas', async () => {
         await montar('contador', 30, [pago('2026-12-01'), pago('2026-12-15'), pago('2026-12-20', { estado: 'pendiente' })])
         expect(renglon().dataset.tono).toBe('ambar')
+        expect(renglon().querySelector('[data-sumas]')!.textContent).toBe('Vencido ₡192.000 · pagos sin unir ₡200.000. ')
         expect(renglon().textContent).toContain('Hay 2 pagos sin unir a sus facturas.'); expect(renglon().textContent).toContain('La app no sabe cuáles cubren')
-        expect(renglon().textContent).not.toMatch(/pagadas|ningún pago/)
+        expect(renglon().textContent).not.toMatch(/pagadas|ningún pago|alcanzan/)
         expect(screen.getByRole('link', { name: 'Caja → Pendientes' }).getAttribute('href')).toBe('/caja?vista=pendientes')
         expect(api.getPagosSinUnir).toHaveBeenCalledWith(expect.arrayContaining(['sup-fer']), '2026-11-03', expect.any(Set))
+      })
+      it('pagos chicos no bajan el rojo: dice las dos sumas y para cuántas no alcanzan', async () => {
+        await montar('contador', 30, [pago('2026-12-01', { monto: 1 }), pago('2026-12-15', { monto: 3647 })])   // 1,9 % de lo vencido
+        expect(renglon().dataset.tono).toBe('rojo')
+        expect(renglon().textContent).toContain('Vencido ₡192.000 · pagos sin unir ₡3.648. ⚠ No alcanzan para ninguna. Hay 2 pagos sin unir')
       })
       it('si alguna es posterior al último pago, sigue en rojo y dice cuántas', async () => {
         await montar('contador', 30, [pago('2026-11-10')])
         expect(renglon().dataset.tono).toBe('rojo')
-        expect(renglon().textContent).toContain('16 sin ningún pago desde su fecha. Hay 1 pago sin unir a sus facturas.')
+        expect(renglon().textContent).toContain('No alcanzan para 16 de las 24. Hay 1 pago sin unir a sus facturas.')
       })
       it('si los pagos del proveedor no se leyeron: rojo y lo dice, sin afirmar que no hubo', async () => {
         await montar('contador', 30, null)

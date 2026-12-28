@@ -142,6 +142,12 @@ export interface Comp {
   premio: string
   prods:  { name: string; pts: number }[]
   parts:  string[]
+  /** Mínimos para calificar (dueño, 28-dic). Opcionales: sin ellos (o en 0) la competencia es la de siempre. */
+  minPuntos?:   number | null
+  /** Unidades vendidas sumando todos los productos que participan. */
+  minUnidades?: number | null
+  /** Cómo se llama lo que se vende, en singular («sake»). Sin él, «producto». */
+  nombreUnidad?: string | null
 }
 
 // ── Aggregated results ────────────────────────────────────────

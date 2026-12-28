@@ -39,6 +39,10 @@ import {
 import { umbralMuestraChica } from './equipoV2'
 import MiEvolucion from './MiEvolucion'
 import MisTapas from './MisTapas'
+import {
+  calificar, minimosDe, participa, rankingCompetencia, textoMiEstado, textoMinimos, textoNoCalifica, textoUnidades, tieneMinimos,
+  ventasDesdeElInicio,
+} from './competenciaCalificacion'
 import { useEquipoAgregado, useMisCompetencias } from './useEquipoAgregado'
 import { textoMotivoEquipo, textoMuestraChica } from './equipoTextos'
 import type { MiCompetencia } from '../../shared/api/rendimientoEquipo'
@@ -302,7 +306,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
     ? (equipoICP.cargando ? 'Cargando el ICP del equipo…' : textoMotivoEquipo(equipoICP.datos)) : null
 
   // Competencias: el personal recibe su lugar de la base (194), con el nombre y los puntos del líder (decisiones A y B, 18-nov); del resto, nada.
-  const idsComps = useMemo(() => comps.filter(c => c.parts?.includes(activeName)).map(c => c.id), [comps, activeName])
+  const idsComps = useMemo(() => comps.filter(c => participa(c, activeName)).map(c => c.id), [comps, activeName])
   const misComps = useMisCompetencias(delServidor && !!activeName, idsComps, empleadoVerComo)
 
   // Totales de propinas (12m)
@@ -461,7 +465,7 @@ export default function MiRendimiento({ dias, pm, metas, comps = [], employee, a
         {tab === 'miqr' && !verComo && <MiQrDescuento />}
         {tab === 'competencias' && (
           activeName
-            ? <CompetenciasTab comps={comps} activeName={activeName} dates={dates} dias={dias} pm={pm} today={today}
+            ? <CompetenciasTab comps={comps} activeName={activeName} dias={dias} pm={pm} today={today}
                                delServidor={delServidor ? misComps : null} />
             : <div className="mr-empty"><div className="mr-empty-icon">🏆</div><div className="mr-empty-title">Sin competencias</div><div className="mr-empty-sub">Las competencias aplican a roles con venta individual.</div></div>
         )}
@@ -1060,8 +1064,41 @@ function PropinasTab({ noLink, employee, byMonth, monthsWithData, selMonth, setS
 }
 
 // ── COMPETENCIAS ──────────────────────────────────────────────
+/**
+ * Con mínimos (dueño, 28-dic): si ya califico o qué me falta. Terminada, no se le dice a nadie que ganó.
+ * `leidas = false`: no hay con qué afirmarlo (ventas sin leer): se dice, en vez de un «te falta» falso.
+ */
+function MiCalificacion({ comp, mia, status, leidas }: {
+  comp: Comp; mia: { pts: number; uds: number }; status: 'finished' | 'upcoming' | 'active'; leidas: boolean
+}) {
+  const m = minimosDe(comp)
+  if (!tieneMinimos(m)) return null
+  const terminada = status === 'finished'
+  return (
+    <div role="status">
+      {status !== 'upcoming' && (leidas
+        ? <div className={`mr-comp-estado ${calificar(mia, m).califica ? 'si' : ''}`}>{textoMiEstado(mia, comp, terminada)}</div>
+        : <div className="mr-comp-nota">No pudimos confirmar tus ventas ahora: volvé a abrir la pantalla en un rato para ver si calificás.</div>)}
+      <div className="mr-comp-nota">
+        Para calificar: {textoMinimos(comp, m)}.{' '}
+        {terminada ? 'El resultado lo confirma gerencia.' : 'Gana quien tenga más puntos entre los que califican.'}
+      </div>
+    </div>
+  )
+}
+
+const medalla = (pos: number) => (pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `#${pos}`)
+
 /** El personal: mi posición, mis puntos y el líder con su nombre y sus puntos (194; decisión del dueño «A»). */
-function CompetenciaPersonal({ mia, myPts }: { mia: MiCompetencia | null | undefined; myPts: number }) {
+function CompetenciaPersonal({ mia, myPts, comp, status }: {
+  mia: MiCompetencia | null | undefined; myPts: number; comp: Comp; status: 'finished' | 'upcoming' | 'active'
+}) {
+  const m = minimosDe(comp)
+  // Del líder llegan solo los puntos: se afirma que no califica ÚNICAMENTE si no llega en puntos. Si llega, no se dice
+  // nada (podrían faltarle unidades, y eso acá no se sabe).
+  const liderNoLlega = !!mia?.participa && m.puntos !== null && typeof mia.lider_puntos === 'number' && mia.lider_puntos < m.puntos
+  // Terminada con mínimos, la medalla parecería un premio: el puesto va en número.
+  const enNumero = tieneMinimos(m) && status === 'finished'
   const caja = { background: 'var(--c-panel)', borderRadius: 3, padding: '0.5rem', textAlign: 'center' as const }
   const num = { fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontSize: '1.3rem', fontWeight: 800 }
   const pos = mia?.participa ? mia.posicion : undefined
@@ -1071,7 +1108,7 @@ function CompetenciaPersonal({ mia, myPts }: { mia: MiCompetencia | null | undef
         <div style={caja}>
           <div style={{ fontSize: '0.58rem', color: 'var(--c-gris)' }}>Mi posición</div>
           <div style={{ ...num, color: pos === 1 ? 'var(--c-oro-texto)' : 'var(--c-teal)' }}>
-            {pos ? `${pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `#${pos}`}` : '—'}
+            {pos ? (enNumero ? `#${pos}` : medalla(pos)) : '—'}
           </div>
           {pos && mia?.de ? <div style={{ fontSize: '0.66rem', color: 'var(--c-gris)' }}>de {mia.de}</div> : null}
         </div>
@@ -1082,6 +1119,7 @@ function CompetenciaPersonal({ mia, myPts }: { mia: MiCompetencia | null | undef
         <div style={caja}>
           <div style={{ fontSize: '0.58rem', color: 'var(--c-gris)' }}>Líder</div>
           <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--c-gris)', marginTop: 4 }}>{mia?.lider_nombre ?? '—'}</div>
+          {liderNoLlega && <div className="mr-comp-no">{textoNoCalifica(status === 'finished')}</div>}
           <div style={{ fontSize: '0.66rem', color: 'var(--c-gris)' }}>{mia?.lider_puntos ?? 0} pts</div>
         </div>
       </div>
@@ -1091,13 +1129,13 @@ function CompetenciaPersonal({ mia, myPts }: { mia: MiCompetencia | null | undef
   )
 }
 
-function CompetenciasTab({ comps, activeName, dates, dias, pm, today, delServidor }: {
-  comps: Comp[]; activeName: string; dates: string[]; dias: DiasMap; pm: ProductMap; today: string
+function CompetenciasTab({ comps, activeName, dias, pm, today, delServidor }: {
+  comps: Comp[]; activeName: string; dias: DiasMap; pm: ProductMap; today: string
   /** Personal: su lugar en cada competencia, de la 194 (por id). `null` = gerencia / «Ver como» (ranking local). */
   delServidor: Record<string, MiCompetencia | null> | null
 }) {
   const conEquipo = delServidor === null
-  const myComps = comps.filter(c => c.parts?.includes(activeName))
+  const myComps = comps.filter(c => participa(c, activeName))
   if (myComps.length === 0) {
     return (
       <div className="mr-empty">
@@ -1116,18 +1154,16 @@ function CompetenciasTab({ comps, activeName, dates, dias, pm, today, delServido
       <div className="vt-sl">Mis competencias · {activeName}</div>
       {sorted.map(comp => {
         const status = today > comp.fin ? 'finished' : today < comp.inicio ? 'upcoming' : 'active'
-        const ranking = (comp.parts ?? []).map(sal => {
-          const compDates = dates.filter(d => d >= comp.inicio && d <= comp.fin)
-          const salAgg = aggSalonero(sal, compDates, dias, pm)
-          let pts = 0
-          for (const prod of (comp.prods ?? [])) {
-            const q = Object.entries(salAgg.prods).find(([n]) => n === (typeof prod === 'string' ? prod : prod.name))?.[1]?.q ?? 0
-            pts += q * (typeof prod === 'string' ? 1 : prod.pts)
-          }
-          return { sal, pts }
-        }).sort((a, b) => b.pts - a.pts)
+        const ranking = rankingCompetencia(comp, dias, pm)
+        const minimos = minimosDe(comp)
+        const conMinimos = tieneMinimos(minimos) && status !== 'upcoming'
         const myRank = ranking.findIndex(r => r.sal === activeName) + 1
-        const myPts  = ranking.find(r => r.sal === activeName)?.pts ?? 0
+        const mio    = ranking.find(r => r.sal === activeName) ?? { pts: 0, uds: 0 }
+        const myPts  = mio.pts
+        const mia    = delServidor?.[comp.id]
+        // Personal: mis puntos de la pantalla y los de la base tienen que coincidir; si no, alguna lectura falló.
+        const leidas = conEquipo ? ventasDesdeElInicio(comp, dias)
+          : mia?.participa ? mia.mis_puntos === myPts : Object.keys(dias).length > 0
         const leader = ranking[0]
         const statusColor = status === 'active' ? 'var(--c-musgo)' : status === 'upcoming' ? 'var(--c-oro-texto)' : 'var(--c-gris)'
         const statusLabel = status === 'active' ? '● En curso' : status === 'upcoming' ? '○ Próxima' : '✓ Finalizada'
@@ -1143,13 +1179,14 @@ function CompetenciasTab({ comps, activeName, dates, dias, pm, today, delServido
               </div>
               <span style={{ fontSize: '0.66rem', color: statusColor, fontWeight: 700 }}>{statusLabel}</span>
             </div>
-            {!conEquipo && <CompetenciaPersonal mia={delServidor?.[comp.id]} myPts={myPts} />}
+            <MiCalificacion comp={comp} mia={mio} status={status} leidas={leidas} />
+            {!conEquipo && <CompetenciaPersonal mia={mia} myPts={myPts} comp={comp} status={status} />}
             {conEquipo && <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '0.5rem', marginBottom: '0.75rem' }}>
               <div style={{ background: 'var(--c-panel)', borderRadius: 3, padding: '0.5rem', textAlign: 'center' }}>
                 <div style={{ fontSize: '0.58rem', color: 'var(--c-gris)' }}>Mi posición</div>
                 <div style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums', fontSize: '1.3rem', fontWeight: 800, color: myRank === 1 ? 'var(--c-oro-texto)' : 'var(--c-teal)' }}>
-                  {myRank === 1 ? '🥇' : myRank === 2 ? '🥈' : myRank === 3 ? '🥉' : `#${myRank}`}
+                  {conMinimos && status === 'finished' ? `#${myRank}` : medalla(myRank)}
                 </div>
               </div>
               <div style={{ background: 'var(--c-panel)', borderRadius: 3, padding: '0.5rem', textAlign: 'center' }}>
@@ -1159,6 +1196,8 @@ function CompetenciasTab({ comps, activeName, dates, dias, pm, today, delServido
               <div style={{ background: 'var(--c-panel)', borderRadius: 3, padding: '0.5rem', textAlign: 'center' }}>
                 <div style={{ fontSize: '0.58rem', color: 'var(--c-gris)' }}>Líder</div>
                 <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--c-gris)', marginTop: 4 }}>{leader?.sal ?? '—'}</div>
+                {conMinimos && leidas && leader && !calificar(leader, minimos).califica &&
+                  <div className="mr-comp-no">{textoNoCalifica(status === 'finished')}</div>}
                 <div style={{ fontSize: '0.66rem', color: 'var(--c-gris)' }}>{leader?.pts ?? 0} pts</div>
               </div>
             </div>
@@ -1169,8 +1208,14 @@ function CompetenciasTab({ comps, activeName, dates, dias, pm, today, delServido
                   <tbody>
                     {ranking.map((r, i) => (
                       <tr key={r.sal} className={r.sal === activeName ? 'best' : ''}>
-                        <td style={{ fontWeight: 700, color: i === 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>{i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td>
-                        <td style={{ fontWeight: r.sal === activeName ? 700 : 400 }}>{r.sal === activeName ? `▶ ${r.sal}` : r.sal}</td>
+                        <td style={{ fontWeight: 700, color: i === 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>{i < 3 && !(conMinimos && status === 'finished') ? medalla(i + 1) : i + 1}</td>
+                        <td style={{ fontWeight: r.sal === activeName ? 700 : 400 }}>{r.sal === activeName ? `▶ ${r.sal}` : r.sal}
+                          {conMinimos && leidas && (
+                            <div className="mr-comp-nota" style={{ marginBottom: 0 }}>
+                              {textoUnidades(r.uds, comp)} · {calificar(r, minimos).califica ? (status === 'finished' ? 'calificó' : 'califica') : textoNoCalifica(status === 'finished')}
+                            </div>
+                          )}
+                        </td>
                         <td className="r" style={{ fontWeight: 700 }}>{r.pts}</td>
                       </tr>
                     ))}

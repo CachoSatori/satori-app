@@ -1,8 +1,7 @@
 /**
  * AvisoProvisorio — fase 0 de la spec de compras/stock/costos (decisión P4 del dueño, 27-nov; §11 y §12.2).
- * Las pantallas que hoy muestran un stock sin base real (Stock, Consumo, pedido sugerido del Dashboard y la entrada
- * a stock de la Revisión) llevan esta etiqueta hasta F3-mín y F4. Solo presentación: no oculta ni cambia nada.
- * Mismo estilo que el aviso dorado de Consumo («Esta fecha ya tiene consumo registrado…»).
+ * El paso «Inventario» de la Bandeja (`InventoryStep`) suma a un stock sin base real y lleva esta etiqueta. Las pantallas
+ * viejas de Inventario que también la llevaban salieron el 28-dic. Solo presentación: no oculta ni cambia nada.
  */
 export const PROVISORIO_TITULO = 'Provisorio · no usar para decidir'
 export const PROVISORIO_DETALLE = 'Los números de stock se rehacen desde cero con las facturas electrónicas y los conteos.'

@@ -71,7 +71,7 @@ describe('AgregarAsistente — preview de ítems (read-only)', () => {
     await waitFor(() => expect(screen.getByText(/Ítems leídos por la IA \(2\)/)).toBeTruthy())
     expect(screen.getByText('pescado fresco')).toBeTruthy()
     expect(screen.getByText('camarón')).toBeTruthy()
-    expect(screen.getByText(/El emparejamiento ítem↔ingrediente se hace en Revisión/)).toBeTruthy()
+    expect(screen.getByText(/Qué producto es cada línea se decide en Inventario/)).toBeTruthy()
   })
 })
 

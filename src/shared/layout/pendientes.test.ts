@@ -1,14 +1,11 @@
 // Rediseño B4: qué pendientes salen en «Para hacer hoy» según los datos y el rol.
-import { describe, it, expect, vi } from 'vitest'
-// Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
-// Con Stock en pausa (lo de hoy), lo cubre `pendientes.pausa.test.ts`.
-vi.mock('../pantallasPausa', async (orig) => ({ ...(await orig<typeof import('../pantallasPausa')>()), STOCK_EN_PAUSA: false }))
+import { describe, it, expect } from 'vitest'
 import { calcularPendientes, fraseEstado, fraseInicio, HORAS_TURNO_LARGO, rutaClubExcepciones, type SenalesInicio } from './pendientes'
 import { modulosPara } from './modulos'
 
 const TRANQUILO: SenalesInicio = {
   cashOpen: false, cashOpenHours: 0, tipOpen: false, tipOpenHours: 0, pendingCount: 0,
-  invOutStock: 0, invLowStock: 0, sopsCount: 12, esLunes: false,
+  sopsCount: 12, esLunes: false,
   diasSinCierre: 0, turnosViejos: 0,
 }
 const visibles = (role: string) => new Set(modulosPara(role).map(m => m.id))
@@ -79,21 +76,20 @@ describe('B4 · Para hacer hoy', () => {
     expect(ids({ tipOpen: true, tipOpenHours: 22 })).toEqual(['propinas-larga'])
   })
 
-  it('movimientos por revisar, stock, lunes y procedimientos vacíos salen como pendientes', () => {
+  it('movimientos por revisar, lunes y procedimientos vacíos salen como pendientes', () => {
     const p = calcularPendientes(
-      { ...TRANQUILO, pendingCount: 3, invLowStock: 4, esLunes: true, sopsCount: 0 }, visibles('owner'))
+      { ...TRANQUILO, pendingCount: 3, esLunes: true, sopsCount: 0 }, visibles('owner'))
     expect(p.map(x => [x.id, x.estado])).toEqual([
       ['movimientos', '3 por revisar'],
-      ['stock-bajo', '4 stock bajo'],
       ['semana', 'Lunes'],
       ['sops-vacios', 'sin contenido'],
     ])
     expect(p.every(x => x.tono === 'pendiente')).toBe(true)
-    expect(fraseEstado(p)).toBe('Hay 4 cosas para resolver hoy.')
+    expect(fraseEstado(p)).toBe('Hay 3 cosas para resolver hoy.')
   })
 
   it('lo malo va primero', () => {
-    expect(ids({ pendingCount: 1, invOutStock: 2 })).toEqual(['sin-stock', 'movimientos'])
+    expect(ids({ pendingCount: 1, tipOpen: true, tipOpenHours: 24 })).toEqual(['propinas-larga', 'movimientos'])
   })
 
   it('las señales sin cargar (null) no generan pendientes', () => {
@@ -102,18 +98,16 @@ describe('B4 · Para hacer hoy', () => {
 
   it('solo salen pendientes de módulos que el rol ve en su grilla', () => {
     const todo: Partial<SenalesInicio> = {
-      pendingCount: 1, invOutStock: 1, esLunes: true, sopsCount: 0, tipOpen: true, tipOpenHours: 24,
+      pendingCount: 1, esLunes: true, sopsCount: 0, tipOpen: true, tipOpenHours: 24,
     }
-    // El contador no ve SOPs; el cajero no ve Inventario ni Semana.
-    expect(ids(todo, 'contador')).toEqual(['propinas-larga', 'sin-stock', 'movimientos', 'semana'])
+    // El contador no ve SOPs; el cajero no ve Semana.
+    expect(ids(todo, 'contador')).toEqual(['propinas-larga', 'movimientos', 'semana'])
     expect(ids(todo, 'cajero')).toEqual(['propinas-larga', 'movimientos', 'sops-vacios'])
     expect(ids(todo, 'runner')).toEqual(['sops-vacios'])
   })
 
   it('un solo pendiente usa la frase en singular', () => {
     expect(fraseEstado(calcularPendientes({ ...TRANQUILO, pendingCount: 1 }, visibles('owner'))))
-      .toBe('Hay una cosa para resolver hoy.')
-    expect(fraseEstado(calcularPendientes({ ...TRANQUILO, invOutStock: 1 }, visibles('owner'))))
       .toBe('Hay una cosa para resolver hoy.')
   })
 })
@@ -132,8 +126,8 @@ describe('B5 · lecturas que fallaron: «sin comprobar», nunca «Todo en orden�
   })
 
   it('las demás señales se siguen mostrando, después del aviso', () => {
-    expect(ids({ pendingCount: 2, invOutStock: 1, sinComprobar: ['cierres'] }))
-      .toEqual(['sin-comprobar', 'sin-stock', 'movimientos'])
+    expect(ids({ pendingCount: 2, tipOpen: true, tipOpenHours: 24, sinComprobar: ['cierres'] }))
+      .toEqual(['sin-comprobar', 'propinas-larga', 'movimientos'])
   })
 
   it('una falla en un número del día también impide «Todo en orden»', () => {
@@ -163,8 +157,6 @@ describe('pendientes · cada aviso lleva directo a la vista que avisa (15-nov)',
     expect(ruta({ turnosViejos: 1 }, 'turnos-viejos')).toBe('/caja')
     expect(ruta({ cashOpen: true, cashOpenHours: 30 }, 'caja-larga')).toBe('/caja')
     expect(ruta({ tipOpen: true, tipOpenHours: 30 }, 'propinas-larga')).toBe('/propinas')
-    expect(ruta({ invOutStock: 1 }, 'sin-stock')).toBe('/inventario')
-    expect(ruta({ invLowStock: 1 }, 'stock-bajo')).toBe('/inventario')
     expect(ruta({ esLunes: true }, 'semana')).toBe('/semana')
     expect(ruta({ sopsCount: 0 }, 'sops-vacios')).toBe('/sops')
   })

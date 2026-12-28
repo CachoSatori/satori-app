@@ -14,7 +14,7 @@ vi.mock('../../shared/api/tips', () => ({ getRoleTipPoints: async () => [] }))
 vi.mock('./EmployeeList', () => ({ default: ({ onRefresh }: { onRefresh: () => void }) => <button onClick={onRefresh}>recargar</button> }))
 vi.mock('./UserApprovals', () => ({ default: () => null }))
 vi.mock('./LocalesConfig', () => ({ default: () => null }))
-vi.mock('./PantallasPausaConfig', () => ({ default: () => null }))
+vi.mock('./NovedadesConfig', () => ({ default: () => null }))
 
 import AdminModule from './AdminModule'
 

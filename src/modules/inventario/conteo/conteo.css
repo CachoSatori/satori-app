@@ -21,6 +21,10 @@
 .cnt-area-tab + .cnt-area-tab { border-left: 1px solid var(--c-linea); }
 .cnt-area-tab.activa { background: var(--c-oro); color: var(--c-fondo); font-weight: 700; }
 .cnt-logo { width: 28px; height: 28px; display: block; }
+.cnt-config-enlace { margin: 1.5rem auto 0; padding: 0 0.75rem; max-width: 640px; }
+.cnt-config-enlace .cnt-link, .cnt-config-volver { min-height: 44px; align-self: flex-start; }
+.cnt-jefe-casillas { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.cnt-jefe-casillas .cnt-check { min-height: 44px; }
 .cnt-app-link { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.6rem; border: 1px solid var(--c-oro); border-radius: 6px; }
 .cnt-app-link code { word-break: break-all; font-size: 0.85rem; color: var(--c-oro-texto); }
 .cnt-area { font-family: var(--font-serif); font-size: 1.15rem; color: var(--c-oro-texto); }

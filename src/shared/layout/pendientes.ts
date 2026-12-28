@@ -1,14 +1,13 @@
 // «Para hacer hoy» del Inicio (rediseño B4) — SOLO LECTURA y sin cálculos de plata.
 //
 // Reúne en una lista las mismas señales que antes iban como estado debajo de las tarjetas del Inicio
-// (turnos abiertos hace mucho, movimientos por revisar, stock, lunes de revisión…), más los días sin
+// (turnos abiertos hace mucho, movimientos por revisar, lunes de revisión…), más los días sin
 // cierre de `diasSinCierre` (la misma alerta que ve Caja). Cada pendiente lleva al módulo donde se
 // resuelve, y solo sale si el rol ve ese módulo en su grilla.
 // 15-nov (validación del dueño): donde el módulo tiene una vista concreta para lo que se avisa, el link abre esa
 // vista directo (`?vista=…`). El parámetro nunca da permisos: cada módulo lo ignora si el rol no ve esa pestaña.
 
 import { RUTA_SUELTAS } from '../fe/sueltas'
-import { STOCK_EN_PAUSA } from '../pantallasPausa'
 
 export type Tono = 'malo' | 'pendiente'
 
@@ -31,7 +30,7 @@ export interface Pendiente {
  * Las lecturas de las que salen los pendientes (B5). Si una falla, su pendiente no se puede calcular:
  * se marca «sin comprobar» y el Inicio nunca dice «Todo en orden».
  */
-export type Senal = 'caja' | 'movimientos' | 'cierres' | 'propinas' | 'inventario' | 'procedimientos'
+export type Senal = 'caja' | 'movimientos' | 'cierres' | 'propinas' | 'procedimientos'
   // Mig 307: conteos sin cerrar por el jefe del área.
   | 'conteo'
   // Las de los 3 números del día: no generan pendientes, pero si fallan tampoco hay «Todo en orden».
@@ -40,7 +39,7 @@ export type Senal = 'caja' | 'movimientos' | 'cierres' | 'propinas' | 'inventari
 /** Módulo de cada lectura: la falla solo cuenta si el rol ve ese módulo. */
 const MODULO_DE_SENAL: Record<Senal, string> = {
   caja: 'cash', movimientos: 'cash', cierres: 'cash',
-  propinas: 'tips', inventario: 'inventario', conteo: 'inventario', procedimientos: 'sops',
+  propinas: 'tips', conteo: 'inventario', procedimientos: 'sops',
   venta: 'dashboard', meta: 'dashboard', propinasDia: 'tips', cajaDia: 'cash',
 }
 
@@ -62,8 +61,6 @@ export interface SenalesInicio {
   tipOpen:        boolean
   tipOpenHours:   number
   pendingCount:   number
-  invOutStock:    number
-  invLowStock:    number
   sopsCount:      number
   esLunes:        boolean
   /** Días anteriores sin cierre completo (`calcularAlertaCierres().dias`). */
@@ -132,20 +129,6 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
     add({ id: 'propinas-larga', modulo: 'tips', path: '/propinas', tono: 'malo',
       texto: 'Cerrar el turno de Propinas abierto',
       estado: `Abierto ${s.tipOpenHours} h` })
-  }
-
-  // ── Inventario ──
-  // Compras P1 (2-dic): con «📊 Stock» en pausa, el Inicio no avisa «sin stock» ni «stock bajo»: llevarían a una
-  // pantalla en pausa y esos números no son ciertos hasta que exista el conteo (SPEC-bandeja-compras-ia §1.5).
-  if (!STOCK_EN_PAUSA && ok('inventario') && s.invOutStock > 0) {
-    add({ id: 'sin-stock', modulo: 'inventario', path: '/inventario', tono: 'malo',
-      texto: 'Reponer lo que se quedó sin stock',
-      estado: `${s.invOutStock} sin stock` })
-  }
-  if (!STOCK_EN_PAUSA && ok('inventario') && s.invLowStock > 0) {
-    add({ id: 'stock-bajo', modulo: 'inventario', path: '/inventario', tono: 'pendiente',
-      texto: 'Pedir lo que tiene stock bajo',
-      estado: `${s.invLowStock} stock bajo` })
   }
 
   // ── Facturas sueltas viejas: lo rojo va en esta lista y la fila de abajo no lo repite (22-dic) ──

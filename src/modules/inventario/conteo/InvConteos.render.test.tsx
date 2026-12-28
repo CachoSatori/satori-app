@@ -31,9 +31,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('InvConteos · Contar (256)', () => {
+  // Hoy /conteo es solo del owner (ConteoSesionPagina); las áreas las decide la base, por si vuelve a abrirse a otro rol.
   it('BARMAN: solo «Barra»; nunca el botón «Cocina» (la pide por local)', async () => {
     H.conteoMisAreas.mockResolvedValue(ok(['barra']))
-    render(<InvConteos rol="barman" usuario="u-ficticio" />)
+    render(<InvConteos rol="barman" usuario="u-ficticio" conContar />)
     // con una sola área entra directo: no hay que elegir
     expect(await screen.findByText(/no se usa en esta prueba/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Cocina' })).toBeNull()
@@ -45,7 +46,7 @@ describe('InvConteos · Contar (256)', () => {
 
   it('GERENCIA: las dos áreas para elegir', async () => {
     H.conteoMisAreas.mockResolvedValue(ok(['barra', 'cocina']))
-    render(<InvConteos rol="manager" usuario="u-ficticio" />)
+    render(<InvConteos rol="manager" usuario="u-ficticio" conContar />)
     expect(await screen.findByText('¿Qué vas a contar?')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Barra' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cocina' })).toBeTruthy()
@@ -53,7 +54,7 @@ describe('InvConteos · Contar (256)', () => {
 
   it('SIN ÁREAS (p. ej. salonero sin marca de jefe): lo avisa y no ofrece ninguna', async () => {
     H.conteoMisAreas.mockResolvedValue(ok([]))
-    render(<InvConteos rol="salonero" usuario="u-ficticio" />)
+    render(<InvConteos rol="salonero" usuario="u-ficticio" conContar />)
     expect(await screen.findByText('No contás ninguna área en este local.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Barra' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Cocina' })).toBeNull()
@@ -61,13 +62,13 @@ describe('InvConteos · Contar (256)', () => {
 
   it('si no se puede leer (sin señal o base vieja), las dos como antes (la base sigue frenando)', async () => {
     H.conteoMisAreas.mockResolvedValue({ ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true })
-    render(<InvConteos rol="barman" usuario="u-ficticio" />)
+    render(<InvConteos rol="barman" usuario="u-ficticio" conContar />)
     expect(await screen.findByText('¿Qué vas a contar?')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cocina' })).toBeTruthy()
   })
 
   it('el CONTADOR no tiene «Contar»: ni siquiera pregunta las áreas', async () => {
-    render(<InvConteos rol="contador" usuario="u-ficticio" />)
+    render(<InvConteos rol="contador" usuario="u-ficticio" conContar />)
     expect(await screen.findByText('Local Ficticio')).toBeTruthy()
     expect(H.conteoMisAreas).not.toHaveBeenCalled()
   })

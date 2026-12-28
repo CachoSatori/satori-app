@@ -11,11 +11,10 @@ const USA_PRODUCT_MAP = /\bgetProductMap\b|\bsaveProductMapItems\b|\bupdateProdu
 
 /** Los que hoy lo usan. La 3.1b sacó `VentasConfig.tsx` (26-nov); la 3.6 saca el resto de Ventas. */
 const PERMITIDOS = [
-  'src/modules/inventario/InvRecetas.tsx',          // sincroniza el costo desde Recetas (D-6 = A)
   'src/modules/ventas/MiRendimientoWrap.tsx',
   'src/modules/ventas/VentasModule.tsx',
   'src/modules/ventas/lineasPeriodo.ts',
-  'src/shared/api/ventas.ts',                       // el lector y el escritor del costo (Recetas)
+  'src/shared/api/ventas.ts',                       // el lector
   'supabase/functions/monthly-report/index.ts',
 ]
 

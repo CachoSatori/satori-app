@@ -207,7 +207,7 @@ function AppRoutes() {
         <Route path="/facturas-sueltas" element={<PrivateRoute roles={['owner','manager','contador']}><FacturasSueltas /></PrivateRoute>} />
         {/* Proveedores PR 5: el cajero entra por Caja → «Proveedores» (D-7 a); ve por pagar y comprobantes, sin facturas, cruce ni cuenta corriente */}
         <Route path="/proveedores"   element={<PrivateRoute roles={['owner','manager','contador','cajero']}><ProveedoresModule /></PrivateRoute>} />
-        {/* Inventario C2: contar con sesión y «Lugares» (jefes de área y personal). En pausa: ConteoSesionPagina. */}
+        {/* Inventario C2: contar con la sesión del owner; a los demás los redirige (ConteoSesionPagina). */}
         <Route path="/conteo"        element={<PrivateRoute roles={['owner','manager','contador','cajero','salonero','barman','barback','runner','cocina']}><ConteoSesion /></PrivateRoute>} />
         <Route path="/clientes"      element={<PrivateRoute roles={['owner','manager','cajero']}><ClientesModule /></PrivateRoute>} />
         <Route path="/club"          element={<PrivateRoute roles={['owner','manager','cajero','contador']}><ClubModule /></PrivateRoute>} />

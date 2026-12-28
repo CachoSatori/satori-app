@@ -1014,7 +1014,7 @@ export default function AgregarAsistente({ openSession, suppliers, role, created
               ))}
             </div>
             <div style={{ fontSize: '0.64rem', color: 'var(--c-gris)', marginTop: 3 }}>
-              Solo lectura. El emparejamiento ítem↔ingrediente se hace en Revisión de inventario.
+              Solo lectura. Qué producto es cada línea se decide en Inventario, no acá.
             </div>
           </div>
         )}

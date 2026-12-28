@@ -8,8 +8,8 @@ const leer = (el: HTMLInputElement): number => (esIlegible(el) ? Number.NaN : N(
 
 /**
  * Tabla editable de líneas de factura → ingrediente (dropdown + cantidad/factor/precio).
- * Presentacional: el estado de las líneas vive en el padre. La comparte la Bandeja
- * (InventoryStep) y la cola de Revisión de inventario (InvRevision) para no duplicar el mapeo.
+ * Presentacional: el estado de las líneas vive en el padre. La usa el paso
+ * «Inventario» de la Bandeja (InventoryStep).
  */
 export default function InvLineTable({ lines, ingredients, onUpdate, onSelIngredient }: {
   lines: EditLine[]

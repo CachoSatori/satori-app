@@ -51,24 +51,3 @@ export interface InventoryMovement {
   // Joined
   ingredient?:   Ingredient
 }
-
-export const INGREDIENT_CATEGORIES = [
-  'Proteínas', 'Mariscos / Pescados', 'Arroces / Granos',
-  'Vegetales / Verduras', 'Frutas', 'Lácteos / Huevos',
-  'Salsas / Condimentos', 'Aceites / Vinagres',
-  'Bebidas / Licores', 'Panadería / Pastas',
-  'Congelados', 'Limpieza / Descartables', 'Otro',
-]
-
-export const INGREDIENT_UNITS = [
-  'kg', 'g', 'L', 'ml', 'unidad', 'caja', 'bolsa', 'paquete',
-  'litro', 'botella', 'lata', 'sobre', 'porción',
-]
-
-export const MOVEMENT_LABELS: Record<InventoryMovement['movement_type'], string> = {
-  purchase:          '📦 Compra',
-  waste:             '🗑 Merma/Desperdicio',
-  count_adjustment:  '📋 Ajuste de conteo',
-  sale_deduction:    '🍽 Deducción por venta',
-  transfer:          '↔ Transferencia',
-}

@@ -50,22 +50,7 @@ export async function getProductMap(): Promise<Record<string, ProductInfo>> {
 }
 
 // `saveProductMapItems` (la escritura masiva de «Ajustes → Productos») se retiró con la 3.1b (SPEC-3.1-catalogo §7.3):
-// `product_map` queda congelado; lo único que todavía lo escribe es el costo desde Recetas (`updateProductInfo`, D-6 = A).
-
-export async function updateProductInfo(nombre: string, info: Partial<ProductInfo>): Promise<void> {
-  // `tipoDeFamilia` es una marca de RUNTIME (quién puso el tipo: la familia del PoS o una
-  // persona). No es una columna de `product_map` y no se persiste — se descarta acá para que
-  // no viaje nunca al upsert.
-  const persistible: Record<string, unknown> = { ...info }
-  delete persistible.tipoDeFamilia
-  const { error } = await supabase
-    .from('product_map')
-    .upsert(
-      { nombre, ...persistible, updated_at: new Date().toISOString() },
-      { onConflict: 'nombre' },
-    )
-  if (error) throw new Error(error.message)
-}
+// `product_map` queda congelado: desde el 28-dic la app ya no lo escribe (salió la pantalla vieja de Recetas, que ponía el costo).
 
 // ── Metas ────────────────────────────────────────────────────
 

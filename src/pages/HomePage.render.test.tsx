@@ -8,16 +8,9 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
 let perfilId = 'p1'
-// Compras P1 (2-dic): estas pruebas cubren los avisos de stock tal como vuelven cuando «📊 Stock» salga de pausa.
-// Con Stock en pausa (lo de hoy), lo cubre `shared/layout/pendientes.pausa.test.ts`.
-const pausa = vi.hoisted(() => ({ stock: false }))
 // 307: conteos sin cerrar por el jefe del área
 const conteos = vi.hoisted(() => ({ lista: [] as unknown[], falla: false }))
 vi.mock('../shared/api/invCierre', () => ({ cierresPendientes: async () => { if (conteos.falla) throw new Error('sin conexión'); return conteos.lista } }))
-vi.mock('../shared/pantallasPausa', async (orig) => {
-  const real = await orig<typeof import('../shared/pantallasPausa')>()
-  return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
-})
 // Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
 // E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
 vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
@@ -151,7 +144,6 @@ beforeEach(() => {
   cierresFalla = false
   jornadasFalla = false
   baseCaida = false
-  pausa.stock = false
   lecturas.length = 0
   cierresLecturas = 0
   cierresEnEspera = null
@@ -210,35 +202,6 @@ describe('Inicio (B4)', () => {
 })
 
 // B5: cada falla de lectura se ve en pantalla; nunca «Todo en orden» ni el Daruma.
-describe('Inicio · etiqueta «provisorio» en los pendientes de stock (P4, 27-nov)', () => {
-  const nota = () => screen.queryByRole('note', { name: 'Provisorio · no usar para decidir' })
-
-  it('con «sin stock» y «stock bajo» en «Para hacer hoy»: una etiqueta debajo de la lista, los pendientes siguen', async () => {
-    tablas.ingredients = { data: [{ current_stock: 0, min_stock: 1 }, { current_stock: 1, min_stock: 2 }] }
-    montar()
-    await waitFor(() => expect(screen.getByText('1 sin stock')).toBeTruthy())
-    expect(screen.getByText('1 stock bajo')).toBeTruthy()
-    const n = nota()
-    expect(n).toBeTruthy()
-    expect(within(n!).getByText('Los números de stock se rehacen desde cero con las facturas electrónicas y los conteos.')).toBeTruthy()
-    expect(screen.getByRole('list').nextElementSibling).toBe(n)
-  })
-
-  it('solo «stock bajo» también la lleva', async () => {
-    tablas.ingredients = { data: [{ current_stock: 1, min_stock: 2 }] }
-    montar()
-    await waitFor(() => expect(screen.getByText('1 stock bajo')).toBeTruthy())
-    expect(nota()).toBeTruthy()
-  })
-
-  it('sin pendientes de stock (otros sí): no hay etiqueta', async () => {
-    tablas.cash_movements = { data: [], count: 3 }
-    montar()
-    await waitFor(() => expect(screen.getByText('3 por revisar')).toBeTruthy())
-    expect(nota()).toBeNull()
-  })
-})
-
 describe('Inicio (B5) · si una lectura falla', () => {
   const FRASE = 'No se pudo comprobar todo — revisá Caja.'
   const sinOrden = () => {
@@ -252,7 +215,7 @@ describe('Inicio (B5) · si una lectura falla', () => {
   }
 
   it.each([
-    ['tip_sessions'], ['cash_sessions'], ['cash_movements'], ['sops'], ['ingredients'],
+    ['tip_sessions'], ['cash_sessions'], ['cash_movements'], ['sops'],
     ['ventas del PoS'], ['ventas_metas'],
   ])('falla la lectura de %s: frase de error y «sin comprobar»', async (tabla) => {
     if (tabla === 'ventas del PoS') ventasFalla = true
@@ -576,26 +539,13 @@ describe('Inicio · «Contraseña» (llave)', () => {
   })
 })
 
-// Compras P1 (#428, ronda 2): con «📊 Stock» en pausa el Inicio no lee `ingredients`, no avisa stock y una falla de
-// esa tabla no da «no se pudo comprobar todo».
-describe('Inicio · Stock en pausa', () => {
-  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda «Todo en orden.» aunque esa tabla falle', async r => {
-    pausa.stock = true
+// 28-dic: salió la pantalla vieja de stock; el Inicio no lee `ingredients` ni avisa stock.
+describe('Inicio · sin avisos del stock viejo', () => {
+  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda «Todo en orden.»', async r => {
     role = r
-    tablas.ingredients = { error: { message: 'falló' } }
     montar()
     await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
     expect(lecturas).not.toContain('ingredients')
-    expect(screen.queryByText('No se pudo comprobar todo — revisá Caja.')).toBeNull()
-    expect(screen.queryByText(/sin stock|stock bajo/)).toBeNull()
-  })
-
-  it('con stock en cero: tampoco hay renglón de stock ni etiqueta provisoria', async () => {
-    pausa.stock = true
-    tablas.ingredients = { data: [{ current_stock: 0, min_stock: 1 }] }
-    montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
-    expect(screen.queryByText('Reponer lo que se quedó sin stock')).toBeNull()
   })
 })
 

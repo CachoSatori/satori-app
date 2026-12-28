@@ -513,14 +513,15 @@ export function mover<T>(lista: readonly T[], desde: number, hasta: number): T[]
 /** Ruta del conteo en el aparato sin sesión. */
 export const RUTA_APARATO = '/aparato/conteo'
 
-/** Subpestañas de «Stock y conteos» por rol: Aparatos y Áreas solo owner y manager (la base igual valida). */
-export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision'
+/** Pantallas del conteo por rol: Tablets y Áreas solo owner y manager; Jefes solo owner (la base igual valida). */
+export type SubConteo = 'contar' | 'lugares' | 'aparatos' | 'areas' | 'revision' | 'jefes'
 export const SUBS_CONTEO: readonly { id: SubConteo; label: string; roles: readonly string[] | null; sin?: readonly string[] }[] = [
   // 254: el contador lee (Lugares y Ver conteos) pero no cuenta; la base lo rechaza igual.
   { id: 'contar', label: 'Contar', roles: null, sin: ['contador', 'proveedor'] },
   { id: 'lugares', label: 'Lugares', roles: null },
-  { id: 'aparatos', label: 'Aparatos', roles: ['owner', 'manager'] },
+  { id: 'aparatos', label: 'Tablets', roles: ['owner', 'manager'] },
   { id: 'areas', label: 'Áreas', roles: ['owner', 'manager'] },
+  { id: 'jefes', label: 'Jefes', roles: ['owner'] },   // la base: inv_jefe_area_marcar, solo owner
   // C3: revisión del encargado y aprobación. Owner y manager aprueban; el contador lee.
   { id: 'revision', label: 'Ver conteos', roles: ['owner', 'manager', 'contador'] },
 ]

@@ -1,7 +1,7 @@
 /**
  * Mig 280 · «📝 Recetas · lo que falta» (solo owner, detrás de la novedad `recetas280` de Admin → Locales).
  *
- * Arriba de Inventario → «Stock y conteos / Ver conteos»: lo que respondieron los jefes de Barra y Cocina en Satori Conteo
+ * Arriba de Inventario → «Ver conteos»: lo que respondieron los jefes de Barra y Cocina en Satori Conteo
  * sobre lo que le falta a cada ficha. Acá el owner:
  *   · prende o apaga la lista en Satori Conteo de este local (interruptor de la base, inv_receta_encuesta_config);
  *   · «Actualizar preguntas y prioridad»: arma las preguntas desde las dudas del importador (repetible) y ordena por la

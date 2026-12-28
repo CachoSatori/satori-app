@@ -485,16 +485,6 @@ export async function updateMovementStatus(id: string, status: 'aprobado' | 'pen
   return updateCashMovement(id, { status } as Partial<CashMovement>)
 }
 
-// Edición de SOLO metadatos de un movimiento desde la Revisión de inventario (F4 unificación).
-// Acotada POR TIPOS: el llamador no puede tocar amount_crc/amount_usd/method/caja_origen/status/
-// classification (plata o disparadores del trigger). Reusa el plumbing offline-safe de updateCashMovement.
-export async function updateMovementMetadata(
-  id: string,
-  meta: { supplier_id?: string | null; supplier_name?: string; description?: string },
-): Promise<void> {
-  return updateCashMovement(id, meta as Partial<CashMovement>)
-}
-
 // Inserta un movimiento a nivel día (sin turno) — para movimientos manuales
 // administrativos: Banco→Caja Fuerte, retiros, gastos sin foto, etc.
 export async function createDayMovement(m: {

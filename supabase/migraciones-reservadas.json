@@ -1291,6 +1291,12 @@
       "bloque": "operacion4",
       "rama": "claude/recetario-sin-ciclos",
       "destino": "Condición para cargar combos: ningún plato se lleva a sí mismo ni pasa de 4 niveles, hoy ni en ninguna fecha futura, al publicar, al deshacer un lote y al anular un retiro (con lo que vale de verdad, _recetario_vigente, en la base y en cada local). Dos disparadores, ocho funciones nuevas y cuatro editadas con guarda md5: _recetario_arbol_error, inv_recetas_salud e inv_receta_costos (cuerpos de la 312) e inv_receta_lote_deshacer (298). Salud dice los círculos y da el mismo «confiable» que inv_receta_costos (309); en las dos, una línea en porciones cuenta solo si la ficha de adentro rinde en porciones. La guarda exige además _recetario_vigente (292), _recetario_dudas (309) y _recetario_turno_publicar (312) como están. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 309 y la 312; no depende de la 308, 310, 311 ni 313 a 320 (probada con y sin ellas). PR en borrador con firma."
+    },
+    "329": {
+      "nombre": "recetario_sin_incompletos",
+      "bloque": "operacion4",
+      "rama": "claude/plato-incompleto-base",
+      "destino": "Decisión del dueño (28-dic): la base no publica una ficha que lleva otra sin versión publicada (_recetario_publicada_base, 292). Cinco funciones internas nuevas y cuatro editadas con guarda md5: recetario_version_publicar (246), recetario_importar_lote (248), recetario_propuestas_publicar (cuerpo de la 312) e inv_receta_lote_deshacer (cuerpo de la 321). El lote publica por dependencia y responde «falta_preparacion»; deshacer no deja incompletas y ya no choca con la otra revisión abierta (23505). La guarda exige además _recetario_publicada_base y _recetario_vigente (292), _recetario_version_viva y _recetario_turno_publicar (312) como están. Sin tablas, datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 312 y la 321; no depende de la 311, 322 ni 326 (probada con y sin ellas). 323 a 328 son de otras ramas: si alguna entra después, se renumera esa (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

@@ -15,8 +15,8 @@ export interface Tecleo {
   cargado: boolean
   /** «Lo pesé» / «Lo medí»: lo tecleado se guarda convertido a paquetes. 'sola': la elige `medidaSola` según el número. null: son paquetes. */
   medida: Medida | 'sola' | null
-  /** Al volver con «‹ Contar», de qué peso salió el número que quedó (hasta la próxima tecla). */
-  pesado?: { n: number; medida: Medida; sola: boolean }
+  /** Al volver con «‹ Contar», de qué peso salió el número que quedó (`cantidad`). Vale mientras el número sea ese, se toque lo que se toque. */
+  pesado?: { n: number; medida: Medida; sola: boolean; cantidad: number }
 }
 export type Tecla = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | ',' | 'borrar'
 
@@ -32,7 +32,6 @@ export function alAbrir(p: ProductoConteo, valor: ValorLinea | undefined, sumand
 }
 
 export function conTecla(t: Tecleo, k: Tecla): Tecleo {
-  t = { ...t, pesado: undefined }
   if (k === 'borrar') return t.texto === '' ? t : { ...t, texto: t.texto.slice(0, -1), tecleado: true, cargado: false }
   const intacto = t.cargado && !t.tecleado
   if (k === ',') {
@@ -47,7 +46,7 @@ export function conTecla(t: Tecleo, k: Tecla): Tecleo {
 
 /** ¼ ½ ¾: va con las cerradas enteras (sin decimales); tocar la misma la saca. */
 export const conFraccion = (t: Tecleo, f: Fraccion): Tecleo =>
-  ({ ...t, pesado: undefined, texto: t.texto.split(',')[0], fraccion: t.fraccion === f ? null : f, tecleado: true })
+  ({ ...t, texto: t.texto.split(',')[0], fraccion: t.fraccion === f ? null : f, tecleado: true })
 
 /** En qué está lo que se teclea ahora. null: son paquetes, o todavía no hay número con qué elegir. */
 export function medidaEnUso(t: Tecleo, p: ProductoConteo): Medida | null {
@@ -68,10 +67,10 @@ export function conMedida(t: Tecleo, p: ProductoConteo, medida: Medida | 'sola' 
     const n = leerTecleado(t.texto)
     const en = medidaEnUso(t, p)
     if (!t.tecleado || nuevo === null || n === null || en === null) return { ...alAbrir(p, t.antes, t.sumando), tecleado: t.tecleado }
-    return { ...t, medida: null, texto: numeroTexto(nuevo), cargado: true, pesado: { n, medida: en, sola: t.medida === 'sola' } }
+    return { ...t, medida: null, texto: numeroTexto(nuevo), cargado: true, pesado: { n, medida: en, sola: t.medida === 'sola', cantidad: nuevo } }
   }
   if (t.medida !== null) return { ...t, medida }
-  if (t.tecleado && t.fraccion === null && dudoso(leerTecleado(t.texto) ?? 0, p)) return { ...t, medida }
+  if (t.tecleado && t.fraccion === null && dudoso(leerTecleado(t.texto) ?? 0, p)) return { ...t, medida, pesado: undefined }
   const antes = t.sumando ? t.antes : numeroQueSeVe(t, p)
   return { ...alAbrir(p, antes, t.sumando), texto: '', fraccion: null, medida }
 }
@@ -92,8 +91,9 @@ export function numeroQueSeVe(t: Tecleo, p: ProductoConteo): ValorLinea {
   // si va a preguntar, el aviso necesita saber qué se tecleó: en 3 + 1500 lo pesado son los 1500, no los 1503
   const n = leerTecleado(t.texto)
   const medida = medidaEnUso(t, p)
-  const pesado = t.pesado ?? (n !== null && medida ? { n, medida, sola: t.medida === 'sola' } : null)
+  const convertido = medida === null && t.pesado?.cantidad === nuevo.cantidad ? t.pesado : undefined
+  const pesado = convertido ? { n: convertido.n, medida: convertido.medida, sola: convertido.sola } : n !== null && medida ? { n, medida, sola: t.medida === 'sola' } : null
   if (n === null || (!pesado && !t.sumando)) return v
   const de: Origen = { n, antes: t.sumando ? t.antes : null, ...pesado }
-  return pidePaquete({ ...v, de }, p) ? { ...v, de } : v
+  return pidePaquete({ ...v, de }, p) ? { ...v, de } : { ...v, de: undefined }
 }

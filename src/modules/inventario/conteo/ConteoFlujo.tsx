@@ -1216,7 +1216,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
               )}
               </div>
               <Teclado texto={teclado.texto} fraccion={teclado.fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
-                intacto={teclado.cargado && (!teclado.tecleado || !!teclado.pesado) && !revisando}
+                intacto={teclado.cargado && (!teclado.tecleado || (!!teclado.pesado && teclado.fraccion === null)) && !revisando}
                 medidas={medidasDe(enTeclado)} pesando={teclado.medida !== null} medida={sinDecidir ? null : medidaEnUso(teclado, enTeclado)}
                 equivale={sinDecidir ? `¿${medidasDe(enTeclado).map(nombreMedida).join(' o ')}?` : teclado.tecleado ? `= ${valorTexto(tecleadoEnPaquetes(teclado, enTeclado))} ${nombreUnidad(enTeclado.unidad, tecleadoEnPaquetes(teclado, enTeclado).cantidad)}`
                   : teclado.antes.cantidad !== null && !teclado.sumando ? `hay ${valorTexto(teclado.antes)} ${nombreUnidad(enTeclado.unidad, teclado.antes.cantidad)}` : enTeclado.unidad_base === 'g' ? 'poné el peso' : 'poné la medida'}

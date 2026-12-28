@@ -330,8 +330,11 @@ export function propuestasPeso(v: ValorLinea, p: ProductoConteo): Propuesta[] {
     if (c === null) return []
     const nuevo: ValorLinea = { ...VACIO, cantidad: c }
     const valor = antes ? sumarValores(antes, nuevo, admiteFraccion(p)) : nuevo
-    if ((!sola && valor.cantidad === v.cantidad) || pidePaquete(valor, p)) return []
-    return [{ texto: `${numeroTexto(n)} ${m}`, valor, probable: posibles.length === 1 }]
+    if (!sola && valor.cantidad === v.cantidad) return []
+    const imposible = pidePaquete(valor, p)
+    if (imposible && !sola) return []
+    // entre dos lecturas se ofrecen siempre las dos; si la elegida suma demasiado (90 + 20 kg de 1 kg), eso se pregunta después
+    return [{ texto: `${numeroTexto(n)} ${m}`, valor: imposible ? { ...valor, de: { n, antes, medida: m } } : valor, probable: posibles.length === 1 }]
   })
 }
 const PLURAL: Readonly<Record<string, [string, string]>> = {
@@ -378,7 +381,7 @@ export function pendienteDe(v: ValorLinea, p: ProductoConteo): Pendiente | null 
 /** Al cambiar el número, el «fuera» del servidor y la confirmación «Sí, son N» dejan de valer (eran para otro N). */
 export function conNuevoValor(anterior: ValorLinea, nuevo: ValorLinea): ValorLinea {
   if (anterior.cantidad === nuevo.cantidad) return { ...nuevo, fuera: anterior.fuera === true, fuera_confirmado: anterior.fuera_confirmado,
-    gramos_confirmado: nuevo.gramos_confirmado || anterior.gramos_confirmado }
+    gramos_confirmado: nuevo.gramos_confirmado || anterior.gramos_confirmado, ...(anterior.de && !nuevo.de ? { de: anterior.de } : {}) }   // la duda es de ese número
   return { ...nuevo, fuera: false, fuera_confirmado: false }
 }
 

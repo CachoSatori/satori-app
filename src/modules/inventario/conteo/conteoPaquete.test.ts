@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   PISO_PAQUETE, VACIO, enPaquetes, medidaSola, medidasDe, propuestasPeso, sumarValores, armarEnvio, contenidoTexto, parsearCatalogo, parsearProducto, pendienteDe, pidePaquete, textoPaquete,
-  umbralPaquete, unidadTexto, type LugarConteo, type ProductoConteo, type ValorLinea,
+  umbralPaquete, unidadTexto, type LugarConteo, type Medida, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
+import { alAbrir, conFraccion, conMedida, conTecla, numeroQueSeVe, type Tecla, type Tecleo } from './tecleo'
 
 const prod = (x: Partial<ProductoConteo>): ProductoConteo => ({ id: 'p', nombre: 'Queso ficticio', unidad: 'ud', orden: 1, ...x })
 const val = (n: number | null, extra: Partial<ValorLinea> = {}): ValorLinea => ({ ...VACIO, cantidad: n, ...extra })
@@ -115,6 +116,31 @@ describe('287 · aviso «¿Son N paquetes?»', () => {
   })
 })
 
+describe('28-dic · «‹ Contar»: la duda es del número, no de la tecla', () => {
+  const HONGO = prod({ unidad: 'paquete', unidad_base: 'g', contenido_base: 2268 })
+  const BOLSA = prod({ unidad_base: 'g', contenido_base: 100 })
+  const teclas = (t: Tecleo, ks: string) => [...ks].reduce((x, k) => k === '½' ? conFraccion(x, 0.5) : conTecla(x, (k === '<' ? 'borrar' : k) as Tecla), t)
+  const contar = (p: ProductoConteo, n: string, medida: Medida | 'sola' = 'sola') => conMedida(teclas(conMedida(alAbrir(p, undefined), p, medida), n), p, null)
+  const pend = (t: Tecleo, p: ProductoConteo) => [numeroQueSeVe(t, p).cantidad, pendienteDe(numeroQueSeVe(t, p), p)]
+  it.each([['sin tocar', ''], ['coma', ','], ['coma repetida', ',,'], ['borrar y volver a poner', '<9'], ['borrar todo, borrar en vacío y volver', '<<<<<<<0,009'],
+    ['cero a la izquierda', '00,009'], ['tope de decimales', '0,0095'], ['coma y tope', '0,009,7']])('20 → 0,009 · %s: sigue preguntando', (_, ks) => {
+    expect(pend(teclas(contar(HONGO, '20'), ks), HONGO)).toEqual([0.009, 'paquete'])
+  })
+  it('otro número ya no tiene la duda, y elegir la medida la contesta aunque dé el mismo número', () => {
+    expect(pend(teclas(contar(HONGO, '20'), '3'), HONGO)).toEqual([3, null])
+    expect(pend(contar(HONGO, '20', 'g'), HONGO)).toEqual([0.009, null])
+    const dudoso = numeroQueSeVe(contar(HONGO, '20'), HONGO)
+    const corregir = alAbrir(HONGO, dudoso)
+    expect(pend(teclas(corregir, '<'), HONGO)[0]).toBe(0)
+    expect(pend(teclas(corregir, '0,009'), HONGO)).toEqual([0.009, 'paquete'])
+    expect(pend(teclas(conMedida(corregir, HONGO, 'g'), '20'), HONGO)).toEqual([0.009, null])
+  })
+  it('después de «‹ Contar», 1500 y «Lo pesé» son los 1500, no lo de antes', () => {
+    const t = conMedida(teclas(contar(BOLSA, '10'), '1500'), BOLSA, 'sola')
+    expect(pend(t, BOLSA)).toEqual([15, null])
+  })
+})
+
 describe('28-dic · lo pesado se convierte a paquetes', () => {
   const KILO = prod({ unidad_base: 'g', contenido_base: 1000 })
   const CUBETA = prod({ unidad: 'cubeta', unidad_base: 'ml', contenido_base: 20000 })
@@ -180,6 +206,15 @@ describe('28-dic · lo pesado se convierte a paquetes', () => {
     expect(lee(v, HONGO)).toEqual([['20 g', 0.009, false], ['20 kg', 8.818, false]])
     for (const x of propuestasPeso(v, HONGO)) expect(pendienteDe(x.valor, HONGO)).toBeNull()
     expect(lee(val(3.009, { de: { n: 20, antes: val(3), medida: 'g', sola: true } }), HONGO)).toEqual([['20 g', 3.009, false], ['20 kg', 11.818, false]])
+  })
+  it('90 + 20 de 1 kg: la pregunta y los botones dicen las dos; con 20 kilos, el total se pregunta después', () => {
+    const v = val(90.02, { de: { n: 20, antes: val(90), medida: 'g', sola: true } })
+    expect(textoPaquete(KILO, v).titulo).toBe('¿20 gramos o 20 kilos?')
+    expect(lee(v, KILO)).toEqual([['20 g', 90.02, false], ['20 kg', 110, false]])
+    const kilos = propuestasPeso(v, KILO)[1].valor
+    expect(pendienteDe(kilos, KILO)).toBe('paquete')
+    expect(textoPaquete(KILO, kilos)).toEqual({ titulo: '¿Sumaste 20 unidades?', cuerpo: 'Cada unidad es de 1 kg. Ya había 90.', si: 'Sí, son 110 unidades' })
+    expect(lee(kilos, KILO)).toEqual([['20 g', 90.02, false]])
   })
   it('si la eligió la persona, no pregunta: ni 20 g ni 20 kilos', () => {
     expect(pendienteDe(pesado(20, 'g', HONGO), HONGO)).toBeNull()

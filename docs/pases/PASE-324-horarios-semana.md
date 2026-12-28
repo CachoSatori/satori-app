@@ -13,7 +13,7 @@
 - **No siembra datos.** El primer «Armar con la plantilla» o «Plantillas y puestos» crea 5 puestos y 3 plantillas para ESE local.
 - **No toca:** caja (I5), propinas, sagrados, empleados, Edge. Sin `pg_net`, sin cron.
 
-`sha256` de `supabase/migrations/324_horarios_semana.sql`: `a2676d184d20dce91b98945225fa9aba3229ac05cb2fd924022adc6d44185cbb`
+`sha256` de `supabase/migrations/324_horarios_semana.sql`: `c24abfdee2004f0d89b29534d63a8a2660a9ab54c88e05d42b3218abf7b31812`
 
 ## Responsables
 
@@ -53,7 +53,7 @@ En prod el 27-dic: ledger 307, 0 tablas de horarios, 0 cuentas activas del perso
 | `_hor_turno_json` | `…be02d4109a55` |
 | `hor_ajustes` | `…b18a0e0eb85e` |
 | `hor_curva` | `…36f2744f7f46` |
-| `hor_editar` | `…6bb127d643af` |
+| `hor_editar` | `…72040b2b9195` |
 | `hor_empleado_puestos_guardar` | `…fe1d799b00ad` |
 | `hor_plantilla_guardar` | `…7dd2609352ea` |
 | `hor_preparar` | `…a8129eda934e` |
@@ -62,15 +62,16 @@ En prod el 27-dic: ledger 307, 0 tablas de horarios, 0 cuentas activas del perso
 | `hor_semana` | `…95122de78a8a` |
 | `hor_semana_armar` | `…a10ebbbe087e` |
 
-## Pruebas (27-dic)
+## Pruebas (27-dic; batería, dos conexiones e ida y vuelta repetidas el 28-dic)
 
-- **Postgres 16 local, base con la 307** (`python3 scripts/sql/324_pruebas.py | psql …`): «324-OK 98 casos (34 mutaciones caen)», con la vuelta atrás.
+- **Postgres 16 local, base con la 307** (`python3 scripts/sql/324_pruebas.py | psql …`): «324-OK 100 casos (35 mutaciones caen)», con la vuelta atrás.
   Incluye roles y locales sobre la respuesta de la base: salonero, cajero, otro local, sin local, inactivo y `anon`.
 - **Dos conexiones** (`scripts/sql/324_concurrencia.sh`): la misma persona en dos locales a la vez entra una sola vez; la misma celda, uno entra y el otro choca.
 - **Ida, vuelta e ida:** OK.
 - **P2** (`scripts/sql/324_medir.sql`, 2 años de semanas llenas en dos locales, ~19.000 turnos, local): copiar 56 ms · leer 19 ms · un cambio 22 ms ·
   50 cambios 23 ms · publicar 280 ms (equipo compartido, con carga). **Curva:** `pos_ventas_tiempos` con 56 días en prod (solo lectura), 1,5 s; se pide aparte y no frena la grilla.
-- **No se corrió en staging.** En la base local no aplican la 252, 255, 261, 263 y 278 (huellas que solo tiene prod): la 324 no las usa.
+- **No se corrió en staging.** En la base local no aplican la 252, 255, 261, 263 y 278 (huellas que solo tiene prod): la 324 no las usa. La base del 28-dic (`local_armar_base.sh` sin
+  datos ni ledger de prod) deja afuera más, entre ellas la 192 y varias de caja, compras y conteo; la guarda de la 324 pasa y tampoco las usa.
 
 ## Criterios de parada
 

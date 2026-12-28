@@ -424,7 +424,7 @@ begin
       n.id := (o->>'turno')::uuid; n.semana_id := s.id; n.dia := (o->>'dia')::date; n.puesto_id := (o->>'puesto_id')::uuid;
       n.entrada := (o->>'entrada')::time; n.salida := (o->>'salida')::time; n.tipo := coalesce(o->>'tipo', 'normal');
       n.plaza := coalesce((o->>'plaza')::smallint, 1); n.empleado_id := (o->>'empleado_id')::uuid;
-      if v_hay and (t.dia, t.puesto_id, t.entrada, t.salida, t.tipo, t.empleado_id) is not distinct from (n.dia, n.puesto_id, n.entrada, n.salida, n.tipo, n.empleado_id) then v_est := 'ya';
+      if v_hay and (t.dia, t.puesto_id, t.entrada, t.salida, t.tipo, t.plaza, t.empleado_id) is not distinct from (n.dia, n.puesto_id, n.entrada, n.salida, n.tipo, n.plaza, n.empleado_id) then v_est := 'ya';
       elsif not v_hay and ((o->>'base') is not null or exists (select 1 from public.hor_semanas where id = s.id and n.id = any (quitados))) then v_est := 'choque';
       elsif v_hay and t.version is distinct from (o->>'base')::int and (t.ultimo_op is null or t.ultimo_op is distinct from (o->>'tras')::uuid) then v_est := 'choque';
       elsif n.dia is null or n.dia not between s.lunes and s.lunes + 6 or n.entrada is null or n.salida is null or n.entrada = n.salida

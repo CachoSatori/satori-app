@@ -128,6 +128,16 @@ select pg_temp.r('D06 quitar lo que otro cambió: choca; quitar dos veces: ya; g
   and pg_temp.d('MA', jsonb_build_object('op', gen_random_uuid(), 'turno', pg_temp.k('d1'), 'base', 4, 'accion', 'quitar')) = 'ok'
   and pg_temp.d('MA', jsonb_build_object('op', gen_random_uuid(), 'turno', pg_temp.k('d1'), 'base', 4, 'accion', 'quitar')) = 'ya' and pg_temp.d('OW', pg_temp.sal('ana', 4)) = 'choque');
 
+-- cambia solo la plaza: null = el pedido no la trae (vale 1)
+create function pg_temp.plaza(p_plaza int, p_base int, p_op text default null) returns text language sql as $f$
+  select pg_temp.d('MA', pg_temp.op('d7', 'p324a', pg_temp.l(2) + 1, 'Salón', '16:00', '22:00', 'ana', p_base, 'normal', p_op) || jsonb_build_object('plaza', p_plaza)) $f$;
+create function pg_temp.solo_plaza() returns text language plpgsql as $f$ declare v text; begin
+  delete from public.hor_turnos where id = pg_temp.k('d7'); update public.hor_semanas set quitados = '{}' where id = pg_temp.sid('p324a', pg_temp.l(2));
+  v := concat_ws(' ', pg_temp.plaza(null, null), pg_temp.plaza(null, 1), pg_temp.plaza(2, 1, 'pz')); v := concat_ws(' ', v, 'p' || (pg_temp.t('d7')).plaza);
+  v := concat_ws(' ', v, pg_temp.plaza(2, 1, 'pz'), pg_temp.plaza(2, 2), pg_temp.plaza(3, 1)); return concat_ws(' ', v, 'p' || (pg_temp.t('d7')).plaza, 'v' || (pg_temp.t('d7')).version); end $f$;
+create temp table _d7 on commit drop as select pg_temp.solo_plaza() v;
+select pg_temp.r('D07 cambiar solo la plaza se guarda; reenviado o ya así: «ya»; con la versión vieja: choca', v = 'ok ya ok p2 ya ya choque p2 v2', v) from _d7;
+
 -- ── C · copiar la semana (la prueba de la fila PR 1) ──
 select pg_temp.vacia('p324a', pg_temp.l(3));
 select pg_temp.edita('MA', 'p324a', pg_temp.l(3), jsonb_build_array(pg_temp.op('c1', 'p324a', pg_temp.l(3), 'Salón', '11:00', '16:00', 'dani'), pg_temp.op('c2', 'p324a', pg_temp.l(3), 'Salón', '16:00', '22:00', 'ana'),
@@ -350,6 +360,8 @@ select pg_temp.mutar('X31 el cambio no guarda la regla que pasó', pg_temp.ed(),
 select pg_temp.mutar('X32 le anota la regla a cualquiera', pg_temp.ed(), $$where a->>'empleado_id' = x->'despues'->>'empleado_id'$$, '', 'pg_temp.septimo_otra()');
 select pg_temp.mutar('X33 el puesto en desuso se cae callado', pg_temp.ar(), $$if not r.puesto_en_uso then v_por := 'puesto'$$, $$if not r.puesto_en_uso then continue$$, 'pg_temp.desuso_otra()');
 select pg_temp.mutar('X34 el alta reenviada revive el turno', pg_temp.ed(), 'and n.id = any (quitados)', 'and false', 'pg_temp.reviva_otra()');
+select pg_temp.mutar('X35 un cambio de solo la plaza contesta «ya» y no se guarda', pg_temp.ed(), 't.tipo, t.plaza, t.empleado_id) is not distinct from (n.dia, n.puesto_id, n.entrada, n.salida, n.tipo, n.plaza, n.empleado_id)',
+  't.tipo, t.empleado_id) is not distinct from (n.dia, n.puesto_id, n.entrada, n.salida, n.tipo, n.empleado_id)', $$pg_temp.solo_plaza() = 'ok ya ok p2 ya ya choque p2 v2'$$);
 insert into _r324 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m324;
 
 -- ── vuelta atrás ──

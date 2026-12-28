@@ -18,11 +18,15 @@ export const ligadoHoy = (v: Vinculos): Map<string, string | null> => new Map(de
 export const ordenDeLoLigado = (v: Vinculos, ventas: Pick<VentasProductosRpc, 'productos' | 'catalogo' | 'netaCts'>): ItemPrioridad[] =>
   itemsPrioridad(parejasLigadas(ventaPorCodigo(ventas).codigos, ligadoHoy(v)))
 
+/** Tope de una vuelta entera: un pedido colgado no contesta ni falla, y trabaría a los que esperan atrás. */
+export const TOPE_ORDEN_MS = 30_000
+
 // Una a la vez: la última que se pide es la última que se guarda.
 let cola: Promise<unknown> = Promise.resolve()
 
 /** `leido`: lo que la pantalla ya leyó, para no pedirlo dos veces. false = no se pudo (queda el orden de antes). */
 export function guardarOrden(local: string, desde: string, hasta: string, leido?: { vinculos: Vinculos; ventas: VentasProductosRpc }): Promise<boolean> {
+  const corte = new AbortController()
   const hacer = async (): Promise<boolean> => {
     let x = leido
     if (!x) {
@@ -31,9 +35,14 @@ export function guardarOrden(local: string, desde: string, hasta: string, leido?
       x = { vinculos: v.dato, ventas }
     }
     const items = ordenDeLoLigado(x.vinculos, x.ventas)
-    return items.length === 0 || (await recetasPrioridad(local, items)).ok
+    return !corte.signal.aborted && (items.length === 0 || (await recetasPrioridad(local, items, corte.signal)).ok)
   }
-  const esta = cola.then(hacer).catch(() => false)
+  const conTope = () => {
+    let t: ReturnType<typeof setTimeout>
+    // vencido, se corta el pedido: si todavía no salió, ya no sale; y no se guarda algo viejo encima de lo que viene atrás
+    return Promise.race([hacer(), new Promise<boolean>(r => { t = setTimeout(() => { corte.abort(); r(false) }, TOPE_ORDEN_MS) })]).finally(() => clearTimeout(t))
+  }
+  const esta = cola.then(conTope).catch(() => false)
   cola = esta
   return esta
 }

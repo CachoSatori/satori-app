@@ -8,10 +8,11 @@
  *    confirmó y la lista guardada todavía no lo sabe) · `conflicto` (la base cambió: se muestran las dos versiones).
  */
 import {
-  contenido, dePestana, NOMBRE_U, porRevisar, revisionInicial, sinMonto, type AccionJefe, type DatosJefe, type FichaJefe,
+  contenido, dePestana, NOMBRE_U, porRevisar, revisionInicial, revisionVacia, sinEscribir, sinMonto, type AccionJefe, type DatosJefe, type FichaJefe,
   type LineaRev, type LineaServidor, type Pestana, type Revision, type RevisionServidor,
 } from './jefeLogica'
 import type { RevGuardada } from './almacenJefe'
+import type { Estado } from './tandaHoy'
 import { normalizar } from '../../../shared/fe/sugerencias'
 import { normalizarUnidad } from '../logica/unidades'
 
@@ -76,6 +77,20 @@ export const vaEn = (f: FichaJefe, r: Resuelto, p: Pestana): boolean =>
 /** Cuántas le quedan al jefe, contando lo que hay en la tablet. */
 export const cuantasQuedan = (fichas: readonly FichaJefe[], guardadas: ReadonlyMap<string, RevGuardada>): number =>
   (guardadas.size === 0 ? porRevisar(fichas) : fichas.filter(f => vaEn(f, resolver(f, guardadas.get(f.id) ?? null), 'por_revisar')).length)
+
+/** La ficha como está ahora, contando lo que hay en la tablet: para ordenar por plato y contar los completos. */
+export function estadoDe(f: FichaJefe, r: Resuelto): Estado {
+  const falta = vaEn(f, r, 'por_revisar')
+  const de = (accion: AccionJefe, dudas: number, subs: Estado['subs']): Estado => ({
+    falta, sinEscribir: falta && r.tipo === 'servidor' && f.estado !== 'devuelta' && sinEscribir(f), subs,
+    lista: !falta && dudas === 0 && (accion === 'asi_lo_hacemos' || accion === 'se_compra_hecha'), baja: !falta && accion === 'no_se_hace_mas',
+  })
+  if (r.g) return de(r.g.accion, r.g.rev.lineas.filter(l => l.noSe).length,
+    r.g.rev.lineas.flatMap(l => (!l.noLleva && !l.noSe && l.ref?.tipo === 'sub' ? [{ id: l.ref.id, publicada: l.ref.publicada }] : [])))
+  const subs = (ls: readonly LineaServidor[]) => ls.flatMap(l => (l.subId ? [{ id: l.subId, publicada: l.subPublicada === true }] : []))
+  const v = f.revision
+  return v ? de(v.accion, v.dudas.length, subs(revisionVacia(v) ? f.lineas : v.lineas)) : de('asi_lo_hacemos', 0, subs(f.lineas))
+}
 
 // ── Las dos versiones, en palabras ───────────────────────────────────────────────────────────────────────────────────
 export const TEXTO_ACCION: Record<AccionJefe, string> = {

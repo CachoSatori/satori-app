@@ -15,9 +15,10 @@ const sb = supabase as unknown as SupabaseClient
 
 export type ResultadoRecetas<T> = { ok: true; data: T } | { ok: false; error: string; code?: string; red?: boolean }
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T): Promise<ResultadoRecetas<T>> {
+async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string, leer: (d: unknown) => T, corte?: AbortSignal): Promise<ResultadoRecetas<T>> {
   try {
-    const { data, error } = await sb.rpc(fn, args)
+    const pedido = sb.rpc(fn, args)
+    const { data, error } = await (corte ? pedido.abortSignal(corte) : pedido)
     if (error) {
       if (clasificarError(error).tipo === 'red') return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', code: error.code, red: true }
       const m = error.message ?? ''
@@ -99,8 +100,8 @@ export const recetasActivar = (local: string, activa: boolean) =>
   rpc('recetario_encuesta_activar', { p_local: local, p_activa: activa }, 'No se pudo cambiar.', d => o(d).activa === true)
 export const recetasGenerar = () =>
   rpc('recetario_preguntas_generar', {}, 'No se pudieron armar las preguntas.', d => ({ nuevas: n(o(d).nuevas), abiertas: n(o(d).abiertas), anuladas: n(o(d).anuladas), total: n(o(d).total) }))
-export const recetasPrioridad = (local: string, items: ItemPrioridad[]) =>
-  rpc('recetario_preguntas_prioridad', { p_local: local, p_items: items }, 'No se pudo guardar la prioridad.', d => n(o(d).recetas))
+export const recetasPrioridad = (local: string, items: ItemPrioridad[], corte?: AbortSignal) =>
+  rpc('recetario_preguntas_prioridad', { p_local: local, p_items: items }, 'No se pudo guardar la prioridad.', d => n(o(d).recetas), corte)
 
 /** Las fichas para emparejar con el PoS (el owner las lee por RLS de la 246). */
 export async function recetasParaPareja(): Promise<ResultadoRecetas<RecetaParaPareja[]>> {

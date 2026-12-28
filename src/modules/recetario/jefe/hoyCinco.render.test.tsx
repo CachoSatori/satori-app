@@ -44,7 +44,7 @@ const enviar = async (S: ReturnType<typeof servidor292>) => {
 }
 
 describe('con 125 por revisar', () => {
-  it('se ven cinco, las que más venta destraban, con los minutos; las que siguen a un toque y las no escritas aparte', async () => {
+  it('se ven cinco, las de más venta, con los minutos; las que siguen a un toque y las no escritas aparte', async () => {
     await montar(mundo(true))
     expect(nombres()).toEqual([124, 123, 122, 121, 120].map(nombre))
     expect(screen.getByTestId('rj-hoy').textContent).toMatch(/Hoy: 5 recetas\. Unos 4 minutos\./)
@@ -87,13 +87,13 @@ describe('con 125 por revisar', () => {
     expect(nombres()).toHaveLength(5)
     await u.click(screen.getByTestId('rj-ver-aparte'))
     expect(document.body.textContent).not.toMatch(/%|venta|vende/)
-    expect(screen.getByTestId('rj-avance').textContent).toBe('Revisaste 0 de 125')
+    expect(screen.getByTestId('rj-avance').textContent).toBe('Revisaste 0 de 125 · 0 de 111 platos completos, con todo lo que llevan')
     await u.click(screen.getByTestId('rj-toda'))
     expect(document.body.textContent).not.toMatch(/%|venta|vende/)
   })
-  it('con prioridad, el avance no repite el 100 % de la base y nunca hay plata', async () => {
+  it('con prioridad, el avance se dice en platos, sin un porcentaje que parezca exacto, y nunca hay plata', async () => {
     await montar(mundo(true))
-    expect(screen.getByTestId('rj-avance').textContent).toMatch(/lo que falta frena el 61 % de lo que se vende$/)
+    expect(screen.getByTestId('rj-avance').textContent).toBe('Revisaste 0 de 125 · 0 de 111 platos completos, con todo lo que llevan')
     expect(document.body.textContent).not.toMatch(/₡|colones|1665|6500|99999/)
   })
 })
@@ -102,4 +102,45 @@ it('solo quedan las que no están escritas: lo dice y las deja ver', async () =>
   expect(screen.getByTestId('rj-hoy').textContent).toMatch(/Quedan las que no están escritas/)
   await u.click(screen.getByTestId('rj-ver-aparte'))
   expect(nombres()).toHaveLength(3)
+})
+
+describe('por plato', () => {
+  const sub = (n: number, publicada = false) => ({ orden: 0, subreceta_id: ID(1000 + n), subreceta: nombre(n), sub_publicada: publicada, cantidad: 10, unidad: 'g' })
+  /** 0 = salsa de todos (30 %), 1 = masa del 5; platos 5 (12 %, lleva 1), 6 y 7 (9 %, llevan 0). */
+  function conPlatos() {
+    const c = mundo(true, 8, 0)
+    const pone = (i: number, x: object) => Object.assign(c.fichas[i], x)
+    pone(0, { tipo: 'preparacion', venta_pct: 30 }); pone(1, { tipo: 'preparacion', venta_pct: 12 })
+    for (const i of [2, 3, 4]) pone(i, { venta_pct: 0 })
+    pone(5, { venta_pct: 12, lineas: [sub(1)] }); pone(6, { venta_pct: 9, lineas: [sub(0)] }); pone(7, { venta_pct: 9, lineas: [sub(0)] })
+    return c
+  }
+  it('primero lo que lleva el que más vende y después él; al mandar los dos, un plato completo', async () => {
+    const { S } = await montar(conPlatos())
+    expect(nombres()).toEqual([1, 5, 0, 6, 7].map(nombre))
+    expect(screen.getByTestId('rj-hoy').textContent).toMatch(/Van por plato y por lo que se vende/)
+    await u.click(screen.getAllByTestId('rj-fila')[0])
+    await enviar(S); await screen.findByText(`Enviada al dueño. Sigue: ${nombre(5)}.`)
+    await enviar(S); await screen.findByText(`Enviada al dueño. Sigue: ${nombre(0)}.`)
+    await u.click(screen.getByRole('button', { name: '‹ Recetas' }))
+    await waitFor(() => expect(screen.getByTestId('rj-avance').textContent).toBe('Revisaste 2 de 8 · 1 de 6 platos completos, con todo lo que llevan'))
+  })
+  it('la prioridad llega después: sin empezar, se ordena; empezada, no se mueve y no dice que va por venta', async () => {
+    const sin = () => { const c = conPlatos(); c.fichas.forEach(f => { f.venta_pct = 0 }); return c }
+    const { t } = await montar(sin())
+    expect(nombres()).toEqual([0, 1, 2, 3, 4].map(nombre))
+    expect(screen.getByTestId('rj-hoy').textContent).not.toMatch(/por lo que se vende/)
+    const guardada = { ...localStorage }
+    cleanup()
+    await montar(conPlatos())
+    expect(nombres()).toEqual([1, 5, 0, 6, 7].map(nombre))
+    // otra tablet, que alcanzó a mandar tres antes de que llegara
+    cleanup(); localStorage.clear(); for (const [k, v] of Object.entries(guardada)) localStorage.setItem(k, v as string)
+    const S = servidor292(conPlatos()); for (const i of [2, 3, 4]) S.poner(ID(1000 + i), 'enviada')
+    render(<RecetasRevisar fuente={tablet(S).fuente} area="cocina" onSalir={() => {}} />)
+    await screen.findByTestId('rj-lista')
+    expect(nombres()).toEqual([1, 0].map(nombre))   // las dos se venden, pero no se eligieron por eso
+    expect(screen.getByTestId('rj-hoy').textContent).not.toMatch(/por lo que se vende/)
+    expect(t.lecturas).toBeGreaterThan(0)
+  })
 })

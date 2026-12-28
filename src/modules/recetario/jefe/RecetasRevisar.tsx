@@ -9,7 +9,7 @@
  *    reintento manda eso mismo, con el mismo id. Qué hacer con lo guardado lo decide solo `resolver` (revisionLocal.ts).
  *  · Antes de mandar se vuelve a leer: si otro ya la empezó o la envió, o publicaron una versión nueva, se muestran las dos
  *    versiones y el jefe elige. Nunca se pisa lo de otro sin mostrarlo.
- *  · La lista abre en «Hoy: 5 recetas», las que más venta destraban (`tandaHoy.ts`); la entera está a un toque y las que no
+ *  · La lista abre en «Hoy: 5 recetas», por plato, del que más vende al que menos (`tandaHoy.ts`); la entera está a un toque y las que no
  *    están escritas van aparte, al final.
  *  · Nunca costos, precios ni montos (la respuesta pasa por la lista blanca; el texto libre con montos no se muestra).
  */
@@ -28,10 +28,10 @@ import {
   revsGuardadas, soloEnMemoria, type Donde, type Modo, type RevGuardada,
 } from './almacenJefe'
 import {
-  contenidoDe, efectiva, huella, idParaMandar, motivoConflicto, nombreLinea, rebasar, renglones, renglonesServidor, resolver,
+  contenidoDe, efectiva, estadoDe, huella, idParaMandar, motivoConflicto, nombreLinea, rebasar, renglones, renglonesServidor, resolver,
   sello, textoCantidad, TEXTO_ACCION, vaEn,
 } from './revisionLocal'
-import { hayPrioridad, minutos, pctEntero, POR_TANDA, sumar, tandaDe, ventaFrenada } from './tandaHoy'
+import { hayPrioridad, minutos, ordenPorPlato, platosCompletos, POR_TANDA, sumar, tandaDe } from './tandaHoy'
 import type { BaseInsumo, UnidadReceta } from '../logica/unidades'
 import './recetasJefe.css'
 
@@ -136,13 +136,12 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   const guardadas = revsGuardadas(donde)
   const res = (f: FichaJefe) => resolver(f, guardadas.get(f.id) ?? null)
   // por revisar, en el orden en que se trabajan: lo que no está escrito, al final
-  const falta = fichas.filter(f => vaEn(f, res(f), 'por_revisar')).map(f => {
-    const empezada = f.estado === 'devuelta' || res(f).tipo !== 'servidor'
-    return { f, id: f.id, empezada, aparte: !empezada && sinEscribir(f) }
-  })
+  const estados = new Map(fichas.map(f => [f.id, estadoDe(f, res(f))]))
+  const falta = ordenPorPlato(fichas, id => estados.get(id)).filter(f => estados.get(f.id)!.falta)
+    .map(f => ({ f, id: f.id, empezada: f.estado === 'devuelta' || res(f).tipo !== 'servidor', aparte: estados.get(f.id)!.sinEscribir }))
   const porHacer = [...falta.filter(x => !x.aparte), ...falta.filter(x => x.aparte)]
   const deQuien = fuente.modo === 'sesion' ? 'sesion' : jefe ?? ''
-  const tanda = tandaDe(leerTanda(donde, deQuien), todayCR(), porHacer, new Set(fichas.map(f => f.id)))
+  const tanda = tandaDe(leerTanda(donde, deQuien), todayCR(), porHacer, new Set(fichas.map(f => f.id)), hayPrioridad(fichas))
   const tandaTxt = JSON.stringify(tanda)
   useEffect(() => { if (tanda.ids.length > 0) guardarTanda(donde, deQuien, JSON.parse(tandaTxt)) }, [donde, deQuien, tandaTxt, tanda.ids.length])
 
@@ -198,13 +197,15 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
 
   const quien = datos.jefes.find(j => j.id === jefe)?.nombre
   const revisadas = fichas.length - falta.length
-  const frena = ventaFrenada(fichas, id => falta.some(x => x.id === id))
+  const platos = platosCompletos(fichas, id => estados.get(id))
   const buscada = busca.trim().toLowerCase()
   const lista = (pestana === 'por_revisar' ? porHacer.map(x => x.f) : fichas.filter(f => vaEn(f, res(f), pestana)))
     .filter(f => !buscada || f.nombre.toLowerCase().includes(buscada))
   const enHoy = pestana === 'por_revisar' && !buscada && !toda && porHacer.length > 0
   const aparte = porHacer.filter(x => x.aparte && !tanda.ids.includes(x.id))
   const deHoy = porHacer.filter(x => tanda.ids.includes(x.id))
+  // se dice por qué son estas solo si es cierto de todas: armada con la prioridad, y ninguna de las que no se venden
+  const porVenta = tanda.porVenta && deHoy.every(x => !x.empezada && x.f.ventaPct > 0)
   const despues = porHacer.length - deHoy.length - aparte.length
   const hechas = tanda.ids.length - deHoy.length
   const cuenta = (p: Pestana) => fichas.filter(f => vaEn(f, res(f), p)).length
@@ -240,7 +241,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         {quien && <span className="cnt-quien">Revisa: <strong>{quien}</strong>{datos.jefes.length > 1 && <> <button type="button" className="cnt-link" onClick={() => { setJefe(null); setDatos(null); setVuelta(v => v + 1) }}>Cambiar</button></>}</span>}
       </header>
       <p className="rj-resumen" data-testid="rj-avance">
-        Revisaste {revisadas} de {fichas.length}{frena !== null && frena > 0 ? ` · lo que falta frena ${pctEntero(frena)} de lo que se vende` : ''}
+        Revisaste {revisadas} de {fichas.length}{platos.total > 0 ? ` · ${platos.hechos} de ${platos.total} platos completos, con todo lo que llevan` : ''}
       </p>
       <div className="enc-barra" role="progressbar" aria-valuemin={0} aria-valuemax={fichas.length} aria-valuenow={revisadas} aria-label="Avance">
         <div className="enc-barra-llena" style={{ width: `${Math.round((revisadas / Math.max(1, fichas.length)) * 100)}%` }} />
@@ -267,7 +268,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
             <>
               <p className="rj-hoy-titulo"><strong>Hoy: {tanda.ids.length} {tanda.ids.length === 1 ? 'receta' : 'recetas'}.</strong>
                 {hechas > 0 ? ` Ya mandaste ${hechas}.` : ''} {tiempo(minutos(deHoy.map(x => datosQueFaltan(x.f))), hechas > 0)}</p>
-              <p className="cnt-nota">{hayPrioridad(fichas) ? 'Son las que más venta destraban. ' : ''}Tocás solo lo que está distinto y mandás «Así lo hacemos».</p>
+              <p className="cnt-nota">{porVenta ? 'Van por plato y por lo que se vende: primero lo que lleva cada uno, después el plato. ' : ''}Tocás solo lo que está distinto y mandás «Así lo hacemos».</p>
               <div className="rj-lista">{deHoy.map(x => filaDe(x.f))}</div>
             </>
           ) : tanda.ids.length > 0 ? (

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const H = vi.hoisted(() => ({ vinculos: vi.fn(), ventas: vi.fn(), guardar: vi.fn() }))
 vi.mock('../../../shared/api/recetarioVinculos', () => ({ leerVinculos: H.vinculos, leerVendidos: H.ventas }))
 vi.mock('../../../shared/api/recetasEncuesta', () => ({ recetasPrioridad: H.guardar }))
-import { guardarOrden, ordenDeLoLigado } from './ordenTablet'
+import { guardarOrden, ordenDeLoLigado, TOPE_ORDEN_MS } from './ordenTablet'
 import { parsearVinculos, type Vinculos } from '../venta/ventaLogica'
 import type { VentasProductosRpc } from '../../../shared/api/posNdf'
 
@@ -33,7 +33,7 @@ describe('guardar', () => {
     H.vinculos.mockResolvedValue({ ok: true, dato: vinc(['1', 'ra'], ['2', 'rb']) })
     expect(await guardarOrden('l', '2026-11-20', '2026-12-19')).toBe(true)
     expect(H.ventas).toHaveBeenCalledWith('l', '2026-11-20', '2026-12-19')
-    expect(H.guardar.mock.calls).toEqual([['l', [{ receta_id: 'ra', venta_pct: 0.5, codigos: 1 }, { receta_id: 'rb', venta_pct: 0.3, codigos: 1 }]]])
+    expect(H.guardar.mock.calls).toEqual([['l', [{ receta_id: 'ra', venta_pct: 0.5, codigos: 1 }, { receta_id: 'rb', venta_pct: 0.3, codigos: 1 }], expect.any(AbortSignal)]])
   })
   it('sin nada ligado no borra el orden que había', async () => {
     expect(await guardarOrden('l', 'a', 'b', { vinculos: vinc(['1', null]), ventas: VENTAS })).toBe(true)
@@ -44,6 +44,31 @@ describe('guardar', () => {
     expect(await guardarOrden('l', 'a', 'b')).toBe(false)
     H.guardar.mockResolvedValue({ ok: false, error: 'x' })
     expect(await guardarOrden('l', 'a', 'b', { vinculos: vinc(['1', 'ra']), ventas: VENTAS })).toBe(false)
+  })
+  it('uno colgado se corta a los 30 s, se dice (false) y no traba al que sigue', async () => {
+    vi.useFakeTimers()
+    try {
+      H.guardar.mockImplementationOnce(() => new Promise(() => {}))
+      const a = guardarOrden('l', 'a', 'b', { vinculos: vinc(['1', 'ra']), ventas: VENTAS })
+      const b = guardarOrden('l', 'a', 'b', { vinculos: vinc(['1', 'rb']), ventas: VENTAS })
+      await vi.advanceTimersByTimeAsync(TOPE_ORDEN_MS - 1)
+      expect(H.guardar).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect((H.guardar.mock.calls[0][2] as AbortSignal).aborted).toBe(true)
+      expect([await a, await b]).toEqual([false, true])
+    } finally { vi.useRealTimers() }
+  })
+  it('si lo colgado era la lectura, no guarda después algo viejo', async () => {
+    vi.useFakeTimers()
+    try {
+      let llega = () => {}
+      H.vinculos.mockImplementationOnce(() => new Promise(ok => { llega = () => ok({ ok: true, dato: vinc(['1', 'ra']) }) }))
+      const a = guardarOrden('l', 'a', 'b')
+      await vi.advanceTimersByTimeAsync(TOPE_ORDEN_MS)
+      expect(await a).toBe(false)
+      llega(); await vi.advanceTimersByTimeAsync(10)
+      expect(H.guardar).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
   })
   it('dos seguidas van una atrás de la otra: queda la última pedida', async () => {
     let soltar = () => {}

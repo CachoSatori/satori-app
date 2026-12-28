@@ -100,7 +100,7 @@ export const leerUltimoJefe = (d: Donde): string | null => {
 export const guardarTanda = (d: Donde, jefe: string, t: Tanda) => { escribir(`${clave('hoy', d)}:${jefe}`, t) }
 export const leerTanda = (d: Donde, jefe: string): Tanda | null => {
   const t = leer<Partial<Tanda>>(`${clave('hoy', d)}:${jefe}`)
-  return typeof t?.dia === 'string' && Array.isArray(t.ids) && t.ids.every(x => typeof x === 'string') ? t as Tanda : null
+  return typeof t?.dia === 'string' && Array.isArray(t.ids) && t.ids.every(x => typeof x === 'string') ? { dia: t.dia, ids: t.ids, porVenta: t.porVenta === true } : null
 }
 
 /** Los puestos de jefe del usuario (para llegar a la lista guardada sin señal). */

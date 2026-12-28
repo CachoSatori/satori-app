@@ -14,7 +14,7 @@
 import { manejar } from '../functions/_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from './interno.js'
 import { rutaApi, marcar } from './ruta.js'
-import { vencerBajasProgramado } from './programado.js'
+import { avisarAppleProgramado, vencerBajasProgramado } from './programado.js'
 
 const ORIGEN = 'worker'
 const RE_IP = /^[0-9a-fA-F:.]{2,45}$/
@@ -40,5 +40,6 @@ export default {
   // (12-nov, opción c) el cron de wrangler.toml: vencer en Google Wallet los pases de las bajas (programado.js)
   async scheduled(_evento, env, ctx) {
     ctx.waitUntil(vencerBajasProgramado(env))
+    ctx.waitUntil(avisarAppleProgramado(env))   // (28-dic) Apple Wallet: avisar a los iPhone con pases cambiados
   },
 }

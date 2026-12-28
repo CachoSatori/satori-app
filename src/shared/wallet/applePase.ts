@@ -1,5 +1,5 @@
 /**
- * B4 · Pase de Apple Wallet del Club Satori, APAGADO. Módulo PURO (Edge `club-pase` en Deno y vitest en Node), solo con
+ * B4 · Pase de Apple Wallet del Club Satori. Módulo PURO (Edge `club-pase` en Deno y vitest en Node), solo con
  * WebCrypto: sin librerías, sin red y sin secretos propios (el certificado y su clave los recibe).
  *
  * Qué arma:
@@ -10,11 +10,11 @@
  *    Apple: contentType, messageDigest y signingTime; certificado del Pass Type ID y el intermedio WWDR), y el
  *    `.pkpass` (zip sin comprimir).
  *
- * Apagado (CONTRATO §6): el Edge no ofrece Apple mientras `club_config.wallet_apple_activo` esté en false o falten el
- * certificado y su clave (el dueño los carga cuando haya cuenta de Apple Developer). Este módulo no lee ningún flag:
- * solo arma. Las pruebas usan un certificado FALSO generado en memoria y verifican la firma con `openssl cms`.
+ * Apagado (CONTRATO §6): el Edge (`edgeApple.ts`) no ofrece Apple mientras `club_config.wallet_apple_activo` esté en false
+ * o falten el certificado y su clave (el dueño los carga cuando haya cuenta de Apple Developer). Este módulo no lee ningún
+ * flag: solo arma. Las pruebas usan un certificado FALSO generado en memoria y verifican la firma con `openssl cms`.
  */
-import { colones, sinCreditos, textoAvance, validarDatos, type PaseDatos } from './googlePase.ts'
+import { colones, fechaCR, sinCreditos, sinRolVigente, textoAvance, validarDatos, type PaseDatos } from './googlePase.ts'
 
 export interface ConfigApple {
   passTypeIdentifier: string          // pass.<dominio invertido>.club
@@ -45,8 +45,10 @@ export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | 
   if (err) throw new Error(`Datos del pase no válidos: ${err}`)
   if (!RE_PASS_TYPE.test(cfg.passTypeIdentifier)) throw new Error('passTypeIdentifier no válido')
   if (!RE_TEAM.test(cfg.teamIdentifier)) throw new Error('teamIdentifier no válido')
-  const soc = d.socio
-  const anf = d.anfitrion
+  // De baja o sin ningún rol vigente: anulado, sin código, sin créditos y sin links (misma regla que el EXPIRED de Google).
+  const anulado = d.estado === 'baja' || sinRolVigente(d)
+  const soc = anulado ? null : d.socio
+  const anf = anulado ? null : d.anfitrion
   const primarios: Array<Record<string, unknown>> = []
   const secundarios: Array<Record<string, unknown>> = []
   const reverso: Array<Record<string, unknown>> = []
@@ -75,7 +77,9 @@ export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | 
     if (d.canjear_url) reverso.push({ key: 'canjear', label: 'Canjear créditos (código de 10 minutos)', value: d.canjear_url })
     if (d.codigo_barras?.tipo === 'socio') reverso.push({ key: 'cupones', label: 'Sus cupones para compartir', value: anf.qr_url })
   }
-  const subtitulo = d.pestanas.includes('mi_club') && d.pestanas.includes('anfitrion') ? 'Socio y anfitrión'
+  const al = fechaCR(d.actualizado_en)
+  if (al && !anulado) reverso.push({ key: 'actualizado', label: 'Actualizado', value: al.es })
+  const subtitulo = anulado ? 'Club Satori' : d.pestanas.includes('mi_club') && d.pestanas.includes('anfitrion') ? 'Socio y anfitrión'
     : d.pestanas.includes('mi_club') ? 'Socio del Local Club' : d.pestanas.includes('anfitrion') ? 'Anfitrión' : 'Club Satori'
   const pase: Record<string, unknown> = {
     formatVersion: 1,
@@ -84,15 +88,14 @@ export function armarPassJson(d: PaseDatos, cfg: ConfigApple, tokenWs: string | 
     serialNumber: d.miembro_id,
     organizationName: 'Satori',
     description: 'Club Satori',
-    logoText: 'Club Satori',
     backgroundColor: rgb(cfg.colorFondo ?? '#0d0d0d'),
     foregroundColor: 'rgb(255, 255, 255)',
     labelColor: 'rgb(200, 200, 200)',
     storeCard: { headerFields: [{ key: 'nombre', label: subtitulo, value: d.nombre_pila }],
                  primaryFields: primarios, secondaryFields: secundarios, backFields: reverso },
   }
-  if (d.estado === 'baja') pase.voided = true
-  if (d.codigo_barras && d.estado !== 'baja') {
+  if (anulado) pase.voided = true
+  if (d.codigo_barras && !anulado) {
     const corto = d.codigo_barras.valor.split('/').pop() ?? ''
     pase.barcodes = [{ format: 'PKBarcodeFormatQR', message: d.codigo_barras.valor, messageEncoding: 'iso-8859-1', altText: corto }]
   }

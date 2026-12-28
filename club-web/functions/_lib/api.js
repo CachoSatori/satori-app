@@ -216,6 +216,49 @@ async function walletActualizar(env, token) {
   return json(200, { data: { resultado: res } })
 }
 
+/** (28-dic) Pide algo al Edge `club-pase` con el token del portal. null = sin configurar; lanza si no hay red. */
+function pedirPase(env, ruta, token) {
+  const url = String(env.SUPABASE_URL || '').replace(/\/+$/, '')
+  if (!RE_SUPABASE.test(url) || !env.SUPABASE_ANON_KEY || !env.CLUB_WEB_KEY) return null
+  return fetch(`${url}/functions/v1/club-pase/${ruta}`, {
+    method: 'POST',
+    headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json', 'x-club-web': env.CLUB_WEB_KEY },
+    body: JSON.stringify({ token }),
+  })
+}
+
+/** (28-dic) ¿El portal muestra «Agregar a Apple Wallet»? Cualquier duda (apagado, sin secretos, un error) es que no. */
+async function walletAppleEstado(env, token) {
+  let activo = false
+  try {
+    const r = await pedirPase(env, 'apple-estado', token)
+    activo = !!r && r.status === 200 && (await r.json())?.activo === true
+  } catch { /* no se muestra */ }
+  return json(200, { data: { activo } })
+}
+
+/**
+ * (28-dic) La tarjeta de Apple. El iPhone ABRE esta dirección (no la pide con fetch): por eso un error es una página corta y
+ * no JSON. Solo pasa un .pkpass de verdad.
+ */
+async function walletApple(env, token) {
+  const falla = status => new Response(
+    '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Club Satori</title>' +
+    '<body style="font:18px system-ui;margin:3rem 1.5rem;text-align:center"><p>No pudimos preparar su tarjeta. Pruebe de nuevo en un rato.</p>' +
+    '<p lang="en">We could not prepare your card. Please try again later.</p><p><a href="/p/">Volver · Back</a></p></body></html>',
+    { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } })
+  if (token === null) return falla(404)
+  try {
+    const r = await pedirPase(env, 'apple', token)
+    if (!r) return falla(503)
+    if (r.status !== 200) return falla([404, 503].includes(r.status) ? r.status : 502)
+    const b = new Uint8Array(await r.arrayBuffer())
+    if (r.headers.get('Content-Type') !== 'application/vnd.apple.pkpass' || b[0] !== 0x50 || b[1] !== 0x4b) return falla(502)
+    return new Response(b, { status: 200, headers: { 'Content-Type': 'application/vnd.apple.pkpass',
+      'Content-Disposition': 'attachment; filename="club-satori.pkpass"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+  } catch { return falla(502) }
+}
+
 /** Router de /api/*. `path` sin el prefijo /api/. */
 export async function manejar(request, env, path) {
   const ip = request.headers.get('CF-Connecting-IP') || 'sin-ip'
@@ -442,6 +485,17 @@ export async function manejar(request, env, path) {
     const tok = String(partes[1]).toLowerCase()
     if (!RE_TOKEN.test(tok)) return json(404, { error: 'portal_invalido' })
     return walletActualizar(env, tok)
+  }
+
+  // (28-dic) GET /api/portal/:token/wallet/apple/estado → { activo } · GET /api/portal/:token/wallet/apple → el .pkpass
+  if (partes[0] === 'portal' && partes[2] === 'wallet' && partes[3] === 'apple' && (partes.length === 4 || (partes.length === 5 && partes[4] === 'estado'))) {
+    const estado = partes.length === 5
+    if (metodo !== 'GET') return json(405, { error: 'metodo' })
+    { const ok = estado ? await limitar(env, 'leer', `wallet-apple-estado:${ip}`, leerMax, leerVent) : await limitar(env, 'crear', `wallet-apple:${ip}`, crearMax, crearVent)
+      if (ok === null) return json(503, { error: 'servicio_no_disponible' }); if (!ok) return json(429, { error: 'demasiados_pedidos' }) }
+    const tok = String(partes[1]).toLowerCase()
+    if (!RE_TOKEN.test(tok)) return estado ? json(404, { error: 'portal_invalido' }) : walletApple(env, null)
+    return estado ? walletAppleEstado(env, tok) : walletApple(env, tok)
   }
 
   // GET /api/portal/:token/avance  → «Visita 2 de 4» de los primeros 90 días (mig 168). Mismo tope que leer el portal.

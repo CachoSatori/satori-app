@@ -23,3 +23,17 @@ test('club-pase: la red hacia Google solo va a la API de Wallet y al token OAuth
   // (12-nov, opción c) /vencer llega a manejarSync, como /sync y /actualizar
   expect(indice).toContain("if (ruta === 'sync' || ruta === 'vencer' || ruta === 'actualizar') return await manejarSync(req, ruta, env, rpc, fetchGoogle)")
 })
+
+test('club-pase: cada variable de Apple (EnvApple y SecretosApple) se lee en index.ts, y la red de avisos solo va a APNs con certificado por HTTP/2', () => {
+  const de = (ruta: string, interfaz: string) => {
+    const t = leer(ruta), ini = t.indexOf(`export interface ${interfaz}`)
+    return [...t.slice(ini, t.indexOf('\n}\n', ini)).matchAll(/^\s+([A-Z][A-Z0-9_]+)\?:/gm)].map(m => m[1])
+  }
+  const esperadas = [...de('../../../src/shared/wallet/edgeApple.ts', 'EnvApple'), ...de('../../../src/shared/wallet/appleIdentidad.ts', 'SecretosApple')]
+  expect(esperadas).toHaveLength(11)
+  const indice = leer('./index.ts')
+  const bloque = indice.slice(indice.indexOf('const envApple = {'), indice.indexOf('manejarApple(req'))
+  for (const v of esperadas) expect(bloque, v).toContain(`${v}: Deno.env.get('${v}')`)
+  expect(indice).toContain('Deno.createHttpClient({ cert, key, http1: false, http2: true })')
+  expect(indice).toContain('if (!url.startsWith(`${HOST_APNS}/3/device/`)) throw')
+})

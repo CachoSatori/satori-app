@@ -34,7 +34,7 @@ import { urlReservaAnfitrion } from './reservaAnfitrion'
 import { linkAnfitrion, lugarDelMensaje, mensajeWhatsapp, urlWhatsapp } from './compartir'
 import { accionCompartirTarjeta, comparteImagenes, nombreTarjeta, prepararAlVer, type EntornoDiferido } from './tarjetaCompartir'
 import { BENEFICIO_ALTA, beneficioVigente } from './beneficio'
-import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, imagenQrSocio } from './guardarQr'
+import { IMAGEN, accionGuardar, archivoQrSocio, esIOS, esIPhone, imagenQrSocio } from './guardarQr'
 import { leerEncargado, textosEncargado } from './encargado'
 
 let idioma: Idioma = idiomaInicial()
@@ -517,6 +517,7 @@ async function paginaPortal(token: string) {
   ]
   pintar(
     h('h1', {}, t.portal_hola(p.nombre)),
+    botonWalletApple(token),    // 28-dic: solo en iPhone y con Apple encendido en su local; si no, nada
     botonWallet(token, !!p.socio),   // B2: un pase por persona (socio y/o anfitrión)
     p.socio?.codigo_socio ? seccionGuardarQr(p.socio.codigo_socio) : null,   // E8: a la vista sin bajar; con Wallet, segundo
     seccionEncargado(token),    // mig 283: si es encargado de algún negocio, una sección por negocio (si no, nada)
@@ -619,6 +620,28 @@ function botonWallet(token: string, principal = false): HTMLElement | null {
     err.append(avisoEl('err', r.ok ? t.wallet_error : r.error === 'servicio' || r.error === 'servicio_no_disponible' ? t.wallet_error : msgError(r.error)))
   })
   return h('div', { class: 'wallet' }, b, err)
+}
+
+/**
+ * (28-dic) «Agregar a Apple Wallet». Solo en iPhone, y recién cuando el servidor dice que está encendido en el local de la
+ * persona (`club_config.wallet_apple_activo`): apagado o ante cualquier error no aparece nada. El iPhone tiene que ABRIR la
+ * dirección para ofrecer la tarjeta: por eso el botón navega y no usa fetch.
+ * Pendiente: cambiar el texto por la insignia oficial, bajada de Apple (docs/club-satori/WALLET-APPLE-ACTIVACION.md).
+ */
+function botonWalletApple(token: string): HTMLElement | null {
+  if (!esIPhone(navigator) || !/^[0-9a-f]{64}$/.test(token)) return null
+  const caja = h('div', { class: 'wallet' }), x = t
+  void api<{ activo: boolean }>(`portal/${token}/wallet/apple/estado`).then(r => {
+    if (!r.ok || r.data?.activo !== true) return
+    const b = h('button', { type: 'button', class: 'btn' }, x.wallet_apple_boton) as HTMLButtonElement
+    b.addEventListener('click', () => {
+      b.disabled = true; b.textContent = x.wallet_generando
+      setTimeout(() => { b.disabled = false; b.textContent = x.wallet_apple_boton }, 5000)   // la página sigue acá detrás de la tarjeta
+      location.href = `/api/portal/${token}/wallet/apple`
+    })
+    caja.append(b)
+  })
+  return caja
 }
 
 /** (12-nov) «Actualizar mi pase»: el piloto no tiene sincronización automática. E8: secundario, al final del portal. */

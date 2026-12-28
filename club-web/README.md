@@ -33,6 +33,8 @@ El navegador solo llama a `/api/*`. La función llama a las RPC de Supabase con 
 | `POST /api/portal/{token}/baja` | `club_socio_baja_portal` | 5 por minuto |
 | `POST /api/portal/{token}/wallet` | Edge `club-pase` (B1) → link «Save to Google Wallet» (corto: solo los IDs) | 5 por minuto |
 | `POST /api/portal/{token}/wallet/actualizar` | Edge `club-pase` → «Actualizar mi pase» (`actualizado`, `sin_pase` o `baja`) | 5 por minuto |
+| `GET /api/portal/{token}/wallet/apple/estado` | Edge `club-pase` → `{ activo }`: si el iPhone ve «Agregar a Apple Wallet» (apagado: `docs/club-satori/WALLET-APPLE-ACTIVACION.md`) | 60 por minuto |
+| `GET /api/portal/{token}/wallet/apple` | Edge `club-pase` → la tarjeta de Apple (`.pkpass`); un error es una página corta | 5 por minuto |
 | `POST /api/pase/{token_pase}/canje` | `club_canje_codigo_generar_pase` | 5 por minuto |
 | `POST /api/alta` `{nombre, whatsapp, acepto, ref?, turnstile}` | `club_socio_autoalta` (después de Turnstile) | 5 por minuto · tope global por día en SQL (`socio_autoalta_max_dia`, 60) |
 

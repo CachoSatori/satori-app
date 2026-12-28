@@ -5,7 +5,7 @@ import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import worker from './index.js'
-import { vencerBajasProgramado } from './programado.js'
+import { avisarAppleProgramado, vencerBajasProgramado } from './programado.js'
 import { rutaApi } from './ruta.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from './interno.js'
 import { onRequest } from '../functions/api/[[path]].js'
@@ -167,4 +167,32 @@ test('cron: el Edge todavía no está (404) o la red falla → no rompe; lo deja
     assert.deepEqual(await vencerBajasProgramado({ ...base, CLUB_PASE_SYNC_KEY: 's'.repeat(40) }, async () => new Response('no', { status: 404 })), { hecho: false, status: 404 })
     assert.deepEqual(await vencerBajasProgramado({ ...base, CLUB_PASE_SYNC_KEY: 's'.repeat(40) }, async () => { throw new TypeError('red') }), { hecho: false, motivo: 'red' })
   } finally { console.log = logViejo }
+})
+
+// (28-dic) el mismo cron avisa a los iPhone con pases cambiados
+test('cron Apple: POST a club-pase/apple-avisar con la misma clave; el log lleva solo conteos', async () => {
+  const vistos = [], logs = [], logViejo = console.log
+  console.log = (s) => logs.push(s)
+  const env = { ...base, CLUB_PASE_SYNC_KEY: 's'.repeat(40) }
+  const f = async (url, init) => { vistos.push({ url, init }); return new Response(JSON.stringify({ marcados: 3, pendientes: 3, avisados: 2, muertos: 1, fallidos: 0, credencial: false, cortado_por_tiempo: false, errores: ['algo'] }), { status: 200 }) }
+  try {
+    assert.deepEqual(await avisarAppleProgramado(env, f), { hecho: true, status: 200 })
+    assert.deepEqual(await avisarAppleProgramado(env, async () => new Response('{"error":"servicio_no_disponible"}', { status: 503 })), { hecho: false, status: 503 })
+    assert.deepEqual(await avisarAppleProgramado(env, async () => { throw new TypeError('red') }), { hecho: false, motivo: 'red' })
+    assert.deepEqual(await avisarAppleProgramado(base, async () => { throw new Error('no se esperaba') }), { hecho: false, motivo: 'sin_configurar' })
+  } finally { console.log = logViejo }
+  assert.equal(vistos[0].url, `${base.SUPABASE_URL}/functions/v1/club-pase/apple-avisar`)
+  assert.equal(vistos[0].init.headers['x-club-pase-sync'], 's'.repeat(40))
+  assert.deepEqual(JSON.parse(logs[0]), { evento: 'club-pase-apple-avisar', ok: true, status: 200, marcados: 3, pendientes: 3, avisados: 2, muertos: 1, fallidos: 0, credencial: false, cortado_por_tiempo: false })
+})
+
+test('cron: corre los dos, y si falla el de Google el de Apple sale igual', async () => {
+  const viejo = globalThis.fetch, logViejo = console.log, urls = [], espera = []
+  console.log = () => {}
+  globalThis.fetch = async (u) => { urls.push(String(u).split('/').pop()); if (String(u).endsWith('vencer')) throw new TypeError('red'); return new Response('{}') }
+  try {
+    await worker.scheduled({}, { ...base, CLUB_PASE_SYNC_KEY: 's'.repeat(40) }, { waitUntil: p => espera.push(p) })
+    await Promise.all(espera)
+  } finally { globalThis.fetch = viejo; console.log = logViejo }
+  assert.deepEqual(urls.sort(), ['apple-avisar', 'vencer'])
 })

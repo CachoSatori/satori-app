@@ -647,3 +647,55 @@ test('279 ronda 2: el alta del equipo usa su propio tope RL_EQUIPO (15/min) y, s
   assert.equal((await manejar(pedido(`equipo/${TOK_E}`, 'POST', cuerpo), conTs(false), `equipo/${TOK_E}`)).status, 429)
   assert.equal(await limitar({ ...base }, 'equipo', 'x', 15, 60), null)
 })
+
+test('(28-dic) Apple Wallet · estado: solo «true» de verdad enciende el botón; cualquier otra cosa es apagado', async () => {
+  const tok = 'a'.repeat(64), ruta = `portal/${tok}/wallet/apple/estado`, viejo = globalThis.fetch
+  const con = async (resp, env = conLimite()) => {
+    globalThis.fetch = async (url, init) => { llamadas.push({ url, init }); return resp() }
+    const r = await manejar(pedido(ruta), env, ruta)
+    return [r.status, (await r.json()).data]
+  }
+  try {
+    llamadas = []
+    assert.deepEqual(await con(() => new Response('{"activo":true}')), [200, { activo: true }])
+    assert.equal(llamadas[0].url, `${URL_SB}/functions/v1/club-pase/apple-estado`)
+    assert.equal(llamadas[0].init.headers['x-club-web'], base.CLUB_WEB_KEY)
+    assert.deepEqual(JSON.parse(llamadas[0].init.body), { token: tok })
+    for (const f of [() => new Response('{"activo":false}'), () => new Response('{"activo":"true"}'), () => new Response('{"activo":true}', { status: 503 }), () => new Response('no json'), () => { throw new TypeError('red') }]) {
+      assert.deepEqual(await con(f), [200, { activo: false }])
+    }
+    assert.deepEqual(await con(() => new Response('{"activo":true}'), { ...conLimite(), CLUB_WEB_KEY: '' }), [200, { activo: false }])
+    assert.equal((await manejar(pedido(ruta), conLimite(false), ruta)).status, 429)
+    assert.equal((await manejar(pedido(ruta), base, ruta)).status, 503)
+    assert.equal((await manejar(pedido(ruta, 'POST'), conLimite(), ruta)).status, 405)
+  } finally { globalThis.fetch = viejo }
+})
+
+test('(28-dic) Apple Wallet · la tarjeta: pasa el .pkpass byte por byte; un error es una página en «usted», nunca otra cosa', async () => {
+  const tok = 'a'.repeat(64), ruta = `portal/${tok}/wallet/apple`, viejo = globalThis.fetch
+  const pk = Uint8Array.of(0x50, 0x4b, 3, 4, 0xff, 0xfe, 0, 0x80), tipo = { 'Content-Type': 'application/vnd.apple.pkpass' }
+  const con = resp => { globalThis.fetch = async (url, init) => { llamadas.push({ url, init }); return resp() }; return manejar(pedido(ruta), conLimite(), ruta) }
+  try {
+    llamadas = []
+    const r = await con(() => new Response(pk, { headers: tipo }))
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('Content-Type'), 'application/vnd.apple.pkpass')
+    assert.equal(r.headers.get('Cache-Control'), 'no-store')
+    assert.deepEqual(new Uint8Array(await r.arrayBuffer()), pk)
+    assert.equal(llamadas[0].url, `${URL_SB}/functions/v1/club-pase/apple`)
+    const casos = [[() => new Response('{"error":"portal_invalido"}', { status: 404 }), 404], [() => new Response('{}', { status: 503 }), 503], [() => new Response('detalle interno', { status: 500 }), 502],
+      [() => new Response(pk), 502], [() => new Response('<html>', { headers: tipo }), 502], [() => { throw new TypeError('red') }, 502]]
+    for (const [f, st] of casos) {
+      const x = await con(f), t = await x.text()
+      assert.equal(x.status, st)
+      assert.match(x.headers.get('Content-Type'), /^text\/html/)
+      assert.match(t, /Pruebe de nuevo/)
+      assert.doesNotMatch(t, /detalle interno|a{64}/)
+    }
+    llamadas = []
+    assert.equal((await manejar(pedido('portal/xyz/wallet/apple'), conLimite(), 'portal/xyz/wallet/apple')).status, 404)
+    assert.equal((await manejar(pedido(ruta), conLimite(false), ruta)).status, 429)
+    assert.equal((await manejar(pedido(ruta), base, ruta)).status, 503)
+    assert.equal(llamadas.length, 0)
+  } finally { globalThis.fetch = viejo }
+})

@@ -23,6 +23,14 @@ describe('Enviadas por los jefes', () => {
     // con dos locales, abre en el que tiene algo enviado (nunca un local fijo)
     expect((screen.getByRole('combobox', { name: 'Local' }) as HTMLSelectElement).value).toBe('local-ficticio')
   })
+  it('dice la parte de la venta solo si se sabe: sin prioridad cargada no dice «0 %»', async () => {
+    A.miNombreEmpleado.mockResolvedValue(null)
+    A.propuestasGerencia.mockResolvedValue({ ok: true, data: [P({}), P({ id: 'p2', receta: 'Plato B', ventaPct: 0 })] })
+    render(<EnviadasGerencia perfil="u1" rol="owner" />)
+    const filas = (await screen.findAllByTestId('enviada')).map(e => e.textContent)
+    expect(filas[0]).toContain('4,2 % de la venta')
+    expect(filas[1]).not.toContain('%')
+  })
   it('si quien mira figura como quien la revisó en la tablet, el aviso lo dice', async () => {
     A.miNombreEmpleado.mockResolvedValue('Ana P.')
     A.propuestasGerencia.mockResolvedValue({ ok: true, data: [P({ aparato: 'Tablet de cocina' })] })

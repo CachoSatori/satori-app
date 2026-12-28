@@ -8,22 +8,24 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { GRUPOS_LLENOS, saludCruda } from './saludFicticia.testutil'
 import { parsearSalud } from './saludLogica'
 
-const H = vi.hoisted(() => ({ salud: vi.fn(), contenido: vi.fn(), locales: vi.fn() }))
+const H = vi.hoisted(() => ({ orden: vi.fn(), salud: vi.fn(), contenido: vi.fn(), locales: vi.fn() }))
 vi.mock('../../../shared/api/invConteo', () => ({ misLocales: () => H.locales() }))
 vi.mock('../../../shared/api/invCompras', () => ({ guardarContenido: (...a: unknown[]) => H.contenido(...a) }))
 vi.mock('../../../shared/api/recetarioVinculos', () => ({ leerSalud: (l: string) => H.salud(l) }))
 vi.mock('../venta/LigarVenta', () => ({ default: ({ local, empezarEn }: { local: string; empezarEn: string }) => <div data-testid="ligar-venta">{local}:{empezarEn}</div> }))
+vi.mock('./ordenTablet', () => ({ guardarOrden: (...a: unknown[]) => H.orden(...a) }))
 import SaludRecetario from './SaludRecetario'
 
 const ok = (g = {}, m = {}) => ({ ok: true, dato: parsearSalud(saludCruda(g, m)) })
-async function abrir(vistas = ['salud', 'venta', 'publicar']) {
+async function abrir(vistas = ['salud', 'venta', 'publicar'], rol = 'owner') {
   const onIr = vi.fn()
-  const r = render(<SaludRecetario vista="salud" rol="owner" usuario="u" vistas={vistas} onIr={onIr} />)
+  const r = render(<SaludRecetario vista="salud" rol={rol} usuario="u" vistas={vistas} onIr={onIr} />)
   await act(async () => {})
   return { onIr, ...r }
 }
 beforeEach(() => {
-  for (const f of [H.salud, H.contenido, H.locales]) f.mockReset()
+  for (const f of [H.orden, H.salud, H.contenido, H.locales]) f.mockReset()
+  H.orden.mockResolvedValue(true)
   H.locales.mockResolvedValue({ ok: true, data: [{ id: 'local-ficticio', nombre: 'Local' }] })
 })
 afterEach(cleanup)
@@ -98,5 +100,23 @@ describe('Safari y la barra del celular (números del CSS)', () => {
     }
     expect(capa(css, '.lig-hoja-fondo')).toBeGreaterThan(capa(shell, '.shell-barra'))
     expect(css).toMatch(/\.shell-contenido \.lig-pie \{ bottom: calc\(var\(--shell-barra-alto\)/)
+  })
+})
+
+describe('el orden de la tablet del jefe', () => {
+  it('al abrir, el dueño lo guarda con los mismos días de la venta que se ve; si no se pudo, lo dice', async () => {
+    H.salud.mockResolvedValue(ok(GRUPOS_LLENOS))
+    await abrir()
+    expect(H.orden.mock.calls).toEqual([['local-ficticio', '2026-11-23', '2026-12-22']])
+    expect(screen.queryByTestId('sin-orden')).toBeNull()
+    cleanup()
+    H.orden.mockResolvedValue(false)
+    await abrir()
+    expect(screen.getByTestId('sin-orden').textContent).toMatch(/sigue el de antes/)
+  })
+  it.each(['contador', 'manager'])('%s no lo intenta: la base solo se lo acepta al dueño', async rol => {
+    H.salud.mockResolvedValue(ok(GRUPOS_LLENOS))
+    await abrir(undefined, rol)
+    expect(H.orden).not.toHaveBeenCalled()
   })
 })

@@ -7,8 +7,9 @@ import userEvent from '@testing-library/user-event'
 
 const api = vi.hoisted(() => ({
   recetasRespuestas: vi.fn(), recetasActivar: vi.fn(), recetasGenerar: vi.fn(), recetasPrioridad: vi.fn(), recetasParaPareja: vi.fn(),
-  getVentasProductos: vi.fn(),
+  getVentasProductos: vi.fn(), leerVinculos: vi.fn(),
 }))
+vi.mock('../../shared/api/recetarioVinculos', () => ({ leerVinculos: api.leerVinculos, leerVendidos: vi.fn() }))
 vi.mock('../../shared/api/recetasEncuesta', () => ({ recetasRespuestas: api.recetasRespuestas, recetasActivar: api.recetasActivar, recetasGenerar: api.recetasGenerar, recetasPrioridad: api.recetasPrioridad, recetasParaPareja: api.recetasParaPareja }))
 vi.mock('../../shared/api/posNdf', () => ({ getVentasProductos: api.getVentasProductos }))
 import RecetasLoQueFalta from './RecetasLoQueFalta'
@@ -51,7 +52,12 @@ describe('RecetasLoQueFalta', () => {
     expect(api.recetasActivar).toHaveBeenCalledWith('local-ficticio', true)
   })
 
-  it('actualizar: genera, empareja la venta de 30 días y guarda solo fracciones por ficha', async () => {
+  it.each([
+    ['sin nada ligado, por el nombre', [], [{ receta_id: 'r1', venta_pct: 1, codigos: 1 }]],
+    ['con lo ligado, por la ficha ligada y no por el nombre',
+      [{ id: 'v1', codigo: '1', destino: 'receta', recetaId: 'r2', desde: null }], [{ receta_id: 'r2', venta_pct: 1, codigos: 1 }]],
+  ])('actualizar: genera, empareja la venta de 30 días y guarda solo fracciones por ficha (%s)', async (_n, codigos, guarda) => {
+    api.leerVinculos.mockResolvedValue({ ok: true, dato: { local: 'local-ficticio', hoy: '2026-12-20', codigos, lotes: [] } })
     api.recetasRespuestas.mockResolvedValue({ ok: true, data: DATOS })
     api.recetasGenerar.mockResolvedValue({ ok: true, data: { nuevas: 2, abiertas: 5, anuladas: 0, total: 5 } })
     api.recetasParaPareja.mockResolvedValue({ ok: true, data: [{ id: 'r1', nombre: 'Trago ficticio azul', tipo: 'plato', activa: true }] })
@@ -65,7 +71,7 @@ describe('RecetasLoQueFalta', () => {
     await u.click(await screen.findByRole('button', { name: 'Actualizar preguntas y prioridad' }))
     expect(await screen.findByText(/Listo: 5 preguntas abiertas/)).toBeTruthy()
     // la parte es sobre la venta con código (base de positivos), no la neta del período
-    expect(api.recetasPrioridad).toHaveBeenCalledWith('local-ficticio', [{ receta_id: 'r1', venta_pct: 1, codigos: 1 }])
+    expect(api.recetasPrioridad).toHaveBeenCalledWith('local-ficticio', guarda)
     const [, desde, hasta] = api.getVentasProductos.mock.calls[0]
     expect((Date.parse(hasta) - Date.parse(desde)) / 86_400_000).toBe(29)
   })

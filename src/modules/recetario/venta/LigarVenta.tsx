@@ -18,6 +18,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deshacerVinculos, leerCandidatos, leerSalud, leerVendidos, leerVinculos, ligarVenta } from '../../../shared/api/recetarioVinculos'
 import AvisoEnDuda from '../envio/AvisoEnDuda'
 import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
+import { guardarOrden } from '../salud/ordenTablet'
 import type { Salud } from '../salud/saludLogica'
 import HojaDecidir from './HojaDecidir'
 import { codigosDe, fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, vistoDe, type Borrador, type Pendiente } from './borrador'
@@ -95,6 +96,8 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     if (!s.ok || !v.ok || !c.ok) { if (vale() && mal && !mal.ok) setError(mal.error); return null }
     const ventas = await leerVendidos(local, s.dato.desde, s.dato.hasta)
     if (!vale()) return null
+    // Con lo recién leído (al entrar, al ligar y al deshacer) se reordena la tablet del jefe. Si falla, «Salud» lo reintenta y lo dice.
+    if (rol === 'owner' && ventas) void guardarOrden(local, s.dato.desde, s.dato.hasta, { vinculos: v.dato, ventas })
     const ligados = new Set(v.dato.codigos.map(x => x.codigo))
     const visto = huellas(v.dato.codigos)
     const vendidos = vendidosSinDecidir(s.dato.sinDecidir, ventas, ligados)
@@ -138,7 +141,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
     setError(null); setDatos(d)
     if (dice.length > 0) setNota(x => [...x, ...dice])
     return d
-  }, [local, borrador, guardar])
+  }, [local, rol, borrador, guardar])
 
   const entro = useRef<Aviso | null>(null)
   /** Resuelve el envío en duda: lo manda (la primera vez o de nuevo, siempre igual) o solo comprueba si entró. */

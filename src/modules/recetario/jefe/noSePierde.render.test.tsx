@@ -30,7 +30,12 @@ function memoria() {
   }
 }
 const filas = () => screen.findAllByTestId('rj-fila')
-const fila = async (n: RegExp) => (await filas()).find(b => n.test(b.textContent ?? ''))!
+const fila = async (n: RegExp) => {
+  const hay = () => screen.queryAllByTestId('rj-fila').find(b => n.test(b.textContent ?? ''))
+  await screen.findByTestId('rj-lista')
+  if (!hay()) await u.click(screen.getByTestId('rj-ver-aparte'))   // las que no están escritas van aparte
+  return hay()!
+}
 const abrir = async (n: RegExp) => { await u.click(await fila(n)); await screen.findByTestId('rj-ficha-nombre') }
 const boton = (n: RegExp | string) => screen.getByRole('button', { name: n })
 const enviar = () => u.click(screen.getByTestId('rj-enviar'))

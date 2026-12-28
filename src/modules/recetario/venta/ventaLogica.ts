@@ -15,7 +15,7 @@ export const num = (v: unknown): number | null =>
 
 // ── Lo ligado hoy (inv_vinculos) ───────────────────────────────────────────────────────────────────────────────────
 export interface Vinculo {
-  id: string; codigo: string; destino: 'receta' | 'no_gasta'; receta: string | null; recetaTipo: string | null; porciones: number
+  id: string; codigo: string; destino: 'receta' | 'no_gasta'; recetaId: string | null; receta: string | null; recetaTipo: string | null; porciones: number
   desde: string | null; nombreAntes: string | null; nombreHoy: string | null; cambioDeNombre: boolean; sugerencia: string | null; lote: string | null
 }
 export interface LoteVenta { id: string; hechoEn: string; yo: boolean; ligados: number }
@@ -29,7 +29,7 @@ export function parsearVinculos(d: unknown): Vinculos | null {
     // Una fila que no se entiende no se salta: ese código se vería «sin decidir» y se volvería a ligar.
     if (!str(x.id) || !str(x.codigo) || (x.destino !== 'receta' && x.destino !== 'no_gasta')) return null
     codigos.push({
-      id: String(x.id), codigo: String(x.codigo), destino: x.destino, receta: str(x.receta), recetaTipo: str(x.receta_tipo),
+      id: String(x.id), codigo: String(x.codigo), destino: x.destino, recetaId: str(x.receta_id), receta: str(x.receta), recetaTipo: str(x.receta_tipo),
       porciones: num(x.porciones) ?? 1, desde: str(x.desde), nombreAntes: str(x.nombre_pos), nombreHoy: str(x.nombre_pos_hoy),
       cambioDeNombre: x.cambio_de_nombre === true, sugerencia: str(x.sugerencia), lote: str(x.lote),
     })

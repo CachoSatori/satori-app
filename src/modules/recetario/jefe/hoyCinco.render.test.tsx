@@ -125,6 +125,13 @@ describe('por plato', () => {
     await u.click(screen.getByRole('button', { name: '‹ Recetas' }))
     await waitFor(() => expect(screen.getByTestId('rj-avance').textContent).toBe('Revisaste 2 de 8 · 1 de 6 platos completos, con todo lo que llevan'))
   })
+  it('si entre las de hoy hay una que no se vende, no dice que van por venta', async () => {
+    const c = conPlatos()
+    for (const i of [0, 6, 7]) c.fichas[i].venta_pct = 0
+    await montar(c)
+    expect(nombres().slice(0, 2)).toEqual([1, 5].map(nombre))
+    expect(screen.getByTestId('rj-hoy').textContent).not.toMatch(/por lo que se vende/)
+  })
   it('la prioridad llega después: sin empezar, se ordena; empezada, no se mueve y no dice que va por venta', async () => {
     const sin = () => { const c = conPlatos(); c.fichas.forEach(f => { f.venta_pct = 0 }); return c }
     const { t } = await montar(sin())

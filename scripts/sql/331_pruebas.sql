@@ -40,12 +40,12 @@ create function pg_temp.hoy() returns date language sql stable as $f$ select (no
 create function pg_temp.h(p_dias int) returns timestamptz language sql stable as $f$
   select ((pg_temp.hoy() - p_dias)::text || ' 12:00')::timestamp at time zone 'America/Costa_Rica' $f$;
 
--- factura del PoS: pedido nulo = sin pedido (cuenta dividida)
+-- factura del PoS (10 % justo si tiene descuento; personas por artículo, como en prod): pedido nulo = sin pedido (cuenta dividida)
 create function pg_temp.tk(p_nf text, p_f timestamptz, p_ped text, p_mesa text, p_desc numeric, p_pax int, p_est text default 'C', p_loc text default 'p331a') returns uuid language sql as $f$
   insert into public.pos_ndf_tickets (local, numero_factura, fecha_registra, estado, canal, registrado_por, con_servicio, area, area_factura, mesa, mesa_factura,
-    numero_pedido, pedido_abierto_en, descuento_crc, total_crc, pax_alerta, pax, pax_nativo)
+    numero_pedido, pedido_abierto_en, descuento_crc, total_crc, pax_alerta, pax, pax_articulo)
   values (p_loc, p_nf, p_f, p_est, 'salon', 'cajero', true, 'S', 'S', p_mesa, p_mesa, p_ped, case when p_ped is not null then p_f - interval '1 hour' end,
-          p_desc, 9000, 'ok', p_pax, p_pax) returning id $f$;
+          p_desc, case when p_desc > 0 then p_desc * 9 else 9000 end, 'ok', p_pax, p_pax) returning id $f$;
 -- tarjeta vieja: modo pedido (abierto una hora antes de la factura), modo factura o tipeada. La registró la caja.
 create function pg_temp.tv(p_k text, p_f timestamptz, p_modo text, p_n text, p_mesa text, p_per int, p_ref text default 'R1', p_loc text default 'p331a', p_por text default 'CA') returns void language plpgsql as $f$
 declare v uuid := gen_random_uuid();
@@ -55,7 +55,8 @@ begin
           case p_modo when 'pedido' then jsonb_build_object('modo','pedido','pedido',p_n,'mesa',p_mesa,'area','S','local',p_loc,'abierto_en',p_f - interval '1 hour','hora',p_f - interval '10 minutes')
                       when 'factura' then jsonb_build_object('modo','factura','numero_factura',p_n,'mesa',p_mesa,'area','S','local',p_loc,'hora',p_f)
                       when 'rota' then jsonb_build_object('modo','pedido','pedido',p_n,'mesa',p_mesa,'hora','no es una hora') end,
-          case when p_modo = 'pedido' then 'pedido:' || p_n || '@' || p_f when p_modo in ('factura','tipeada') then 'factura:' || p_n end);
+          case when p_modo in ('pedido','factura') then public.club_visita_canonica(p_loc, jsonb_build_object('modo',p_modo,'pedido',p_n,'numero_factura',p_n,'abierto_en',p_f - interval '1 hour'), null)
+               when p_modo = 'tipeada' then public.club_visita_canonica(p_loc, null, p_n) end);
   insert into _k values (p_k, v);
 end $f$;
 
@@ -92,6 +93,46 @@ select pg_temp.tv('AMANO', pg_temp.h(3), 'pedido', '121', '21', 2);
 insert into public.club_cruces_manuales (movimiento_id, location_id, numero_factura) values (pg_temp.k('AMANO'), 'p331a', '9331022');
 -- combinación: sin descuento y personas de más
 select pg_temp.tk('9331023', pg_temp.h(3), '123', '23', 0, 1);                  select pg_temp.tv('COMBO', pg_temp.h(3), 'pedido', '123', '23', 5);
+-- una por el pedido y otra por la factura dividida de la misma mesa (4 personas): mismo anfitrión, y anfitriones distintos
+select pg_temp.tk('9331060', pg_temp.h(3), '160', '60', 1000, 2); select pg_temp.tk('9331061', pg_temp.h(3) + interval '5 minutes', null, '60', 1000, 2);
+select pg_temp.tv('PEDFAC1', pg_temp.h(3), 'pedido', '160', '60', 4); select pg_temp.tv('PEDFAC2', pg_temp.h(3) + interval '1 hour', 'factura', '9331061', '60', 2);
+select pg_temp.tk('9331062', pg_temp.h(3), '162', '62', 1000, 2); select pg_temp.tk('9331063', pg_temp.h(3) + interval '5 minutes', null, '62', 0, 2);
+select pg_temp.tv('OTRANF1', pg_temp.h(3), 'pedido', '162', '62', 4); select pg_temp.tv('OTRANF2', pg_temp.h(3) + interval '1 hour', 'factura', '9331063', '62', 2, 'R2');
+-- ídem, pero entre las dos no pasan de la mesa
+select pg_temp.tk('9331064', pg_temp.h(3), '164', '64', 1000, 2); select pg_temp.tk('9331065', pg_temp.h(3) + interval '5 minutes', null, '64', 1000, 2);
+select pg_temp.tv('CABEN1', pg_temp.h(3), 'pedido', '164', '64', 2); select pg_temp.tv('CABEN2', pg_temp.h(3) + interval '1 hour', 'factura', '9331065', '64', 2, 'R2');
+-- tres: 3 por el pedido y 1 por cada dividida, en una mesa de 4. Desde una dividida, la otra se ve solo a través del pedido
+select pg_temp.tk('9331066', pg_temp.h(3), '166', '66', 1000, 2);
+select pg_temp.tk('9331067', pg_temp.h(3) + interval '4 minutes', null, '66', 1000, 1); select pg_temp.tk('9331068', pg_temp.h(3) + interval '5 minutes', null, '66', 1000, 1);
+select pg_temp.tv('TRES1', pg_temp.h(3), 'pedido', '166', '66', 3); select pg_temp.tv('TRES2', pg_temp.h(3) + interval '1 hour', 'factura', '9331067', '66', 1, 'R2');
+select pg_temp.tv('TRES3', pg_temp.h(3) + interval '1 hour', 'factura', '9331068', '66', 1);
+-- personas por el dato del pedido (4) y por artículo en la dividida (2): son 4, no 6
+select pg_temp.tk('9331069', pg_temp.h(3), '169', '69', 1000, 4); select pg_temp.tk('9331070', pg_temp.h(3) + interval '5 minutes', null, '69', 1000, 2);
+update public.pos_ndf_tickets set pax_nativo = 4, pax_articulo = 0 where numero_factura = '9331069' and local = 'p331a';
+select pg_temp.tv('MIXTA', pg_temp.h(3), 'pedido', '169', '69', 5);
+-- la que gerencia cruzó a mano con una factura que ya tiene otra tarjeta
+select pg_temp.tk('9331071', pg_temp.h(3), '171', '71', 1000, 2); select pg_temp.tv('MANO1', pg_temp.h(3), 'factura', '9331071', '71', 2);
+select pg_temp.tv('MANO2', pg_temp.h(3), 'pedido', '172', '72', 2, 'R2');
+insert into public.club_cruces_manuales (movimiento_id, location_id, numero_factura) values (pg_temp.k('MANO2'), 'p331a', '9331071');
+-- el descuento no es del 10 %
+select pg_temp.tk('9331080', pg_temp.h(3), '180', '80', 1500, 4); select pg_temp.tv('QUINCE', pg_temp.h(3), 'pedido', '180', '80', 2);
+select pg_temp.tk('9331081', pg_temp.h(3), '181', '81', 120, 4);  select pg_temp.tv('UNO', pg_temp.h(3), 'pedido', '181', '81', 2);
+select pg_temp.tk('9331082', pg_temp.h(3), '182', '82', 970, 4);  select pg_temp.tv('REDONDEA', pg_temp.h(3), 'pedido', '182', '82', 2);
+select pg_temp.tk('9331083', pg_temp.h(3), '183', '83', 1060, 4); select pg_temp.tv('PASADO', pg_temp.h(3), 'pedido', '183', '83', 2);
+update public.pos_ndf_tickets set total_crc = 10000 - descuento_crc where numero_factura between '9331080' and '9331083' and local = 'p331a';
+select pg_temp.tk('9331084', pg_temp.h(3), '184', '84', 1000, 2); select pg_temp.tk('9331085', pg_temp.h(3) + interval '5 minutes', null, '84', 1500, 2);
+update public.pos_ndf_tickets set total_crc = 8500 where numero_factura = '9331085' and local = 'p331a';
+select pg_temp.tv('DIVQUINCE', pg_temp.h(3), 'pedido', '184', '84', 2);
+select pg_temp.tk('9331086', pg_temp.h(3), '186', '86', 1000, 2); select pg_temp.tk('9331087', pg_temp.h(3) + interval '5 minutes', null, '86', null, 2);
+select pg_temp.tv('DIVNULO', pg_temp.h(3), 'pedido', '186', '86', 2);
+select pg_temp.tk('9331088', pg_temp.h(3), '188', '88', 1000, 2); update public.pos_ndf_tickets set total_crc = null where numero_factura = '9331088' and local = 'p331a';
+select pg_temp.tv('SINTOTAL', pg_temp.h(3), 'pedido', '188', '88', 2);
+-- con servicio e IVA: el 10 % es sobre lo de antes de sumarlos
+select pg_temp.tk('9331089', pg_temp.h(3), '189', '89', 1000, 2); update public.pos_ndf_tickets set servicio_crc = 900, iva_crc = 1170, total_crc = 11070 where numero_factura = '9331089' and local = 'p331a';
+select pg_temp.tv('CONIVA', pg_temp.h(3), 'pedido', '189', '89', 2);
+-- cobrada hace dos días y trabada en R; y dos en R recién cobradas, para resolver
+select pg_temp.tk('9331090', pg_temp.h(2), '190', '90', 1000, 2, 'R'); select pg_temp.tv('TRABADA', pg_temp.h(2), 'pedido', '190', '90', 2);
+select pg_temp.tk('9331091', now() - interval '1 hour', '191', '91', 1000, 2, 'R'); select pg_temp.tv('ENR2', now() - interval '1 hour', 'pedido', '191', '91', 2);
 -- viejas (fuera de los 30 días de la pantalla; la de 200 días, también fuera de los 120 de la segregación)
 select pg_temp.tk('9331031', pg_temp.h(60), '131', '31', 0, 4);                 select pg_temp.tv('VIEJARARA', pg_temp.h(60), 'pedido', '131', '31', 2);
 select pg_temp.tk('9331032', pg_temp.h(60), '132', '32', 1000, 4);              select pg_temp.tv('VIEJABIEN', pg_temp.h(60), 'pedido', '132', '32', 2);
@@ -129,7 +170,7 @@ end $f$;
 select pg_temp.leer('antes');
 create temp table _s on commit drop as select md5(string_agg(m::text, '|' order by m.id)) as mov, (select md5(string_agg(s::text, '|' order by s::text)) from public.club_saldos s) as sal,
   (select count(*) from public.cash_movements) as caja, pg_temp.mes((pg_temp.hoy() - 60)) as rep from public.club_movimientos m;
-create temp table _acl on commit drop as select proname, proacl::text as acl, proowner, prosecdef, provolatile, proconfig from pg_proc where proname in ('club_excepciones__nucleo', 'club_reporte_mes__nucleo');
+create temp table _acl on commit drop as select proname, proacl::text as acl, proowner, prosecdef, provolatile, proconfig from pg_proc where proname in ('club_excepciones__nucleo', 'club_reporte_mes__nucleo', 'club_excepcion_resolver__nucleo');
 
 -- @@331@@
 
@@ -164,6 +205,23 @@ select pg_temp.es('A19 factura elegida a mano por gerencia', 'AMANO', ' APP RES'
 select pg_temp.es('A20 dos motivos a la vez', 'COMBO', 'personas_de_mas sin_descuento ABIERTA');
 select pg_temp.es('A21 no se pudo leer', 'ROTA', 'no_se_pudo_leer ABIERTA');
 select pg_temp.es('A22 sin pedido ni factura', 'SINDATOS', 'sin_factura ABIERTA');
+select pg_temp.es('H1 pedido y factura dividida, mismo anfitrión: 4 + 2 en una mesa de 4 (por el pedido)', 'PEDFAC1', 'personas_de_mas ABIERTA');
+select pg_temp.es('H2 ídem (por la factura)', 'PEDFAC2', 'personas_de_mas ABIERTA');
+select pg_temp.es('H3 ídem, anfitriones distintos (por el pedido)', 'OTRANF1', 'personas_de_mas ABIERTA');
+select pg_temp.es('H4 ídem, anfitriones distintos (por la factura, que además no tiene descuento)', 'OTRANF2', 'personas_de_mas sin_descuento ABIERTA');
+select pg_temp.r('H5 comparten la mesa y entran: 2 + 2 en 4', pg_temp.mot('CABEN1') = ' APP RES' and pg_temp.mot('CABEN2') = ' APP RES', pg_temp.mot('CABEN1') || pg_temp.mot('CABEN2'));
+select pg_temp.r('H6 tres que se ven a través del pedido: las tres', pg_temp.mot('TRES1') = 'personas_de_mas ABIERTA' and pg_temp.mot('TRES2') = 'personas_de_mas ABIERTA' and pg_temp.mot('TRES3') = 'personas_de_mas ABIERTA', concat_ws('/', pg_temp.mot('TRES1'), pg_temp.mot('TRES2'), pg_temp.mot('TRES3')));
+select pg_temp.es('H7 las dos fuentes de personas no se suman', 'MIXTA', 'personas_de_mas ABIERTA');
+select pg_temp.r('H8 cruzada a mano con una factura que ya tenía tarjeta: las dos', pg_temp.mot('MANO1') = 'personas_de_mas ABIERTA' and pg_temp.mot('MANO2') = 'personas_de_mas ABIERTA', concat_ws('/', pg_temp.mot('MANO1'), pg_temp.mot('MANO2')));
+select pg_temp.es('J1 15 %', 'QUINCE', 'descuento_no_es_10 ABIERTA');
+select pg_temp.es('J2 1,2 %', 'UNO', 'descuento_no_es_10 ABIERTA');
+select pg_temp.es('J3 9,7 %: redondea a 10', 'REDONDEA', ' APP RES');
+select pg_temp.es('J4 10,6 %: no', 'PASADO', 'descuento_no_es_10 ABIERTA');
+select pg_temp.es('J5 dividida, una con 10 y otra con 15', 'DIVQUINCE', 'descuento_no_es_10 ABIERTA');
+select pg_temp.es('J6 dividida, una con 10 y otra sin el dato', 'DIVNULO', 'descuento_sin_dato ABIERTA');
+select pg_temp.es('J7 sin el total no se sabe el %', 'SINTOTAL', 'descuento_sin_dato ABIERTA');
+select pg_temp.es('J8 con servicio e IVA', 'CONIVA', ' APP RES');
+select pg_temp.es('L1 trabada en R hace dos días: ya no espera el cierre', 'TRABADA', 'sin_factura ABIERTA');
 select pg_temp.r('A23 ninguna sin motivo queda abierta, ninguna con motivo la da por buena la app',
   not exists (select 1 from _l where cuando = 'despues' and tipo = 'TARJETA_MANUAL' and not resuelta and jsonb_array_length(detalle->'motivos') = 0)
   and not exists (select 1 from _l where cuando = 'despues' and tipo = 'TARJETA_MANUAL' and detalle ? 'revisada_por_app' and jsonb_array_length(detalle->'motivos') > 0));
@@ -222,17 +280,25 @@ select pg_temp.r('E2 el manager de otro local no lee este', pg_temp.lee('MB') ? 
 select pg_temp.r('E3 manager y owner leen lo mismo', jsonb_array_length(pg_temp.lee('MA')) > 10 and pg_temp.lee('MA') = pg_temp.lee('OW'));
 select pg_temp.r('E4 cada local, lo suyo', not (pg_temp.lee('MA')::text like '%' || pg_temp.k('OTROLOCAL') || '%') and jsonb_array_length(pg_temp.lee('MB', 'p331b')) = 1);
 select pg_temp.r('E5 la función interna no la llama nadie: ' || k, pg_temp.como(k, format('select public._club_tarjeta_vieja_estado(%L)', pg_temp.k('BIEN')))->>'error' like '42501:%') from (values ('OW'),('MA'),('CA'),('ANON')) x(k);
-select pg_temp.r('E6 permisos, dueño y atributos de las dos editadas, iguales', not exists (
+select pg_temp.r('E7 la otra interna tampoco: ' || k, pg_temp.como(k, format('select public._club_movimiento_facturas(%L)', pg_temp.k('BIEN')))->>'error' like '42501:%') from (values ('OW'),('ANON')) x(k);
+select pg_temp.r('E6 permisos, dueño y atributos de las tres editadas, iguales', not exists (
   select 1 from _acl a join pg_proc p on p.proname = a.proname where (p.proacl::text, p.proowner, p.prosecdef, p.provolatile, p.proconfig) is distinct from (a.acl, a.proowner, a.prosecdef, a.provolatile, a.proconfig)));
 
 -- ── F. resolver: las mismas reglas ──
-select pg_temp.tk('9331060', pg_temp.h(150), '160', '60', 0, 4); select pg_temp.tv('MIA', pg_temp.h(150), 'pedido', '160', '60', 2, 'R1', 'p331a', 'MA');
+select pg_temp.tk('9331095', pg_temp.h(150), '195', '95', 0, 4); select pg_temp.tv('MIA', pg_temp.h(150), 'pedido', '195', '95', 2, 'R1', 'p331a', 'MA');
 create function pg_temp.res(p_quien text, p_k text) returns jsonb language sql as $f$
   select pg_temp.como(p_quien, format('select public.club_excepcion_resolver(''TARJETA_MANUAL'', %L, ''nota ficticia'', ''p331a'') ok', pg_temp.k(p_k))) $f$;
 select pg_temp.r('F1 quien la cargó no la resuelve', pg_temp.res('MA', 'MIA')->>'error' like 'P0001:No podés resolver%');
 select pg_temp.r('F2 caja no resuelve', pg_temp.res('CA', 'SINDESC')->>'error' like '42501:%');
 select pg_temp.r('F3 otro manager sí, aunque tenga más de 120 días', pg_temp.res('M2', 'MIA')->0->>'ok' = 'true' and pg_temp.res('M2', 'MUYVIEJA')->0->>'ok' = 'true');
+select pg_temp.r('L2 mientras falta el cierre no la resuelve nadie', pg_temp.res('M2', 'ENR2')->>'error' like 'P0001:La factura todavía no está cerrada%' and pg_temp.res('OW', 'ENR2')->>'error' like 'P0001:La factura todavía no está cerrada%', pg_temp.res('OW', 'ENR2')::text);
+update public.pos_ndf_tickets set estado = 'X' where numero_factura = '9331091' and local = 'p331a';
 select pg_temp.leer('despues');
+select pg_temp.es('L3 se anuló antes de cerrar: está, con su motivo', 'ENR2', 'factura_anulada ABIERTA');
+select pg_temp.r('L4 y ahora sí se resuelve', pg_temp.res('M2', 'ENR2')->0->>'ok' = 'true' and pg_temp.res('M2', 'TRABADA')->0->>'ok' = 'true');
+update public.pos_ndf_tickets set estado = 'X' where numero_factura = '9331036' and local = 'p331a';
+select pg_temp.leer('despues');
+select pg_temp.r('L5 lo que resolvió una persona no reaparece', pg_temp.mot('PERSONA') = 'factura_anulada RES' and pg_temp.mot('ENR2') = 'factura_anulada RES', pg_temp.mot('PERSONA'));
 select pg_temp.r('F4 resuelta por una persona: sale de la lista de pendientes', pg_temp.mot('MUYVIEJA') is null and pg_temp.mot('MIA') is null);
 
 -- ── G. solo lectura ──

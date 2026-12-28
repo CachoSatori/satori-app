@@ -1,17 +1,20 @@
 -- 331 (bloque operacion4) · Club → Excepciones: la «Tarjeta vieja» se revisa solo cuando tiene algo raro.
 -- Decisión del dueño, 28-dic: «Tarjeta vieja: se revisan solo las raras (11 de 72)».
---   · Rara, con UNA sola alcanza: sin factura cerrada · sin descuento en la factura · factura anulada · más personas que la mesa.
+--   · Rara, con UNA sola alcanza: sin factura cerrada · sin descuento en la factura · factura anulada · más personas que la mesa ·
+--     un descuento que no es del 10 % (segunda decisión del mismo día).
 --   · Dato que falta o que no se pudo leer = rara, nunca «revisada».
---   · Con factura cerrada, con descuento y sin nada raro: la da por buena la app, y lo dice (no fue una persona).
+--   · Con factura cerrada, con descuento del 10 % y sin nada raro: la da por buena la app, y lo dice (no fue una persona).
 --   · No se guarda nada: se calcula en cada lectura. Si la factura se anula o cambia, vuelve a aparecer sola.
 --   · Las raras sin revisar salen siempre, aunque sean de antes del «Desde». Por eso también se pueden resolver después de los
 --     120 días que mira club_excepcion_segregacion.
 --
--- Qué cambia: función nueva _club_tarjeta_vieja_estado (interna, sin EXECUTE) y dos funciones editadas por reemplazo exacto sobre su
+-- Qué cambia: dos funciones nuevas (_club_tarjeta_vieja_estado y _club_movimiento_facturas, internas, sin EXECUTE) y tres
+-- funciones editadas por reemplazo exacto sobre su
 -- cuerpo VIGENTE, con guarda de huella (md5 de prosrc): club_excepciones__nucleo (rama TARJETA_MANUAL y la salida) y
--- club_reporte_mes__nucleo (el mes cuenta solo lo suyo, y lo que dio por bueno la app va aparte de lo que resolvió una persona).
+-- club_reporte_mes__nucleo (el mes cuenta solo lo suyo, y lo que dio por bueno la app va aparte de lo que resolvió una persona);
+-- club_excepcion_resolver__nucleo (una tarjeta vieja no se resuelve mientras falta el cierre de caja).
 -- Es solo lectura: no toca créditos, saldos, club_movimientos, cash_movements (I5), sagrados, ni quién puede resolver qué
--- (club_excepcion_segregacion y club_excepcion_resolver, iguales). Sin tablas, sin datos, sin pg_net.
+-- (club_excepcion_segregacion, igual). Sin tablas, sin datos, sin pg_net.
 -- Vuelta atrás: scripts/sql/331_rollback.sql. Paquete: docs/pases/PASE-331-club-tarjeta-vieja-raras.md.
 
 begin;
@@ -30,8 +33,10 @@ begin
     from (values
       ('public.club_excepciones__nucleo(date,date,text,text)', 'fd10e19fa85c361606123d69eae98a1b'),
       ('public.club_reporte_mes__nucleo(date,text,boolean)', '4a86dda4b977e7c274dfe5604e453ccb'),
+      ('public.club_excepcion_resolver__nucleo(text,text,text,text)', '6e304bb564246797091979fb986145e6'),
       ('public.club_cruce_facturas(text,jsonb,text)', '89066ac2a00e864141750e9e35689e62'),
-      ('public.club_cruce_provisional(text,jsonb)', '870506df7451fdec2a53ee2f689c05b6'),
+      ('public.club_visita_canonica(text,jsonb,text)', '5f6b9ebf3af7ff9a1cf69c0d3ca43268'),
+      ('public._pos_descuento_pct(numeric,numeric,numeric,numeric)', '922961a280d0e1962da34475daba65aa'),
       ('public.club_excepciones(date,date,text,text)', '8ecd494cd54367bdafd7cc00c4ac1bdf'),
       ('public.club_excepciones_abiertas(integer,text)', 'b0c5b82cd58e8a5579f2f4df79fe44fb'),
       ('public.club_excepcion_segregacion(text,text,text,public.user_role)', 'a93749e181111a375cde19d98d123915')
@@ -55,16 +60,40 @@ begin
   execute v;
 end $$;
 
+-- Las facturas de un registro del Club: la elegida a mano por gerencia (si hay) o las del cruce automático. Interna.
+create function public._club_movimiento_facturas(p_movimiento uuid)
+returns uuid[]
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select coalesce((select array[t.id] from public.club_cruces_manuales cm
+                     join public.pos_ndf_tickets t on t.local = m.location_id and t.numero_factura = cm.numero_factura
+                    where cm.movimiento_id = m.id),
+                  public.club_cruce_facturas(m.location_id, m.pos_ref, m.factura_pos), '{}')
+    from public.club_movimientos m where m.id = p_movimiento
+$$;
+revoke all on function public._club_movimiento_facturas(uuid) from public, anon, authenticated;
+comment on function public._club_movimiento_facturas(uuid) is '331: facturas del PoS de un registro del Club (la elegida a mano o el cruce). Solo lectura, interna.';
+
 -- Qué tiene de raro UNA tarjeta vieja, hoy. Devuelve {motivos: [...], mesa_personas, visita_personas}; motivos vacío = nada raro.
 -- Las facturas son las mismas del resto de Excepciones: la elegida a mano o el cruce automático (principal + divididas).
 --   sin_factura         no hay ninguna factura cerrada de ese pedido
---   falta_cierre        cobrada sin cierre de caja (R) o la cuenta sigue abierta: si cierra bien, sale sola
+--   falta_cierre        cargada hace menos de 24 h y su factura todavía no está cerrada (cuenta abierta, cobrada en R o por llegar
+--                       del PoS): si cierra bien, sale sola. Mientras tanto no se puede resolver (club_excepcion_resolver__nucleo).
+--                       Hay dos cierres de caja por día: pasadas las 24 h es sin_factura y la resuelve una persona
 --   factura_anulada     la factura (o una del mismo pedido) está anulada
 --   sin_descuento       ninguna factura de la visita tiene descuento en el PoS
---   descuento_sin_dato  el PoS no mandó el descuento
---   personas_de_mas     las personas del Club en esa visita (todas las tarjetas y cupones) pasan las de la mesa
+--   descuento_sin_dato  el PoS no mandó el descuento o el total
+--   descuento_no_es_10  alguna factura de la visita tiene un descuento que no es del 10 % (dueño, 28-dic)
+--   personas_de_mas     las personas del Club en esas facturas (todas las tarjetas y cupones que las comparten) pasan las de la mesa
 --   mesa_sin_dato       el PoS no dice cuántas personas había (0 o vacío)
 --   no_se_pudo_leer     cualquier error al leer: se revisa, nunca se da por buena
+-- El 10 % está fijo en el código, no en la configuración: es la banda «Tarjeta de referente» de la 284 (_pos_descuento_banda) y
+-- PCT_BENEFICIO de src/modules/club/beneficioCaja.ts, lo que la caja lee en pantalla. Si cambia, cambian los tres (lo cuida
+-- Excepciones.tarjetaVieja.test.tsx). Se mide factura por factura, con _pos_descuento_pct. Tolerancia: ±0,5 puntos, o sea que
+-- redondeado al entero dé 10. En prod (28-dic) 56 de las 57 tarjetas cerca del 10 % dan 10,0 exacto y una 9,7.
 -- Interna (sin EXECUTE para nadie).
 create function public._club_tarjeta_vieja_estado(p_movimiento uuid)
 returns jsonb
@@ -87,25 +116,29 @@ declare
   v_dnull boolean;
   v_pax   int;
   v_per   int;
+  v_no10  boolean;
+  v_movs  uuid[];
+  v_mas   uuid[];
+  v_facs  uuid[];
+  c_pct   constant numeric := 10;
 begin
   select * into m from public.club_movimientos x where x.id = p_movimiento;
   if not found then return jsonb_build_object('motivos', jsonb_build_array('no_se_pudo_leer')); end if;
   v_modo := m.pos_ref->>'modo';
 
-  select array[t.id] into v_ids
-    from public.club_cruces_manuales cm
-    join public.pos_ndf_tickets t on t.local = m.location_id and t.numero_factura = cm.numero_factura
-   where cm.movimiento_id = m.id;
-  v_mano := v_ids is not null;
-  if not v_mano then v_ids := public.club_cruce_facturas(m.location_id, m.pos_ref, m.factura_pos); end if;
+  v_ids := public._club_movimiento_facturas(m.id);
+  v_mano := exists (select 1 from public.club_cruces_manuales cm
+                      join public.pos_ndf_tickets t on t.local = m.location_id and t.numero_factura = cm.numero_factura
+                     where cm.movimiento_id = m.id);
 
   select coalesce(bool_or(t.estado = 'X'), false), coalesce(bool_or(t.estado not in ('C', 'X')), false),
-         coalesce(bool_or(t.descuento_crc > 0), false), coalesce(bool_or(t.descuento_crc is null), false),
-         greatest(max(t.pax_nativo) filter (where t.id = v_ids[1]), sum(t.pax))::int
-    into v_x, v_noc, v_desc, v_dnull, v_pax
+         coalesce(bool_or(t.descuento_crc > 0), false), coalesce(bool_or(t.descuento_crc is null or (t.descuento_crc > 0 and t.total_crc is null)), false),
+         coalesce(bool_or(t.descuento_crc > 0 and t.total_crc is not null and coalesce(abs(
+                    public._pos_descuento_pct(t.total_crc, t.servicio_crc, t.iva_crc, t.descuento_crc) - c_pct) > 0.5, true)), false)
+    into v_x, v_noc, v_desc, v_dnull, v_no10
     from public.pos_ndf_tickets t where t.id = any (v_ids);
 
-  -- una anulada del mismo pedido (o la elegida, o la tipeada), con el criterio de club_cruce_provisional. Con la factura elegida
+  -- una anulada del mismo pedido (o la elegida, o la tipeada), con el criterio de club_cruce_detalle. Con la factura elegida
   -- a mano no se mira: una persona ya decidió cuál vale.
   if not v_mano and not v_x then
     if v_modo = 'pedido' then
@@ -128,21 +161,53 @@ begin
   if coalesce(cardinality(v_ids), 0) = 0 then
     if not v_x then
       v_mot := v_mot || case
-        when public.club_cruce_provisional(m.location_id, m.pos_ref)
-          or (v_modo = 'pedido' and now() < v_hora + interval '18 hours'
-              and exists (select 1 from public.pos_ndf_open o where o.local = m.location_id and o.id_pedido = m.pos_ref->>'pedido'))
+        when now() < m.fecha_visita + interval '24 hours' and (m.pos_ref is not null or m.factura_pos is not null)
         then 'falta_cierre' else 'sin_factura' end::text;
     end if;
     return jsonb_build_object('motivos', to_jsonb(v_mot));
   end if;
 
-  if v_noc then v_mot := v_mot || 'falta_cierre'::text; end if;
-  if not v_desc then v_mot := v_mot || case when v_dnull then 'descuento_sin_dato' else 'sin_descuento' end::text; end if;
+  if v_noc then
+    v_mot := v_mot || case when now() < m.fecha_visita + interval '24 hours' then 'falta_cierre' else 'sin_factura' end::text;
+  end if;
+  if v_dnull then v_mot := v_mot || 'descuento_sin_dato'::text;
+  elsif not v_desc then v_mot := v_mot || 'sin_descuento'::text; end if;
+  if v_no10 then v_mot := v_mot || 'descuento_no_es_10'::text; end if;
 
-  -- personas de toda la visita: dos anfitriones en la misma mesa suman juntos (como PERSONAS_SOBRE_PAX)
-  select greatest(m.personas, coalesce(sum(v.personas), 0))::int into v_per
-    from public.club_movimientos v
-   where v.location_id = m.location_id and v.tipo = 'tarjeta' and v.origen = 'app' and v.visita_clave = m.visita_clave;
+  -- Personas: se suman TODAS las tarjetas y cupones que comparten el pedido o alguna factura con esta (de cualquier anfitrión), y
+  -- las facturas de todos ellos. Una por el pedido y otra por la factura dividida son la misma mesa aunque la clave de la visita
+  -- no sea la misma. Se repite hasta que no aparece nadie más. Las que no comparten nada ya se miden cada una con sus facturas.
+  v_movs := array[m.id];
+  v_facs := v_ids;
+  loop
+    select array_agg(distinct z.id) into v_mas from (
+      select unnest(v_movs) as id
+      union all   -- el mismo pedido o la misma factura, por la clave de la visita
+      select v.id from public.club_movimientos v
+       where v.location_id = m.location_id and v.tipo = 'tarjeta' and v.origen = 'app'
+         and v.visita_clave in (select x.visita_clave from public.club_movimientos x where x.id = any (v_movs)
+                                union all
+                                select public.club_visita_canonica(m.location_id, jsonb_build_object('modo', 'factura', 'numero_factura', t.numero_factura), null)
+                                  from public.pos_ndf_tickets t where t.id = any (v_facs))
+      union all   -- la que gerencia cruzó a mano con una de estas facturas
+      select v.id from public.club_cruces_manuales cm
+        join public.pos_ndf_tickets t on t.id = any (v_facs) and t.local = cm.location_id and t.numero_factura = cm.numero_factura
+        join public.club_movimientos v on v.id = cm.movimiento_id and v.location_id = m.location_id and v.tipo = 'tarjeta' and v.origen = 'app'
+      union all   -- desde una factura dividida (sin pedido): la del pedido de esa mesa, si su cruce la incluye
+      select v.id from public.pos_ndf_tickets t
+        join public.club_movimientos v on v.location_id = m.location_id and v.tipo = 'tarjeta' and v.origen = 'app'
+         and v.fecha_visita > t.fecha_registra - interval '1 day' and v.fecha_visita < t.fecha_registra + interval '1 day'
+         and v.pos_ref->>'modo' = 'pedido' and not v.id = any (v_movs)
+         and (nullif(v.pos_ref->>'mesa', '') is null or public._pos_mesa_norm(v.pos_ref->>'mesa') = public._pos_mesa_norm(t.mesa_factura))
+       where t.id = any (v_facs) and t.numero_pedido is null and t.id = any (public._club_movimiento_facturas(v.id))) z;
+    exit when cardinality(v_mas) = cardinality(v_movs);
+    v_movs := v_mas;
+    select array_agg(distinct f.id) into v_facs from unnest(v_movs) q(id) cross join lateral unnest(public._club_movimiento_facturas(q.id)) f(id);
+  end loop;
+  select sum(v.personas)::int into v_per from public.club_movimientos v where v.id = any (v_movs);
+  -- El PoS trae las personas de dos fuentes que nunca se suman entre sí (mapPax): el dato del pedido o el artículo de cada factura.
+  select greatest(sum(t.pax_nativo), sum(t.pax) filter (where t.pax_nativo = 0))::int into v_pax
+    from public.pos_ndf_tickets t where t.id = any (v_facs);
   if coalesce(v_pax, 0) <= 0 then v_mot := v_mot || 'mesa_sin_dato'::text;
   elsif v_per > v_pax then v_mot := v_mot || 'personas_de_mas'::text; end if;
 
@@ -198,7 +263,7 @@ $v$         r.id is not null, r.nota, r.resuelto_en
     from ex$v$,
 $n$         r.id is not null or ex.detalle ? 'revisada_por_app',
          case when r.id is null and ex.detalle ? 'revisada_por_app'
-              then 'La dio por buena la app, no una persona: factura cerrada, con descuento y sin nada raro.' else r.nota end,
+              then 'La dio por buena la app, no una persona: factura cerrada, con descuento del 10 % y sin nada raro.' else r.nota end,
          r.resuelto_en
     from ex$n$);
 
@@ -220,6 +285,17 @@ $n$::date, p_location) x
                          where not coalesce((x.detalle->>'fuera_del_periodo')::boolean, false)   -- 331: solo las del mes
                          group by x.tipo) e)$n$);
 
+-- ── Resolver: no mientras falta el cierre ──
+select pg_temp.editar331('public.club_excepcion_resolver__nucleo(text,text,text,text)',
+$v$  perform public.club_excepcion_segregacion(p_tipo, v_ref, p_location, v_rol);
+$v$,
+$n$  perform public.club_excepcion_segregacion(p_tipo, v_ref, p_location, v_rol);
+  -- 331: con la factura sin cerrar todavía no hay qué revisar. Si se resolviera ahora, una anulación posterior quedaría tapada.
+  if p_tipo = 'TARJETA_MANUAL' and public._club_tarjeta_vieja_estado(v_ref::uuid)->'motivos' ? 'falta_cierre' then
+    raise exception 'La factura todavía no está cerrada: revisala después del cierre de caja. Si cierra bien, sale sola de la lista' using errcode = 'P0001';
+  end if;
+$n$);
+
 drop function pg_temp.editar331(text, text[]);
 
 -- ── Control de salida ──
@@ -227,9 +303,10 @@ do $fin331$
 declare v text;
 begin
   select string_agg(f.sig, ', ') into v
-    from (values ('public.club_excepciones__nucleo(date,date,text,text)'), ('public.club_reporte_mes__nucleo(date,text,boolean)'), ('public._club_tarjeta_vieja_estado(uuid)')) f(sig)
+    from (values ('public.club_excepciones__nucleo(date,date,text,text)'), ('public.club_reporte_mes__nucleo(date,text,boolean)'), ('public._club_tarjeta_vieja_estado(uuid)'),
+                 ('public.club_excepcion_resolver__nucleo(text,text,text,text)'), ('public._club_movimiento_facturas(uuid)')) f(sig)
     join pg_proc p on p.oid = to_regprocedure(f.sig)
-   where not p.prosecdef or p.provolatile <> (case when f.sig like '%reporte%' then 'v' else 's' end)
+   where not p.prosecdef or p.provolatile <> (case when f.sig like '%reporte%' or f.sig like '%resolver%' then 'v' else 's' end)
       or has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute');
   if v is not null then raise exception '331: permisos o atributos cambiados en %', v; end if;
 end $fin331$;

@@ -15,16 +15,18 @@ vi.mock('../../shared/api/club', async orig => ({
 }))
 
 import Excepciones from './Excepciones'
+import { PCT_BENEFICIO } from './beneficioCaja'
 
-const NOTA = 'La dio por buena la app, no una persona: factura cerrada, con descuento y sin nada raro.'
+const NOTA = 'La dio por buena la app, no una persona: factura cerrada, con descuento del 10 % y sin nada raro.'
 const tarjeta = (ref: string, detalle: Record<string, unknown>, mas: Partial<Excepcion> = {}): Excepcion => ({
   tipo: 'TARJETA_MANUAL', ref, fecha: '2026-12-20T20:00:00Z', factura: `pedido ${ref}`, certeza: 'exacta',
   detalle: { miembro: `Anfitrión ${ref}`, personas: 2, registradores: ['u9'], fuera_del_periodo: false, ...detalle },
   resuelta: false, nota: null, resuelta_en: null, ...mas,
 } as unknown as Excepcion)
 const buena = tarjeta('B', { motivos: [], revisada_por_app: true, mesa_personas: 4, visita_personas: 2 }, { resuelta: true, nota: NOTA })
-const codigos = () => [...new Set([...readFileSync('supabase/migrations/331_club_tarjeta_vieja_rara.sql', 'utf8')
-  .matchAll(/^--\s{3}([a-z_]+)\s{2,}\S/gm)].map(m => m[1]))]
+const sql = readFileSync('supabase/migrations/331_club_tarjeta_vieja_rara.sql', 'utf8')
+const codigos = () => [...new Set([...sql
+  .matchAll(/^--\s{3}([a-z_0-9]+)\s{2,}\S/gm)].map(m => m[1]))]
 
 beforeEach(cleanup)
 
@@ -67,10 +69,26 @@ describe('Excepciones · Tarjeta vieja (331)', () => {
     expect(screen.getByText('La factura está anulada en el PoS')).toBeTruthy()
   })
   it('cada código de la base tiene su texto, y uno desconocido no se calla', async () => {
-    expect(codigos()).toHaveLength(8)
+    expect(codigos()).toHaveLength(9)
     exc.lista = [...codigos().map(c => tarjeta(c, { motivos: [c] })), tarjeta('Z', { motivos: ['codigo_nuevo'] })]
     render(<Excepciones />)
     expect(await screen.findAllByText('Algo no se pudo comprobar')).toHaveLength(1)
+  })
+  it('el 10 % está fijo en el código: el de la base es el que la caja lee en pantalla', () => {
+    expect(sql.match(/c_pct\s+constant numeric := (\d+);/)?.[1]).toBe(PCT_BENEFICIO.tarjeta)
+    expect(sql).toContain(NOTA)
+  })
+  it('un descuento de otro porcentaje lo dice', async () => {
+    exc.lista = [tarjeta('D', { motivos: ['descuento_no_es_10'], mesa_personas: 4, visita_personas: 2 })]
+    render(<Excepciones />)
+    expect(await screen.findByText('El descuento no es del 10 %')).toBeTruthy()
+  })
+  it('mientras falta el cierre de caja no se puede resolver', async () => {
+    exc.lista = [tarjeta('F', { motivos: ['falta_cierre'] })]
+    render(<Excepciones />)
+    fireEvent.click(await screen.findByText('Tarjeta vieja', { selector: 'strong' }))
+    expect(screen.getByRole('status').textContent).toContain('después del cierre de caja')
+    expect(screen.queryByText('Resolver con nota')).toBeNull()
   })
   it('con la base sin la 331 (sin motivos) se revisa como antes', async () => {
     exc.lista = [tarjeta('A', { fuera_del_periodo: undefined })]

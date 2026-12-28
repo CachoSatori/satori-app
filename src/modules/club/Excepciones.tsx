@@ -27,7 +27,7 @@ const TIPO_EXC: Record<TipoExcepcion, { titulo: string; que: string }> = {
   CREDITOS_SIN_CANJE:   { titulo: 'Créditos sin canje',   que: 'Factura pagada «a crédito» por un múltiplo de medio crédito, sin canje en el Club.' },
   CANJE_MONTO_DISTINTO: { titulo: 'Canje con monto distinto', que: 'El valor del canje no coincide con lo cobrado «a crédito» en la factura.' },
   PROMO_SIN_CUPON: { titulo: 'Promo sin cupón (retirada)', que: RETIRADA },
-  TARJETA_MANUAL:       { titulo: 'Tarjeta vieja',        que: 'Tarjeta de papel de un anfitrión (sin QR) cargada a mano. Se revisa solo si tiene algo raro: sin factura cerrada, sin descuento, factura anulada, más personas que la mesa o un dato que falta. Las demás las da por buenas la app. No la resuelve quien la cargó.' },
+  TARJETA_MANUAL:       { titulo: 'Tarjeta vieja',        que: 'Tarjeta de papel de un anfitrión (sin QR) cargada a mano. Se revisa solo si tiene algo raro: sin factura cerrada, factura anulada, sin descuento o con uno que no es del 10 %, más personas que la mesa o un dato que falta. Las demás las da por buenas la app. No la resuelve quien la cargó.' },
   CANJE_SIN_CODIGO:     { titulo: 'Canje sin código',     que: 'Canje sin celular aprobado por owner o manager. Siempre se revisa; no lo resuelve quien lo aprobó.' },
   CUPON_SIN_PROMO: { titulo: 'Cupón sin promo (retirada)', que: RETIRADA },
   // LC-A5 · Local Club
@@ -50,6 +50,7 @@ const MOTIVO_TARJETA: Record<string, string> = {
   falta_cierre: 'La factura todavía no está cerrada (falta cobrar o el cierre de caja). Si cierra bien, sale sola de la lista',
   factura_anulada: 'La factura está anulada en el PoS',
   sin_descuento: 'La factura no tiene descuento',
+  descuento_no_es_10: 'El descuento no es del 10 %',
   descuento_sin_dato: 'El PoS no dice si la factura tuvo descuento',
   personas_de_mas: 'Hay más personas registradas que en la mesa',
   mesa_sin_dato: 'El PoS no dice cuántas personas había en la mesa',
@@ -160,7 +161,7 @@ export default function Excepciones({ tipoInicial = null }: { tipoInicial?: stri
       )}
       {buenasPorApp > 0 && (
         <div style={{ fontSize: '0.85rem', color: C.muted }}>
-          Tarjetas viejas que la app dio por buenas sola (factura cerrada, con descuento y sin nada raro): {buenasPorApp}. No las revisó una persona.
+          Tarjetas viejas que la app dio por buenas sola (factura cerrada, con descuento del 10 % y sin nada raro): {buenasPorApp}. No las revisó una persona.
           {!verResueltas && ' Marcá «Ver resueltas» para verlas.'}
         </div>
       )}
@@ -215,6 +216,9 @@ function Detalle({ e, onResuelta }: { e: Excepcion; onResuelta: () => Promise<vo
   const mia = Array.isArray(d.registradores) && !!profile?.id && (d.registradores as unknown[]).includes(profile.id)
   const bloqueo = e.certeza === 'pendiente_configuracion'
     ? 'Pendiente de configuración: se resuelve cuando se cargue lo que falta (la sección «CORTESÍA CLUB»). No se resuelve con nota.'
+    // 331: la base tampoco deja; si se resolviera antes del cierre, una anulación posterior quedaría tapada
+    : e.tipo === 'TARJETA_MANUAL' && Array.isArray(d.motivos) && (d.motivos as unknown[]).includes('falta_cierre')
+      ? 'Todavía no se puede resolver: se revisa después del cierre de caja. Si cierra bien, sale sola de la lista.'
     : !mia ? null
     : e.tipo === 'TARJETA_MANUAL' || e.tipo === 'CANJE_SIN_CODIGO' ? 'Es un registro tuyo: la resuelve otra persona.'
     : profile?.role !== 'owner' ? 'Es un registro tuyo: la resuelve el owner.' : null

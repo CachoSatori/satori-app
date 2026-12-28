@@ -8,9 +8,11 @@ declare v text;
 begin
   select string_agg(f.sig, ', ') into v
     from (values
-      ('public.club_excepciones__nucleo(date,date,text,text)', '6abe32223400a1ab7d4973be8d23d129'),
+      ('public.club_excepciones__nucleo(date,date,text,text)', '056e9a1e9cdd3c4d4ba2fddceaaa6de2'),
       ('public.club_reporte_mes__nucleo(date,text,boolean)', '416afed77fc6bff5b5bf326887dffd76'),
-      ('public._club_tarjeta_vieja_estado(uuid)', '0dd37fe470e1b2b554b7762e1c8bf875')
+      ('public.club_excepcion_resolver__nucleo(text,text,text,text)', '8f2a1dbfbe8b50ea814d4bf76c595939'),
+      ('public._club_tarjeta_vieja_estado(uuid)', 'a4cb2f99a1d43301b70212f5272393c1'),
+      ('public._club_movimiento_facturas(uuid)', '43f64e59e3806b45aeb2f5ffb4563c01')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(p.prosrc) is distinct from f.huella;
@@ -34,7 +36,7 @@ end $$;
 select pg_temp.editar331('public.club_excepciones__nucleo(date,date,text,text)',
 $v$         r.id is not null or ex.detalle ? 'revisada_por_app',
          case when r.id is null and ex.detalle ? 'revisada_por_app'
-              then 'La dio por buena la app, no una persona: factura cerrada, con descuento y sin nada raro.' else r.nota end,
+              then 'La dio por buena la app, no una persona: factura cerrada, con descuento del 10 % y sin nada raro.' else r.nota end,
          r.resuelto_en
     from ex$v$,
 $n$         r.id is not null, r.nota, r.resuelto_en
@@ -95,7 +97,18 @@ $v$,
 $n$'resueltas', coalesce(sum(e.n_res), 0),
 $n$);
 
+select pg_temp.editar331('public.club_excepcion_resolver__nucleo(text,text,text,text)',
+$v$  perform public.club_excepcion_segregacion(p_tipo, v_ref, p_location, v_rol);
+  -- 331: con la factura sin cerrar todavía no hay qué revisar. Si se resolviera ahora, una anulación posterior quedaría tapada.
+  if p_tipo = 'TARJETA_MANUAL' and public._club_tarjeta_vieja_estado(v_ref::uuid)->'motivos' ? 'falta_cierre' then
+    raise exception 'La factura todavía no está cerrada: revisala después del cierre de caja. Si cierra bien, sale sola de la lista' using errcode = 'P0001';
+  end if;
+$v$,
+$n$  perform public.club_excepcion_segregacion(p_tipo, v_ref, p_location, v_rol);
+$n$);
+
 drop function public._club_tarjeta_vieja_estado(uuid);
+drop function public._club_movimiento_facturas(uuid);
 drop function pg_temp.editar331(text, text[]);
 do $guarda331$
 declare v text;
@@ -103,7 +116,8 @@ begin
   select string_agg(f.sig, ', ') into v
     from (values
       ('public.club_excepciones__nucleo(date,date,text,text)', 'fd10e19fa85c361606123d69eae98a1b'),
-      ('public.club_reporte_mes__nucleo(date,text,boolean)', '4a86dda4b977e7c274dfe5604e453ccb')
+      ('public.club_reporte_mes__nucleo(date,text,boolean)', '4a86dda4b977e7c274dfe5604e453ccb'),
+      ('public.club_excepcion_resolver__nucleo(text,text,text,text)', '6e304bb564246797091979fb986145e6')
     ) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(p.prosrc) is distinct from f.huella;

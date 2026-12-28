@@ -1278,7 +1278,7 @@
       "nombre": "club_tarjeta_vieja_rara",
       "bloque": "operacion4",
       "rama": "claude/club-tarjeta-vieja-rara",
-      "destino": "Decisión del dueño (28-dic): en Club → Excepciones la «Tarjeta vieja» se revisa solo si tiene algo raro (sin factura cerrada, sin descuento, anulada, más personas que la mesa, o un dato que falta); las demás las da por buenas la app, y lo dice. Función nueva interna _club_tarjeta_vieja_estado; reemplaza con guarda md5 club_excepciones__nucleo (306) y club_reporte_mes__nucleo (157). Las raras sin revisar no se van por fecha. Solo lectura: sin tablas, datos, créditos, cash_movements (I5) ni sagrados; club_excepcion_segregacion y club_excepcion_resolver sin cambio; sin pg_net. Las 308 a 330 son de otros PR abiertos: si la 331 entra antes, las que falten se renumeran (R16). PR en borrador con firma."
+      "destino": "Decisión del dueño (28-dic): en Club → Excepciones la «Tarjeta vieja» se revisa solo si tiene algo raro (sin factura cerrada, anulada, sin descuento o con uno que no es del 10 %, más personas que la mesa, o un dato que falta); las demás las da por buenas la app, y lo dice. Funciones nuevas internas _club_tarjeta_vieja_estado y _club_movimiento_facturas; reemplaza con guarda md5 club_excepciones__nucleo (306), club_reporte_mes__nucleo (157) y club_excepcion_resolver__nucleo (no se resuelve mientras falta el cierre de caja). Las raras sin revisar no se van por fecha. Solo lectura: sin tablas, datos, créditos, cash_movements (I5) ni sagrados; club_excepcion_segregacion sin cambio; sin pg_net. La 315 (#664) va antes. Las 308 a 330 son de otros PR abiertos: si la 331 entra antes, las que falten se renumeran (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

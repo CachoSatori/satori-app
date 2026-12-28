@@ -470,7 +470,8 @@ export interface ReporteMes {
             congelado_valor_crc?: number; creditos?: number; lista: FilaReporte[] }
   antiguedad: Array<{ tramo: string; cuentas: number; creditos: number; valor_crc: number }>
   pm: { pausado: boolean; nota: string | null; pendiente_crc: number; cargos_mes_crc: number; pagos_mes_crc: number }
-  calidad: { abiertas: number; resueltas: number; por_tipo: Record<string, number>; promo_activa: boolean }
+  /** `revisadas_por_app` (331): tarjetas viejas que la app dio por buenas sola; no están en `resueltas`. Falta en los meses cerrados antes. */
+  calidad: { abiertas: number; resueltas: number; revisadas_por_app?: number; por_tipo: Record<string, number>; promo_activa: boolean }
   /** CLUB-AUD-04: mes cerrado = reporte congelado (versión y sha256). */
   cerrado?: boolean; version?: number; sha256?: string; cerrado_en?: string; motivo?: string | null
 }

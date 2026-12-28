@@ -364,12 +364,12 @@ describe('el plato junto con sus preparaciones', () => {
   ] })!
   const marcada = (id: string) => (screen.getByTestId(`marca-${id}`) as HTMLInputElement).checked
 
-  it('las 40 vienen marcadas y van en UN lote; al desmarcar una salsa, su plato se desmarca y lo dice', async () => {
+  it('las 40 vienen marcadas y van en un toque, primero las salsas; al desmarcar una salsa, su plato se desmarca y lo dice', async () => {
     H.lista = cuarenta()
-    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 38, repetido: false, filas: [] } })
+    H.publicar.mockImplementation(entra())
     render(<ParaPublicarVista />)
     expect((await screen.findByTestId('publicar-marcadas')).textContent).toBe('Publicar las 40 marcadas')
-    expect(screen.getByTestId('lleva-q3').textContent).toBe('Lleva «Salsa s3»: se publica en este lote.')
+    expect(screen.getByTestId('lleva-q3').textContent).toBe('Lleva «Salsa s3»: se publica antes, en este mismo toque.')
     expect(screen.getByTestId('propuesta-q3').textContent).not.toMatch(/aviso|%/)
     fireEvent.click(screen.getByTestId('marca-z3'))
     expect([marcada('z3'), marcada('q3'), marcada('q4')]).toEqual([false, false, true])
@@ -377,18 +377,94 @@ describe('el plato junto con sus preparaciones', () => {
     expect(screen.getByTestId('cayeron').textContent).toBe('También se desmarcó 1 que lleva «Salsa s3».')
     expect(screen.getByText('1 espera una preparación que no va en este lote.')).toBeTruthy()
     fireEvent.click(screen.getByTestId('publicar-marcadas'))
-    await waitFor(() => expect(H.publicar).toHaveBeenCalledTimes(1))
-    const ids = H.publicar.mock.calls[0][2] as string[]
-    expect(ids).toHaveLength(38)
-    expect(ids).not.toContain('q3')
     await screen.findByText('38 fichas publicadas.')
+    const [a, b] = pedidos()
+    expect(pedidos()).toHaveLength(2)
+    expect([a.length, a.every(x => x.startsWith('z')), b.length, b.every(x => x.startsWith('q')), b.includes('q3')]).toEqual([21, true, 17, true, false])
+    expect((screen.getByTestId('marca-q3') as HTMLInputElement).disabled).toBe(true)   // sin su salsa no se puede marcar
   })
-  it('la preparación no entró y el plato sí: lo dice abajo', async () => {
-    H.lista = parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, lotes: [], propuestas: [
-      propuestaCruda({ id: 'q0', ...receta('rq0', 'Plato 0', 'plato'), ...lleva(['s0']) }), propuestaCruda({ id: 'z0', ...receta('s0', 'Salsa s0', 'preparacion') })] })!
-    H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 1, repetido: false, filas: [{ propuesta: 'q0', resultado: 'publicada' }, { propuesta: 'z0', resultado: 'cambio_despues' }] } })
+
+  /** La base de mentira: cada fila entra o falla por su cuenta (como la 299) y no le importa el orden ni lo que lleva. */
+  const entra = (fallan: Record<string, string> = {}) => async (lote: string, _l: string, ids: string[]) => {
+    const filas = ids.map(id => ({ propuesta: id, resultado: fallan[id] ?? 'publicada' }))
+    return { ok: true, dato: { lote, repetido: false, filas, publicadas: filas.filter(x => x.resultado === 'publicada').length } }
+  }
+  const pedidos = () => H.publicar.mock.calls.map(c => c[2] as string[])
+  const tres = (extra: Record<string, unknown>[] = []) => parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, lotes: [], propuestas: [
+    propuestaCruda({ id: 'pl', ...receta('rpl', 'Plato 0', 'plato'), ...lleva(['sa']) }), propuestaCruda({ id: 'sa', ...receta('sa', 'Salsa sa', 'preparacion'), ...lleva(['ba']) }),
+    propuestaCruda({ id: 'ba', ...receta('ba', 'Salsa ba', 'preparacion') }), ...extra] })!
+
+  it('en cadena, un pedido por nivel; «Deshacer» va al revés: primero el plato', async () => {
+    H.lista = tres()
+    H.publicar.mockImplementation(entra())
+    H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 1, cambiadosDespues: 0, yaDeshecho: false } })
     render(<ParaPublicarVista />)
     fireEvent.click(await screen.findByTestId('publicar-marcadas'))
-    expect((await screen.findByTestId('filas-lote')).textContent).toContain('«Plato 0» sí se publicó, pero lleva «Salsa s0»')
+    await screen.findByText('3 fichas publicadas.')
+    expect(pedidos()).toEqual([['ba'], ['sa'], ['pl']])
+    const ids = H.publicar.mock.calls.map(c => c[0])
+    expect(new Set(ids).size).toBe(3)
+    fireEvent.click(within(screen.getByTestId('aviso')).getByText('Deshacer'))
+    await screen.findByText('3 fichas volvieron a «Para publicar».')
+    expect(H.deshacer.mock.calls.map(c => c[0])).toEqual([...ids].reverse())
+  })
+  it('si el plato no se puede deshacer porque cambió después, sus preparaciones quedan', async () => {
+    H.lista = tres()
+    H.publicar.mockImplementation(entra())
+    H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 0, cambiadosDespues: 1, yaDeshecho: false } })
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    await screen.findByText('3 fichas publicadas.')
+    fireEvent.click(within(screen.getByTestId('aviso')).getByText('Deshacer'))
+    await screen.findByText(/Sus preparaciones quedan publicadas/)
+    expect(H.deshacer).toHaveBeenCalledTimes(1)
+  })
+  it.each(['error', 'cambio_despues', 'la_reviso_quien_publica'])('una preparación falla (%s): lo que la lleva no se manda y dice por qué; lo demás sale', async motivo => {
+    H.lista = tres([propuestaCruda({ id: 'ot', ...receta('rot', 'Plato libre', 'plato') })])
+    H.publicar.mockImplementation(entra({ ba: motivo }))
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    const filas = await screen.findByTestId('filas-lote')
+    expect(pedidos().map(x => x.sort())).toEqual([['ba', 'ot']])
+    expect(filas.textContent).toContain('Salsa sa: no se publicó porque lleva «Salsa ba», que no entró.')
+    expect(filas.textContent).toContain('Plato 0: no se publicó porque lleva «Salsa sa», que no entró.')
+    expect(screen.getByTestId('aviso').textContent).toContain('1 ficha publicada; 3 no se publicaron (abajo, por qué).')
+  })
+  it('se corta la señal entre las preparaciones y el plato: el plato no sale, se dice qué quedó, y el reintento va con el mismo id', async () => {
+    H.lista = tres()
+    H.publicar.mockImplementationOnce(entra()).mockImplementationOnce(entra()).mockImplementationOnce(async () => ({ ok: false, error: 'x', red: true })).mockImplementation(entra())
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('publicar-marcadas'))
+    await screen.findByText(/2 fichas publicadas\. Lo que las lleva no salió: No llegó la respuesta/)
+    H.lista = parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, lotes: [], propuestas: [propuestaCruda({ id: 'pl', ...receta('rpl', 'Plato 0', 'plato') })] })!
+    act(() => { window.dispatchEvent(new Event('online')) })
+    await waitFor(() => expect(screen.queryByTestId('propuesta-sa')).toBeNull())
+    fireEvent.click(screen.getByTestId('publicar-marcadas'))
+    await screen.findByText('1 ficha publicada.')
+    expect(H.publicar.mock.calls[3][0]).toBe(H.publicar.mock.calls[2][0])
+  })
+  it('«Publicar» de la tarjeta manda también lo que lleva; si falta algo, no deja y dice qué', async () => {
+    H.lista = tres()
+    H.publicar.mockImplementation(entra())
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('propuesta-pl'))
+    const det = () => within(screen.getByTestId('propuesta-detalle'))
+    fireEvent.click(screen.getByTestId('marca-sa'))
+    expect((det().getByRole('button', { name: 'Publicar' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(det().getByTestId('detalle-lleva').textContent).toBe('Todavía no se puede publicar. Lleva «Salsa sa», que no está marcada.')
+    fireEvent.click(screen.getByTestId('marca-sa'))
+    fireEvent.click(det().getByRole('button', { name: 'Publicar con su preparación' }))
+    await screen.findByText('3 fichas publicadas.')
+    expect(pedidos()).toEqual([['ba'], ['sa'], ['pl']])
+  })
+  it('«Últimos lotes»: un toque es un renglón, aunque hayan sido dos pedidos', async () => {
+    const L = (fin: string, hecho_en: string, publicadas: number) => ({ id: `10000000-0000-4000-8000-0000000000${fin}`, hecho_en, yo: true, publicadas })
+    H.lista = parsearPropuestas({ local: 'santa-teresa', puede_publicar: true, propuestas: [], lotes: [L('0b', '2026-12-21T17:00:01Z', 2), L('0a', '2026-12-21T17:00:00Z', 3)] })!
+    H.deshacer.mockResolvedValue({ ok: true, dato: { deshechos: 1, cambiadosDespues: 0, yaDeshecho: false } })
+    render(<ParaPublicarVista />)
+    const lotes = within(await screen.findByTestId('ultimos-lotes'))
+    expect(lotes.getAllByRole('listitem').map(x => x.textContent)).toEqual([expect.stringContaining('5 fichas')])
+    fireEvent.click(lotes.getByText('Deshacer'))
+    await waitFor(() => expect(H.deshacer.mock.calls.map(c => String(c[0]).slice(-2))).toEqual(['0b', '0a']))
   })
 })

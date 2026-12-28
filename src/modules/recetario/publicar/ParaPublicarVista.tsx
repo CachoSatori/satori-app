@@ -15,9 +15,9 @@ import {
   deshacerLote, devolverPropuesta, leerPropuestas, misLocales, nuevoIdLote, publicarLote, sacarDeUso, activarEnLocal,
 } from '../../../shared/api/recetarioPublicar'
 import {
-  ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, elegir, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, llevaTexto,
-  motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios, sinSuPreparacion,
-  type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
+  ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, conLoQueLleva, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, idSiguiente, llevaTexto,
+  motivoSacarDeUso, pideSacarDeUso, porToque, proximaTanda, resultadoTexto, resumenCambios, sinMandarTexto,
+  type Eleccion, type Falta, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
 import './publicar.css'
 
@@ -45,7 +45,7 @@ const btn = (fuerte = false): React.CSSProperties => ({
   background: fuerte ? 'var(--c-oro)' : 'transparent', color: fuerte ? 'var(--c-fondo, #fff)' : 'inherit',
 })
 
-interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: string; volverAUsar?: { receta: string } }
+interface Aviso { tipo: 'ok' | 'error'; texto: string; /** Los lotes del toque: primero los platos. */ deshacer?: string[]; volverAUsar?: { receta: string } }
 
 const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya publicado o que no. Cuando vuelva la señal, tocá de nuevo; no se publica dos veces.'
 
@@ -122,8 +122,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   const [ocupado, setOcupadoAca] = useState(false)
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [filasLote, setFilasLote] = useState<ResultadoLote['filas'] | null>(null)
-  /** Platos que se publicaron y una preparación suya, del mismo lote, no. */
-  const [aMedias, setAMedias] = useState<string[]>([])
+  /** Las que no se mandaron porque una preparación suya no entró. */
+  const [sinMandar, setSinMandar] = useState<{ id: string; texto: string }[]>([])
   /** Lo que se desmarcó solo al desmarcar una preparación. */
   const [cayeron, setCayeron] = useState<string | null>(null)
   const [pregunta, setPregunta] = useState<{ ids: string[] } | null>(null)
@@ -153,7 +153,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     if (!l) return 'no_esta'
     pendiente.current = null
     setPregunta(null)
-    setAviso({ tipo: 'ok', texto: `Lo que mandaste sí llegó: ${fraseLote({ publicadas: l.publicadas, filas: [] })}`, deshacer: l.publicadas > 0 ? l.id : undefined })
+    setAviso({ tipo: 'ok', texto: `Lo que mandaste sí llegó: ${fraseLote({ publicadas: l.publicadas, filas: [] })}`, deshacer: porToque(d.lotes.filter(x => x.publicadas > 0)).find(g => g.some(x => x.id === l.id))?.map(x => x.id) })
     return 'publicado'
   }, [cargar])
 
@@ -188,62 +188,91 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   const local = datos.local
   const puede = datos.puedePublicar
   const lista = grupos[vista]
-  const lotes = datos.lotes.filter(l => l.publicadas > 0)   // uno donde no se publicó ninguna no tiene nada que deshacer
+  const toques = porToque(datos.lotes.filter(l => l.publicadas > 0))   // uno donde no se publicó ninguna no tiene nada que deshacer
   const marcadasEnviadas = grupos.enviada.filter(p => marcas.ids.has(p.id))
   /** Los avisos para mirar. Que una preparación no esté publicada ya no es uno: el renglón dice qué pasa con ella. */
   const paraMirar = (p: Propuesta) => (p.estado === 'enviada' ? p.avisos.filter(a => a.tipo !== 'sub_sin_publicar') : p.avisos).length
+  const llevaDe = (p: Propuesta) => marcas.lleva.get(p.id) ?? { van: [], faltan: [] }
   const conAviso = grupos.enviada.filter(p => paraMirar(p) > 0).length
   const esperan = grupos.enviada.filter(p => !marcas.ids.has(p.id) && paraMirar(p) === 0 && (marcas.lleva.get(p.id)?.faltan.length ?? 0) > 0).length
 
   function marcar(p: Propuesta, marca: boolean) {
-    const m = elegir(grupos.enviada, elecciones, p, marca)
+    const m = new Map(elecciones).set(p.id, { marca, version: p.actualizadoEn })
     const quedan = armarMarcas(grupos.enviada, m).ids
     const caen = grupos.enviada.filter(q => q.id !== p.id && marcas.ids.has(q.id) && !quedan.has(q.id)).length
     setCayeron(caen === 0 ? null : `También ${caen === 1 ? 'se desmarcó 1 que lleva' : `se desmarcaron ${caen} que llevan`} «${p.nombre}».`)
     setElecciones(m)
   }
 
+  /**
+   * Un toque publica en pedidos seguidos: primero las preparaciones, de adentro hacia afuera, y cada plato recién cuando la base
+   * confirmó todo lo que lleva. Si una no entra, lo que la lleva no se manda y se dice por qué.
+   */
   async function publicar(ids: string[], tipo: TipoCambio | null, desde: string | null) {
-    setOcupado(true); setAviso(null); setFilasLote(null); setCayeron(null)
-    const vistas = vistasDe(datos!.propuestas, ids)
-    const firma = firmaLote(vistas, tipo, desde)
-    // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
-    if (pendiente.current && pendiente.current.firma !== firma) {
-      const que = await revisarPendiente()
-      if (que !== 'no_esta') {
-        setOcupado(false); setPregunta(null)
-        if (que === 'sin_leer') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
+    setOcupado(true); setAviso(null); setFilasLote(null); setSinMandar([]); setCayeron(null)
+    let quedan = datos!.propuestas.filter(p => ids.includes(p.id))
+    const publicadas = new Set<string>()   // fichas que la base confirmó
+    const filas: ResultadoLote['filas'] = []
+    const hechos: string[] = []            // lotes con algo publicado; el último, primero
+    let total = 0, siguiente: string | null = null
+    const cortar = (texto: string) => {
+      setPregunta(null); setOcupado(false)
+      setAviso({ tipo: 'error', texto: hechos.length > 0 ? `${fraseLote({ publicadas: total, filas: [] })} Lo que las lleva no salió: ${texto}` : texto, deshacer: hechos.length > 0 ? [...hechos] : undefined })
+    }
+    for (let tanda = proximaTanda(quedan, publicadas); tanda.length > 0; tanda = proximaTanda(quedan, publicadas)) {
+      const deTanda = tanda.map(p => p.id)
+      const vistas = vistasDe(datos!.propuestas, deTanda)
+      const firma = firmaLote(vistas, tipo, desde)
+      // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
+      if (pendiente.current && pendiente.current.firma !== firma) {
+        const que = await revisarPendiente()
+        if (que !== 'no_esta') {
+          setOcupado(false); setPregunta(null)
+          if (que === 'sin_leer') setAviso({ tipo: 'error', texto: SIN_RESPUESTA })
+          return
+        }
+        pendiente.current = null
+      }
+      const lote: string = pendiente.current?.lote ?? siguiente ?? nuevoIdLote()
+      pendiente.current = { lote, firma }
+      const r = await publicarLote(lote, local, deTanda, tipo, desde, vistas)
+      if (!r.ok) {
+        const que = r.red ? await revisarPendiente() : 'no_esta'
+        if (que !== 'publicado') { cortar(r.red ? SIN_RESPUESTA : r.error); return }
+        setOcupado(false)
+        if (quedan.length > tanda.length) setAviso(a => a && { ...a, texto: `${a.texto} Falta publicar lo que las lleva: tocá de nuevo.` })
         return
       }
       pendiente.current = null
+      siguiente = idSiguiente(lote)
+      // La respuesta repetida cuenta lo que pasó ENTONCES: si alguien ya deshizo ese lote, no están publicadas.
+      if (r.dato.repetido && r.dato.publicadas > 0) {
+        const d = await cargar()
+        if (d && !d.lotes.some(l => l.id === r.dato.lote)) {
+          cortar('Ese lote se publicó y después alguien lo deshizo: no quedó publicado. Si querés publicarlas, tocá de nuevo.')
+          return
+        }
+      }
+      filas.push(...r.dato.filas)
+      total += r.dato.publicadas
+      if (r.dato.publicadas > 0) hechos.unshift(r.dato.lote)
+      for (const f of r.dato.filas) if (resultadoTexto(f.resultado).ok) { const p = tanda.find(x => x.id === f.propuesta); if (p) publicadas.add(p.recetaId) }
+      quedan = quedan.filter(p => !deTanda.includes(p.id))
     }
-    const lote = pendiente.current?.lote ?? nuevoIdLote()
-    pendiente.current = { lote, firma }
-    const r = await publicarLote(lote, local, ids, tipo, desde, vistas)
     setPregunta(null)
-    if (!r.ok) {
-      const que = r.red ? await revisarPendiente() : 'no_esta'
-      setOcupado(false)
-      if (que !== 'publicado') setAviso({ tipo: 'error', texto: r.red ? SIN_RESPUESTA : r.error })
-      return
-    }
-    pendiente.current = null
-    const malas = r.dato.filas.filter(f => !resultadoTexto(f.resultado).ok)
-    const nuevasMias = r.dato.filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)
+    const malas = filas.filter(f => !resultadoTexto(f.resultado).ok)
+    const nuevasMias = filas.filter(f => f.resultado === 'la_reviso_quien_publica').map(f => f.propuesta)
     setMias(m => new Set([...m, ...nuevasMias]))
     // 299: la que el jefe reenvió mientras se miraba tampoco vuelve marcada: primero se mira la última.
-    const cambiadas = r.dato.filas.filter(f => f.resultado === 'cambio_despues').map(f => f.propuesta)
+    const cambiadas = filas.filter(f => f.resultado === 'cambio_despues').map(f => f.propuesta)
     setElecciones(m => new Map([...m, ...[...nuevasMias, ...cambiadas].map(id => [id, { marca: false, version: null }] as const)]))
-    setFilasLote(malas.length > 0 ? r.dato.filas : null)
-    setAMedias(sinSuPreparacion(datos!.propuestas, r.dato.filas))
-    setAviso({ tipo: malas.length > 0 && malas.length === r.dato.filas.length ? 'error' : 'ok', texto: fraseLote(r.dato), deshacer: r.dato.publicadas > 0 ? r.dato.lote : undefined })
+    setFilasLote(malas.length > 0 ? filas : null)
+    setSinMandar(quedan.map(p => ({ id: p.id, texto: sinMandarTexto(p, publicadas) })))
+    // las que no se mandaron se cuentan con las que no entraron
+    const cuenta = [...filas, ...quedan.map(p => ({ propuesta: p.id, resultado: 'sin_mandar' }))]
+    setAviso({ tipo: malas.length > 0 && malas.length === filas.length ? 'error' : 'ok', texto: fraseLote({ publicadas: total, filas: cuenta }), deshacer: hechos.length > 0 ? hechos : undefined })
     setAbierta(null)
-    const d = await cargar()
-    // La respuesta repetida cuenta lo que pasó ENTONCES: si alguien ya deshizo ese lote, no están publicadas.
-    if (r.dato.repetido && r.dato.publicadas > 0 && d && !d.lotes.some(l => l.id === r.dato.lote)) {
-      setFilasLote(null)
-      setAviso({ tipo: 'error', texto: 'Ese lote se publicó y después alguien lo deshizo: no quedó publicado. Si querés publicarlas, tocá de nuevo.' })
-    }
+    await cargar()
     setOcupado(false)
   }
   function pedirPublicar(ids: string[]) {
@@ -252,11 +281,21 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     if (ps.some(p => p.requiereTipoCambio)) setPregunta({ ids })
     else void publicar(ids, null, null)
   }
-  async function deshacer(lote: string) {
+  /** Deshace un toque entero: primero los platos y después sus preparaciones. Si un plato no se pudo deshacer, para ahí: sin sus
+   *  preparaciones quedaría incompleto. */
+  async function deshacer(lotes: string[]) {
     setOcupado(true)
-    const r = await deshacerLote(lote)
-    setOcupado(false); setFilasLote(null)
-    setAviso(r.ok ? { tipo: 'ok', texto: fraseDeshacer(r.dato) } : { tipo: 'error', texto: r.error })
+    const suma = { deshechos: 0, cambiadosDespues: 0, yaDeshecho: true }
+    let texto: string | null = null, quedo: string[] = []
+    for (const [i, lote] of lotes.entries()) {
+      const r = await deshacerLote(lote)
+      if (!r.ok) { texto = r.error; quedo = lotes.slice(i); break }
+      suma.deshechos += r.dato.deshechos; suma.cambiadosDespues += r.dato.cambiadosDespues; suma.yaDeshecho &&= r.dato.yaDeshecho
+      if (r.dato.cambiadosDespues > 0 && i < lotes.length - 1) { texto = 'Sus preparaciones quedan publicadas, para no dejarlas incompletas.'; break }
+    }
+    setOcupado(false); setFilasLote(null); setSinMandar([])
+    const hubo = suma.deshechos > 0 || suma.cambiadosDespues > 0
+    setAviso(texto === null ? { tipo: 'ok', texto: fraseDeshacer(suma) } : { tipo: 'error', texto: hubo ? `${fraseDeshacer(suma)} ${texto}` : texto, deshacer: quedo.length > 0 && hubo ? quedo : undefined })
     await cargar()
   }
   async function devolver(p: Propuesta, motivo: string) {
@@ -320,7 +359,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
           {filasLote.filter(f => !resultadoTexto(f.resultado).ok).map(f => (
             <li key={f.propuesta} style={{ padding: '0.25rem 0' }}><b>{nombreDe(f.propuesta)}</b>: {resultadoTexto(f.resultado).texto}</li>
           ))}
-          {aMedias.map(t => <li key={t} style={{ padding: '0.25rem 0' }}>{t}</li>)}
+          {sinMandar.map(x => <li key={x.id} style={{ padding: '0.25rem 0' }}><b>{nombreDe(x.id)}</b>: {x.texto}</li>)}
         </ul>
       )}
 
@@ -337,7 +376,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.25rem', padding: '0.35rem 0' }}>
               {vista === 'enviada' && puede && (
                 <label className="pub-marca">
-                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcas.ids.has(p.id)} disabled={!esPublicable(p)}
+                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcas.ids.has(p.id)} disabled={!esPublicable(p) || (!marcas.ids.has(p.id) && (marcas.lleva.get(p.id)?.faltan.length ?? 0) > 0)}
                     data-testid={`marca-${p.id}`}
                     onChange={e => marcar(p, e.target.checked)} />
                 </label>
@@ -366,8 +405,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
               </button>
             </div>
             {abierta === p.id && (
-              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal}
-                onPublicar={() => pedirPublicar([p.id])} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
+              <Detalle p={p} lleva={llevaDe(p)} puede={puede} ocupado={ocupado || sinSenal}
+                onPublicar={() => pedirPublicar(conLoQueLleva(grupos.enviada, p).map(q => q.id))} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
             )}
           </li>
         ))}
@@ -392,16 +431,16 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
       {pregunta && <PreguntaCambio n={datos.propuestas.filter(p => pregunta.ids.includes(p.id) && p.requiereTipoCambio).length} ocupado={ocupado} sinSenal={sinSenal}
         onCancelar={() => setPregunta(null)} onElegir={(t, d) => void publicar(pregunta.ids, t, d)} />}
 
-      {lotes.length > 0 && puede && (
+      {toques.length > 0 && puede && (
         <section aria-label="Últimos lotes" data-testid="ultimos-lotes" style={{ marginTop: '1.25rem', fontSize: '0.8rem' }}>
           <div style={{ fontWeight: 600, marginBottom: '0.3rem' }}>Últimos lotes (30 días)</div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-            {lotes.map(l => (
-              <li key={l.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
-                <span>{cuando(l.hechoEn)} · {l.publicadas === 1 ? '1 ficha' : `${l.publicadas} fichas`}{l.yo ? ' · lo hiciste vos' : ''}</span>
-                <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void deshacer(l.id)}>Deshacer</button>
+            {toques.map(g => { const n = g.reduce((t, l) => t + l.publicadas, 0); return (
+              <li key={g[0].id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
+                <span>{cuando(g[0].hechoEn)} · {n === 1 ? '1 ficha' : `${n} fichas`}{g[0].yo ? ' · lo hiciste vos' : ''}</span>
+                <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void deshacer(g.map(l => l.id))}>Deshacer</button>
               </li>
-            ))}
+            )})}
           </ul>
         </section>
       )}
@@ -409,8 +448,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   )
 }
 
-function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
-  p: Propuesta; puede: boolean; ocupado: boolean
+function Detalle({ p, lleva, puede, ocupado, onPublicar, onDevolver, onSacar }: {
+  p: Propuesta; /** Sus preparaciones sin publicar: las que salen con ella y las que faltan. */ lleva: { van: string[]; faltan: Falta[] }; puede: boolean; ocupado: boolean
   onPublicar: () => void; onDevolver: (motivo: string) => void; onSacar: () => void
 }) {
   const [devolviendo, setDevolviendo] = useState(false)
@@ -472,8 +511,13 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
           <button type="button" style={btn()} disabled={ocupado} onClick={() => setDevolviendo(true)}>Devolver a {p.quien ?? 'el jefe'}</button>
           {pideSacarDeUso(p) && <button type="button" style={btn()} disabled={ocupado} onClick={() => setConfirmarSacar(true)}>Sacar de uso</button>}
-          {esPublicable(p) && <button type="button" style={btn(true)} disabled={ocupado} onClick={onPublicar}>Publicar</button>}
+          {esPublicable(p) && <button type="button" style={btn(true)} disabled={ocupado || lleva.faltan.length > 0} onClick={onPublicar}>{lleva.van.length === 0 || lleva.faltan.length > 0 ? 'Publicar' : lleva.van.length === 1 ? 'Publicar con su preparación' : 'Publicar con sus preparaciones'}</button>}
         </div>
+      )}
+      {puede && enviada && esPublicable(p) && !devolviendo && !confirmarSacar && llevaTexto(lleva) !== '' && (
+        <p data-testid="detalle-lleva" style={{ fontSize: '0.75rem', color: lleva.faltan.length > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)', margin: '0.4rem 0 0' }}>
+          {lleva.faltan.length > 0 ? `Todavía no se puede publicar. ${llevaTexto(lleva)}.` : `${llevaTexto(lleva)}.`}
+        </p>
       )}
       {puede && enviada && !esPublicable(p) && !devolviendo && !confirmarSacar && (
         <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>

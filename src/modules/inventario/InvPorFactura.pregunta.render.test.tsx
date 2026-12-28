@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { claveGrupo, type Factura } from '../../shared/fe/porFactura'
-import type { ProductoCat } from '../../shared/fe/costos'
+import type { CostoProducto, ProductoCat } from '../../shared/fe/costos'
 import { queEs } from './ficha.testutil'
 
 const H = vi.hoisted(() => ({ datos: null as unknown }))
@@ -54,7 +54,7 @@ describe('en lote, solo lo seguro', () => {
   })
   it('un producto nuevo que nadie confirmó no se crea de un toque: no hay botón hasta contestar', async () => {
     await abrir()
-    expect(linea(4).textContent).toContain('No hay uno igual. Si es nuevo: «Hongos frescos»')
+    expect(linea(4).textContent).toContain('La app no reconoció el producto. Si es nuevo: «Hongos frescos»')
     expect(within(linea(4)).queryByText('Aceptar esta')).toBeNull()
     expect(within(linea(2)).queryByText('Guardar y seguir')).toBeNull()
   })
@@ -124,5 +124,95 @@ describe('una pregunta por línea', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Líneas' }))
     expect(within(linea(2)).getByRole('button', { name: /^Tomate cherry rojo/ }).getAttribute('aria-pressed')).toBe('true')
     expect((screen.getByLabelText('Factor de la línea 2') as HTMLInputElement).value).toBe('1000')
+  })
+})
+
+describe('ronda 2', () => {
+  const guardar = (n: number) => fireEvent.click(within(linea(n)).getByText('Guardar y seguir'))
+  const conDatos = (x: Record<string, unknown>) => { H.datos = { ...(H.datos as object), ...x } }
+  const conRenglones = (rs: Factura['renglones'], reglas: unknown[] = []) => conDatos({ reglas, facturas: [{ ...(H.datos as { facturas: Factura[] }).facturas[0], renglones: rs }] })
+  const regla = (o: object) => ({ location_id: 'local-a', proveedor: PROV, llave: 'otra', codigo_comercial: null, cabys: null, unidad: 'kg', producto_id: 'pTc', factor: 1000, ...o })
+
+  it('lo guardado se cierra en el momento, sin releer; un segundo toque no repite el alta ni acepta la que sigue', async () => {
+    // la que sigue llega «completa pero a confirmar»: caja con factor 1
+    conRenglones([renglon(1, 'HONGOS FRESCOS'), renglon(2, 'Queso crema', { unidad: 'Unid', unidad_comercial: 'CJ' })])
+    prods.push(prod('pQ2', 'Queso crema ud', 'ud'))
+    await abrir()
+    queEs('HONGOS FRESCOS', 'nuevo')
+    guardar(1)
+    await waitFor(() => expect(linea(1).getAttribute('data-estado')).toBe('aprendida'))   // onHecho es falso: nadie releyó
+    expect(api.crearProducto).toHaveBeenCalledTimes(1)
+    expect(abiertas()).toEqual(['2'])
+    expect(screen.queryByText('Guardar y seguir')).toBeNull()                              // la siguiente no se puede aceptar sin contestar
+    expect(linea(2).querySelector('[aria-pressed="true"]')).toBeNull()
+    prods.pop()
+  })
+  it('si guardar falla, la pregunta sigue abierta con lo elegido', async () => {
+    api.resolverLinea.mockResolvedValueOnce({ ok: false, error: 'No se pudo.' } as never)
+    await abrir()
+    fireEvent.click(within(linea(2)).getByRole('button', { name: /^Tomate cherry rojo/ }))
+    guardar(2)
+    await waitFor(() => expect(screen.getByText(/Se frenó en la línea 2/)).toBeTruthy())
+    expect(abiertas()).toEqual(['2'])
+    expect(within(linea(2)).getByRole('button', { name: /^Tomate cherry rojo/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+  it('el lote también se cierra en el momento, y al deshacerlo sus líneas vuelven', async () => {
+    api.deshacerLote.mockResolvedValue({ ok: true, data: { resultado: 'deshecho', deshechas: 2, tocadas: [], desactivados: 0, quedanActivos: 0 } })
+    await abrir()
+    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    await waitFor(() => expect(linea(1).getAttribute('data-estado')).toBe('aprendida'))
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()
+    fireEvent.click(screen.getByText('Deshacer el lote (2 líneas)'))
+    await waitFor(() => expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy())
+  })
+  it('contestada a mano y sin guardar, si una relectura la vuelve segura no entra al lote ni cambia de lugar', async () => {
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    const pantalla = (ps: ProductoCat[]) => <InvPorFactura grupos={[]} productos={ps} cuentas={cuentas} ultimoDe={new Map()} local={() => ''} onHecho={onHecho} />
+    const { rerender } = render(pantalla(prods))
+    fireEvent.click(await screen.findByRole('button', { name: /^Abrir/ }))
+    fireEvent.click(within(linea(2)).getByRole('button', { name: /^Tomate cherry rojo/ }))
+    rerender(pantalla([...prods, prod('pN', 'Tomate cherry organico caja')]))   // ahora la app la propone sola
+    expect(screen.getByText('Aceptar las 2 sugeridas')).toBeTruthy()
+    expect(abiertas()).toEqual(['2'])
+    fireEvent.click(screen.getByText('Aceptar las 2 sugeridas'))
+    await waitFor(() => expect(api.aceptarLote).toHaveBeenCalledTimes(1))
+    expect((api.aceptarLote.mock.calls[0] as unknown as [string, { linea: number }[]])[1].map(x => x.linea)).toEqual([1, 3])
+  })
+  it('cada parecido muestra lo que lo distingue, y ninguno viene elegido', async () => {
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    const costo = { ...prods[1], activo: true, ultimo: 3200, ultimo_proveedor: 'Verdulería La Prueba', unidad_base: null, contenido_base: null } as unknown as CostoProducto
+    const bot = { ...prod('pB', 'Tomate cherry frasco', 'botella'), unidad_base: 'ml', contenido_base: 750 } as ProductoCat
+    render(<InvPorFactura grupos={[]} productos={[...prods, bot]} cuentas={cuentas} ultimoDe={new Map()} local={() => ''} onHecho={onHecho} costos={[costo, { ...costo, id: 'pB', ultimo: null, ultimo_proveedor: null }]} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Abrir/ }))
+    const t = (id: string) => linea(2).querySelector(`[data-producto="${id}"]`)?.textContent
+    expect(t('pTc')).toBe('Tomate cherry rojopor gramo · ₡3.200,00 · Verdulería La Prueba')
+    expect(t('pB')).toBe('Tomate cherry frascopor botella · trae 750 ml · sin compras que cuenten')
+    expect(linea(2).querySelector('[aria-pressed="true"]')).toBeNull()
+  })
+  it('un factor distinto del de costumbre se pregunta; uno vacío, también', async () => {
+    conRenglones([renglon(2, 'TOMATE CHERRY ORGANICO CAJA')], [regla({ factor: 500 })])
+    await abrir()
+    fireEvent.click(within(linea(2)).getByRole('button', { name: /^Tomate cherry rojo/ }))
+    expect(linea(2).querySelector('[data-bloque="factor-costumbre"]')?.textContent).toContain('1 «Kg» = 500. ¿Cuánto trae esta?')
+    expect(within(linea(2)).queryByText('Guardar y seguir')).toBeNull()
+    fireEvent.click(within(linea(2)).getByText('500, como siempre'))
+    expect((screen.getByLabelText('Factor de la línea 2') as HTMLInputElement).value).toBe('500')
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '' } })
+    expect(within(linea(2)).queryByText('Guardar y seguir')).toBeNull()
+    expect(linea(2).textContent).toContain('¿Cuánto trae cada unidad de la factura?')
+    expect(screen.getByLabelText('Factor de la línea 2').closest('label')?.textContent).toContain('gramos')                               // en qué unidad se contesta
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '800' } })
+    fireEvent.click(within(linea(2)).getByText('800, esta es distinta'))
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '700' } })   // se confirmó 800, no otro
+    expect(within(linea(2)).queryByText('Guardar y seguir')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Factor de la línea 2'), { target: { value: '800' } })
+    guardar(2)
+    await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.anything(), 'producto', 'pTc', 800, null))
+  })
+  it('una sugerida segura con otro factor que el de costumbre sale del lote y se pregunta', async () => {
+    conRenglones([renglon(1, 'PEPINO')], [regla({ producto_id: 'pPe', factor: 300 })])
+    await abrir()
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()
+    expect(abiertas()).toEqual(['1'])
   })
 })

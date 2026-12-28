@@ -137,6 +137,7 @@ describe('ronda 3 · CABYS no alimentario: empaque leído «a confirmar», fuera
     expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-1', 'pC', 24]])
     vi.clearAllMocks()
     // se confirma en su línea, con el factor leído
+    elegirProducto('Vaso desechable 1X24', 'pV')
     fireEvent.click(within(l2).getByText('Guardar y seguir'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(llamadas()[0].slice(2, 4)).toEqual(['pV', 24])
@@ -168,11 +169,14 @@ describe('ronda 2 · «¿O es X?» sin resolver queda fuera del bloque', () => {
     expect(g.textContent).toContain('Lo confirmaste con «Es ese»')
     expect(within(l1).queryByText('Asociar igual')).toBeNull()
     expect(screen.queryByText(/^Aceptar las/)).toBeNull()
+    // el factor propuesto (1) no es el de costumbre (24): se pregunta
+    expect(within(l1).queryByText('Guardar y seguir')).toBeNull()
+    fireEvent.click(within(l1).getByText('24, como siempre'))
     fireEvent.click(within(l1).getByText('Guardar y seguir'))
     await waitFor(() => expect(api.registrarAsociarIgual).toHaveBeenCalledWith(expect.stringMatching(/^fe:\d+:1$/), 'pC', 'nombre'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
     expect(api.crearProducto).not.toHaveBeenCalled()
-    expect(llamadas()[0][2]).toBe('pC')
+    expect(llamadas()[0].slice(2, 4)).toEqual(['pC', 24])
   })
 })
 
@@ -239,6 +243,7 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     await waitFor(() => expect(onHecho).toHaveBeenCalledTimes(1))
     expect(llamadas().map(c => [c[0].codigo, c[2], c[3]])).toEqual([['C-2', 'pW', 1]])
     vi.clearAllMocks()
+    elegirProducto('VINO FICTICIO TINTO 375ML', 'pW')
     fireEvent.click(within(l1).getByText('Asociar igual'))
     fireEvent.click(within(l1).getByText('Sí, asociar igual'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledTimes(1))
@@ -268,6 +273,8 @@ describe('AUD-286 · otra presentación: a confirmar, fuera de «Aceptar las N»
     expect(screen.queryByText(/^Aceptar las/)).toBeNull()
     // ronda 2: «Es ese» confirma solo el NOMBRE; con otro contenido sigue el segundo toque
     expect(within(l1).queryByText(/^(Aceptar esta|Guardar y seguir)$/)).toBeNull()
+    expect(within(l1).queryByText('Asociar igual')).toBeNull()        // primero, el factor: no es el de costumbre
+    fireEvent.click(within(l1).getByText('1, esta es distinta'))
     expect(within(l1).getByText('Asociar igual')).toBeTruthy()
   })
 })

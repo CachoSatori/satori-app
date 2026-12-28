@@ -95,6 +95,8 @@ describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
 
   it('«Asociar igual» pide un segundo toque y deja la fila de D10 (línea, artículo y aviso)', async () => {
     const linea = await abrir()
+    expect(within(linea(1)).queryByText('Asociar igual')).toBeNull()      // ronda 2: primero se elige
+    elegirProducto('CAFE MOLIDO 1KG', 'pCaf')
     fireEvent.click(within(linea(1)).getByText('Asociar igual'))
     expect(api.resolverLinea).not.toHaveBeenCalled()
     expect(within(linea(1)).getByText('¿Seguro que es este artículo?')).toBeTruthy()
@@ -111,6 +113,8 @@ describe('pieza 2 · «Por factura»: los dos casos de §1.6', () => {
   it('si la asociación falla, no se anota «Asociar igual»', async () => {
     api.resolverLinea.mockImplementationOnce(async () => ({ ok: false, error: 'No se pudo guardar la asociación.' }) as never)
     const linea = await abrir()
+    fireEvent.click(within(linea(2)).getByText('Contestar'))
+    elegirProducto('RON AÑEJO 750ML', 'pLic')
     fireEvent.click(within(linea(2)).getByText('Asociar igual'))
     fireEvent.click(within(linea(2)).getByText('Sí, asociar igual'))
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Se frenó en la línea 2'))

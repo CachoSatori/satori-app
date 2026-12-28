@@ -100,9 +100,9 @@ describe('InvPorFactura', () => {
     expect(lineas[2].textContent).toContain('→ Producto uno')
     expect(lineas[2].textContent).toContain('2 Kg → 2.000 gramos a ₡5,0/g')
     expect(lineas[2].textContent).not.toMatch(/1 kg = 1 gramos/i)
-    expect(lineas[0].textContent).toContain('No hay uno igual. Si es nuevo: «Producto dos»')
+    expect(lineas[0].textContent).toContain('La app no reconoció el producto. Si es nuevo: «Producto dos»')
     expect(lineas[3].textContent).toContain('ya aprendida → Producto uno')
-    expect(lineas[1].textContent).toContain('No hay uno igual. Si es nuevo: «Producto cuatro» · Alimentos')
+    expect(lineas[1].textContent).toContain('La app no reconoció el producto. Si es nuevo: «Producto cuatro» · Alimentos')
   })
 
   it('tocar una línea resalta su renglón en la factura', async () => {
@@ -177,10 +177,18 @@ describe('InvPorFactura', () => {
     fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
     fireEvent.click(within(l1).getByRole('button', { name: '1 (uno)' }))
     expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1')
+    expect(within(l1).queryByText('Aceptar esta')).toBeNull()                                     // de costumbre entra × 1000: se pregunta
+    fireEvent.click(within(l1).getByText('1, esta es distinta'))
     expect(l1.getAttribute('data-estado')).toBe('sugerida')
     fireEvent.click(within(l1).getByText('Aceptar esta'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'producto', 'pA', 1, null))
-    fireEvent.click(await within(l1).findByText('Cambiar'))                                       // al guardar se cierra
+    await waitFor(() => expect(document.querySelector('[data-linea="1"]')?.getAttribute('data-estado')).toBe('aprendida'))                 // guardada: se cierra sin esperar la relectura
+  })
+  it('AUD-262 · «1000 (mil)» deja 1000 y la línea vuelve a 💡', async () => {
+    montar()
+    fireEvent.click((await screen.findAllByText('Abrir'))[0])
+    const l1 = document.querySelector('[data-linea="1"]') as HTMLElement
+    fireEvent.click(within(l1).getByText('Cambiar'))
     fireEvent.change(screen.getByLabelText('Factor de la línea 1'), { target: { value: '1.000' } })
     fireEvent.click(within(l1).getByRole('button', { name: '1000 (mil)' }))
     expect((screen.getByLabelText('Factor de la línea 1') as HTMLInputElement).value).toBe('1000')
@@ -193,7 +201,8 @@ describe('InvPorFactura', () => {
     fireEvent.click(within(document.querySelector('[data-linea="1"]') as HTMLElement).getByText('Cambiar'))
     queEs('PRODUCTO UNO', 'cuenta')
     fireEvent.change(screen.getByLabelText('Cuenta para PRODUCTO UNO'), { target: { value: 'servicios' } })
-    fireEvent.click(screen.getByText('Aceptar las 1 sugeridas'))
+    expect(screen.queryByText(/^Aceptar las/)).toBeNull()                                          // lo tocado a mano no va en el lote
+    fireEvent.click(within(document.querySelector('[data-linea="1"]') as HTMLElement).getByText('Aceptar esta'))
     await waitFor(() => expect(api.resolverLinea).toHaveBeenCalledWith(expect.objectContaining({ codigo: 'C-1' }), 'cuenta', null, null, 'servicios'))
   })
 

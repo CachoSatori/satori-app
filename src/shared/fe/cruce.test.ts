@@ -4,7 +4,7 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible,
+  agruparPorEmisor, avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
   senalPendiente,
   sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
@@ -271,17 +271,17 @@ describe('avisosCompras (§12.1: al manager le llegan solo si el owner los encen
   }
   it('owner / contador (*): todo', () => {
     const a = avisosCompras(conc({ ...c0, avisos_locales: ['*'] }))
-    expect([a.activos, a.feSinRecepcion.length, a.paraRevisar.length, a.faltaFeVencida.length]).toEqual([true, 1, 1, 1])
+    expect([a.activos, a.paraRevisar.length, a.faltaFeVencida.length]).toEqual([true, 1, 1])
     // hallazgo 372 (dueño 6-dic): «Pagada con NC posterior» ya no es aviso (el dato de la 216 cuenta mal)
-    expect(Object.keys(a).sort()).toEqual(['activos', 'faltaFeVencida', 'feSinRecepcion', 'paraRevisar'])
+    expect(Object.keys(a).sort()).toEqual(['activos', 'faltaFeVencida', 'paraRevisar'])   // 27-dic: las sin foto van en su bloque, una sola vez
   })
   it('manager con avisos apagados: nada', () => {
-    expect(avisosCompras(conc({ ...c0, avisos_locales: [], rol: 'manager' }))).toMatchObject({ activos: false, feSinRecepcion: [], paraRevisar: [] })
+    expect(avisosCompras(conc({ ...c0, avisos_locales: [], rol: 'manager' }))).toMatchObject({ activos: false, paraRevisar: [], faltaFeVencida: [] })
   })
   it('manager con avisos encendidos en su local: solo los de ese local', () => {
     const a = avisosCompras(conc({ ...c0, avisos_locales: ['local-a'], rol: 'manager' }))
     expect(a.activos).toBe(true)
-    expect(a.feSinRecepcion.map(x => x.id)).toEqual(['a'])
+    expect(a.faltaFeVencida.map(x => x.document_id)).toEqual(['d'])
     expect(a.paraRevisar).toEqual([])
   })
 })
@@ -391,5 +391,32 @@ describe('proveedorDelPagoManda con y sin la 260', () => {
     const sin = proveedorDelPagoManda(parsearConciliacion({ recepciones: [raw({ cedula: '3101000907' })] }), sups).recepciones[0]
     expect(recepcionCompatible({ moneda: 'CRC', emisor_cedula: '3101000901' }, con)).toBe(true)
     expect(recepcionCompatible({ moneda: 'CRC', emisor_cedula: '3101000901' }, sin)).toBe(false)
+  })
+})
+
+describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
+  const sf = (id: string, o = {}) => comp({ id, estado: 'fe_sin_recepcion', ...o })
+  const unida = (pago_estado: string | null) => ({ pago_via: 'grupo' as const, pago_movimiento: 'm1', pago_estado })
+  const ids = (cs: { id: string }[]) => cs.map(c => c.id)
+  it('solo se aparta la que tiene un pago unido en pie; rechazado, sin estado, sin movimiento o sin pago, se sigue preguntando', () => {
+    const r = repartirSinFoto([
+      sf('nada'), sf('aprobado', unida('aprobado')), sf('pendiente', unida('pendiente')), sf('rechazado', unida('rechazado')),
+      sf('sin-estado', unida(null)), sf('sin-mov', { ...unida('aprobado'), pago_movimiento: null }), sf('raro', unida('otro')),
+      comp({ id: 'conciliada', estado: 'conciliada', ...unida('aprobado') }),
+    ], true)
+    expect(ids(r.conPago)).toEqual(['aprobado', 'pendiente'])
+    expect(ids(r.faltan)).toEqual(['nada', 'rechazado', 'sin-estado', 'sin-mov', 'raro'])
+  })
+  it('si los pagos no se pudieron leer, no se aparta ninguna', () => {
+    const r = repartirSinFoto([sf('nada'), sf('aprobado', unida('aprobado'))], false)
+    expect([ids(r.faltan), r.conPago]).toEqual([['nada', 'aprobado'], []])
+  })
+  it('por emisor, primero el que tiene menos; no pierde ni repite ninguna, y dos sin cédula con otro nombre no se mezclan', () => {
+    const fs = [sf('a1', { emisor_cedula: '1', emisor_nombre: 'Ferretería' }), sf('a2', { emisor_cedula: '1', emisor_nombre: 'Ferretería' }),
+                sf('b1', { emisor_cedula: '2', emisor_nombre: 'Verduras' }), sf('x', { emisor_cedula: null, emisor_nombre: 'Equis' }), sf('y', { emisor_cedula: null, emisor_nombre: null })]
+    const g = agruparPorEmisor(fs)
+    expect(g.at(-1)?.nombre).toBe('Ferretería')
+    expect(g).toHaveLength(4)
+    expect(g.flatMap(x => ids(x.facturas)).sort()).toEqual(['a1', 'a2', 'b1', 'x', 'y'])
   })
 })

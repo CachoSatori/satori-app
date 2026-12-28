@@ -8,9 +8,10 @@
  *  · `sugerirPagoAgrupado`: «este pago cubre N facturas» (spec §5.3). Solo sugiere: confirma quien paga y la base
  *    vuelve a validar la suma (`fe_pago_grupo_confirmar`);
  *  · `fichasProveedor`: la ficha automática (spec §5.4) que el owner corrige;
- *  · `avisosCompras`: lo que va a «Avisos» (FE sin recepción, para revisar, falta FE vencida), filtrado por
- *    el interruptor del manager (§12.1: arranca apagado). Los estados de la 211 (servicio, FE histórica, anterior al
- *    corte) NO son aviso.
+ *  · `avisosCompras`: lo que va a «Avisos» (para revisar, falta FE vencida), filtrado por el interruptor del manager
+ *    (§12.1: arranca apagado). Los estados de la 211 (servicio, FE histórica, anterior al corte) NO son aviso. Las
+ *    facturas sin foto tampoco: van UNA vez, en «Sin foto ni pago» (`repartirSinFoto`).
+ *  · `repartirSinFoto`: de las «FE sin recepción», cuáles hay que mirar y cuáles ya tienen su pago unido (27-dic).
  *  · Mig 211 (SPEC-servicios-clasificador-211 §5): `servicio_por_confirmar` / `servicio_sin_recepcion` (factura con todas
  *    sus líneas de servicio; se paga por banco, fuera de Caja) y, en las recepciones, `fe_historica` / `anterior_al_corte`.
  *  · Mig 212 (SPEC-212-nc-por-referencia §5): notas `nota_espera_factura` / `nota_sin_factura`; en la factura `nc_efecto`
@@ -630,7 +631,6 @@ export function fichasProveedor(c: Conciliacion | null): FichaProveedor[] {
 export interface AvisosCompras {
   /** false = el manager tiene los avisos apagados en todos sus locales (lo enciende el owner). */
   activos: boolean
-  feSinRecepcion: ComprobanteCruce[]
   paraRevisar: ComprobanteCruce[]
   faltaFeVencida: RecepcionCruce[]
   // «Pagada con NC posterior» se retiró (hallazgo 372, dueño 6-dic): `pagada_con_nc_posterior` de la 216 cuenta mal
@@ -639,17 +639,45 @@ export interface AvisosCompras {
 
 /** Lo que va a «Avisos», solo de los locales con avisos encendidos para este usuario (owner y contador: todos). */
 export function avisosCompras(c: Conciliacion | null): AvisosCompras {
-  const vacio: AvisosCompras = { activos: false, feSinRecepcion: [], paraRevisar: [], faltaFeVencida: [] }
+  const vacio: AvisosCompras = { activos: false, paraRevisar: [], faltaFeVencida: [] }
   if (!c) return vacio
   const todos = c.avisos_locales.includes('*')
   const ve = (loc: string | null) => todos || (loc !== null && c.avisos_locales.includes(loc))
   if (!todos && c.avisos_locales.length === 0) return vacio
   return {
     activos: true,
-    feSinRecepcion: c.comprobantes.filter(x => x.estado === 'fe_sin_recepcion' && ve(x.location_id)),
     paraRevisar: c.comprobantes.filter(x => x.estado === 'para_revisar' && ve(x.location_id)),
     faltaFeVencida: c.recepciones.filter(r => r.estado === 'falta_fe_vencida' && ve(r.location_id)),
   }
+}
+
+// ── 27-dic: facturas sin foto, ¿ya tienen su pago? ────────────────────────────────────────────────────────────────
+/** Un pago de Caja unido a la factura (por la app o por una persona) que sigue en pie. La base solo manda los vínculos
+ *  vigentes, pero no mira si el pago quedó rechazado: un pago rechazado, o con un estado que no conocemos, NO cuenta. */
+export function tienePagoUnido(c: Pick<ComprobanteCruce, 'pago_via' | 'pago_movimiento' | 'pago_estado'>): boolean {
+  return c.pago_via === 'grupo' && c.pago_movimiento !== null && (c.pago_estado === 'aprobado' || c.pago_estado === 'pendiente')
+}
+
+/** Las «FE sin recepción», en dos: `faltan` (sin foto NI pago: hay que mirarlas) y `conPago` (ya resueltas; quedan para
+ *  consultar). La base no le busca foto a una factura con pago unido (mig 273), así que preguntar por ella no lleva a nada.
+ *  Con `pagosLeidos` en false no se aparta ninguna: ante la duda, se muestran todas. */
+export function repartirSinFoto(facturas: readonly ComprobanteCruce[], pagosLeidos: boolean): { faltan: ComprobanteCruce[]; conPago: ComprobanteCruce[] } {
+  const sinFoto = facturas.filter(c => c.estado === 'fe_sin_recepcion')
+  if (!pagosLeidos) return { faltan: sinFoto, conPago: [] }
+  return { faltan: sinFoto.filter(c => !tienePagoUnido(c)), conPago: sinFoto.filter(tienePagoUnido) }
+}
+
+export interface GrupoEmisor { clave: string; nombre: string; facturas: ComprobanteCruce[] }
+/** Por emisor, primero los que tienen menos facturas: así una lista larga de un proveedor no tapa a los demás. */
+export function agruparPorEmisor(facturas: readonly ComprobanteCruce[]): GrupoEmisor[] {
+  const m = new Map<string, GrupoEmisor>()
+  for (const c of facturas) {
+    const clave = c.emisor_cedula ?? `sin-cedula:${c.emisor_nombre ?? ''}`
+    const g = m.get(clave)
+    if (g) g.facturas.push(c)
+    else m.set(clave, { clave, nombre: c.emisor_nombre ?? 'Emisor sin nombre', facturas: [c] })
+  }
+  return [...m.values()].sort((a, b) => a.facturas.length - b.facturas.length || a.nombre.localeCompare(b.nombre) || a.clave.localeCompare(b.clave))
 }
 
 // ── Mig 226: gemelas (D-G21-1) e I10 ──────────────────────────────────────────────────────────────────────────────

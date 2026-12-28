@@ -18,15 +18,16 @@ export interface Cuenta { id: string; banco: string; cuenta: string; titular: st
 export interface FilaEmpleado { id: string; nombre: string; rol: string; activo: boolean; principal?: boolean; otro_local?: string | null }
 export interface Cambio { accion: string; detalle: Record<string, unknown>; motivo: string | null; por: string | null; en: string }
 
-export interface BajaPedida { id: string; estado: 'pedida' | 'programada' | 'rechazada'; salida: string; motivo: string; mia: boolean; por: string | null; en: string; confirmada_por: string | null; respuesta: string | null; resuelta_por: string | null; resuelta_en: string | null }
+/** Al encargado, de una baja que no pidió, le llega solo la fecha; el motivo, solo si lo escribió él; y de la suya, nada (`baja` = null). */
+export interface BajaPedida { id: string; estado: 'pedida' | 'programada' | 'rechazada'; salida: string; mia: boolean; motivo?: string | null; por?: string | null; en?: string; confirmada_por?: string | null; respuesta?: string | null; resuelta_por?: string | null; resuelta_en?: string | null }
 
 export interface FichaPersona {
-  id: string; local: string; acceso: Acceso; version: number; hoy: string; nombre: string; rol: string; faltan: string[]
+  id: string; local: string; acceso: Acceso; version: number; hoy: string; nombre: string; rol: string; es_mia: boolean; faltan: string[]
   empleados: FilaEmpleado[]; puestos: { id: string; nombre: string }[]
   telefono: string | null; emergencia_nombre: string | null; emergencia_telefono: string | null
   contratos: Contrato[]; tarifas: Tarifa[]; minimo: Minimo | null; baja: BajaPedida | null
   // solo dueño y contador
-  es_mia?: boolean; nombre_completo?: string | null; documento?: string | null; documento_vence?: string | null; nacimiento?: string | null; documento_visto_en?: string | null
+  /** Está de baja y su cuenta sigue activa. */ puede_entrar?: boolean; nombre_completo?: string | null; documento?: string | null; documento_vence?: string | null; nacimiento?: string | null; documento_visto_en?: string | null
   banco?: Cuenta[]; sumables?: FilaEmpleado[]; cambios?: Cambio[]
 }
 /** El documento o el teléfono ya están en otra ficha. Sin nombre: es de un local que esta sesión no ve. */

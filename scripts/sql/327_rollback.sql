@@ -1,12 +1,12 @@
 -- Vuelta atrás de la 327 (Personal, PR 1: ficha). Va como migración NUEVA (regla 10), junto con el revert de la app, y ANTES que la de la 324
 -- (per_tarifas apunta a hor_puestos).
--- Se para si hay CUALQUIER ficha, tarifa, cuenta o mínimo cargado, y dice cuánto: ahí no se borra, se esconde la pantalla (revert de la app) y
+-- Se para si hay CUALQUIER ficha, tarifa, cuenta, baja o mínimo cargado, y dice cuánto: ahí no se borra, se esconde la pantalla (revert de la app) y
 -- las tablas quedan. Lo que el alta o la baja cambiaron en employees (filas nuevas, is_active) no se deshace: son personas reales.
 -- Para borrar igual, con decisión del dueño y una copia antes: set local satori.r327_borrar = 'si';
 begin;
 do $r327$ declare t text; n bigint; v text := ''; begin
   if current_setting('satori.r327_borrar', true) is distinct from 'si' then
-    foreach t in array array['per_fichas', 'per_contratos', 'per_tarifas', 'per_banco', 'per_cambios', 'salarios_minimos'] loop
+    foreach t in array array['per_fichas', 'per_contratos', 'per_tarifas', 'per_banco', 'per_bajas_pedidas', 'per_cambios', 'salarios_minimos'] loop
       if to_regclass('public.' || t) is not null then
         execute format('select count(*) from public.%I', t) into n;
         if n > 0 then v := v || ' ' || t || '=' || n; end if;

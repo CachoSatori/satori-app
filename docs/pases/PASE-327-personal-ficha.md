@@ -7,7 +7,7 @@
 ## Qué pasa y qué no
 
 - **Pasa:** módulo nuevo «Empleados» (`/empleados`) para owner, contador y manager. Tarjeta nueva en el Inicio de esos tres roles y un botón en «Admin → Empleados».
-- **Esquema:** 8 tablas nuevas (RLS sin políticas ni permisos), 34 funciones (17 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
+- **Esquema:** 8 tablas nuevas (RLS sin políticas ni permisos), 35 funciones (17 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
 - **Datos personales y de pago:** viven solo en esas tablas y salen solo por funciones que miran rol y local. Nada sensible va a `employees`.
 - **Escribe en `employees`** cuando una persona lo pide: el alta inserta una fila (como «+ Agregar») y la baja o la vuelta cambian `is_active`.
 - **No siembra** personas ni valores de decreto. **No toca** caja (I5), propinas, sagrados ni Edge. Sin `pg_net`, sin cron.
@@ -15,9 +15,11 @@
 - **Cuentas:** hacen falta dos personas con rol owner o contador activas; la que carga una cuenta no la confirma.
 - **Bajas:** el encargado las pide, hasta 90 días para adelante; las confirma el dueño o el contador. Hasta el último día inclusive, hora de Costa Rica, la
   persona sigue activa. Después alguien la cierra con un toque: sin cron, y mientras no se cierre queda a la vista en «Empleados».
+- **Qué sabe el encargado de una baja:** la que pidió él, con su motivo; la de otro, solo la fecha; la suya, nada hasta que se cierre. **Para reconocer «la suya», su cuenta
+  tiene que estar vinculada a su fila** en Admin → Empleados. Sin ese vínculo la ve como la de otro: solo la fecha, nunca el motivo.
 - **Cambia algo que ya se podía hacer:** una fila de `employees` con ficha no se puede **borrar** (23503); se desactiva, como hoy se hace.
 
-`sha256` de `supabase/migrations/327_personal_ficha.sql`: `896ccf437d815d6e7be0840e5310c34dae0fc9c09608da2bf43173c60c53d0a7`
+`sha256` de `supabase/migrations/327_personal_ficha.sql`: `776669de78855f1a33b772939c113969339bd3edbaba9a9c3b1a54c1e387a2b4`
 
 ## Responsables
 
@@ -34,6 +36,8 @@ select proname, right(md5(regexp_replace(prosrc, '\s', '', 'g')), 12), has_funct
 select relname, relrowsecurity, has_table_privilege('authenticated', oid, 'select') as lee, has_table_privilege('anon', oid, 'select') as anon from pg_class
  where relkind = 'r' and relnamespace = 'public'::regnamespace and (relname like 'per\_%' or relname = 'salarios_minimos');         -- true, false, false
 select count(*), count(*) filter (where is_active) from public.employees;       -- igual antes y después
+-- encargados activos sin su fila de Empleados vinculada: no se puede reconocer cuál es su ficha
+select count(*) from public.profiles p where p.role = 'manager' and p.is_active and not exists (select 1 from public.employees e where e.profile_id = p.id);
 commit;
 ```
 
@@ -44,13 +48,14 @@ commit;
 | `_per_acceso` | `…c53e10c1a575` |
 | `_per_acceso_ficha` | `…e7668d5c8efc` |
 | `_per_anotar` | `…89798a773451` |
-| `_per_baja_hay` | `…6854c782264a` |
+| `_per_baja_hay` | `…e1345a1f6968` |
+| `_per_baja_no_propia` | `…47e0a97dccae` |
 | `_per_baja_revisar` | `…119967b1ffee` |
 | `_per_cerrar_baja` | `…0d35685d0206` |
 | `_per_confirmar_baja` | `…2dc9eb496c61` |
 | `_per_de_aca` | `…6534c956229e` |
 | `_per_es_mia` | `…707821631515` |
-| `_per_faltan` | `…6c4e2b50f478` |
+| `_per_faltan` | `…af778e1c5144` |
 | `_per_hoy` | `…fc220fa1dd65` |
 | `_per_misma` | `…baba7c27069a` |
 | `_per_nombre` | `…26e412b69da1` |
@@ -59,17 +64,17 @@ commit;
 | `_per_solo_inserta` | `…268a10ea5789` |
 | `_per_tarifa_en` | `…aae65c3b0ee0` |
 | `per_alta` | `…03a375c7b67f` |
-| `per_baja` | `…ea88e2ec80eb` |
-| `per_baja_corregir` | `…6d035891a132` |
-| `per_baja_pedir` | `…e4bd4d8ee23c` |
-| `per_baja_resolver` | `…4cf0a4730f8e` |
+| `per_baja` | `…89b24738c62c` |
+| `per_baja_corregir` | `…0e759dd31fc3` |
+| `per_baja_pedir` | `…0c6bbdcf9488` |
+| `per_baja_resolver` | `…612ce8e51383` |
 | `per_banco_confirmar` | `…484d123d4d7a` |
 | `per_banco_guardar` | `…36a09ebd73cf` |
 | `per_confirmar` | `…664a6b512d57` |
-| `per_contrato_guardar` | `…17f909f346d7` |
+| `per_contrato_guardar` | `…62f9e5b6949f` |
 | `per_datos_guardar` | `…4e2e2ec89400` |
-| `per_ficha` | `…ad1688620042` |
-| `per_lista` | `…2998f4973c50` |
+| `per_ficha` | `…54e69dd3c7f7` |
+| `per_lista` | `…d16f9c065d0a` |
 | `per_minimo_guardar` | `…b77cfd835888` |
 | `per_minimos` | `…d4f91d6db24a` |
 | `per_tarifa_guardar` | `…d63fc9e49ff9` |
@@ -78,7 +83,7 @@ commit;
 
 ## Pruebas (28-dic)
 
-- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 175 casos (55 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
+- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 206 casos (69 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
   JWT de una cuenta del rol: salonero, cajero, cocina, encargado, encargado de otro local, encargado sin local, cuenta inactiva y `anon`.
 - **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar; dos tarifas a la vez,
   entra una; dos bajas pedidas a la vez, queda una; uno confirma y otro rechaza, vale el primero.
@@ -87,8 +92,8 @@ commit;
 
 | Personas | Lista | Ficha | Alta | Aviso de la misma persona | Guardar datos |
 |---|---|---|---|---|---|
-| 30 (staging tiene 28 activas) | 5 ms | 8 ms | 10 ms | 2 ms | 7 ms |
-| 300 | 27 ms | 8 ms | 21 ms | 4 ms | 14 ms |
+| 30 (staging tiene 28 activas) | 5 ms | 6 ms | 8 ms | 2 ms | 5 ms |
+| 300 | 35 ms | 17 ms | 20 ms | 6 ms | 16 ms |
 
 - **No se corrió en staging.** La base local (`local_armar_base.sh`) deja afuera las migraciones que esperan huellas o datos de prod; la guarda de la 327 pasa y no las usa.
 

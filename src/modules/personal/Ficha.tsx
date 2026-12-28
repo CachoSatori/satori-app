@@ -47,8 +47,8 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         <p className="est-nota">{[...new Set(f.empleados.filter(e => e.activo || e.principal).map(e => puestoTxt(e.rol)))].join(' y ')}{f.puestos.length > 0 && ` · En Horarios cubre: ${f.puestos.map(p => p.nombre).join(', ')}`}</p>
       </div>
       {error && <Aviso tipo="error" titulo={error} />}
-      {pedida && <Aviso tipo="atencion" titulo={`${pedida.mia ? 'Pediste' : `${pedida.por ?? 'El encargado'} pidió`} la baja, con último día el ${fechaTxt(pedida.salida)}.`}>
-        «{pedida.motivo}». Falta que la confirme el dueño o el contador. Mientras tanto sigue activa en todo.
+      {pedida && <Aviso tipo="atencion" titulo={pedida.mia || pedida.por ? `${pedida.mia ? 'Pediste' : `${pedida.por} pidió`} la baja, con último día el ${fechaTxt(pedida.salida)}.` : `Hay una baja pedida, con último día el ${fechaTxt(pedida.salida)}.`}>
+        {pedida.motivo && `«${pedida.motivo}». `}Falta que la confirme el dueño o el contador. Mientras tanto sigue activa en todo.
         {(todo || pedida.mia) && <span className="hor-fila-botones">
           {todo && <Boton disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, pedida.id, 'confirmar', null))}>Confirmar la baja</Boton>}
           <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>{todo ? 'Confirmar con otra fecha' : 'Corregir'}</Boton>
@@ -57,7 +57,7 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         </span>}
       </Aviso>}
       {firme && <Aviso tipo="atencion" titulo={vencida ? `Trabajó hasta ${trabajoHasta(firme.salida, f.hoy)}. Falta cerrar la baja.` : `Baja confirmada, trabaja hasta el ${fechaTxt(firme.salida)}.`}>
-        «{firme.motivo}». La confirmó {firme.confirmada_por ?? 'el dueño'}{firme.por !== firme.confirmada_por && `, la pidió ${firme.por ?? 'el encargado'}`}. {vencida ? 'Hasta que la cierres sigue activa en Propinas, Horarios y Conteo.' : 'Hasta ese día, inclusive, sigue activa en todo.'}
+        {firme.motivo && `«${firme.motivo}». `}{firme.confirmada_por && `La confirmó ${firme.confirmada_por}${firme.por && firme.por !== firme.confirmada_por ? `, la pidió ${firme.por}` : ''}. `}{vencida ? 'Hasta que la cierres sigue activa en Propinas, Horarios y Conteo.' : 'Hasta ese día, inclusive, sigue activa en todo.'}
         {(todo || vencida) && <span className="hor-fila-botones">
           {(vencida || firme.salida === f.hoy) && <Boton disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, firme.id, 'cerrar', null))}>{vencida ? 'Dar de baja' : 'Ya terminó: dar de baja'}</Boton>}
           {todo && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('corregir')}>Corregir</Boton>}
@@ -65,6 +65,7 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         </span>}
       </Aviso>}
       {rechazada && <Aviso titulo={`${rechazada.resuelta_por ?? 'El dueño'} no confirmó la baja que ${rechazada.mia ? 'pediste' : `pidió ${rechazada.por ?? 'el encargado'}`}.`}>«{rechazada.respuesta}»</Aviso>}
+      {!activa && f.puede_entrar && <Aviso tipo="atencion" titulo="Todavía puede entrar a la app.">Su cuenta sigue activa. Se corta en Admin → Usuarios.</Aviso>}
       {f.faltan.includes('reactivada') && <Aviso tipo="atencion" titulo="En Empleados figura activa, pero acá está de baja.">Si volvió a trabajar, tocá «Volvió a trabajar». Si no, hay que desactivarla en Admin → Empleados.</Aviso>}
       {activa && dormidas.length > 0 && <Aviso titulo={`${dormidas.map(e => `${e.nombre} (${puestoTxt(e.rol)})`).join(', ')} sigue inactiva en Empleados.`}>Es otra fila de la misma persona. Si también trabaja en ese puesto, hay que activarla en Admin → Empleados.</Aviso>}
       {activa && f.faltan.length > 0 && <Aviso tipo="atencion" titulo="Por completar:">{faltaTxt(f.faltan)}.</Aviso>}
@@ -115,7 +116,7 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
       {(f.cambios?.length ?? 0) > 0 && <details className="per-seccion"><summary>Historial</summary><ul className="hor-historial">{f.cambios!.map((x, i) => <li key={i}><strong>{cambioTxt(x)}</strong>{x.motivo && <span>«{x.motivo}»</span>}<small>{x.por} · {fechaTxt(dateCR(x.en))}</small></li>)}</ul></details>}
 
       <div className="per-pie">
-        {activa && !todo && !viva && <Boton variante="peligro" detalle="La confirma el dueño o el contador. Mientras tanto sigue activa." onClick={() => setAbierta('pedir')}>Pedir la baja</Boton>}
+        {activa && !todo && !viva && !f.es_mia && <Boton variante="peligro" detalle="La confirma el dueño o el contador. Mientras tanto sigue activa." onClick={() => setAbierta('pedir')}>Pedir la baja</Boton>}
         {activa ? todo && !viva && <Boton variante="peligro" detalle="La ficha no se borra: queda de baja y se puede reactivar." onClick={() => setAbierta('baja')}>Dar de baja</Boton>
           : <Boton variante="primario" onClick={() => setAbierta('volver')}>Volvió a trabajar</Boton>}
       </div>
@@ -154,7 +155,7 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         campos={camposBaja} revisar={v => errorBaja(v.salida, v.motivo, c.ingreso, f.hoy)} onGuardar={v => oLeer(darBaja(f.id, local, v.salida, v.motivo.trim()))} />}
       {abierta === 'pedir' && <Formulario<FichaPersona> {...comun} titulo={`Pedir la baja de ${f.nombre}`} boton="Pedir la baja" nota="La confirma el dueño o el contador. Hasta el último día, inclusive, sigue activa en Propinas, Horarios y Conteo." inicial={{ salida: f.hoy, motivo: '' }}
         campos={camposBaja} revisar={v => errorBaja(v.salida, v.motivo, c.ingreso, f.hoy)} onGuardar={v => oLeer(pedirBaja(f.id, local, v.salida, v.motivo.trim()))} />}
-      {abierta === 'corregir' && viva && <Formulario<FichaPersona> {...comun} titulo={todo && pedida ? 'Confirmar con otra fecha' : 'Corregir la baja'} boton={todo && pedida ? 'Confirmar' : 'Guardar'} nota="Queda en el historial quién la corrigió." inicial={{ salida: viva.salida, motivo: viva.motivo }}
+      {abierta === 'corregir' && viva && <Formulario<FichaPersona> {...comun} titulo={todo && pedida ? 'Confirmar con otra fecha' : 'Corregir la baja'} boton={todo && pedida ? 'Confirmar' : 'Guardar'} nota="Queda en el historial quién la corrigió." inicial={{ salida: viva.salida, motivo: viva.motivo ?? '' }}
         campos={camposBaja} revisar={v => errorBaja(v.salida, v.motivo, c.ingreso, f.hoy)} onGuardar={v => oLeer(corregirBaja(f.id, local, viva.id, v.salida, v.motivo.trim()))} />}
       {abierta === 'rechazar' && pedida && <Formulario<FichaPersona> {...comun} titulo="Rechazar la baja" boton="Rechazar" nota="Sigue activa. Quien la pidió va a leer el porqué." inicial={{ porque: '' }}
         campos={[{ k: 'porque', txt: 'Por qué no', largo: 300 }]} revisar={v => (v.porque.trim().length < 3 ? 'Escribí por qué no.' : null)} onGuardar={v => oLeer(resolverBaja(f.id, local, pedida.id, 'rechazar', v.porque.trim()))} />}

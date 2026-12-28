@@ -10,6 +10,9 @@
  *   · «Lleva una preparación sin publicar» no frena si esa preparación también está marcada (`armarMarcas`, también en cadena).
  *     Un plato no se publica incompleto: primero van las preparaciones y él sale recién cuando la base las confirmó
  *     (`proximaTanda`). La base no lo exige: aceptaría el plato solo.
+ *   · Incompleto (decisión del dueño, 28-dic: «no se publica, ni a mano») = lleva una preparación sin publicar (`sub_publicada`
+ *     de la base), o le falta lo que la base ya exige (`trabaPropia`). Lo que no se pudo leer nunca cuenta como completo.
+ *   · «Deshacer» tampoco puede dejar publicado un incompleto (`trabaDeshacer`).
  *   · RC-11 (quien revisó no publica lo suyo) lo exige la base; la pantalla lo explica en claro, nunca con el error crudo.
  *   · «No se hace más» y «Pasar al dueño» no se publican: el dueño o el contador la «Saca de uso» (decisión del dueño,
  *     20-dic) o la devuelve.
@@ -27,6 +30,8 @@ export interface LineaPropuesta {
   subId: string | null
   /** Preparación que todavía no tiene ninguna versión publicada. */
   subSinPublicar: boolean
+  /** No se sabe qué lleva este renglón, o si su preparación está publicada: nunca se toma por completo. */
+  ilegible: boolean
   insumoNuevo: boolean
   cantidad: number | null
   unidad: string | null
@@ -56,6 +61,8 @@ export interface Propuesta {
   /** La ficha importada no tenía versión (preparación sin escribir): todo es nuevo. */
   sinAntes: boolean
   ahora: LineaPropuesta[]
+  /** No se pudo leer entero lo que mandó el jefe: no se sabe si está completa. */
+  ilegible: boolean
   rindeAntes: string | null
   rindeAhora: string | null
   dudas: string[]
@@ -91,6 +98,7 @@ function linea(x: unknown, i: number): LineaPropuesta {
     esPreparacion: !!sub,
     subId: sub,
     subSinPublicar: !!sub && l.sub_publicada === false,
+    ilegible: sub ? typeof l.sub_publicada !== 'boolean' : !ins && !nuevo,
     insumoNuevo: nuevo,
     cantidad: num(l.cantidad),
     unidad: str(l.unidad),
@@ -134,13 +142,14 @@ export function parsearPropuestas(d: unknown): ListaPropuestas | null {
     const accion = p.accion as AccionPropuesta
     if (!str(p.id) || !str(rec.id) || !ESTADOS.includes(estado) || !ACCIONES.includes(accion)) continue
     const ahora = o(p.ahora)
+    const lineas = arr(ahora.lineas).map(linea)
     propuestas.push({
       id: String(p.id), recetaId: String(rec.id), nombre: str(rec.nombre) ?? '(sin nombre)', area: str(rec.area) ?? '',
       tipo: str(rec.tipo) ?? '', ventaPct: num(p.venta_pct) ?? 0, estado, accion,
       quien: str(p.quien), aparato: str(p.aparato), enviadoEn: str(p.enviado_en), actualizadoEn: str(p.actualizado_en),
       motivoDevolucion: str(p.motivo_devolucion), requiereTipoCambio: p.requiere_tipo_cambio === true,
       antes: arr(p.antes).map(linea), sinAntes: p.antes === null || p.antes === undefined || arr(p.antes).length === 0,
-      ahora: arr(ahora.lineas).map(linea), rindeAntes: rindeTexto(p.rinde_antes), rindeAhora: rindeTexto(ahora.rinde),
+      ahora: lineas, ilegible: !Array.isArray(ahora.lineas) || lineas.some(l => l.ilegible), rindeAntes: rindeTexto(p.rinde_antes), rindeAhora: rindeTexto(ahora.rinde),
       dudas: arr(ahora.dudas).map(z => str(o(z).texto)).filter((t): t is string => !!t), nota: str(ahora.nota),
       avisos: arr(p.avisos).map(a => ({ tipo: String(o(a).tipo ?? ''), texto: avisoTexto(o(a)) })),
     })
@@ -152,6 +161,21 @@ export function parsearPropuestas(d: unknown): ListaPropuestas | null {
 
 /** Se publica desde acá: «así lo hacemos» o «se compra hecha». Las otras dos acciones no publican nada (292). */
 export const esPublicable = (p: Pick<Propuesta, 'accion'>) => p.accion === 'asi_lo_hacemos' || p.accion === 'se_compra_hecha'
+/**
+ * Lo que le falta a la revisión misma, sin contar sus preparaciones; null = nada. «Sin ingredientes» y «sin rinde» son las reglas de
+ * `recetario_version_publicar` (246); acá se dicen antes de tocar.
+ */
+export function trabaPropia(p: Pick<Propuesta, 'accion' | 'ilegible' | 'ahora' | 'tipo' | 'rindeAntes' | 'rindeAhora'>): 'ilegible' | 'sin_ingredientes' | 'sin_rinde' | null {
+  if (!esPublicable(p)) return null
+  if (p.ilegible) return 'ilegible'
+  if (p.ahora.length === 0) return 'sin_ingredientes'
+  return p.tipo === 'preparacion' && p.rindeAhora === null && p.rindeAntes === null ? 'sin_rinde' : null
+}
+export const TRABA_TXT = {
+  ilegible: 'No se pudo leer si está completa, y sin eso no se publica',
+  sin_ingredientes: 'No tiene ningún ingrediente: devolvésela al jefe para que la complete',
+  sin_rinde: 'No dice cuánto rinde: devolvésela al jefe para que la complete',
+} as const
 /** «Sacar de uso» (decisión del dueño, 20-dic) es para «No se hace más» y «Pasar al dueño». */
 export const pideSacarDeUso = (p: Pick<Propuesta, 'accion'>) => p.accion === 'no_se_hace_mas' || p.accion === 'pasar_al_dueno'
 
@@ -170,7 +194,7 @@ export function estaMarcada(p: Pick<Propuesta, 'estado' | 'accion' | 'avisos' | 
   return (e !== undefined && e.version === p.actualizadoEn) || marcadaPorDefecto(p)
 }
 
-export interface Falta { nombre: string; /** Está en la lista, sin marcar; si no, el jefe todavía no la mandó. */ enLista: boolean }
+export interface Falta { nombre: string; receta: string; /** Está en la lista, sin marcar; si no, el jefe todavía no la mandó. */ enLista: boolean }
 export interface Marcas {
   ids: ReadonlySet<string>
   /** Por revisión: las preparaciones sin publicar que se publican en este lote y las que no. */
@@ -186,7 +210,7 @@ const sinPublicar = (p: Propuesta): [string, string][] => [...new Map(p.ahora.fi
  */
 export function armarMarcas(enviadas: readonly Propuesta[], elecciones: ReadonlyMap<string, Eleccion>): Marcas {
   const deReceta = new Map(enviadas.map(p => [p.recetaId, p]))
-  const quiere = enviadas.filter(p => p.estado === 'enviada'
+  const quiere = enviadas.filter(p => p.estado === 'enviada' && trabaPropia(p) === null
     && estaMarcada({ ...p, avisos: p.avisos.filter(a => a.tipo !== 'sub_sin_publicar') }, elecciones.get(p.id)))
   const ids = new Set<string>()
   const va = (receta: string) => { const q = deReceta.get(receta); return q !== undefined && ids.has(q.id) }
@@ -196,7 +220,7 @@ export function armarMarcas(enviadas: readonly Propuesta[], elecciones: Readonly
   }
   return { ids, lleva: new Map(enviadas.map(p => [p.id, {
     van: sinPublicar(p).filter(([id]) => va(id)).map(([, n]) => n),
-    faltan: sinPublicar(p).filter(([id]) => !va(id)).map(([id, nombre]) => ({ nombre, enLista: deReceta.has(id) })),
+    faltan: sinPublicar(p).filter(([id]) => !va(id)).map(([id, nombre]) => ({ nombre, receta: id, enLista: deReceta.has(id) })),
   }])) }
 }
 /** Lo que hay que publicar para que esta entre completa: ella y sus preparaciones sin publicar, en cadena. */
@@ -209,15 +233,49 @@ export function conLoQueLleva(enviadas: readonly Propuesta[], p: Propuesta): Pro
   return [...van]
 }
 /**
- * La próxima tanda: de las que quedan, las que ya no esperan ninguna preparación. La base publica cada fila por su cuenta y en el
- * orden de los ids; por eso las preparaciones van en un pedido anterior y el plato se manda recién cuando la base confirmó todas.
+ * La próxima tanda: de las que quedan, las completas según la lista RECIÉN LEÍDA. Es el freno de todo lo que se publica. La base
+ * publica cada fila por su cuenta y en el orden de los ids; por eso las preparaciones van en un pedido anterior y el plato se manda
+ * recién cuando la base dice que están todas. Una que ya no está enviada pasa: la base contesta qué pasó y no la publica.
  */
-export const proximaTanda = (quedan: readonly Propuesta[], publicadas: ReadonlySet<string>): Propuesta[] =>
-  quedan.filter(p => sinPublicar(p).every(([id]) => publicadas.has(id)))
-/** Las que no se mandaron, con lo que no entró. */
-export const sinMandarTexto = (p: Propuesta, publicadas: ReadonlySet<string>): string => {
-  const ns = sinPublicar(p).filter(([id]) => !publicadas.has(id)).map(([, n]) => n)
-  return `no se publicó porque lleva ${lista(ns)}, que no entró. Sigue en la lista.`
+export const proximaTanda = (quedan: readonly string[], leida: readonly Propuesta[]): string[] => quedan.filter(id => {
+  const p = leida.find(x => x.id === id)
+  return p !== undefined && (p.estado !== 'enviada' || (trabaPropia(p) === null && sinPublicar(p).length === 0))
+})
+/** Las que no se mandaron, con el motivo. `pedidas`: las fichas de este toque. */
+export const sinMandarTexto = (p: Propuesta | undefined, pedidas: ReadonlySet<string>): string => {
+  const traba = p ? trabaPropia(p) : 'ilegible'
+  if (!p || traba) return `no se publicó. ${TRABA_TXT[traba ?? 'ilegible']}.`
+  const faltan = sinPublicar(p), noEntro = faltan.filter(([id]) => pedidas.has(id)), noEsta = faltan.filter(([id]) => !pedidas.has(id))
+  const partes = [noEntro.length > 0 ? `${lista(noEntro.map(([, n]) => n))}, que no entró` : '', noEsta.length > 0 ? `${lista(noEsta.map(([, n]) => n))}, que no está publicada` : '']
+  return `no se publicó porque lleva ${partes.filter(Boolean).join(' y ')}. Sigue en la lista.`
+}
+
+/**
+ * Por qué no se puede deshacer un toque; null = se puede. Deshacer saca lo que el toque publicó y vuelve a valer lo de antes: no
+ * puede quedar publicada una ficha que lleva una preparación sin publicar. `receta` = la ficha para ir a mirar.
+ * Qué fichas son del lote: la base las publica en la misma transacción, con la misma hora (`actualizado_en` = `hecho_en`). Si no
+ * dan las que el lote dice, no se sabe, y no se deshace. Un lote que ya no está en la lista lo contesta la base («ya deshecho»).
+ */
+export function trabaDeshacer(d: Pick<ListaPropuestas, 'propuestas' | 'lotes'>, ids: readonly string[]): { texto: string; receta: string | null } | null {
+  const publicadas = d.propuestas.filter(p => p.estado === 'publicada')
+  const salen = new Set<Propuesta>()
+  for (const l of d.lotes.filter(x => ids.includes(x.id))) {
+    const suyas = publicadas.filter(p => p.actualizadoEn === l.hechoEn)
+    if (suyas.length !== l.publicadas) return { texto: 'No se pudo leer qué fichas quedarían incompletas, y sin eso no se deshace.', receta: null }
+    for (const p of suyas) salen.add(p)
+  }
+  const queda = new Map<string, Propuesta>()   // por ficha, la última que sigue publicada
+  for (const p of publicadas) if (!salen.has(p) && (p.actualizadoEn ?? '') >= (queda.get(p.recetaId)?.actualizadoEn ?? '')) queda.set(p.recetaId, p)
+  const fuera = new Set([...salen].map(p => p.recetaId))
+  for (const p of queda.values()) {
+    const suya = p.ahora.find(l => l.subId !== null && fuera.has(l.subId) && !queda.has(l.subId))
+    if (suya) return { texto: `No se puede deshacer: «${p.nombre}» está publicada y lleva «${suya.nombre}». Deshacé primero el lote de «${p.nombre}».`, receta: p.recetaId }
+    if (!fuera.has(p.recetaId)) continue       // ya estaba publicada y sigue igual: no se toca
+    if (p.ilegible) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes y no se pudo leer si está completa.`, receta: null }
+    const falta = p.ahora.find(l => l.subSinPublicar)
+    if (falta) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes, que lleva «${falta.nombre}», sin publicar. Publicá primero «${falta.nombre}».`, receta: falta.subId }
+  }
+  return null
 }
 
 /** Los pedidos de un mismo toque comparten el id salvo los dos últimos dígitos: así «Deshacer» los encuentra juntos, también en

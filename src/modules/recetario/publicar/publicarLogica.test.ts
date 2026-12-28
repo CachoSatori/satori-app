@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   avisoTexto, comparar, fraseDeshacer, fraseLote, marcadaPorDefecto, parsearDeshacer, parsearPropuestas,
   parsearResultadoLote, pideSacarDeUso, resultadoTexto, resumenCambios, esPublicable, estaMarcada,
-  firmaLote, vistasDe, armarMarcas, conLoQueLleva, idSiguiente, llevaTexto, porToque, proximaTanda, sinMandarTexto, type Eleccion,
+  firmaLote, vistasDe, armarMarcas, conLoQueLleva, idSiguiente, llevaTexto, porToque, proximaTanda, sinMandarTexto, trabaDeshacer, trabaPropia, type Eleccion,
 } from './publicarLogica'
 
 import { propuestaCruda } from './propuestasFicticias.testutil'
@@ -145,7 +145,8 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
   /** Ficha `r` (revisión `p-r`) que lleva las preparaciones `subs`, todavía sin publicar. */
   const f = (r: string, subs: string[] = [], over: Record<string, unknown> = {}, otros: object[] = []) => propuestaCruda({
     id: `p-${r}`, receta: { id: r, nombre: r, area: 'cocina', tipo: subs.length ? 'plato' : 'preparacion' },
-    ahora: { lineas: subs.map((s, orden) => ({ orden, subreceta_id: s, subreceta: s, sub_publicada: false, cantidad: 1, unidad: 'g' })), dudas: [] },
+    ahora: { lineas: [...subs.map((s, orden) => ({ orden, subreceta_id: s, subreceta: s, sub_publicada: false, cantidad: 1, unidad: 'g' })),
+      { orden: 9, insumo_id: 'i-1', insumo: 'Ingrediente uno', cantidad: 1, unidad: 'g' }], dudas: [] },
     avisos: [...subs.map(s => ({ tipo: 'sub_sin_publicar', detalle: s })), ...otros], ...over })
   const ps = (...x: unknown[]) => parsearPropuestas(lista(x))!.propuestas
   const nada = new Map<string, Eleccion>()
@@ -188,14 +189,58 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
     expect(txt(tocar(l, nada, 1, false), 'p-otro')).toBe('Lleva «salsa», que no está marcada')
     expect(txt(nada, 'p-salsa')).toBe('')
   })
-  it('el orden: cada una sale recién cuando la base confirmó todo lo que lleva', () => {
-    const l = ps(f('plato', ['salsa', 'base']), f('salsa', ['base']), f('base'), f('suelta'))
-    const de = (publicadas: string[], quedan = l) => proximaTanda(quedan, new Set(publicadas)).map(p => p.recetaId)
-    expect(de([])).toEqual(['base', 'suelta'])
-    expect(de(['base'], l.slice(0, 2))).toEqual(['salsa'])
-    expect(de(['base', 'salsa'], l.slice(0, 1))).toEqual(['plato'])
-    expect(de(['salsa'], l.slice(0, 1))).toEqual([])   // le falta una: no sale
-    expect(sinMandarTexto(l[0], new Set(['salsa']))).toBe('no se publicó porque lleva «base», que no entró. Sigue en la lista.')
+  it('el orden: cada una sale recién cuando la base dice que está publicado todo lo que lleva', () => {
+    const ids4 = ['p-plato', 'p-salsa', 'p-base', 'p-suelta']
+    expect(proximaTanda(ids4, ps(f('plato', ['salsa', 'base']), f('salsa', ['base']), f('base'), f('suelta')))).toEqual(['p-base', 'p-suelta'])
+    expect(proximaTanda(ids4.slice(0, 2), ps(f('plato', ['salsa']), f('salsa')))).toEqual(['p-salsa'])
+    expect(proximaTanda(['p-plato'], ps(f('plato')))).toEqual(['p-plato'])
+    expect(proximaTanda(['p-plato'], ps(f('plato', ['base'])))).toEqual([])   // le falta una: no sale
+    expect(proximaTanda(['p-plato'], [])).toEqual([])                          // no está en lo leído: no se sabe, no sale
+    expect(proximaTanda(['p-plato'], ps(f('plato', ['base'], { estado: 'publicada' })))).toEqual(['p-plato'])   // la base contesta «ya_publicada»
+    const l = ps(f('plato', ['salsa', 'base']))[0]
+    expect(sinMandarTexto(l, new Set(['base']))).toBe('no se publicó porque lleva «base», que no entró y «salsa», que no está publicada. Sigue en la lista.')
+    expect(sinMandarTexto(undefined, new Set())).toMatch(/No se pudo leer si está completa/)
+  })
+  it('nunca «completa» por defecto: sin saber si la preparación está publicada, qué lleva un renglón o la lista entera, no va', () => {
+    const con = (linea: unknown) => ps(f('plato', [], { ahora: { lineas: linea, dudas: [] } }))
+    const sub = { subreceta_id: 's', subreceta: 'Salsa', cantidad: 1, unidad: 'g' }
+    for (const mal of [[sub], [{ ...sub, sub_publicada: null }], [{ cantidad: 1, unidad: 'g' }], null, 'x']) {
+      const l = con(mal)
+      expect(trabaPropia(l[0]), JSON.stringify(mal)).toBe('ilegible')
+      expect(ids(l)).toEqual([])
+      expect(ids(l, tocar(l, nada, 0, true))).toEqual([])
+      expect(proximaTanda(['p-plato'], l)).toEqual([])
+    }
+    expect(ids(con([{ ...sub, sub_publicada: true }]))).toEqual(['p-plato'])
+  })
+  it('lo que la base ya exige: sin ingredientes o preparación sin rinde no va; reventa y «se compra hecha», igual que antes', () => {
+    expect(trabaPropia(ps(f('x', [], { ahora: { lineas: [], dudas: [] } }))[0])).toBe('sin_ingredientes')
+    expect(trabaPropia(ps(f('x', [], { rinde_antes: null }))[0])).toBe('sin_rinde')
+    const rec = (tipo: string) => ({ id: 'x', nombre: 'x', area: 'barra', tipo })
+    expect(ids(ps(f('x', [], { receta: rec('reventa'), rinde_antes: null })))).toEqual(['p-x'])
+    expect(ids(ps(f('x', [], { accion: 'se_compra_hecha' })))).toEqual(['p-x'])
+  })
+  it('deshacer: no deja publicado un incompleto, ni vuelve a uno de antes; lo que ya estaba incompleto no lo frena', () => {
+    const T = ['2026-12-21T10:00:00Z', '2026-12-21T11:00:00Z', '2026-12-21T12:00:00Z']
+    const pub = (r: string, t: number, subs: string[] = [], over = {}) => f(r, subs, { id: `p-${r}-${t}`, estado: 'publicada', actualizado_en: T[t], ...over })
+    const listas = (cant: number[], ...x: unknown[]) => parsearPropuestas({ ...lista(x), lotes: cant.map((publicadas, i) => ({ id: `L${i}`, hecho_en: T[i], yo: true, publicadas })) })!
+    const publicada = (s: string) => ({ ahora: { lineas: [{ subreceta_id: s, subreceta: s, sub_publicada: true, cantidad: 1, unidad: 'g' }], dudas: [] } })
+    // la salsa entró en un lote y el plato en otro
+    const dos = listas([1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')))
+    expect(trabaDeshacer(dos, ['L0'])).toMatchObject({ receta: 'plato', texto: expect.stringMatching(/«plato» está publicada y lleva «salsa»/) as string })
+    expect(trabaDeshacer(dos, ['L1'])).toBeNull()
+    expect(trabaDeshacer(dos, ['L1', 'L0'])).toBeNull()
+    // la salsa tiene otra versión publicada, antes o después: deshacer no la deja sin publicar
+    expect(trabaDeshacer(listas([1, 1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')), pub('salsa', 2)), ['L2'])).toBeNull()
+    // volvería a valer el plato de antes, incompleto
+    expect(trabaDeshacer(listas([1, 1], pub('plato', 0, ['salsa']), pub('plato', 1)), ['L1'])).toMatchObject({ receta: 'salsa' })
+    expect(trabaDeshacer(listas([1, 1], pub('plato', 0), pub('plato', 1)), ['L1'])).toBeNull()
+    // otro que ya estaba incompleto no se toca ni frena
+    expect(trabaDeshacer(listas([1, 1], pub('otro', 0, ['lejos']), pub('plato', 1)), ['L1'])).toBeNull()
+    // no se sabe qué fichas son del lote
+    expect(trabaDeshacer(listas([2], pub('plato', 0)), ['L0'])).toMatchObject({ receta: null, texto: expect.stringMatching(/No se pudo leer/) as string })
+    // ya no está en la lista: contesta la base
+    expect(trabaDeshacer(listas([]), ['L0'])).toBeNull()
   })
   it('desde la tarjeta: el plato con todo lo que lleva, en cadena', () => {
     const l = ps(f('plato', ['salsa']), f('salsa', ['base']), f('base', ['salsa']), f('suelta'))

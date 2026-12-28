@@ -16,7 +16,7 @@ import {
 } from '../../../shared/api/recetarioPublicar'
 import {
   ACCION_TXT, MOTIVOS_DEVOLVER, armarMarcas, comparar, conLoQueLleva, esPublicable, firmaLote, vistasDe, fraseDeshacer, fraseLote, idSiguiente, llevaTexto,
-  motivoSacarDeUso, pideSacarDeUso, porToque, proximaTanda, resultadoTexto, resumenCambios, sinMandarTexto,
+  motivoSacarDeUso, pideSacarDeUso, porToque, proximaTanda, resultadoTexto, resumenCambios, sinMandarTexto, trabaDeshacer, trabaPropia, TRABA_TXT,
   type Eleccion, type Falta, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
 import './publicar.css'
@@ -49,7 +49,9 @@ interface Aviso { tipo: 'ok' | 'error'; texto: string; /** Los lotes del toque: 
 
 const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya publicado o que no. Cuando vuelva la señal, tocá de nuevo; no se publica dos veces.'
 
-export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: number) => void }) {
+const SIN_COMPROBAR = 'No se pudo comprobar si están completas, y sin eso no se publica. Probá de nuevo.'
+
+export default function ParaPublicarVista({ onCantidad, onVerFicha }: { onCantidad?: (n: number) => void; /** Abre una ficha en «Fichas». */ onVerFicha?: (receta: string) => void }) {
   const [locales, setLocales] = useState<string[] | 'fallo' | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const [intento, setIntento] = useState(0)
@@ -93,7 +95,7 @@ export default function ParaPublicarVista({ onCantidad }: { onCantidad?: (n: num
           ))}
         </div>
       )}
-      {local ? <ListaDelLocal key={local} local={local} onCantidad={onCantidad} onOcupado={setEnCurso} /> : <Cargando />}
+      {local ? <ListaDelLocal key={local} local={local} onCantidad={onCantidad} onVerFicha={onVerFicha} onOcupado={setEnCurso} /> : <Cargando />}
     </div>
   )
 }
@@ -109,8 +111,8 @@ function Fallo({ texto, onReintentar }: { texto: string; onReintentar: () => voi
   )
 }
 
-function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
-  local: string; onCantidad?: (n: number) => void; onOcupado: (o: boolean) => void
+function ListaDelLocal({ local: localElegido, onCantidad, onVerFicha, onOcupado }: {
+  local: string; onCantidad?: (n: number) => void; onVerFicha?: (receta: string) => void; onOcupado: (o: boolean) => void
 }) {
   const [datos, setDatos] = useState<ListaPropuestas | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -206,12 +208,14 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
 
   /**
    * Un toque publica en pedidos seguidos: primero las preparaciones, de adentro hacia afuera, y cada plato recién cuando la base
-   * confirmó todo lo que lleva. Si una no entra, lo que la lleva no se manda y se dice por qué.
+   * confirmó todo lo que lleva. Si una no entra, lo que la lleva no se manda y se dice por qué. Antes de cada pedido se relee la
+   * lista: lo que se veía puede ser viejo. Si no se pudo leer, no se publica.
    */
   async function publicar(ids: string[], tipo: TipoCambio | null, desde: string | null) {
     setOcupado(true); setAviso(null); setFilasLote(null); setSinMandar([]); setCayeron(null)
-    let quedan = datos!.propuestas.filter(p => ids.includes(p.id))
-    const publicadas = new Set<string>()   // fichas que la base confirmó
+    let quedan = datos!.propuestas.filter(p => ids.includes(p.id)).map(p => p.id)
+    const pedidas = new Set(datos!.propuestas.filter(p => ids.includes(p.id)).map(p => p.recetaId))
+    let leida: Propuesta[] = []
     const filas: ResultadoLote['filas'] = []
     const hechos: string[] = []            // lotes con algo publicado; el último, primero
     let total = 0, siguiente: string | null = null
@@ -219,8 +223,12 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
       setPregunta(null); setOcupado(false)
       setAviso({ tipo: 'error', texto: hechos.length > 0 ? `${fraseLote({ publicadas: total, filas: [] })} Lo que las lleva no salió: ${texto}` : texto, deshacer: hechos.length > 0 ? [...hechos] : undefined })
     }
-    for (let tanda = proximaTanda(quedan, publicadas); tanda.length > 0; tanda = proximaTanda(quedan, publicadas)) {
-      const deTanda = tanda.map(p => p.id)
+    while (quedan.length > 0) {
+      const ahora = await leerPropuestas(local)
+      if (!ahora.ok) { cortar(pendiente.current ? SIN_RESPUESTA : SIN_COMPROBAR); return }
+      leida = ahora.dato.propuestas
+      const deTanda = proximaTanda(quedan, leida)
+      if (deTanda.length === 0) break
       const vistas = vistasDe(datos!.propuestas, deTanda)
       const firma = firmaLote(vistas, tipo, desde)
       // Quedó un lote sin respuesta y ahora pide otra cosa: primero se mira si aquél se publicó.
@@ -240,7 +248,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
         const que = r.red ? await revisarPendiente() : 'no_esta'
         if (que !== 'publicado') { cortar(r.red ? SIN_RESPUESTA : r.error); return }
         setOcupado(false)
-        if (quedan.length > tanda.length) setAviso(a => a && { ...a, texto: `${a.texto} Falta publicar lo que las lleva: tocá de nuevo.` })
+        if (quedan.length > deTanda.length) setAviso(a => a && { ...a, texto: `${a.texto} Falta publicar lo que las lleva: tocá de nuevo.` })
         return
       }
       pendiente.current = null
@@ -256,8 +264,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
       filas.push(...r.dato.filas)
       total += r.dato.publicadas
       if (r.dato.publicadas > 0) hechos.unshift(r.dato.lote)
-      for (const f of r.dato.filas) if (resultadoTexto(f.resultado).ok) { const p = tanda.find(x => x.id === f.propuesta); if (p) publicadas.add(p.recetaId) }
-      quedan = quedan.filter(p => !deTanda.includes(p.id))
+      quedan = quedan.filter(id => !deTanda.includes(id))
     }
     setPregunta(null)
     const malas = filas.filter(f => !resultadoTexto(f.resultado).ok)
@@ -267,10 +274,10 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     const cambiadas = filas.filter(f => f.resultado === 'cambio_despues').map(f => f.propuesta)
     setElecciones(m => new Map([...m, ...[...nuevasMias, ...cambiadas].map(id => [id, { marca: false, version: null }] as const)]))
     setFilasLote(malas.length > 0 ? filas : null)
-    setSinMandar(quedan.map(p => ({ id: p.id, texto: sinMandarTexto(p, publicadas) })))
+    setSinMandar(quedan.map(id => ({ id, texto: sinMandarTexto(leida.find(p => p.id === id), pedidas) })))
     // las que no se mandaron se cuentan con las que no entraron
-    const cuenta = [...filas, ...quedan.map(p => ({ propuesta: p.id, resultado: 'sin_mandar' }))]
-    setAviso({ tipo: malas.length > 0 && malas.length === filas.length ? 'error' : 'ok', texto: fraseLote({ publicadas: total, filas: cuenta }), deshacer: hechos.length > 0 ? hechos : undefined })
+    const cuenta = [...filas, ...quedan.map(id => ({ propuesta: id, resultado: 'sin_mandar' }))]
+    setAviso({ tipo: malas.length + quedan.length > 0 && malas.length === filas.length ? 'error' : 'ok', texto: fraseLote({ publicadas: total, filas: cuenta }), deshacer: hechos.length > 0 ? hechos : undefined })
     setAbierta(null)
     await cargar()
     setOcupado(false)
@@ -285,6 +292,14 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
    *  preparaciones quedaría incompleto. */
   async function deshacer(lotes: string[]) {
     setOcupado(true)
+    const ahora = await leerPropuestas(local)
+    const traba = ahora.ok ? trabaDeshacer(ahora.dato, lotes) : { texto: 'No se pudo comprobar si quedaría algo incompleto: no se deshizo nada. Probá de nuevo.' }
+    if (traba) {
+      setOcupado(false)
+      setAviso({ tipo: 'error', texto: traba.texto, deshacer: ahora.ok ? undefined : lotes })
+      await cargar()
+      return
+    }
     const suma = { deshechos: 0, cambiadosDespues: 0, yaDeshecho: true }
     let texto: string | null = null, quedo: string[] = []
     for (const [i, lote] of lotes.entries()) {
@@ -323,6 +338,29 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     setAviso(r.ok ? { tipo: 'ok', texto: 'La receta vuelve a usarse en este local.' } : { tipo: 'error', texto: r.error })
   }
 
+  /** Un toque para ir a completar lo que falta: su revisión en esta pantalla; si no hay, la ficha en «Fichas». */
+  function irA(receta: string) {
+    const v = (['enviada', 'devuelta', 'publicada'] as const).find(x => grupos[x].some(p => p.recetaId === receta))
+    if (!v) { onVerFicha?.(receta); return }
+    const id = grupos[v].find(p => p.recetaId === receta)!.id
+    setVista(v); setAbierta(id)
+    setTimeout(() => document.getElementById(`revision-${id}`)?.scrollIntoView?.({ block: 'start' }), 0)
+  }
+  const botonDeshacer = (lotes: string[]) => {
+    const traba = trabaDeshacer(datos, lotes)
+    return (
+      <>
+        <button type="button" style={btn()} disabled={ocupado || sinSenal || traba !== null} onClick={() => void deshacer(lotes)}>Deshacer</button>
+        {traba && (
+          <span data-testid="traba-deshacer" style={{ flex: '1 1 100%', color: 'var(--c-oro-texto)' }}>
+            {traba.texto}{' '}
+            <button type="button" style={btn()} disabled={ocupado} onClick={() => (traba.receta ? irA(traba.receta) : void cargar())}>{traba.receta ? 'Ir a verla' : 'Volver a leer'}</button>
+          </span>
+        )}
+      </>
+    )
+  }
+
   const nombreDe = (id: string) => datos.propuestas.find(p => p.id === id)?.nombre ?? 'Ficha'
   const sinSenal = !enLinea
 
@@ -346,17 +384,15 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
         <div role="status" data-testid="aviso" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 0.8rem',
           marginBottom: '0.75rem', borderRadius: 8, border: `1px solid ${aviso.tipo === 'ok' ? 'var(--c-oro)' : 'var(--c-laca, #b33)'}`, fontSize: '0.85rem' }}>
           <span style={{ flex: '1 1 200px' }}>{aviso.texto}</span>
-          {aviso.deshacer && puede && (
-            <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void deshacer(aviso.deshacer!)}>Deshacer</button>
-          )}
+          {aviso.deshacer && puede && botonDeshacer(aviso.deshacer)}
           {aviso.volverAUsar && (
             <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void volverAUsar(aviso.volverAUsar!.receta)}>Volver a usar</button>
           )}
         </div>
       )}
-      {filasLote && (
+      {(filasLote || sinMandar.length > 0) && (
         <ul data-testid="filas-lote" style={{ listStyle: 'none', padding: 0, margin: '0 0 0.75rem', fontSize: '0.8rem' }}>
-          {filasLote.filter(f => !resultadoTexto(f.resultado).ok).map(f => (
+          {(filasLote ?? []).filter(f => !resultadoTexto(f.resultado).ok).map(f => (
             <li key={f.propuesta} style={{ padding: '0.25rem 0' }}><b>{nombreDe(f.propuesta)}</b>: {resultadoTexto(f.resultado).texto}</li>
           ))}
           {sinMandar.map(x => <li key={x.id} style={{ padding: '0.25rem 0' }}><b>{nombreDe(x.id)}</b>: {x.texto}</li>)}
@@ -372,11 +408,11 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
 
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="propuestas-lista">
         {lista.map(p => (
-          <li key={p.id} style={{ borderBottom: '1px solid var(--c-linea)' }}>
+          <li key={p.id} id={`revision-${p.id}`} style={{ borderBottom: '1px solid var(--c-linea)' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.25rem', padding: '0.35rem 0' }}>
               {vista === 'enviada' && puede && (
                 <label className="pub-marca">
-                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcas.ids.has(p.id)} disabled={!esPublicable(p) || (!marcas.ids.has(p.id) && (marcas.lleva.get(p.id)?.faltan.length ?? 0) > 0)}
+                  <input type="checkbox" aria-label={`Marcar ${p.nombre}`} checked={marcas.ids.has(p.id)} disabled={!esPublicable(p) || trabaPropia(p) !== null || (!marcas.ids.has(p.id) && (marcas.lleva.get(p.id)?.faltan.length ?? 0) > 0)}
                     data-testid={`marca-${p.id}`}
                     onChange={e => marcar(p, e.target.checked)} />
                 </label>
@@ -397,6 +433,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
                   {mias.has(p.id) && <span data-testid="la-revisaste"> · la revisaste vos: la publica el dueño</span>}
                   {' ›'}
                 </span>
+                {p.estado === 'enviada' && trabaPropia(p) && (
+                  <span data-testid={`traba-${p.id}`} style={{ display: 'block', fontSize: '0.75rem', marginTop: 2, color: 'var(--c-oro-texto)' }}>{TRABA_TXT[trabaPropia(p)!]}.</span>
+                )}
                 {p.estado === 'enviada' && llevaTexto(marcas.lleva.get(p.id)) !== '' && (
                   <span data-testid={`lleva-${p.id}`} style={{ display: 'block', fontSize: '0.75rem', marginTop: 2, color: marcas.lleva.get(p.id)!.faltan.length > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>
                     {llevaTexto(marcas.lleva.get(p.id))}.
@@ -406,6 +445,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
             </div>
             {abierta === p.id && (
               <Detalle p={p} lleva={llevaDe(p)} puede={puede} ocupado={ocupado || sinSenal}
+                onIr={irA} onReleer={() => void cargar()}
                 onPublicar={() => pedirPublicar(conLoQueLleva(grupos.enviada, p).map(q => q.id))} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
             )}
           </li>
@@ -436,9 +476,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
           <div style={{ fontWeight: 600, marginBottom: '0.3rem' }}>Últimos lotes (30 días)</div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {toques.map(g => { const n = g.reduce((t, l) => t + l.publicadas, 0); return (
-              <li key={g[0].id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
+              <li key={g[0].id} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderBottom: '1px solid var(--c-linea)' }}>
                 <span>{cuando(g[0].hechoEn)} · {n === 1 ? '1 ficha' : `${n} fichas`}{g[0].yo ? ' · lo hiciste vos' : ''}</span>
-                <button type="button" style={btn()} disabled={ocupado || sinSenal} onClick={() => void deshacer(g.map(l => l.id))}>Deshacer</button>
+                {botonDeshacer(g.map(l => l.id))}
               </li>
             )})}
           </ul>
@@ -448,8 +488,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   )
 }
 
-function Detalle({ p, lleva, puede, ocupado, onPublicar, onDevolver, onSacar }: {
+function Detalle({ p, lleva, puede, ocupado, onIr, onReleer, onPublicar, onDevolver, onSacar }: {
   p: Propuesta; /** Sus preparaciones sin publicar: las que salen con ella y las que faltan. */ lleva: { van: string[]; faltan: Falta[] }; puede: boolean; ocupado: boolean
+  /** Ir a completar una preparación que falta. */ onIr: (receta: string) => void; onReleer: () => void
   onPublicar: () => void; onDevolver: (motivo: string) => void; onSacar: () => void
 }) {
   const [devolviendo, setDevolviendo] = useState(false)
@@ -458,6 +499,7 @@ function Detalle({ p, lleva, puede, ocupado, onPublicar, onDevolver, onSacar }: 
   const filas = comparar(p)
   const marca: Record<string, string> = { nueva: '← la agregó', sacada: '← la sacó', cambio: '← la cambió', igual: '' }
   const enviada = p.estado === 'enviada'
+  const traba = trabaPropia(p)
   return (
     <div data-testid="propuesta-detalle" style={{ padding: '0 0 0.9rem 0.25rem', fontSize: '0.82rem', lineHeight: 1.45 }}>
       <div style={{ color: 'var(--c-gris)', fontSize: '0.75rem', marginBottom: '0.4rem' }}>
@@ -511,13 +553,24 @@ function Detalle({ p, lleva, puede, ocupado, onPublicar, onDevolver, onSacar }: 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
           <button type="button" style={btn()} disabled={ocupado} onClick={() => setDevolviendo(true)}>Devolver a {p.quien ?? 'el jefe'}</button>
           {pideSacarDeUso(p) && <button type="button" style={btn()} disabled={ocupado} onClick={() => setConfirmarSacar(true)}>Sacar de uso</button>}
-          {esPublicable(p) && <button type="button" style={btn(true)} disabled={ocupado || lleva.faltan.length > 0} onClick={onPublicar}>{lleva.van.length === 0 || lleva.faltan.length > 0 ? 'Publicar' : lleva.van.length === 1 ? 'Publicar con su preparación' : 'Publicar con sus preparaciones'}</button>}
+          {esPublicable(p) && <button type="button" style={btn(true)} disabled={ocupado || traba !== null || lleva.faltan.length > 0} onClick={onPublicar}>{lleva.van.length === 0 || lleva.faltan.length > 0 ? 'Publicar' : lleva.van.length === 1 ? 'Publicar con su preparación' : 'Publicar con sus preparaciones'}</button>}
         </div>
+      )}
+      {puede && enviada && traba && !devolviendo && (
+        <p data-testid="detalle-traba" style={{ fontSize: '0.75rem', color: 'var(--c-oro-texto)', margin: '0.4rem 0 0' }}>
+          Todavía no se puede publicar. {TRABA_TXT[traba]}.
+          {traba === 'ilegible' && <> <button type="button" style={btn()} disabled={ocupado} onClick={onReleer}>Volver a leer</button></>}
+        </p>
       )}
       {puede && enviada && esPublicable(p) && !devolviendo && !confirmarSacar && llevaTexto(lleva) !== '' && (
         <p data-testid="detalle-lleva" style={{ fontSize: '0.75rem', color: lleva.faltan.length > 0 ? 'var(--c-oro-texto)' : 'var(--c-gris)', margin: '0.4rem 0 0' }}>
           {lleva.faltan.length > 0 ? `Todavía no se puede publicar. ${llevaTexto(lleva)}.` : `${llevaTexto(lleva)}.`}
         </p>
+      )}
+      {puede && enviada && esPublicable(p) && !devolviendo && !confirmarSacar && lleva.faltan.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.4rem' }}>
+          {lleva.faltan.map(f => <button key={f.receta} type="button" style={btn()} onClick={() => onIr(f.receta)}>Ir a «{f.nombre}»</button>)}
+        </div>
       )}
       {puede && enviada && !esPublicable(p) && !devolviendo && !confirmarSacar && (
         <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>

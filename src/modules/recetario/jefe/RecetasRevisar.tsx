@@ -34,7 +34,7 @@ import {
   sello, textoCantidad, TEXTO_ACCION, vaEn,
 } from './revisionLocal'
 import { hayPrioridad, minutos, ordenPorPlato, platosCompletos, POR_TANDA, sumar, tandaDe } from './tandaHoy'
-import { deEstacion, ESTACIONES, NOMBRE_ESTACION, otraEstacion, sinEstacion, type Estacion } from './estaciones'
+import { deEstacion, ESTACIONES, estacionDe, NOMBRE_ESTACION, otraEstacion, sinEstacion, type Estacion } from './estaciones'
 import type { BaseInsumo, UnidadReceta } from '../logica/unidades'
 import './recetasJefe.css'
 
@@ -72,7 +72,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   // elegir quién revisa vuelve a leer; tomar el último jefe guardado (sin señal) no
   const sinRecargar = useRef(false)
   const setJefe = (j: string | null) => { sinRecargar.current = false; setJefeEstado(j) }
-  const setJefeSinRecargar = (j: string) => { sinRecargar.current = true; setJefeEstado(j) }
+  const setJefeSinRecargar = (j: string | null) => { sinRecargar.current = true; setJefeEstado(j) }
   const [eligiendo, setEligiendo] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
   const [pestana, setPestana] = useState<Pestana>('por_revisar')
@@ -88,6 +88,9 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   // si el aparato no guarda, vale mientras la pantalla esté abierta y la próxima vez se vuelve a preguntar
   const [estacion, setEstacion] = useState<Estacion | null>(() => (area === 'cocina' ? leerEstacion(donde) : null))
   const elegirEstacion = (e: Estacion) => {
+    // con más de un jefe, quien cambia de estación suele ser otra persona: se pregunta quién revisa (con los jefes que la
+    // tablet ya tiene, así también sin señal), para que lo suyo no salga a nombre del anterior
+    if (estacion && fuente.modo === 'aparato' && (datos?.jefes.length ?? 0) > 1) { setJefeSinRecargar(null); setEligiendo(true) }
     guardarEstacion(donde, e); setEstacion(e)
     setNota(null); setToda(false); setVerAparte(false); setBusca(''); setPestana('por_revisar')
   }
@@ -156,7 +159,8 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   const tandaTxt = JSON.stringify(tanda)
   useEffect(() => { if (tanda.ids.length > 0) guardarTanda(donde, deQuien, JSON.parse(tandaTxt)) }, [donde, deQuien, tandaTxt, tanda.ids.length])
 
-  const titulo = `Recetas de ${NOMBRE_AREA[area]}`
+  const lugar = estacion ? NOMBRE_ESTACION[estacion] : NOMBRE_AREA[area]
+  const titulo = `Recetas de ${lugar}`
   if (error) return (
     <section className="cnt est cnt-paso rj" data-testid="rj-error">
       <h2 className="cnt-titulo">{titulo}</h2>
@@ -185,7 +189,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         <p className="cnt-nota">Revisás cada receta una vez: tocás solo lo que está distinto y mandás «Así lo hacemos». El dueño la publica. Solo el jefe de {NOMBRE_AREA[area]} revisa las recetas.</p>
         <h3 className="cnt-subtitulo">¿Quién revisa?</h3>
         <div className="cnt-opciones nombres">
-          {datos.jefes.map(j => <button key={j.id} type="button" className="cnt-opcion" onClick={() => { setJefe(j.id); setEligiendo(false); setDatos(null) }}>{j.nombre}</button>)}
+          {datos.jefes.map(j => <button key={j.id} type="button" className="cnt-opcion" onClick={() => { if (estacion) guardarUltimoJefe(donde, j.id); setJefe(j.id); setEligiendo(false); setDatos(null) }}>{j.nombre}</button>)}
         </div>
         <div className="cnt-pie"><button type="button" className="cnt-accion texto" onClick={onSalir}>Volver</button></div>
       </section>
@@ -219,7 +223,6 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
   )
 
   const quien = datos.jefes.find(j => j.id === jefe)?.nombre
-  const lugar = estacion ? NOMBRE_ESTACION[estacion] : NOMBRE_AREA[area]
   const revisadas = fichas.length - falta.length
   const platos = platosCompletos(fichas, id => estados.get(id))
   const buscada = busca.trim().toLowerCase()
@@ -254,7 +257,8 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     const n = !g && sinEscribir(f) ? null : faltan(rev, f.tipo === 'preparacion')
     const pendiente: Pendiente = r.tipo === 'conflicto' ? 'conflicto' : r.tipo !== 'local' ? null
       : g?.estado === 'sin_enviar' ? (g.porSenal ? 'sin_senal' : 'sin_enviar') : 'corregida'
-    const est = estadoTexto(f, n, pendiente)
+    // en Cocina, lo mismo que cuenta el botón de la otra estación («N sin enviar»)
+    const est = estacion && pendiente === 'corregida' ? `Corregida, sin enviar${n ? ` · ${textoFaltan(n)}` : ''}` : estadoTexto(f, n, pendiente)
     const tipo = estacion && sinEstacion(f) ? `${TIPO[f.tipo]} · sin estación` : TIPO[f.tipo]
     const sub = f.ventaPct > 0 ? `${tipo} · destraba el ${pct(f.ventaPct)} de la venta` : tipo
     return (
@@ -270,7 +274,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     <section className="cnt est cnt-paso rj" data-testid="rj-lista">
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onSalir}>{volver}</button>
-        <h2 className="cnt-titulo">Recetas de {lugar}</h2>
+        <h2 className="cnt-titulo">{titulo}</h2>
         {quien && <span className="cnt-quien">Revisa: <strong>{quien}</strong>{datos.jefes.length > 1 && <> <button type="button" className="cnt-link" onClick={() => { setJefe(null); setDatos(null); setVuelta(v => v + 1) }}>Cambiar</button></>}</span>}
       </header>
       {estacion && (
@@ -494,7 +498,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     <>
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onVolver}>‹ Recetas</button>
-        <h2 className="cnt-titulo" data-testid="rj-ficha-nombre">{f.nombre} · {TIPO[f.tipo]} de {NOMBRE_AREA[area]}</h2>
+        <h2 className="cnt-titulo" data-testid="rj-ficha-nombre">{f.nombre} · {TIPO[f.tipo]} de {area === 'cocina' ? NOMBRE_ESTACION[estacionDe(f)] : NOMBRE_AREA[area]}</h2>
         <span className="rj-fila-estado" data-testid="rj-ficha-estado">{r.tipo === 'conflicto' ? 'Cambió' : r.tipo === 'enviada' || (!g && f.estado === 'enviada') ? 'Enviada' : f.estado === 'publicada' && !editando ? 'Publicada' : g?.estado === 'sin_enviar' && !ocupado ? 'Sin enviar' : textoFaltan(nFaltan)}</span>
       </header>
       {r.tipo === 'enviada' && <p className="cnt-nota" data-testid="rj-ya-enviada">Ya la enviaste{g?.accion !== 'asi_lo_hacemos' ? `: «${TEXTO_ACCION[g!.accion]}»` : ''}. Si cambiás algo, hay que volver a enviarla.</p>}

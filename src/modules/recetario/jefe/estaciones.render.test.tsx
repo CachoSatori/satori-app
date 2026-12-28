@@ -84,6 +84,85 @@ describe('cada estación ve solo las suyas', () => {
   })
 })
 
+it('al cambiar de estación se vuelve a «Por revisar» y a las 5 de hoy, sin lo buscado ni lo desplegado', async () => {
+  const vacia = { tipo: 'preparacion', estado: 'sin_escribir', fuente_version: null, lineas: [], rinde: null }
+  montar(tablet(servidor292(mundo(MEZCLA, { 14: vacia, 15: vacia })))); await elegir('Cocina')
+  const limpia = (n: string) => {
+    expect(screen.getByRole('button', { name: /^Por revisar/ }).getAttribute('aria-pressed')).toBe('true')
+    expect((screen.getByLabelText('Buscar receta') as HTMLInputElement).value).toBe('')
+    expect(within(screen.getByTestId('rj-hoy')).getAllByTestId('rj-fila')).toHaveLength(5)
+    expect(nombres().every(x => x!.endsWith(n))).toBe(true)
+  }
+  await u.click(screen.getByTestId('rj-toda')); expect(nombres()).toHaveLength(8)
+  await u.click(boton(/^Sushi$/)); limpia('sushi')
+  await u.click(screen.getByRole('button', { name: /^Enviadas/ }))
+  await u.click(boton(/^Cocina$/)); limpia('cocina')
+  await u.type(screen.getByLabelText('Buscar receta'), 'o')
+  await u.click(boton(/^Sushi$/)); limpia('sushi')
+  await u.click(screen.getByTestId('rj-ver-aparte')); expect(nombres()).toHaveLength(6)
+  await u.click(boton(/^Cocina$/)); limpia('cocina')
+})
+
+describe('quién revisa al cambiar de estación', () => {
+  const dos = (areas = MEZCLA) => ({ ...mundo(areas), jefes: [{ id: ID(1), nombre: 'Ana P.' }, { id: ID(2), nombre: 'Beto R.' }] })
+  const soy = async (n: string) => { await screen.findByText('¿Quién revisa?'); await u.click(screen.getByRole('button', { name: n })) }
+  it('con dos jefes pregunta antes de mostrar la lista, y lo enviado queda a nombre de quien contestó', async () => {
+    const S = servidor292(dos()); montar(tablet(S))
+    await soy('Ana P.'); await elegir('Cocina')   // la primera vez recién dijo quién es: no repite
+    await screen.findByTestId('rj-lista')
+    await u.click(boton(/^Sushi$/))
+    expect(screen.queryByTestId('rj-lista')).toBeNull()
+    expect(nombres()).toEqual([])
+    await soy('Beto R.')
+    await screen.findByTestId('rj-lista')
+    expect(nombres()[0]).toBe('01 sushi')
+    expect(screen.getByText(/^Revisa:/).textContent).toMatch(/Beto R\./)
+    await u.click(screen.getAllByTestId('rj-fila')[0]); await enviar(S)
+    expect(S.abierta(ID(1001))?.empezo).toBe('Beto R.')
+  })
+  it('«Pasar a Cocina» también pregunta', async () => {
+    const S = servidor292(dos(['cocina', 'sushi'])); S.poner(ID(1001), 'enviada')
+    montar(tablet(S)); await soy('Ana P.'); await elegir('Sushi')
+    await u.click(await screen.findByTestId('rj-pasar'))
+    await soy('Beto R.'); await screen.findByTestId('rj-lista')
+    expect(nombres()).toEqual(['00 cocina'])
+  })
+  it('sin señal también pregunta, con los jefes guardados; al reabrir sin señal sigue siendo quien contestó', async () => {
+    const S = servidor292(dos()); const t = tablet(S)
+    montar(t); await soy('Ana P.'); await elegir('Cocina'); await screen.findByTestId('rj-lista')
+    t.senal = 'sin'
+    montar(t); await screen.findByText(/es la lista guardada/)
+    await u.click(boton(/^Sushi$/)); await soy('Beto R.')
+    await screen.findByTestId('rj-lista')
+    montar(t); await screen.findByTestId('rj-lista')
+    expect(screen.getByText(/^Revisa:/).textContent).toMatch(/Beto R\./)
+    t.senal = 'bien'
+    await u.click(screen.getAllByTestId('rj-fila')[0]); await enviar(S)
+    expect(S.abierta(ID(1001))?.empezo).toBe('Beto R.')
+  })
+  it('con un solo jefe no pregunta nada', async () => {
+    montar(tablet(servidor292(mundo(MEZCLA)))); await elegir('Cocina')
+    await u.click(boton(/^Sushi$/))
+    expect(screen.queryByTestId('rj-quien')).toBeNull()
+    expect(nombres()[0]).toBe('01 sushi')
+  })
+})
+
+it('corregida sin tocar «Enviar»: la fila dice lo mismo que cuenta el botón; la ficha de Sushi se titula de Sushi', async () => {
+  montar(tablet(servidor292(mundo(MEZCLA)))); await elegir('Sushi')
+  await u.click(screen.getAllByTestId('rj-fila')[0])
+  expect(screen.getByTestId('rj-ficha-nombre').textContent).toBe('01 sushi · plato de Sushi')
+  await u.click(screen.getAllByTestId('rj-linea')[0])
+  await u.click(screen.getByRole('button', { name: 'No lleva' }))
+  await u.click(screen.getByRole('button', { name: '‹ Recetas' }))
+  await screen.findByTestId('rj-lista')
+  expect(screen.getAllByTestId('rj-fila')[0].textContent).toMatch(/Corregida, sin enviar ›$/)
+  await u.click(boton(/^Cocina$/))
+  expect(boton(/^Sushi · 1 sin enviar$/)).toBeTruthy()
+  await u.click(screen.getAllByTestId('rj-fila')[0])
+  expect(screen.getByTestId('rj-ficha-nombre').textContent).toBe('00 cocina · plato de Cocina')
+})
+
 describe('no se pierde ninguna', () => {
   it('sin estación o con una que no se reconoce: sale en Cocina, marcada; la suma de las dos es el total', async () => {
     const areas = ['cocina', 'sushi', null, '', 'postres', 'sushi', 'barra']

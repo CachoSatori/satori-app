@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Inventario → 📨 Facturas electrónicas (compras F1): la pantalla de control muestra la última ingesta (en rojo si pasa
 // de 6 h), lo de hoy, lo que quedó para revisar y los errores; si la base dice 42501, lo dice sin inventar números.
-// La pestaña solo aparece para owner y contador. Datos ficticios.
+// Desde el 28-dic es la parte de arriba de «Facturas», solo para owner y contador (Pendientes.render.test.tsx). Datos ficticios.
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { todayCR } from '../../shared/utils'
@@ -9,16 +9,6 @@ import { todayCR } from '../../shared/utils'
 const H = vi.hoisted(() => ({ resultado: null as unknown }))
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/feIngesta', () => ({ getResumenIngesta: vi.fn(async () => H.resultado) }))
-// mig 203: la sección «Emisores por confirmar» tiene su propia prueba (InvFeEmisores.render.test.tsx)
-vi.mock('../../shared/api/feEmisores', () => ({
-  getEmisoresPendientes: vi.fn(async () => ({ ok: true, data: [] })), getEmisoresConocidos: vi.fn(async () => ({ ok: true, data: [] })),
-  recordarEmisor: vi.fn(), desactivarEmisor: vi.fn(),
-}))
-// mig 242: «Comprobantes sin receptor» tiene su propia prueba (InvFeSinReceptor.render.test.tsx)
-vi.mock('../../shared/api/feSinReceptor', () => ({
-  getSinReceptor: vi.fn(async () => ({ ok: true, data: { rol: 'owner', emisores: [], cuentas: [], locales: [] } })),
-  aceptarSinReceptor: vi.fn(), quitarSinReceptor: vi.fn(),
-}))
 
 import InvFacturasFe from './InvFacturasFe'
 
@@ -62,7 +52,7 @@ describe('InvFacturasFe', () => {
   it('sin ingesta hace más de 6 h: en rojo, con el aviso', async () => {
     H.resultado = { ok: true, resumen: { latidos: [{ fuente: 'santa-teresa', ultimo_en: hace(7 * 60) }], dias: [], revisar: [], errores: [], ultima: hace(7 * 60) } }
     render(<InvFacturasFe />)
-    expect(await screen.findByText('Revisar el script del correo')).toBeTruthy()
+    expect(await screen.findByText(/Revisar el script del correo/)).toBeTruthy()
     expect(screen.getByTestId('fe-ultima').className).toContain('red')
   })
   it('sin permiso: muestra el mensaje y ningún número', async () => {
@@ -71,13 +61,10 @@ describe('InvFacturasFe', () => {
     expect(await screen.findByText('Solo el owner y el contador ven esta pantalla.')).toBeTruthy()
     expect(screen.queryByText(/nuevas/)).toBeNull()
   })
-})
-
-describe('pestaña en Inventario', () => {
-  it('solo owner y contador la tienen', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    const fuente = readFileSync(join(__dirname, 'InventarioModule.tsx'), 'utf8')
-    expect(fuente).toMatch(/\{ id: 'fe',\s+label: '📨 Facturas electrónicas', roles: \['owner','contador'\] \}/)
+  it('si la ingesta no se pudo leer, lo de adentro (las cifras del cruce) se ve igual', async () => {
+    H.resultado = { ok: false, error: 'No se pudo leer la ingesta.' }
+    render(<InvFacturasFe><p>cifras del cruce</p></InvFacturasFe>)
+    expect(await screen.findByText('No se pudo leer la ingesta.')).toBeTruthy()
+    expect(screen.getByText('cifras del cruce')).toBeTruthy()
   })
 })

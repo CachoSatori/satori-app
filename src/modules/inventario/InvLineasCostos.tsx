@@ -33,17 +33,16 @@
  *    de `inv_costos` (`conContenido`): la guarda compara contra el contenido real, no contra el nombre.
  * Nada de esta pantalla toca la Caja, la Bandeja ni las facturas.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import {
-  aplicarReglasFoto, avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
-  getContenidoPendientes, getCostos, resolverLinea, servicioProductoRevisado, sincronizarCompras,
+  avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, descartarMovimiento, factorSoloCompra, resolverLinea, servicioProductoRevisado,
 } from '../../shared/api/invCompras'
-import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
+import { puedeCorregir } from '../../shared/fe/completarContenido'
 import InvCompletarContenido from './InvCompletarContenido'
-import { getLocalesCorreo } from '../../shared/api/locales'
+import { useLineasCostos, type Correr, type LineasCostos } from './useLineasCostos'
 import {
-  conContenido, costoTexto, separarCambios, TEXTO_CAMBIO_CHICO, textoAvisoProveedor, TOPE_COSTO_CRC, UNIDAD_TEXTO,
-  type AConfirmar, type AvisoPrecio, type AvisoReglaFoto, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
+  costoTexto, parsearCola, separarCambios, TEXTO_CAMBIO_CHICO, textoAvisoProveedor, TOPE_COSTO_CRC, UNIDAD_TEXTO,
+  type AConfirmar, type AvisoPrecio, type AvisoReglaFoto, type Cola, type CuentaPl, type FotoCola, type ProductoCat,
   type ReglaFoto, type ServicioAProducto,
 } from '../../shared/fe/costos'
 import { cuentasDeGasto, DIAS_FOTOS, fotosDeCostos } from '../../shared/fe/porFactura'
@@ -56,6 +55,7 @@ import FichaProducto from './FichaProducto'
 import NombreProducto from './NombreProducto'
 import PreguntaMiles from './PreguntaMiles'
 import AvisoGuarda from './AvisoGuarda'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi, todayCR } from '../../shared/utils'
@@ -73,112 +73,32 @@ const TOPE_CANTIDAD = 100_000
 const TOPE_TIPO_CAMBIO = 2_000
 const TOPE_FACTOR = 100_000
 
-// pieza 4: la lista de contenido nunca frena el resto de la pantalla (si falla, sin franja)
-async function leerPendientes(): Promise<Awaited<ReturnType<typeof getContenidoPendientes>>> {
-  try { return await getContenidoPendientes(null) } catch { return { ok: false, error: 'No se pudo leer la lista de contenido.' } }
-}
-
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
+const COLA_VACIA = parsearCola({})
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as keyof typeof UNIDAD_TEXTO] : (u ?? ''))
 
-type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<boolean>
-
-
 export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
-  const [cola, setCola] = useState<Cola | null>(null)
-  const [costos, setCostos] = useState<CostoProducto[]>([])
-  const [avisos, setAvisos] = useState<AvisoPrecio[]>([])
-  const [locales, setLocales] = useState<{ id: string; name: string }[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [aviso, setAviso] = useState<string | null>(null)
-  const [ocupado, setOcupado] = useState<string | null>(null)
+  return <LineasVista d={useLineasCostos(rol)} rol={rol} />
+}
+
+/** Una parte de la pantalla, para «Pendientes», «Productos» y «Controles» (28-dic). Sin `solo`, la pantalla de siempre. */
+export type ParteLineas = 'lineas' | 'precios' | 'contenido' | 'productos' | 'servicios'
+export function LineasVista({ d, rol, solo }: { d: LineasCostos; rol: string; solo?: ParteLineas }) {
+  const { costos, avisos, error, aviso, setAviso, ocupado, pendientes, pendientesFallo, completa, cargar, correr, marcarVistos, cambioContenido,
+    reintentarPendientes, productos, sinContenido, locNombre, ultimoDe } = d
   const [verAnteriores, setVerAnteriores] = useState(false)
   const [verHistorico, setVerHistorico] = useState(false)
-  const [vista, setVista] = useState<'factura' | 'productos'>('factura')
-  // pieza 4: la lista «Completar contenido» (null: el rol no la ve o la base no la pudo leer → sin franja)
-  const [pendientes, setPendientes] = useState<Pendientes | null>(null)
-  // ronda 2: la lista no se pudo leer → la franja lo dice («Reintentar») y la ficha no afirma nada del contenido vacío
-  const [pendientesFallo, setPendientesFallo] = useState(false)
-  const [verContenido, setVerContenido] = useState(false)
+  const [vista, setVista] = useState<'factura' | 'productos'>(solo === 'productos' ? 'productos' : 'factura')
+  const [verContenido, setVerContenido] = useState(solo === 'contenido')
   const [abrirProducto, setAbrirProducto] = useState<string | null>(null)
   const [filtroSinPrecio, setFiltroSinPrecio] = useState(false)   // entrar a «Productos» con «Solo sin precio» marcado
   const [verChicos, setVerChicos] = useState(false)
-  const completa = puedeCompletar(rol)
 
-  const leer = useCallback(async (sincronizar: boolean) => {
-    // aplicar lo aprendido a las facturas que llegaron (idempotente); si falla, igual se lee lo que hay
-    const s = sincronizar ? await sincronizarCompras(null) : null
-    // 262: las reglas por proveedor resuelven las fotos que llegaron (idempotente); si falla, igual se lee lo que hay
-    const rf = sincronizar ? await aplicarReglasFoto(null) : null
-    const [c, k, a, l, pc] = await Promise.all([getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => []),
-      completa ? leerPendientes() : Promise.resolve(null)])
-    return { s, rf, c, k, a, l, pc }
-  }, [completa])
-  const aplicar = useCallback((r: Awaited<ReturnType<typeof leer>>) => {
-    if (!r.c.ok) { setError(r.c.error); return }
-    setError(null)
-    setCola(r.c.data)
-    if (r.k.ok) setCostos(r.k.data.productos)
-    if (r.a.ok) setAvisos(r.a.data)
-    setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
-    setPendientes(r.pc && r.pc.ok ? r.pc.data : null)
-    setPendientesFallo(r.pc === null ? false : !r.pc.ok)
-    if (r.s && !r.s.ok) setAviso(r.s.error)
-    else if (r.rf && !r.rf.ok) setAviso(r.rf.error)
-  }, [])
-  const cargar = useCallback((sincronizar = false) => { void leer(sincronizar).then(aplicar) }, [leer, aplicar])
-  useEffect(() => {
-    let vivo = true
-    void leer(true).then(r => { if (vivo) aplicar(r) })
-    return () => { vivo = false }
-  }, [leer, aplicar])
-
-  const correr: Correr = useCallback(async (clave, accion, listo) => {
-    setOcupado(clave); setAviso(null)
-    const r = await accion()
-    setOcupado(null)
-    setAviso(r.ok ? listo : (r as { error: string }).error)
-    if (r.ok) cargar(false)
-    return r.ok
-  }, [cargar])
-
-  // 27-dic: «Marcar vistos» los chicos, por el mismo camino que «Visto» (208), en fila. Si uno falla, para y dice cuántos quedaron
-  const marcarVistos = useCallback(async (chicos: AvisoPrecio[]) => {
-    if (!window.confirm(`¿Marcar como vistos los ${chicos.length} cambios de precio de la lista?\n\nVale para todos: dejan de salirle también al dueño, al contador y al encargado. No se puede deshacer. No cambia ningún costo; queda con tu nombre y la hora.`)) return
-    setOcupado('vistos'); setAviso(null)
-    let hechos = 0
-    let falla: string | null = null
-    for (const a of chicos) {
-      const r = await avisoVisto(a.movimiento_id)
-      if (!r.ok) { falla = r.error; break }
-      hechos += 1
-    }
-    setOcupado(null)
-    setAviso(falla === null ? `Listo: ${hechos} marcados como vistos.` : `Se marcaron ${hechos} de ${chicos.length}; los demás siguen en la lista. ${falla}`)
-    if (hechos > 0) cargar(false)
-  }, [cargar])
-
-  // pieza 4: después de un toque en «Completar contenido», solo la lista y los costos (no toda la pantalla)
-  // ronda 2: un toque cambia el ítem en el lugar (no se vuelve a bajar la lista entera); los costos sí se releen
-  const cambioContenido = useCallback((c: CambioContenido) => {
-    setPendientes(p => (p ? aplicarCambio(p, c) : p))
-    void getCostos(null).then(k => { if (k.ok) setCostos(k.data.productos) })
-  }, [])
-  const reintentarPendientes = useCallback(() => {
-    void leerPendientes().then(pc => {
-      setPendientesFallo(!pc?.ok)
-      setPendientes(pc?.ok ? pc.data : null)
-    })
-  }, [])
-
-  // residual de 312/314: el catálogo de la cola con el contenido real de cada artículo (de inv_costos)
-  const productos = useMemo(() => conContenido(cola?.productos ?? [], costos), [cola, costos])
-  const sinContenido = useMemo(() => new Set((pendientes?.productos ?? []).map(p => p.id)), [pendientes])
-  const locNombre = useMemo(() => new Map(locales.map(l => [l.id, l.name])), [locales])
-  const ultimoDe = useMemo(() => new Map(costos.map(p => [p.id, p.ultimo])), [costos])
-
+  // los precios y el contenido no salen de la cola: si ella falló, igual se pueden mirar
+  const sinCola = solo === 'precios' || solo === 'contenido'
+  const cola = d.cola ?? (sinCola && d.listo ? COLA_VACIA : null)
   if (!cola && !error) return <div style={{ padding: '2rem', textAlign: 'center', opacity: 0.5 }}>Cargando…</div>
-  if (error) return <div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>
+  if (error && !sinCola) return <div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>
   if (!cola) return null
 
   const multilocal = new Set([...costos.map(p => p.location_id), ...cola.grupos.map(g => g.location_id), ...cola.productos.map(p => p.location_id)]).size > 1
@@ -232,41 +152,18 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       : <p role="alert">Este producto no está en el catálogo que podés ver. <button className="tips-btn-ghost" onClick={volver}>Volver</button></p>
   }
 
-  return (
-    <ConFicha ficha={ficha}>
-    <div className="vt-section">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div className="vt-sl" style={{ margin: 0 }}>🧮 Líneas y costos · factura → producto o cuenta</div>
-        <button className="vt-range-btn" onClick={() => cargar(true)} disabled={!!ocupado}>Actualizar</button>
-      </div>
-      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
-        Costos sin IVA. Referencia = promedio de 90 días; el último va al lado. Nada de esta pantalla toca la Caja ni la Bandeja.
-      </p>
-      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
-
-      {/* ── Por factura (v2 Fase 0) · Productos (corregir una asociación ya aceptada) ── */}
-      <div className="vt-nav-tabs" role="tablist" aria-label="Vista de líneas" style={{ marginTop: '0.5rem' }}>
-        {(['factura', 'productos'] as const).map(v => (
-          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => { setVista(v); setAbrirProducto(null); setFiltroSinPrecio(false) }}>
-            {v === 'factura' ? 'Por factura' : 'Productos'}
-          </button>
-        ))}
-      </div>
-      {vista === 'productos' ? (
-        <>
-          {contenido}
-          <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
-          <InvProductos key={`${abrirProducto ?? ''}|${filtroSinPrecio}`} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
-            abrir={abrirProducto} soloSinPrecio={filtroSinPrecio} sinContenido={completa && pendientes ? sinContenido : null} contenidoSinComprobar={completa && !pendientes} onHecho={() => cargar(false)} />
-        </>
-      ) : (
-        <>
+  // los bloques, uno por uno: la pantalla vieja los pone todos; «Pendientes» y «Controles», el suyo
+  const facturas = (
+    <>
       <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
         onHecho={() => cargar(false)} rol={cola.rol || rol} gastosEmisor={cola.gastos_emisor} costos={costos} />
       {cola.historico.length > 0 && (
         <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
       )}
-
+    </>
+  )
+  const aConfirmar = (
+    <>
       {/* ── Factor a confirmar ── */}
       {cola.a_confirmar.length > 0 && (
         <>
@@ -274,7 +171,10 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
           {cola.a_confirmar.map(m => <AConfirmarCard key={m.id} m={m} local={local(m.location_id)} decide={COSTO_A_MANO.includes(rol)} ocupado={!!ocupado} correr={correr} />)}
         </>
       )}
-
+    </>
+  )
+  const precios = (
+    <>
       {/* ── Avisos de precio, por plata; los chicos, plegados ── */}
       {avisos.length > 0 && (
         <div data-bloque="avisos-precio" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
@@ -298,14 +198,20 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
           )}
         </div>
       )}
-
-      {contenido}
+    </>
+  )
+  const sinPrecioRenglon = (
+    <>
       {sinPrecio.length > 0 && (
         <p data-bloque="sin-precio" style={{ fontSize: '0.85rem', margin: '0 0 0.75rem' }}>
           <span style={{ color: 'var(--c-laca)' }}>{sinPrecio.length} {sinPrecio.length === 1 ? 'producto sin precio' : 'productos sin precio'}.</span>{' '}
           <button className="tips-btn-ghost" onClick={() => { setAbrirProducto(null); setFiltroSinPrecio(true); setVista('productos') }}>Ver sin precio</button>
         </p>
       )}
+    </>
+  )
+  const noEntran = (
+    <>
       {/* 211 (M2): FE sin fecha legible con regla: no entran al costo */}
       {cola.sin_fecha.length > 0 && (
         <p data-bloque="sin-fecha" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
@@ -320,6 +226,10 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
           ({cola.costo_cero.slice(0, 3).map(x => `${x.emisor_nombre ?? x.proveedor} · línea ${x.linea ?? '—'} · factor ${x.factor ?? '—'}`).join('; ')}).
         </p>
       )}
+    </>
+  )
+  const servicios = (
+    <>
       {/* 211 (D11): reglas a producto sobre líneas que Hacienda clasifica como servicio; nada cambia solo */}
       {COSTO_A_MANO.includes(rol) && cola.servicios_producto.length > 0 && (
         <>
@@ -334,13 +244,20 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
           ))}
         </>
       )}
+    </>
+  )
+  const sinCantidad = (
+    <>
       {cola.sin_cantidad.length > 0 && (
         <p style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
           {cola.sin_cantidad.length} línea(s) asociada(s) sin cantidad o monto legible en la factura: no entran al costo
           ({cola.sin_cantidad.slice(0, 3).map(s => `${s.emisor_nombre ?? s.proveedor} · línea ${s.linea ?? '—'}`).join('; ')}).
         </p>
       )}
-
+    </>
+  )
+  const fotosBloque = (
+    <>
       {/* ── Fotos (D4/D5, ronda 2: la 209 ya está): solo «recibo sin FE», últimos 45 días; lo anterior detrás de «Ver anteriores» ── */}
       {(fotos.recientes.length > 0 || fotos.anteriores.length > 0) && (
         <>
@@ -371,10 +288,65 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {fotos.esperanFe > 0 && (
         <p data-bloque="fotos-esperan-fe" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
           {fotos.esperanFe} línea(s) de fotos esperan la factura electrónica del proveedor: no se confirman acá; el costo sale de esa
-          factura cuando llega. Si el proveedor no emite FE, marcalo así en la ficha de «🔗 Cruce de compras» y sus compras pasan a esta lista.
+          factura cuando llega. Si el proveedor no emite FE, marcalo así en Inventario → «Facturas» → «Controles» (ficha de proveedores) y sus compras pasan a esta lista.
         </p>
       )}
+    </>
+  )
+  const catalogo = (
+    <>
+      {contenido}
+      <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
+      <InvProductos key={`${abrirProducto ?? ''}|${filtroSinPrecio}`} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
+        abrir={abrirProducto} soloSinPrecio={filtroSinPrecio} sinContenido={completa && pendientes ? sinContenido : null} contenidoSinComprobar={completa && !pendientes} onHecho={() => cargar(false)} />
+    </>
+  )
 
+  if (solo) {
+    return (
+      <ConFicha ficha={ficha}>
+        {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
+        {solo === 'lineas' && <>{facturas}{aConfirmar}{noEntran}{sinCantidad}{fotosBloque}</>}
+        {solo === 'precios' && precios}
+        {/* «Es otro artículo» abre su ficha: el catálogo, acá mismo */}
+        {solo === 'contenido' && (vista === 'productos' ? catalogo : contenido)}
+        {solo === 'productos' && d.fallas.costos && <ErrorLectura titulo={d.fallas.costos} onReintentar={() => void cargar(false)}>Los costos de abajo pueden faltar o estar viejos.</ErrorLectura>}
+        {solo === 'productos' && <>{!filtroSinPrecio && sinPrecioRenglon}{catalogo}</>}
+        {solo === 'servicios' && servicios}
+      </ConFicha>
+    )
+  }
+  return (
+    <ConFicha ficha={ficha}>
+    <div className="vt-section">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div className="vt-sl" style={{ margin: 0 }}>🧮 Líneas y costos · factura → producto o cuenta</div>
+        <button className="vt-range-btn" onClick={() => cargar(true)} disabled={!!ocupado}>Actualizar</button>
+      </div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
+        Costos sin IVA. Referencia = promedio de 90 días; el último va al lado. Nada de esta pantalla toca la Caja ni la Bandeja.
+      </p>
+      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
+
+      {/* ── Por factura (v2 Fase 0) · Productos (corregir una asociación ya aceptada) ── */}
+      <div className="vt-nav-tabs" role="tablist" aria-label="Vista de líneas" style={{ marginTop: '0.5rem' }}>
+        {(['factura', 'productos'] as const).map(v => (
+          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => { setVista(v); setAbrirProducto(null); setFiltroSinPrecio(false) }}>
+            {v === 'factura' ? 'Por factura' : 'Productos'}
+          </button>
+        ))}
+      </div>
+      {vista === 'productos' ? catalogo : (
+        <>
+          {facturas}
+          {aConfirmar}
+          {precios}
+          {contenido}
+          {sinPrecioRenglon}
+          {noEntran}
+          {servicios}
+          {sinCantidad}
+          {fotosBloque}
         </>
       )}
     </div>

@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
-import { haceCuanto, parsearResumenIngesta } from '../fe/resumenIngesta'
+import { estadoIngesta, haceCuanto, parsearResumenIngesta } from '../fe/resumenIngesta'
 import { parsearFe } from '../fe/parseFe'
 import { xmlFicticio } from '../fe/fixturasFe.testutil'
 
@@ -119,5 +119,16 @@ describe('haceCuanto', () => {
     expect(haceCuanto('2026-11-30T11:59:00Z', ahora)).toEqual({ texto: 'hace 6 h', alerta: true })
     expect(haceCuanto('2026-11-27T18:00:00Z', ahora)).toEqual({ texto: 'hace 3 d', alerta: true })
     expect(haceCuanto(null, ahora)).toEqual({ texto: 'nunca', alerta: true })
+  })
+})
+
+describe('estadoIngesta: manda el latido, no la última factura', () => {
+  const ahora = new Date('2026-12-28T18:00:00Z')
+  const con = (...en: string[]) => estadoIngesta({ latidos: en.map((ultimo_en, i) => ({ fuente: `cuenta-${i}`, ultimo_en })) }, ahora)
+  it('la cuenta más atrasada decide; sin latidos o con uno ilegible, alerta', () => {
+    expect(con('2026-12-28T17:57:00Z')).toEqual({ texto: 'hace 3 min', alerta: false })
+    expect(con('2026-12-28T17:57:00Z', '2026-12-28T09:00:00Z')).toEqual({ texto: 'hace 9 h', alerta: true })
+    expect(con()).toEqual({ texto: 'nunca', alerta: true })
+    expect(con('2026-12-28T17:57:00Z', 'x').alerta).toBe(true)
   })
 })

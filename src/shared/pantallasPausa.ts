@@ -12,7 +12,7 @@
 /** Pestañas de Inventario (`InventarioModule`). `dashboard` es «📊 Stock». */
 export type PestanaInventario =
   | 'dashboard' | 'revision' | 'ingredientes' | 'recetas' | 'consumo' | 'foodcost' | 'movimientos'
-  | 'fe' | 'cruce' | 'costos'
+  | 'pendientes' | 'productos' | 'fe' | 'cruce' | 'costos'
 
 /** Las que la spec pone en pausa (§6 fila 1): Stock, Revisión, Ingredientes, Recetas, Consumo, Food cost, Movimientos. */
 export const PANTALLAS_EN_PAUSA: readonly PestanaInventario[] = Object.freeze([
@@ -76,7 +76,7 @@ export const AVISO_PAUSA_TEXTO =
 
 /** `cruce226`: lo nuevo de PANTALLA del cruce «exacta» (mig 226, PASE-226 §9 opción b): el aviso «exacta, con tu
  *  toque» y el bloque «Pedido repetido» con «Cruzar las dos». */
-/** `cobertura239`: el bloque «📷 Cobertura de fotos» arriba de «🔗 Cruce de compras» (mig 239, fotos sin confirmar
+/** `cobertura239`: el bloque «📷 Cobertura de fotos» arriba de los «Controles» de «Facturas» (y de «🔗 Cruce de compras», mig 239, fotos sin confirmar
  *  pieza 1): medidor solo owner y solo lectura. Apagado, no se muestra (y la base igual responde 42501 a otro rol). */
 /** `recetas280`: el bloque «📝 Recetas · lo que falta» (mig 280) arriba de «Stock y conteos / Ver conteos»: lo que
  *  respondieron los jefes en Satori Conteo, el interruptor de la lista en el aparato y «Actualizar preguntas». Solo owner. */

@@ -69,7 +69,7 @@ export function SinContar({ local, irALugares, irACostos }: {
                   <p><strong>Sin lugar:</strong> {irALugares ? <button type="button" className="cnt-link" onClick={irALugares}>Ubicar productos</button>
                     : 'se ubican en la tablet al contar («+ Agregar a <lugar>») o en «Stock y conteos» → «Lugares», que está en pausa'}.</p>
                   <p><strong>Con lugar, sin contar:</strong> falta su número en el próximo conteo.</p>
-                  <p><strong>No hace falta contarlo:</strong> {irACostos ? <>quitale «Se cuenta en el inventario físico» en <button type="button" className="cnt-link" onClick={irACostos}>Líneas y costos</button> → «Productos» → su ficha</>
+                  <p><strong>No hace falta contarlo:</strong> {irACostos ? <>quitale «Se cuenta en el inventario físico» en <button type="button" className="cnt-link" onClick={irACostos}>Productos</button> → su ficha</>
                     : 'lo cambia el owner o el contador en la ficha del producto'}.</p>
                 </div>
                 <ul className="cons-tarjetas" data-testid="sin-contar-lista">

@@ -118,8 +118,8 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
       await u.click(screen.getByRole('button', { name: 'Consumo' }))
       await u.click(await screen.findByRole('button', { name: 'Ver la lista' }))
       expect(!!screen.queryByRole('button', { name: 'Ubicar productos' })).toBe(ubicar)
-      expect(!!screen.queryByRole('button', { name: 'Líneas y costos' })).toBe(costos)
-      if (costos) { await u.click(screen.getByRole('button', { name: 'Líneas y costos' })); expect(irACostos).toHaveBeenCalledOnce() }
+      expect(!!screen.queryByRole('button', { name: 'Productos' })).toBe(costos)
+      if (costos) { await u.click(screen.getByRole('button', { name: 'Productos' })); expect(irACostos).toHaveBeenCalledOnce() }
       if (ubicar) { await u.click(screen.getByRole('button', { name: 'Ubicar productos' })); expect(screen.queryByTestId('sin-contar')).toBeNull() }
     })
 })

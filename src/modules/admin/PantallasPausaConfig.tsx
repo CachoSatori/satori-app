@@ -48,11 +48,11 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
         no las ve igual. Queda guardado en este navegador.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
-        «{NOVEDADES.cruce226}»: lo nuevo de «🔗 Cruce de compras» para validarlo antes de mostrarlo al equipo (el aviso
+        «{NOVEDADES.cruce226}»: lo nuevo del cruce de compras para validarlo antes de mostrarlo al equipo (el aviso
         «quedó cruzada (exacta…)» y el bloque «Pedido repetido» con «Cruzar las dos»). Prendido lo ves solo vos en ese local.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
-        «{NOVEDADES.cobertura239}»: un medidor de solo lectura arriba de «🔗 Cruce de compras» (cuántas fotos de la Bandeja
+        «{NOVEDADES.cobertura239}»: un medidor de solo lectura en Inventario → «Facturas» → «Controles» (cuántas fotos de la Bandeja
         ya tienen su factura electrónica, por semana). Solo el dueño; prendido lo ves vos en ese local.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>

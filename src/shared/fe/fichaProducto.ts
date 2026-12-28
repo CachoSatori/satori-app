@@ -243,7 +243,7 @@ export function queLeFalta(e: EntradaFalta): Falta[] {
   if (e.inventariable === undefined || e.lugares === undefined) nose('lugar', 'Si tiene lugar de conteo.')
   else if (e.inventariable && e.lugares.length === 0) falta('lugar', 'Un lugar de conteo: hoy no se cuenta en ninguno. Lo pone el jefe en la tablet, al contar («+ Agregar a…»).')
   if (e.comprasAConfirmar === undefined) nose('confirmar', 'Si hay compras a confirmar.')
-  else if (e.comprasAConfirmar > 0) falta('confirmar', `${e.comprasAConfirmar === 1 ? 'Confirmar 1 compra' : `Confirmar ${e.comprasAConfirmar} compras`}: hasta entonces no cuenta para el costo. Se hace en «🧮 Líneas y costos».`)
+  else if (e.comprasAConfirmar > 0) falta('confirmar', `${e.comprasAConfirmar === 1 ? 'Confirmar 1 compra' : `Confirmar ${e.comprasAConfirmar} compras`}: hasta entonces no cuenta para el costo. Se hace en «Pendientes».`)
   // limpieza y descartables, y lo marcado «No va en recetas», no tienen por qué estar en el Recetario
   if (e.categoria !== 'insumos' && !e.noVaEnRecetas) {
     if (e.usos === undefined) nose('ligar', 'Si algún ingrediente del Recetario se hace con esto.')

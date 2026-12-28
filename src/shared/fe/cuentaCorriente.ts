@@ -233,7 +233,7 @@ export const MOTIVOS_A_REVISAR: Record<string, TextoMotivo> = {
   },
   total_nulo: {
     texto: 'Una factura o nota vino sin total',
-    queHacer: 'Abrí el comprobante en «Facturas electrónicas» y revisá si se leyó bien.',
+    queHacer: 'Buscá el comprobante en Inventario → «Facturas» → «Controles» y revisá si se leyó bien.',
   },
   pago_sin_fecha_factura: {
     texto: 'Un pago no tiene la foto de su factura con fecha',

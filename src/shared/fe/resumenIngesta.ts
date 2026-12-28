@@ -43,3 +43,14 @@ export function haceCuanto(iso: string | null, ahora: Date): { texto: string; al
   const texto = min < 60 ? `hace ${min} min` : min < 48 * 60 ? `hace ${Math.floor(min / 60)} h` : `hace ${Math.floor(min / 1440)} d`
   return { texto, alerta: ms > HORAS_ALERTA_LATIDO * 3_600_000 }
 }
+
+/**
+ * ¿Están entrando las facturas? Lo dice el latido de cada cuenta de correo (el script lo manda en cada corrida, haya o no facturas), no la
+ * última factura: en un día tranquilo pasan horas sin que llegue ninguna y no hay nada roto. Con varias cuentas manda la más atrasada:
+ * si una se cayó, faltan las suyas. Sin ningún latido, nunca corrió.
+ */
+export function estadoIngesta(r: Pick<ResumenIngesta, 'latidos'>, ahora: Date): { texto: string; alerta: boolean } {
+  const en = r.latidos.map(l => l.ultimo_en)
+  const ilegible = en.find(x => !Number.isFinite(Date.parse(x)))
+  return haceCuanto(ilegible ?? en.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null, ahora)
+}

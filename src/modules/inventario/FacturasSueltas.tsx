@@ -128,7 +128,7 @@ export default function FacturasSueltas() {
             <p style={GRIS}>
               Facturas electrónicas emitidas desde el {lista.desde ? fmtDate(lista.desde) : '—'} que todavía no tienen foto en la
               Bandeja ni pago unido, o que son de un emisor que no conocemos. Las de un proveedor que se paga sin factura física
-              aparecen solo si pasan sus días sin pago unido. Lo anterior sigue en Inventario → «🔗 Cruce de compras».
+              aparecen solo si pasan sus días sin pago unido. Lo anterior sigue en Inventario → «Pendientes».
             </p>
             {lista.abiertas.length === 0 && <p style={{ fontSize: '0.9rem' }}>No hay facturas sueltas en este local.</p>}
             {agrupar(lista.abiertas).map(g => (

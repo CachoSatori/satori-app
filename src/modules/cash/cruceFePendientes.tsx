@@ -113,7 +113,7 @@ export function SugerenciaGrupo({ pago, conc, exactas = null }: {
   if (s.tipo === 'varias') {
     return (
       <div data-sugerencia-grupo="varias" style={{ fontSize: '0.68rem', color: 'var(--c-azul)', marginTop: 2 }}>
-        Varias combinaciones de facturas electrónicas calzan con este pago: revisalo en Inventario → 🔗 Cruce de compras.
+        Varias combinaciones de facturas electrónicas calzan con este pago: revisalo en Inventario → «Facturas» → «Controles».
       </div>
     )
   }

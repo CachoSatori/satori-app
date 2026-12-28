@@ -43,38 +43,33 @@
  *    descartado desde «Facturas sueltas», la base da de baja esa decisión con quién y cuándo (disparador de la 288).
  * Nada de esta pantalla mueve plata ni marca pagado: eso sigue en Caja → Pendientes. Spec: SPEC-compras-stock-costos §5.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  cruzarGemelas, getPagosConFacturas, getPagosSinUnir, deshacerCruce, deshacerPagoGrupo, getAvisosLocales, getConfigCompras, getCruceAlDia, getExactasLocales, getGemelas, getVinculosEmisor,
-  guardarConfigCompras, reclasificar,
-  resolverCruce, setAvisosManager, setExactasSolas, vincularEmisor, type AvisosLocal, type ConfigCompras, type ExactasLocal, type VinculoEmisor,
+  cruzarGemelas, deshacerCruce, deshacerPagoGrupo, guardarConfigCompras, reclasificar, resolverCruce, setAvisosManager, setExactasSolas, vincularEmisor,
+  type ConfigCompras, type VinculoEmisor,
 } from '../../shared/api/feCruce'
 import { DECIDEN_NOTAS, VEN_SALDOS, notaPorResolver, resumenNotasFactura, textoNota } from '../../shared/fe/notas'
 import { BotonDeshacer, NotasPorResolver } from './InvNotasFe'
 import InvEmisoresSinProveedor from './InvEmisoresSinProveedor'
 import InvCuentaCorriente from './InvCuentaCorriente'
-import { getSuppliers } from '../../shared/api/cash'
-import {
-  confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getCuentasActivas, getPagoCandidatos, getServicios,
-} from '../../shared/api/feServicios'
+import { confirmarServicio, decidirPagoCandidato, deshacerPagoCandidato, deshacerServicio, getPagoCandidatos } from '../../shared/api/feServicios'
 import {
   resumenEmisor, textoConfirmado, textoDias, type EgresoCandidato, type EmisorServicioFila, type FacturaConCandidatos, type PagoCandidatos,
   type PagoServicio, type Servicios,
 } from '../../shared/fe/servicios'
-import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  agruparPorEmisor, agruparSinPapel, apartarSinPapel, avisosCompras, CLASES, DETALLE_ESTADO, diasDesde, DIAS_ESPERA_LARGA, ESTADOS, fichasProveedor, gemelaDe, monto, recepcionCompatible, repartirSinFoto, textoErrorUnir, textoOtroPago, textoPagoDistinto, textoPagoSuelto, type ClaseComprobante,
-  type ComprobanteCruce, type CruceAlDia, type EstadoRecepcion, type FichaProveedor, type PagoConFacturas, type PagoSinUnir, type TotalMoneda, type ParGemelas, type RecepcionCruce,
+  agruparPorEmisor, CLASES, DETALLE_ESTADO, diasDesde, DIAS_ESPERA_LARGA, ESTADOS, gemelaDe, monto, recepcionCompatible, textoErrorUnir, textoOtroPago,
+  textoPagoDistinto, textoPagoSuelto, type ClaseComprobante, type ComprobanteCruce, type EstadoRecepcion, type FichaProveedor, type TotalMoneda,
+  type ParGemelas, type RecepcionCruce,
 } from '../../shared/fe/cruce'
 import type { Supplier } from '../../shared/types/database'
 import { getEstadoSuelta } from '../../shared/api/feSueltas'
-import { leerMarcasSinPapel } from '../proveedores/sinFacturaFisica'
 import { useAngosto } from './useAngosto'
-import { olvidarMemoriaSueltas, textoDeshacerCruce } from '../../shared/fe/sueltas'
+import { FACTURAS, useCruceFe, type CruceFe } from './useCruceFe'
+import { textoDeshacerCruce } from '../../shared/fe/sueltas'
 
 const RECLASIFICAN = ['owner', 'contador']
-const FACTURAS = ['factura', 'tiquete', 'factura_compra']
 const VENTANAS_ANTES = [0, 3, 7, 15, 30, 45, 60]
 const VENTANAS_DESPUES = [7, 15, 30, 45, 60, 90]
 const MARGENES = [0.5, 1, 2, 3, 5]
@@ -97,113 +92,25 @@ const SIN_PAPEL = '__sin_papel'
 const TONO_SIN_PAPEL = { rojo: 'var(--c-laca)', ambar: 'var(--c-oro-texto)', gris: 'var(--c-gris)' } as const
 
 export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: string; verNuevo226?: boolean }) {
-  const [cruce, setCruce] = useState<CruceAlDia | null>(null)
-  const conc = cruce?.conc ?? null
-  const [error, setError] = useState<string | null>(null)
-  const [aviso, setAviso] = useState<string | null>(null)
-  const [ocupado, setOcupado] = useState<string | null>(null)
+  return <CruceVista d={useCruceFe(rol, verNuevo226)} rol={rol} />
+}
+
+/** Una parte de la pantalla, para «Pendientes» y «Facturas» (28-dic). Sin `solo`, la pantalla de siempre. */
+export type ParteCruce = 'dos-fotos' | 'sin-foto' | 'pedir-fe' | 'cifras' | 'controles'
+export function CruceVista({ d, rol, solo }: { d: CruceFe; rol: string; solo?: ParteCruce }) {
+  const { cruce, conc, error, aviso, setAviso, ocupado, marcas, pagos, suppliers, locales, config, vinculos, avisosLoc, exactasLoc, servicios,
+    candidatos, candError, cuentas, gemelas, nuevo226, cargar, correr, supNombre, locNombre, facturas, avisos, fichas, pagosLeidos, faltan, conPago, enEspera,
+    sinPago, enPlazo, leyendoPagos, sinPapelProv } = d
   const [filtro, setFiltro] = useState<string>('')
   const [resolviendo, setResolviendo] = useState<string | null>(null)   // la factura sin foto con sus opciones abiertas
   const [verEspera, setVerEspera] = useState(false)
-  const [marcas, setMarcas] = useState<Map<string, number> | null>(null)   // 308; null = no se pudo leer
   const [provAbierto, setProvAbierto] = useState<string | null>(null)   // 308: el proveedor con su lista abierta
-  const [sinUnir, setSinUnir] = useState<PagoSinUnir[] | null | undefined>(undefined)   // undefined = leyendo; null = no se pudo
-  const [pagos, setPagos] = useState<Map<string, PagoConFacturas> | null | undefined>(undefined)   // undefined = leyendo; null = no se pudo
   const angosto = useAngosto()
   const listaRef = useRef<HTMLDivElement>(null)
-  const [suppliers, setSuppliers] = useState<Supplier[]>([])
-  const [locales, setLocales] = useState<{ id: string; name: string }[]>([])
-  const [config, setConfig] = useState<ConfigCompras[]>([])
-  const [vinculos, setVinculos] = useState<VinculoEmisor[]>([])
-  const [avisosLoc, setAvisosLoc] = useState<AvisosLocal[]>([])
-  const [exactasLoc, setExactasLoc] = useState<ExactasLocal[] | null>(null)   // 300; null = no se pudo leer
-  const [servicios, setServicios] = useState<Servicios | null>(null)
-  const [candidatos, setCandidatos] = useState<PagoCandidatos | null>(null)
-  const [candError, setCandError] = useState<string | null>(null)
-  const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([])
-  const [gemelas, setGemelas] = useState<ParGemelas[]>([])   // 226
   const esOwner = rol === 'owner'
-  // PASE-226 §9 (b): solo el owner con el interruptor prendido ve lo nuevo de pantalla (aunque alguien pase el prop)
-  const nuevo226 = esOwner && verNuevo226
   const reclasifica = RECLASIFICAN.includes(rol)
   const veSaldos = VEN_SALDOS.includes(rol)   // 212 ronda 2 y cuenta corriente §2.4: el manager no ve saldos a favor
 
-  const leerTodo = useCallback(async () => {
-    const [c, s, l, k, v, a, sv, ct, pc, gm, ex, mk] = await Promise.all([
-      getCruceAlDia(null), getSuppliers().catch(() => [] as Supplier[]), getLocalesCorreo().catch(() => []),
-      getConfigCompras(), getVinculosEmisor(), getAvisosLocales(), getServicios(null), getCuentasActivas(),
-      getPagoCandidatos(null),   // 211 ronda 2: «¿Es este el pago?»
-      // hallazgo 372 (6-dic): «Saldos a favor» ya no se pide a la base (el saldo de la 216 cuenta mal; se rehace)
-      // 226: si no se pueden leer, el cruce se muestra igual, sin «Cruzar las dos» (la base igual no deja elegirlas solas)
-      // PASE-226 §9 (b): con el interruptor apagado ni se piden
-      nuevo226 ? getGemelas(null).catch(() => ({ ok: false as const, error: '' }))
-               : Promise.resolve({ ok: true as const, data: [] as ParGemelas[] }),
-      getExactasLocales(),   // 300
-      leerMarcasSinPapel(),   // 308
-    ])
-    return { c, s, l, k, v, a, sv, ct, pc, gm, ex, mk }
-  }, [nuevo226])
-  const aplicar = useCallback((r: Awaited<ReturnType<typeof leerTodo>>) => {
-    if (!r.c.ok) { setError(r.c.error); return }
-    setError(null); setMarcas(r.mk); setCruce(r.c.data); setSuppliers(r.s); setLocales(r.l.map(x => ({ id: x.id, name: x.name })))
-    if (r.k.ok) setConfig(r.k.data)
-    if (r.v.ok) setVinculos(r.v.data)
-    if (r.a.ok) setAvisosLoc(r.a.data)
-    setExactasLoc(r.ex.ok ? r.ex.data : null)
-    // 211: si la lista de servicios no se puede leer, el cruce se muestra igual (sin la tarjeta)
-    setServicios(r.sv.ok ? r.sv.data : null)
-    setCandidatos(r.pc.ok ? r.pc.data : null)
-    // ronda 3: si no se pueden leer los egresos parecidos se dice (no se calla)
-    setCandError(r.pc.ok ? null : r.pc.error)
-    if (r.ct.ok) setCuentas(r.ct.data)
-    setGemelas(r.gm.ok ? r.gm.data : [])
-  }, [])
-  const cargar = useCallback(() => { void leerTodo().then(aplicar) }, [leerTodo, aplicar])
-  useEffect(() => {
-    let vivo = true
-    void leerTodo().then(r => { if (vivo) aplicar(r) })
-    return () => { vivo = false }
-  }, [leerTodo, aplicar])
-
-  const supNombre = useMemo(() => new Map(suppliers.map(s => [s.id, s.name])), [suppliers])
-  const locNombre = useMemo(() => new Map(locales.map(l => [l.id, l.name])), [locales])
-  const facturas = useMemo(() => (conc?.comprobantes ?? []).filter(c => FACTURAS.includes(c.tipo)), [conc])
-  const avisos = useMemo(() => avisosCompras(conc), [conc])
-  const fichas = useMemo(() => fichasProveedor(conc), [conc])
-  // 27-dic: sin foto NI pago vencidas, las que siguen en espera y las que ya tienen su pago. `exactas` en null = la lectura
-  // de los pagos falló (solo se pudo leer el cruce): no se aparta ninguna
-  const pagosLeidos = !!cruce?.exactas
-  const { faltan, conPago, enEspera, sinPago, enPlazo } = useMemo(() => apartarSinPapel(repartirSinFoto(facturas, pagosLeidos), marcas, pagosLeidos, conc?.hoy ?? null),
-    [facturas, pagosLeidos, marcas, conc])
-  useEffect(() => {
-    const movs = conPago.map(c => c.pago_movimiento).filter((x): x is string => x !== null)
-    if (!movs.length) return
-    let vivo = true
-    void getPagosConFacturas(movs).then(m => { if (vivo) setPagos(m) })
-    return () => { vivo = false }
-  }, [conPago])
-
-  // 308: ¿hubo pagos a esos proveedores que nadie unió a sus facturas? Solo si alguna pasó su plazo
-  useEffect(() => {
-    if (!sinPago.length || !conc) return
-    const provs = sinPago.map(c => c.supplier_id).filter((x): x is string => x !== null)
-    const desde = sinPago.map(c => c.fecha_emision).filter((x): x is string => x !== null).sort()[0]
-    const unidos = new Set([...conc.comprobantes.map(c => c.pago_movimiento), ...conc.recepciones.filter(x => x.comprobante_id).map(x => x.movimiento)].filter((x): x is string => x !== null))
-    let vivo = true
-    void (desde ? getPagosSinUnir(provs, desde, unidos) : Promise.resolve([])).then(x => { if (vivo) setSinUnir(x) })
-    return () => { vivo = false }
-  }, [sinPago, conc])
-  const leyendoPagos = sinPago.length > 0 && sinUnir === undefined   // el renglón ya se ve, todavía sin color
-  const sinPapelProv = useMemo(() => agruparSinPapel({ sinPago, enPlazo }, sinUnir ?? null, supNombre).map(g => (leyendoPagos ? { ...g, tono: 'gris' as const } : g)),
-    [sinPago, enPlazo, sinUnir, supNombre, leyendoPagos])
-
-  async function correr(clave: string, accion: () => Promise<{ ok: boolean; error?: string; mensaje?: string }>, listo: string) {
-    setOcupado(clave); setAviso(null)
-    const r = await accion()
-    setOcupado(null)
-    setAviso(r.ok ? (r.mensaje ?? listo) : (r as { error: string }).error)
-    if (r.ok) { olvidarMemoriaSueltas(); cargar() }   // 288: el número de «Facturas sueltas» del Inicio se relee
-  }
   // ronda 3: lo unido por «Sí» (vigente) → «Deshacer: no era este pago» (owner y contador; la base lo exige)
   const unidos = useMemo(() => new Set((candidatos?.unidos ?? []).map(u => u.id)), [candidatos])
   const deshacerPago = (c: ComprobanteCruce) => {
@@ -456,36 +363,39 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
     </>
   )
 
-  return (
-    <div className="vt-section">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div className="vt-sl" style={{ margin: 0 }}>🔗 Cruce de compras · factura electrónica ↔ Bandeja ↔ pago</div>
-        <button className="vt-range-btn" onClick={cargar} disabled={!!ocupado}>Actualizar</button>
-      </div>
-      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
-        Últimos 120 días. Se cruza solo; acá se deciden los casos dudosos. Nada de esta pantalla paga ni cambia la Caja.
-      </p>
-      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
-
-      {/* 27-dic: en el celular, lo que falta va antes que los números */}
-      {angosto ? <>{sinPapel}{sinFotoNiPago}{numeros}</> : <>{numeros}{sinPapel}{sinFotoNiPago}</>}
+  // los bloques, uno por uno: la pantalla vieja los pone todos; «Pendientes» y «Facturas», los suyos
+  const conPagoRenglon = (
+    <>
       {conPago.length > 0 && (
         <p data-bloque="con-pago-unido" style={{ fontSize: '0.85rem', margin: '0 0 1rem' }}>
           ✓ Con pago unido: {conPago.length} {conPago.length === 1 ? 'factura' : 'facturas'} sin foto, con su pago ya unido en Caja (pagado o pendiente). No hay nada que decidir.{' '}
           <button className="tips-btn-ghost" onClick={() => verConPago()}>Ver con pago unido</button>
         </p>
       )}
-
+    </>
+  )
+  const serviciosBloque = (
+    <>
       {servicios && (
         <ServiciosPorConfirmar servicios={servicios} candidatos={candidatos} candError={candError} confirma={reclasifica} cuentas={cuentas} locNombre={locNombre}
           multilocal={locales.length > 1} ocupado={!!ocupado} correr={correr} />
       )}
-
+    </>
+  )
+  const notas = (
+    <>
       {/* ── 212: notas por resolver. «Saldos a favor» (216) retirados (hallazgo 372); en su lugar, la cuenta corriente ── */}
       <NotasPorResolver conc={conc} rol={rol} ocupado={!!ocupado} correr={correr} setAviso={setAviso} />
+    </>
+  )
+  const nosDeben = (
+    <>
       {/* Cuenta corriente (PR 2, mig 235): «Proveedores que nos deben», en el lugar de la tarjeta vieja. Owner y contador. */}
       {veSaldos && <InvCuentaCorriente rol={rol} />}
-
+    </>
+  )
+  const faltaFe = (
+    <>
       {/* ── Avisos ── */}
       {avisos.activos ? (
         avisos.faltaFeVencida.length > 0 && (
@@ -498,11 +408,18 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
         )
       ) : (
         <p data-bloque="avisos-apagados" style={{ fontSize: '0.8rem', color: 'var(--c-gris)' }}>
-          Los avisos de compras están apagados para el manager de tu local (los enciende el owner). La lista de abajo igual se ve.
+          Los avisos de compras están apagados para el manager de tu local (los enciende el owner). {solo ? 'Las compras sin factura igual se ven en «Facturas» → «Controles».' : 'La lista de abajo igual se ve.'}
         </p>
       )}
-
+    </>
+  )
+  const errorUnir = (
+    <>
       {cruce?.errorUnir && <p data-error-unir={cruce.errorUnir} role="status" style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>{textoErrorUnir(cruce.errorUnir)}</p>}
+    </>
+  )
+  const pagosPorRevisar = (
+    <>
       {/* ── 300: pagos por revisar ── */}
       {(repetidos.length + soltadas.length) > 0 && (
         <div data-bloque="pagos-por-revisar" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
@@ -513,20 +430,28 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           {soltadas.map(x => <div key={`s${x.movimiento}`} style={ENVUELVE}><strong>{deQuien(x.comprobante)}</strong> · {textoPagoSuelto(x)}</div>)}
         </div>
       )}
-
-      {/* ── Para revisar ── */}
-      {(exactas.length > 0 || paraRevisar.length > 0) && <div className="vt-sl">Para decidir</div>}
-      {[...exactas, ...paraRevisar].map(c => (
-        <div key={c.id} data-comprobante={c.id} className="cd-prov-card" style={{ padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <strong style={ENVUELVE}>{nombreFe(c)}</strong>
-            <span>{monto(c.esperado ?? c.total, c.moneda)} · {c.fecha_emision}{multilocal && c.location_id ? ` · ${locNombre.get(c.location_id) ?? c.location_id}` : ''}</span>
-          </div>
-          <div style={{ fontSize: '0.8rem', margin: '0.25rem 0' }}><Estado e={c.estado} />{c.motivo ? <> · <span style={ENVUELVE}>{c.motivo}</span></> : null}</div>
-          {opciones(c)}
+    </>
+  )
+  const tarjeta = (c: ComprobanteCruce) => (
+      <div key={c.id} data-comprobante={c.id} className="cd-prov-card" style={{ padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <strong style={ENVUELVE}>{nombreFe(c)}</strong>
+          <span>{monto(c.esperado ?? c.total, c.moneda)} · {c.fecha_emision}{multilocal && c.location_id ? ` · ${locNombre.get(c.location_id) ?? c.location_id}` : ''}</span>
         </div>
-      ))}
-
+        <div style={{ fontSize: '0.8rem', margin: '0.25rem 0' }}><Estado e={c.estado} />{c.motivo ? <> · <span style={ENVUELVE}>{c.motivo}</span></> : null}</div>
+        {opciones(c)}
+      </div>
+  )
+  const paraDecidir = (
+    <>
+      {(exactas.length > 0 || paraRevisar.length > 0) && <div className="vt-sl">Para decidir</div>}
+      {[...exactas, ...paraRevisar].map(tarjeta)}
+    </>
+  )
+  // 226: «Cruzar las dos», en «Controles». Las mismas tarjetas, solo las que tienen su gemela
+  const conGemela = nuevo226 ? [...exactas, ...paraRevisar].filter(c => gemelaDe(gemelas, c.id)) : []
+  const montosDistintos = (
+    <>
       {distintos.length > 0 && (
         <>
           <div className="vt-sl">Montos distintos (revisar antes de pagar)</div>
@@ -540,7 +465,10 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           </table></div>
         </>
       )}
-
+    </>
+  )
+  const lista = (
+    <>
       {/* ── Todas ── */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', scrollMarginTop: 72 }} ref={listaRef}>
         <div className="vt-sl">Facturas electrónicas</div>
@@ -609,7 +537,10 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           ))}</tbody>
         </table></div>
       )}
-
+    </>
+  )
+  const fichasYAjustes = (
+    <>
       <RecepcionesSinFe recepciones={conc.recepciones} />
       {esOwner && <InvEmisoresSinProveedor suppliers={suppliers} onCambio={cargar} />}
       <Fichas fichas={fichas} esOwner={esOwner} suppliers={suppliers} supNombre={supNombre} vinculos={vinculos}
@@ -642,6 +573,57 @@ export default function InvCruceFe({ rol = '', verNuevo226 = false }: { rol?: st
           </>}
         </>
       )}
+    </>
+  )
+
+  if (solo === 'cifras') return numeros
+  if (solo) {
+    return (
+      <div className="vt-section">
+        {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
+        {solo === 'dos-fotos' && <>{paraDecidir}{serviciosBloque}</>}
+        {solo === 'sin-foto' && <>{errorUnir}{sinPapel}{sinFotoNiPago}</>}
+        {solo === 'pedir-fe' && faltaFe}
+        {solo === 'controles' && (
+          <>
+            {notas}
+            {nosDeben}
+            {errorUnir}
+            {pagosPorRevisar}
+            {conGemela.length > 0 && <div data-bloque="pedidos-repetidos"><div className="vt-sl">Pedidos repetidos ({conGemela.length})</div>{conGemela.map(tarjeta)}</div>}
+            {montosDistintos}
+            {conPagoRenglon}
+            {lista}
+            {fichasYAjustes}
+          </>
+        )}
+      </div>
+    )
+  }
+  return (
+    <div className="vt-section">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div className="vt-sl" style={{ margin: 0 }}>🔗 Cruce de compras · factura electrónica ↔ Bandeja ↔ pago</div>
+        <button className="vt-range-btn" onClick={() => void cargar()} disabled={!!ocupado}>Actualizar</button>
+      </div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
+        Últimos 120 días. Se cruza solo; acá se deciden los casos dudosos. Nada de esta pantalla paga ni cambia la Caja.
+      </p>
+      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
+
+      {/* 27-dic: en el celular, lo que falta va antes que los números */}
+      {angosto ? <>{sinPapel}{sinFotoNiPago}{numeros}</> : <>{numeros}{sinPapel}{sinFotoNiPago}</>}
+      {conPagoRenglon}
+      {serviciosBloque}
+      {notas}
+      {nosDeben}
+      {faltaFe}
+      {errorUnir}
+      {pagosPorRevisar}
+      {paraDecidir}
+      {montosDistintos}
+      {lista}
+      {fichasYAjustes}
     </div>
   )
 }

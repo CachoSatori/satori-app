@@ -26,7 +26,9 @@ vi.mock('./InvMovimientos', () => stub('movimientos'))
 vi.mock('./InvConsumo', () => stub('consumo'))
 vi.mock('./InvFoodCost', () => stub('foodcost'))
 vi.mock('./InvRevision', () => stub('revision'))
-vi.mock('./InvFacturasFe', () => stub('fe'))
+vi.mock('./Pendientes', () => stub('pendientes'))
+vi.mock('./Productos', () => stub('productos'))
+vi.mock('./Facturas', () => ({ default: (p: { verNuevo226?: boolean; verCobertura?: boolean }) => <div data-testid="pantalla-fe">facturas nuevo226={String(!!p.verNuevo226)} cobertura={String(!!p.verCobertura)}</div> }))
 // el cruce muestra el valor de su interruptor (PASE-226 §9) para probar el cableado
 vi.mock('./InvCruceFe', () => ({ default: (p: { verNuevo226?: boolean }) => <div data-testid="pantalla-cruce">cruce nuevo226={String(!!p.verNuevo226)}</div> }))
 vi.mock('./InvLineasCostos', () => stub('costos'))
@@ -64,13 +66,13 @@ afterEach(cleanup)
 
 describe('Inventario · pestañas en pausa', () => {
   it.each([
-    ['owner', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
-    ['manager', ['🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
-    ['contador', ['📨 Facturas electrónicas', '🔗 Cruce de compras', '🧮 Líneas y costos', '🗂 Ver conteos']],
+    ['owner', ['Pendientes', 'Productos', 'Facturas', '🗂 Ver conteos']],
+    ['manager', ['Pendientes', 'Productos', 'Facturas', '🗂 Ver conteos']],
+    ['contador', ['Pendientes', 'Productos', 'Facturas', '🗂 Ver conteos']],
   ])('%s: la barra no muestra ninguna pestaña en pausa', async (rol, esperadas) => {
     H.profile = { id: 'u-ficticio', role: rol }
     abrir()
-    await screen.findByTestId(`pantalla-${rol === 'manager' ? 'cruce' : 'fe'}`)
+    await screen.findByTestId('pantalla-pendientes')
     expect(pestanas()).toEqual(esperadas)
     for (const p of PAUSA) expect(pestanas()).not.toContain(p)
     // Sin pestañas en pausa a la vista, no se leen ingredientes ni movimientos viejos.
@@ -85,7 +87,7 @@ describe('Inventario · pestañas en pausa', () => {
     await userEvent.click(screen.getByRole('link', { name: /Ir a Inventario/ }))
     expect(screen.getByTestId('donde').textContent).toBe('/inventario')
     expect(screen.queryByText(new RegExp(AVISO_PAUSA_TITULO))).toBeNull()
-    expect(await screen.findByTestId(`pantalla-${rol === 'manager' ? 'cruce' : 'fe'}`)).toBeTruthy()
+    expect(await screen.findByTestId('pantalla-pendientes')).toBeTruthy()
   })
 
   it('«?vista=stock» (alias de Stock): desde el 14-dic abre «🗂 Ver conteos» (solo la revisión), no el aviso', async () => {
@@ -96,10 +98,14 @@ describe('Inventario · pestañas en pausa', () => {
   })
 
   it('una pestaña que el rol nunca vio se ignora (el parámetro no da permisos ni aviso)', async () => {
-    H.profile = { id: 'u-ficticio', role: 'manager' }
-    abrir('/inventario?vista=fe')
-    expect(await screen.findByTestId('pantalla-cruce')).toBeTruthy()
-    expect(screen.queryByTestId('aviso-pausa')).toBeNull()
+    H.profile = { id: 'u-ficticio', role: 'cajero' }
+    for (const v of ['pendientes', 'productos', 'fe', 'cruce', 'costos']) {
+      abrir(`/inventario?vista=${v}`)
+      expect(await screen.findByText('No hay pantallas de Inventario para tu rol.')).toBeTruthy()
+      expect(screen.queryByTestId('aviso-pausa')).toBeNull()
+      cleanup()
+    }
+    H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 
   it('(7-dic) el encabezado dice «Compras e inventario», ya no «Ingredientes & Recetas»', async () => {
@@ -110,8 +116,21 @@ describe('Inventario · pestañas en pausa', () => {
 
   it('una pestaña activa abre directo por URL', async () => {
     H.profile = { id: 'u-ficticio', role: 'contador' }
-    abrir('/inventario?vista=costos')
-    expect(await screen.findByTestId('pantalla-costos')).toBeTruthy()
+    abrir('/inventario?vista=productos')
+    expect(await screen.findByTestId('pantalla-productos')).toBeTruthy()
+    expect(screen.queryByTestId('aviso-pantalla-vieja')).toBeNull()
+  })
+
+  // 28-dic (dueño): salen del menú; su dirección abre un mes más, con un aviso que lleva a «Pendientes»
+  it.each(['owner', 'manager', 'contador'].flatMap(rol => ['cruce', 'costos'].map(v => [rol, v])))('%s: «?vista=%s» sigue abriendo la pantalla vieja, con el aviso que lleva a «Pendientes»', async (rol, vista) => {
+    H.profile = { id: 'u-ficticio', role: rol }
+    abrir(`/inventario?vista=${vista}`)
+    expect(await screen.findByTestId(`pantalla-${vista}`)).toBeTruthy()
+    expect(pestanas()).toEqual(['Pendientes', 'Productos', 'Facturas', '🗂 Ver conteos'])
+    await userEvent.click(screen.getByRole('button', { name: 'Ir a «Pendientes»' }))
+    expect(await screen.findByTestId('pantalla-pendientes')).toBeTruthy()
+    expect(screen.queryByTestId('aviso-pantalla-vieja')).toBeNull()
+    H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 
   it('owner con el interruptor prendido en SU local: ve las pestañas en pausa marcadas ⏸ y la abre', async () => {
@@ -136,7 +155,7 @@ describe('Inventario · pestañas en pausa', () => {
     H.profile = { id: 'u-ficticio', role: 'manager' }
     localStorage.setItem('inv.pausa.ver:u-ficticio:santa-teresa', '1')
     abrir()
-    await screen.findByTestId('pantalla-cruce')
+    await screen.findByTestId('pantalla-pendientes')
     for (const p of PAUSA) expect(pestanas()).not.toContain(p)
     expect(screen.queryByTestId('nota-pausa')).toBeNull()
   })
@@ -146,7 +165,7 @@ describe('Inventario · pestañas en pausa', () => {
     guardarVerPausa('owner', 'u-ficticio', 'santa-teresa', true)
     H.getLocalesCorreo.mockRejectedValue(new Error('sin conexión'))
     abrir()
-    await screen.findByTestId('pantalla-fe')
+    await screen.findByTestId('pantalla-pendientes')
     for (const p of PAUSA) expect(pestanas()).not.toContain(p)
   })
 })
@@ -174,10 +193,10 @@ describe('Inventario · «🗂 Ver conteos» fuera de pausa (14-dic)', () => {
     H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 
-  it('la pestaña de entrada no cambia: «Ver conteos» va al final y se abre con un toque, sin ⏸', async () => {
+  it('la pestaña de entrada es «Pendientes»: «Ver conteos» va al final y se abre con un toque, sin ⏸', async () => {
     H.profile = { id: 'u-ficticio', role: 'manager' }
     abrir()
-    await screen.findByTestId('pantalla-cruce')
+    await screen.findByTestId('pantalla-pendientes')
     expect(pestanas().at(-1)).toBe('🗂 Ver conteos')
     expect(document.body.textContent).not.toContain('Ver conteos ⏸')
     await userEvent.click(screen.getByText('🗂 Ver conteos'))
@@ -211,6 +230,8 @@ describe('Inventario · interruptor «lo nuevo del cruce» (226)', () => {
     }
     abrir('/inventario?vista=cruce')
     await waitFor(() => expect(screen.getByTestId('pantalla-cruce').textContent).toBe(`cruce nuevo226=${esperado}`))
+    cleanup(); abrir('/inventario?vista=fe')
+    await waitFor(() => expect(screen.getByTestId('pantalla-fe').textContent).toContain(`nuevo226=${esperado}`))
     H.profile = { id: 'u-ficticio', role: 'owner' }
   })
 })
@@ -232,6 +253,8 @@ describe('Inventario · «Cobertura de fotos» (239)', () => {
       await new Promise(r => setTimeout(r, 20))   // da tiempo a que el owner lea su local y vuelva a pintar
       expect(screen.queryByTestId('pantalla-cobertura')).toBeNull()
     }
+    cleanup(); abrir('/inventario?vista=fe')
+    await waitFor(() => expect(screen.getByTestId('pantalla-fe').textContent).toContain(`cobertura=${seVe}`))
     expect(pestanas()).not.toContain('📷 Cobertura de fotos')   // sin pestaña nueva
     H.profile = { id: 'u-ficticio', role: 'owner' }
   })

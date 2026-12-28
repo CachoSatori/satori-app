@@ -192,7 +192,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver, sigue, ultimoConte
         <Aviso tipo="atencion" titulo="Faltan ventas del PoS de estos días.">Sin saber cuánta gente vino no hay números: hoy se pide a ojo.</Aviso>
       )}
       {pedido.productos.length === 0 && (
-        <Aviso tipo="info" titulo="No hay productos para mostrar.">Salen los que este proveedor facturó en los últimos 90 días y ya tienen producto en «Líneas y costos».</Aviso>
+        <Aviso tipo="info" titulo="No hay productos para mostrar.">Salen los que este proveedor facturó en los últimos 90 días y ya tienen producto (se elige en Inventario → «Pendientes»).</Aviso>
       )}
       {conteos === null && <p className="cnt-nota qp-aviso" role="status">No se pudo leer el último conteo: escribí «Hay» mirando el estante.</p>}
       {con.length > 0 && <h3 className="cnt-subtitulo">Con número</h3>}

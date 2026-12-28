@@ -2,16 +2,14 @@
  * InvFacturasFe — Compras F1: pantalla de control de la ingesta de facturas electrónicas (owner y contador).
  * Solo lectura (mig 199, `fe_ingesta_resumen`). Responde tres preguntas: ¿el script del correo está corriendo?,
  * ¿cuántas facturas entraron por día?, ¿qué quedó para revisar o con error?
- * Mig 203: «Emisores por confirmar» (InvFeEmisores) con «Es un proveedor real · recordar» (owner y contador).
- * Mig 242: «Comprobantes sin receptor» (InvFeSinReceptor): el owner los acepta al P&L de un local y una cuenta.
+ * 28-dic: es la parte de arriba de «Facturas» (Facturas.tsx). `children` va debajo de los números (las cuatro cifras del cruce) y
+ * se ve aunque la ingesta no se pueda leer. «Emisores por confirmar» y «Comprobantes sin receptor» pasaron a «Controles».
  * No toca la Bandeja ni la Caja. Spec: docs/inventario/SPEC-compras-stock-costos.md §4.5 y §9.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { getResumenIngesta } from '../../shared/api/feIngesta'
-import { haceCuanto, type ResumenIngesta } from '../../shared/fe/resumenIngesta'
+import { estadoIngesta, haceCuanto, type ResumenIngesta } from '../../shared/fe/resumenIngesta'
 import { dateCR, horaCR, todayCR } from '../../shared/utils'
-import InvFeEmisores from './InvFeEmisores'
-import InvFeSinReceptor from './InvFeSinReceptor'
 
 const MOTIVO_ESTADO: Record<string, string> = {
   receptor_distinto: 'Receptor distinto',
@@ -19,7 +17,7 @@ const MOTIVO_ESTADO: Record<string, string> = {
   respuesta_revisar: 'Respuesta de Hacienda', // mig 201: respuesta en conflicto que todavía no tiene su factura
 }
 
-export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
+export default function InvFacturasFe({ children }: { children?: ReactNode }) {
   const [resumen, setResumen] = useState<ResumenIngesta | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -38,13 +36,14 @@ export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
     return () => { vivo = false }
   }, [aplicar])
 
-  if (cargando && !resumen) return <div style={{ padding: '2rem', textAlign: 'center', opacity: 0.5 }}>Cargando…</div>
-  if (error) return <div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>
+  if (cargando && !resumen) return <><div style={{ padding: '2rem', textAlign: 'center', opacity: 0.5 }}>Cargando…</div>{children}</>
+  if (error) return <><div className="tips-error" style={{ margin: '0.75rem 0' }}><span>{error}</span></div>{children}</>
   if (!resumen) return null
 
   const ahora = new Date()
   const hoy = resumen.dias.find(d => d.dia === todayCR())
-  const ultima = haceCuanto(resumen.ultima, ahora)
+  // corre el script, no «llegó una factura»: un día sin facturas no es una falla
+  const ultima = estadoIngesta(resumen, ahora)
   const totalRevisar = resumen.revisar.reduce((a, r) => a + r.n, 0)
 
   return (
@@ -58,7 +57,7 @@ export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
         <div className={`vt-kpi${ultima.alerta ? ' red' : ''}`} data-testid="fe-ultima">
           <div className="vt-kpi-label">Última ingesta</div>
           <div className="vt-kpi-val">{ultima.texto}</div>
-          <div className="vt-kpi-sub">{ultima.alerta ? 'Revisar el script del correo' : 'Al día'}</div>
+          <div className="vt-kpi-sub">{ultima.alerta ? 'Revisar el script del correo' : 'Al día'} · último correo leído: {haceCuanto(resumen.ultima, ahora).texto}</div>
         </div>
         <div className="vt-kpi">
           <div className="vt-kpi-label">Hoy</div>
@@ -73,6 +72,7 @@ export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
           <div className="vt-kpi-sub">Lo dudoso no se descarta: queda acá</div>
         </div>
       </div>
+      {children}
 
       <div className="vt-sl">Cuentas de correo</div>
       {resumen.latidos.length === 0
@@ -111,10 +111,6 @@ export default function InvFacturasFe({ rol = '' }: { rol?: string }) {
           </div>
         </>
       )}
-
-      <InvFeEmisores rol={rol} onCambio={cargar} />
-
-      <InvFeSinReceptor rol={rol} />
 
       <div className="vt-sl">Por día</div>
       {resumen.dias.length === 0

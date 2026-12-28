@@ -34,7 +34,7 @@ export function NotasPorResolver({ conc, rol, ocupado, correr, setAviso }: {
     const texto = pedirTexto(`¿Esta nota corrige la factura ${f?.consecutivo ?? ''} de ${f?.emisor_nombre ?? 'ese proveedor'}? Escribí por qué (obligatorio).`)
     if (texto === null) return
     if (!texto) { setAviso('Para unir la nota hace falta una nota de al menos 3 letras.'); return }
-    void correr(n.id, () => decidirNota(n.id, 'unir', { factura: facturaId, texto }), 'Listo: la nota quedó unida a esa factura. Tocá «Actualizar» en «Líneas y costos» para ver el efecto en los costos.')
+    void correr(n.id, () => decidirNota(n.id, 'unir', { factura: facturaId, texto }), 'Listo: la nota quedó unida a esa factura. Tocá «Actualizar» en «Pendientes» para ver el efecto en los costos.')
   }
   const sinFactura = (n: ComprobanteCruce) => {
     const texto = pedirTexto('¿Por qué no tenemos esa factura? (obligatorio; p. ej. «el proveedor nunca la mandó»)')

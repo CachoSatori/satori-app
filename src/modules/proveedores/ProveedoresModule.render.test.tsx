@@ -258,7 +258,7 @@ describe('/proveedores — servicio (276, fase 2, spec §3.2): «Cuenta del serv
       await waitFor(() => expect(a.container.querySelector('[data-bloque="cuenta-del-servicio"]')).not.toBeNull())
       const l = a.container.querySelector('[data-seccion="datos-pago"] [data-bloque="cuenta-del-servicio"]')!
       expect([...l.querySelectorAll('[data-linea-servicio]')].map(x => x.textContent), rol).toEqual(['Cuenta del servicio: por pagar ₡10.000'])
-      expect(l.querySelector('a')?.getAttribute('href')).toBe('/inventario?vista=cruce&cc=servicios')
+      expect(l.querySelector('a')?.getAttribute('href')).toBe('/inventario?vista=fe&cc=servicios')
       expect(cc.getServicios).toHaveBeenCalledWith('local-a')
       expect(cc.getEstadoDeCuenta).not.toHaveBeenCalled()   // 286: una sola consulta (antes, una por cuenta)
       cleanup()

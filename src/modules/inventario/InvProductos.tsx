@@ -3,6 +3,9 @@
  *
  *  · Lista del catálogo `inv_productos` del local (nombre, unidad, categoría, costo vigente = referencia, último) con
  *    buscador. Sale de `inv_costos` (ya filtrado por rol y local en la base).
+ *  · 27-dic: es el ÚNICO catálogo de «Líneas y costos» (antes se repetía entero al pie de la pantalla). Costo a mano (owner y
+ *    contador) y «Desactivar»/«Activar», en la ficha. Los inactivos van al final, detrás de «Ver inactivos (N)»; el buscador
+ *    los encuentra igual. Filtro «Solo sin precio». Se dibujan 60 y el resto con «Ver todos». Celular: tarjetas con «Abrir».
  *  · Al abrir un producto: sus asociaciones vigentes (proveedor, detalle o código de la línea, unidad, factor, desde
  *    cuándo, qué rol) y sus últimas compras, leídas por RLS (manager: solo su local).
  *  · «Cambiar» en cada asociación: el MISMO editor de «Por factura» (producto del catálogo / producto nuevo / cuenta, con
@@ -27,7 +30,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  crearProducto, deshacerReasignacion, editarProducto, getDetalleProducto, getEditable, getReasignaciones, reasignarProducto, resolverLinea,
+  activarProducto, costoManual, crearProducto, deshacerReasignacion, editarProducto, getDetalleProducto, getEditable, getReasignaciones, reasignarProducto, resolverLinea,
   verReasignar, type DetalleProducto,
 } from '../../shared/api/invCompras'
 import { cambiosDeEdicion, puedeEditar, type DatosEditables } from '../../shared/fe/catalogo'
@@ -36,13 +39,16 @@ import {
   type VistaReasignar,
 } from '../../shared/fe/reasignar'
 import {
-  AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
+  AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, FUENTE_TEXTO, TOPE_COSTO_CRC, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
 import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
 import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 import { dateCR } from '../../shared/utils'
+import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
+import PreguntaMiles from './PreguntaMiles'
+import { useAngosto } from './useAngosto'
 import AvisoGuarda from './AvisoGuarda'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { guardarContenido } from '../../shared/api/invCompras'
@@ -53,6 +59,9 @@ import { compartidosLeer, compartirProducto } from '../../shared/api/invComparti
 import { TEXTO_COMPARTIR, frenoCompartir, type Compartido } from './conteo/compartidosLogica'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
+const COSTO_A_MANO = ['owner', 'contador']
+/** Cuántos productos se dibujan de entrada (el buscador mira todos). */
+const TOPE_LISTA = 60
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
 const ESTADO_TEXTO: Record<string, string> = { vigente: 'cuenta', a_confirmar: 'a confirmar', reemplazado: 'reemplazada', sin_documento: 'sin foto' }
@@ -69,22 +78,33 @@ interface Props {
   onHecho: () => void
   /** pieza 4: abrir de entrada la ficha de este artículo («Pasar a otro…» desde «Completar contenido») */
   abrir?: string | null
+  /** 27-dic: entrar con «Solo sin precio» marcado (desde «Por factura») */
+  soloSinPrecio?: boolean
   /** pieza 4: ids de los artículos activos sin contenido (de `inv_contenido_pendientes`); null si el rol no la lee */
   sinContenido?: ReadonlySet<string> | null
   /** ronda 2: la lista de pendientes no se pudo leer: un artículo sin contenido queda «sin comprobar» (sin acciones) */
   contenidoSinComprobar?: boolean
 }
 
-export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho, abrir = null, sinContenido = null, contenidoSinComprobar = false }: Props) {
+export default function InvProductos({ costos, productos, cuentas, rol, local, onHecho, abrir = null, soloSinPrecio = false, sinContenido = null, contenidoSinComprobar = false }: Props) {
   const [q, setQ] = useState('')
   const [abierto, setAbierto] = useState<string | null>(abrir)
   const [soloSin, setSoloSin] = useState(false)
-  const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id))
-    .filter(p => !soloSin || !!sinContenido?.has(p.id)), q), [costos, q, soloSin, sinContenido])
+  const [sinPrecio, setSinPrecio] = useState(soloSinPrecio)
+  const [verInactivos, setVerInactivos] = useState(false)
+  const [verTodos, setVerTodos] = useState(false)
+  const angosto = useAngosto()
+  const nSinPrecio = costos.filter(p => p.activo && p.sin_precio).length
+  const nInactivos = costos.filter(p => !p.activo).length
+  // activos primero; un inactivo sale si se pidió verlos o si se busca por su nombre
+  const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => Number(b.activo) - Number(a.activo) || a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id))
+    .filter(p => (!soloSin || !!sinContenido?.has(p.id)) && (!sinPrecio || (p.activo && p.sin_precio)) && (p.activo || verInactivos || q.trim() !== '')), q),
+  [costos, q, soloSin, sinContenido, sinPrecio, verInactivos])
+  const visibles = verTodos ? lista : lista.slice(0, TOPE_LISTA)
   const actual = abierto ? costos.find(p => p.id === abierto) ?? null : null
 
   if (actual) {
-    return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)}
+    return <FichaProducto key={actual.id} p={actual} productos={productos} cuentas={cuentas} puedeCambiar={ROLES_CAMBIAR.includes(rol)} costoAMano={COSTO_A_MANO.includes(rol)}
       catalogo={costos} reasignar={puedeReasignar(rol)} comparte={rol === 'owner'} editar={puedeEditar(rol)} corrige={puedeCorregir(rol)} pendiente={contenidoSinComprobar ? null : !!sinContenido?.has(actual.id)}
       local={local} onVolver={() => setAbierto(null)} onHecho={onHecho} />
   }
@@ -93,17 +113,41 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
       <label style={{ fontSize: '0.85rem' }}>Buscar{' '}
         <input aria-label="Buscar producto" type="search" value={q} placeholder="Nombre del producto" onChange={e => setQ(e.target.value)} />
       </label>
-      <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', marginLeft: '0.5rem' }}>{lista.length} de {costos.length}</span>
+      <span style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0 0.75rem 0 0.5rem' }}>{lista.length} de {costos.length}</span>
       {sinContenido && (
-        <label style={{ fontSize: '0.85rem', marginLeft: '0.75rem' }}>
+        <label style={{ fontSize: '0.85rem', marginRight: '0.75rem', whiteSpace: 'nowrap', display: 'inline-block' }}>
           <input type="checkbox" checked={soloSin} onChange={e => setSoloSin(e.target.checked)} /> Solo sin contenido ({sinContenido.size})
         </label>
       )}
-      {costos.length === 0 ? <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo.</p>
-        : lista.length === 0 ? <p style={{ opacity: 0.7 }}>Ningún producto con «{q}».</p> : (
+      {(nSinPrecio > 0 || sinPrecio) && (
+        <label style={{ fontSize: '0.85rem', marginRight: '0.75rem', whiteSpace: 'nowrap', display: 'inline-block' }}>
+          <input type="checkbox" checked={sinPrecio} onChange={e => setSinPrecio(e.target.checked)} /> Solo sin precio ({nSinPrecio})
+        </label>
+      )}
+      {sinPrecio && (
+        <p style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0.3rem 0' }}>
+          No se valorizan en cero: el precio se carga al llegar la primera compra{COSTO_A_MANO.includes(rol) ? ' o a mano, con «Abrir»' : ''}.
+        </p>
+      )}
+      {costos.length === 0 ? <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean al aceptar las líneas de una factura.</p>
+        : lista.length === 0 ? <p style={{ opacity: 0.7 }}>{q.trim() ? `Ningún producto con «${q}».` : 'Ningún producto para mostrar.'}</p> : angosto ? (
+          <div data-bloque="productos-tarjetas" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
+            {visibles.map(p => (
+              <div key={p.id} data-fila-producto={p.id} className="cd-prov-card"
+                style={{ padding: '0.5rem 0.75rem', fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', ...(p.activo ? {} : { opacity: 0.6 }) }}>
+                <div style={ENVUELVE}>
+                  <strong>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</strong>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}>{nUnidad(p.unidad)} · {CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria}</div>
+                  <div>{p.sin_precio ? <span style={{ color: 'var(--c-laca)' }}>sin precio</span> : costoTexto(p.referencia)} · último {p.ultimo === null ? '—' : costoTexto(p.ultimo)}</div>
+                </div>
+                <button className="tips-btn-ghost" style={{ flexShrink: 0 }} aria-label={`Abrir ${p.nombre}`} onClick={() => setAbierto(p.id)}>Abrir</button>
+              </div>
+            ))}
+          </div>
+        ) : (
           <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Productos del catálogo">
             <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Costo vigente</th><th className="r">Último</th><th></th></tr></thead>
-            <tbody>{lista.map(p => (
+            <tbody>{visibles.map(p => (
               <tr key={p.id} data-fila-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
                 <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
                 <td>{nUnidad(p.unidad)}</td>
@@ -115,13 +159,23 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
             ))}</tbody>
           </table></div>
         )}
+      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
+        {lista.length > visibles.length && (
+          <button className="tips-btn-ghost" onClick={() => setVerTodos(true)}>Ver todos ({lista.length})</button>
+        )}
+        {nInactivos > 0 && (
+          <button type="button" role="switch" aria-checked={verInactivos} data-interruptor="ver-inactivos" className="tips-btn-ghost" onClick={() => setVerInactivos(v => !v)}>
+            {verInactivos ? `Ocultar inactivos (${nInactivos})` : `Ver inactivos (${nInactivos})`}
+          </button>
+        )}
+      </div>
     </div>
   )
 }
 
 // ── Un producto abierto: asociaciones y últimas compras ───────────────────────────────────────────────────────────
-function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasignar, comparte = false, editar = false, corrige, pendiente, local, onVolver, onHecho }: {
-  p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; catalogo: CostoProducto[]; reasignar: boolean
+function FichaProducto({ p, productos, cuentas, puedeCambiar, costoAMano, catalogo, reasignar, comparte = false, editar = false, corrige, pendiente, local, onVolver, onHecho }: {
+  p: CostoProducto; productos: ProductoCat[]; cuentas: CuentaPl[]; puedeCambiar: boolean; costoAMano: boolean; catalogo: CostoProducto[]; reasignar: boolean
   comparte?: boolean
   editar?: boolean
   corrige: boolean; pendiente: boolean | null; local: (id: string) => string; onVolver: () => void; onHecho: () => void
@@ -144,12 +198,14 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
     <div data-ficha-producto={p.id}>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
         <button className="tips-btn-ghost" onClick={onVolver}>← Productos</button>
-        <strong style={ENVUELVE}>{p.nombre}{local(p.location_id)}</strong>
+        <strong style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</strong>
         <span style={{ color: 'var(--c-gris)', fontSize: '0.85rem' }}>
-          · {nUnidad(p.unidad)} · costo vigente {p.sin_precio ? 'sin precio' : costoTexto(p.referencia)} · último {p.ultimo === null ? '—' : costoTexto(p.ultimo)}
+          · {nUnidad(p.unidad)} · costo vigente {p.sin_precio ? 'sin precio' : costoTexto(p.referencia)}{!p.sin_precio && p.fuente ? ` (${FUENTE_TEXTO[p.fuente]})` : ''}
+          {' '}· último {p.ultimo === null ? '—' : costoTexto(p.ultimo)}{p.ultimo_fecha ? ` del ${p.ultimo_fecha}` : ''}{p.ultimo_proveedor ? ` · ${p.ultimo_proveedor}` : ''}
         </span>
       </div>
       {aviso && <div className="tips-error" role="status" style={{ margin: '0.5rem 0' }}><span>{aviso}</span></div>}
+      <CostoYEstado p={p} costoAMano={costoAMano} puedeActivar={puedeCambiar} onListo={listo} />
       {editar && <EditarArticulo key={vuelta} p={p} catalogo={catalogo} onListo={listo} />}
       {comparte && <SeCuentaEnLasDos p={p} vuelta={vuelta} onListo={listo} />}
       <ContenidoFicha p={p} corrige={corrige} pendiente={pendiente} onListo={listo} />
@@ -184,6 +240,58 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
           )}
         </>
       )}
+    </div>
+  )
+}
+
+// ── 27-dic: el costo a mano y «Desactivar» (estaban en el catálogo repetido del pie de «Líneas y costos») ────────────
+function CostoYEstado({ p, costoAMano, puedeActivar, onListo }: { p: CostoProducto; costoAMano: boolean; puedeActivar: boolean; onListo: (texto: string) => void }) {
+  const [valor, setValor] = useState('')
+  const [duda, setDuda] = useState<DudaMiles | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const errDe = (v: string) => (v ? errorDeNumeros([{ nombre: `Costo de ${p.nombre}`, valor: v, mayorQue: 0, max: TOPE_COSTO_CRC }]) : null)
+  const err = errDe(valor)
+  async function correr(accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) {
+    setOcupado(true); setError(null)
+    const r = await accion()
+    setOcupado(false)
+    if (!r.ok) { setError(r.error ?? 'No se pudo guardar.'); return }
+    setValor('')
+    onListo(listo)
+  }
+  const guardar = (v: string) => {
+    const d = dudaDeMiles(v)
+    if (d) { setDuda(d); return }
+    setDuda(null)
+    if (!v || errDe(v)) return
+    void correr(() => costoManual(p.id, numeroDe(v)), `Listo: costo a mano de ${p.nombre}.`)
+  }
+  if (!costoAMano && !puedeActivar) return null
+  return (
+    <div data-bloque="costo-y-estado" style={{ fontSize: '0.85rem', margin: '0.25rem 0 0.5rem' }}>
+      <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        {costoAMano && (
+          <>
+            <label>Costo a mano{' '}
+              <input aria-label={`Costo a mano de ${p.nombre}`} type="text" inputMode="decimal" size={7} disabled={ocupado}
+                placeholder={p.costo_manual !== null ? String(p.costo_manual) : '₡ sin IVA'} value={valor}
+                onChange={e => { setValor(e.target.value); setDuda(null) }} /></label>
+            <button className="tips-btn-ghost" disabled={ocupado || !valor || !!err || !!duda} onClick={() => guardar(valor)}>Guardar costo</button>
+            {p.costo_manual !== null && (
+              <button className="tips-btn-ghost" disabled={ocupado} onClick={() => void correr(() => costoManual(p.id, null), `Listo: se quitó el costo a mano de ${p.nombre}.`)}>Quitar costo a mano</button>
+            )}
+          </>
+        )}
+        {puedeActivar && (
+          <button className="tips-btn-ghost" disabled={ocupado}
+            onClick={() => void correr(() => activarProducto(p.id, !p.activo), p.activo ? `${p.nombre} quedó inactivo (no se borra).` : `${p.nombre} volvió a estar activo.`)}>
+            {p.activo ? 'Desactivar' : 'Activar'}</button>
+        )}
+      </div>
+      {duda && <PreguntaMiles nombre={`Costo de ${p.nombre}`} d={duda} ocupado={ocupado} onElegir={t => { setValor(t); guardar(t) }} />}
+      {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.75rem' }}>{err}</div>}
+      {error && <div className="tips-error" style={{ marginTop: '0.3rem' }}><span>{error}</span></div>}
     </div>
   )
 }

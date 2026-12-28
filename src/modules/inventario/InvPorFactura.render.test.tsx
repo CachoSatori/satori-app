@@ -75,6 +75,18 @@ describe('InvPorFactura', () => {
     expect(f1.textContent).toContain('…000042')
   })
 
+  it('27-dic · celular: una tarjeta por factura, sin tabla (el «Abrir» quedaba fuera de la pantalla), con los mismos datos y «Abrir»', async () => {
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    montar()
+    const abrir = await screen.findAllByText('Abrir')
+    expect(abrir).toHaveLength(2)
+    expect(screen.queryByRole('table')).toBeNull()
+    const f1 = document.querySelector('div[data-factura="f1"]') as HTMLElement
+    for (const t of ['Proveedor de prueba 1', '₡30.300', '2026-11-30', '…000042', '1 de 4 líneas listas']) expect(f1.textContent).toContain(t)
+    fireEvent.click(within(f1).getByText('Abrir'))
+    expect(document.querySelector('[data-factura-abierta="f1"]')).toBeTruthy()
+  })
+
   it('al abrir: el comprobante a la par de sus líneas, en el mismo orden, con ✓ 💡 ✏️ y la conversión propuesta', async () => {
     montar()
     fireEvent.click(within(await screen.findByRole('table', { name: 'Facturas con líneas por asociar' })).getAllByText('Abrir')[0])

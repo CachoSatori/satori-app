@@ -76,6 +76,9 @@ export function promedio90(compras: readonly Compra[], hoy: string, dias = DIAS_
 }
 
 export type FuenteCosto = 'promedio_90' | 'ultimo' | 'manual'
+export const FUENTE_TEXTO: Record<FuenteCosto, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
+/** AUD-262: tope de un costo por unidad escrito a mano (₡). Más que eso es un cero de más. */
+export const TOPE_COSTO_CRC = 2_000_000
 export interface CostoRef { valor: number | null; fuente: FuenteCosto | null; sinPrecio: boolean }
 /** Promedio de 90 días → último → costo a mano → «sin precio» (valor null, NUNCA 0). */
 export function costoReferencia(promedio: number | null, ultimo: number | null, manual: number | null): CostoRef {
@@ -463,6 +466,17 @@ export function parsearAvisos(d: unknown): AvisoPrecio[] {
       cantidad_30d: num(a.cantidad_30d), impacto_mensual: num(a.impacto_mensual),
     }
   })
+}
+
+/** 27-dic: un cambio de precio es «chico» si mueve menos de esto por mes (₡), para arriba o para abajo. */
+export const CAMBIO_CHICO_CRC = 5_000
+/** La regla, como la lee la persona en la pantalla. */
+export const TEXTO_CAMBIO_CHICO = 'Chico: mueve menos de ₡5.000 por mes, según lo comprado en los últimos 30 días.'
+/** Aparta los cambios chicos sin perder ninguno y sin cambiar el orden de la base (por plata). Si en 30 días no se compró,
+ *  o el impacto no vino, no se sabe cuánto pesa: NO es chico y queda a la vista. */
+export function separarCambios(avisos: readonly AvisoPrecio[]): { grandes: AvisoPrecio[]; chicos: AvisoPrecio[] } {
+  const chico = (a: AvisoPrecio) => a.impacto_mensual !== null && (a.cantidad_30d ?? 0) > 0 && Math.abs(a.impacto_mensual) < CAMBIO_CHICO_CRC
+  return { grandes: avisos.filter(a => !chico(a)), chicos: avisos.filter(chico) }
 }
 
 /** Texto para COPIAR y mandar a mano al proveedor (principio 6: la app nunca envía). Con «usted» (R21). */

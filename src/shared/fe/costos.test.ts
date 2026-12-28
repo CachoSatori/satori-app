@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   avisoPrecio, convertirLinea, costoReferencia, costoTexto, guardaFactor, parsearAvisos, parsearCostos, promedio90,
-  textoAvisoProveedor, valorizar,
+  separarCambios, textoAvisoProveedor, valorizar, type AvisoPrecio,
 } from './costos'
 
 describe('convertirLinea (§6.1)', () => {
@@ -138,5 +138,14 @@ describe('avisoPrecio (§6.3)', () => {
     expect(t).toContain('+10 %')
     expect(t).toMatch(/¿Nos confirma/)
     expect(t).not.toMatch(/\b(vos|confirmás|tenés)\b/)
+  })
+})
+
+describe('separarCambios · qué cambio de precio es «chico» (27-dic)', () => {
+  const av = (movimiento_id: string, impacto_mensual: number | null, cantidad_30d: number | null = 10) => ({ movimiento_id, impacto_mensual, cantidad_30d }) as AvisoPrecio
+  it('menos de ₡5.000 por mes, suba o baja; ₡5.000 justos, sin compras en 30 días o sin dato quedan a la vista; no se pierde ninguno', () => {
+    const r = separarCambios([av('a', 9000), av('b', -9000), av('c', 5000), av('d', 4999.99), av('e', -20), av('f', 0, 0), av('g', null), av('h', 100, null)])
+    expect(r.grandes.map(x => x.movimiento_id)).toEqual(['a', 'b', 'c', 'f', 'g', 'h'])
+    expect(r.chicos.map(x => x.movimiento_id)).toEqual(['d', 'e'])
   })
 })

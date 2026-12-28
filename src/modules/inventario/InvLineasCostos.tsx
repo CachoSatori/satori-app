@@ -2,8 +2,11 @@
  * InvLineasCostos — Compras F3-mín (mig 208): línea del proveedor → producto (con factor) o → cuenta, y costos.
  * Owner, contador y manager (su local; también ve costos de su local, §12.1). Spec: SPEC-compras-stock-costos §6, §6.7, §7.4.
  *
+ *  · 27-dic: la pantalla empieza por el trabajo (facturas con líneas por asociar) y sigue con lo demás para decidir. El
+ *    catálogo está en UN solo lugar, «Productos» (InvProductos), con el costo a mano y «Desactivar» en la ficha.
  *  · Avisos de precio: suba o baja > 8 % contra las 3 compras anteriores, ordenados por plata (impacto del mes).
- *    «Visto» o «Copiar texto para el proveedor» (la app nunca envía, principio 6).
+ *    «Visto» o «Copiar texto para el proveedor» (la app nunca envía, principio 6). Los chicos (`separarCambios`) van
+ *    plegados, con su cantidad a la vista y «Marcar vistos» (el mismo «Visto» de la 208, uno por uno).
  *  · Factor a confirmar: compras que se alejan más de 3× del último costo; no cuentan hasta que alguien las confirme.
  *  · Mig 214 (D6): «Por factura» trae solo lo de desde el corte FE; lo anterior va aparte, plegado y solo para ver.
  *  · v2 Fase 0 (SPEC-lineas-y-costos-v2, D1–D5 del 30-nov): las líneas sin asociar se ven POR FACTURA, con el
@@ -11,10 +14,9 @@
  *    sigue resolviendo todas las líneas iguales (proveedor + código + unidad), también las pasadas.
  *  · Compras leídas de foto (D4/D5; la 209 ya está en main): solo las de proveedores que NO emiten FE («recibo sin FE»),
  *    de los últimos 45 días (lo anterior detrás de «Ver anteriores»). Las «falta FE» no se ofrecen: su costo sale de la FE.
- *  · Catálogo con costo: referencia = promedio de 90 días sin IVA, el último al lado; «sin precio» se marca (nunca ₡0).
- *    Owner y contador pueden cargar un costo a mano.
- *  · «Productos» (InvProductos, sin migración): catálogo con buscador; al abrir uno, sus asociaciones vigentes y
- *    últimas compras, y «Cambiar» para corregir una asociación ya aceptada (inv_linea_resolver la reemplaza).
+ *  · «Productos» (InvProductos, sin migración): catálogo con buscador y costo (referencia = promedio de 90 días sin IVA, el
+ *    último al lado; «sin precio» se marca, nunca ₡0); al abrir uno, su costo a mano (owner y contador), sus asociaciones
+ *    vigentes y últimas compras, y «Cambiar» para corregir una asociación ya aceptada (inv_linea_resolver la reemplaza).
  *  · AUD-262: «1.250» escrito a mano (Cantidad, Costo, Factor, TC, Costo a mano) no se guarda sin elegir miles o decimal
  *    (`dudaDeMiles`, R40); topes de costo y cantidad en `errorDeNumeros`.
  *  · Contenido por unidad, pieza 2: la línea de foto elegida a un artículo pasa por la guarda única (punto «foto»).
@@ -32,14 +34,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activarProducto, aplicarReglasFoto, avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, costoManual, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
+  aplicarReglasFoto, avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
   getContenidoPendientes, getCostos, resolverLinea, servicioProductoRevisado, sincronizarCompras,
 } from '../../shared/api/invCompras'
 import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
 import InvCompletarContenido from './InvCompletarContenido'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  CATEGORIA_TEXTO, conContenido, costoTexto, textoAvisoProveedor, UNIDAD_TEXTO,
+  conContenido, costoTexto, separarCambios, TEXTO_CAMBIO_CHICO, textoAvisoProveedor, TOPE_COSTO_CRC, UNIDAD_TEXTO,
   type AConfirmar, type AvisoPrecio, type AvisoReglaFoto, type Cola, type CostoProducto, type CuentaPl, type FotoCola, type ProductoCat,
   type ReglaFoto, type ServicioAProducto,
 } from '../../shared/fe/costos'
@@ -50,7 +52,6 @@ import InvPorFactura from './InvPorFactura'
 import InvProductos from './InvProductos'
 import PreguntaMiles from './PreguntaMiles'
 import AvisoGuarda from './AvisoGuarda'
-import { useAngosto } from './useAngosto'
 import { guardaDeLinea } from '../../shared/fe/guardaIngesta'
 import { dudaDeMiles, errorDeNumeros, numeroDe, type DudaMiles } from '../../shared/cuadrosNumericos'
 import { fi, todayCR } from '../../shared/utils'
@@ -61,8 +62,8 @@ const COSTO_A_MANO = ['owner', 'contador']
 // inventario (caja, kilo, botella) no llega a ₡2 000 000; en otra moneda (USD/EUR), a 5000. Cantidad: 100 000 (ronda 2,
 // verificador sobre prod, 1-dic, solo agregados: el máximo de una línea legítima es ~35 000 en factura y ~20 500 en
 // foto, con percentil 99 de 50 y 130; 10 000 frenaba compras reales). Tipo de cambio: colones por USD/EUR, hasta 2000.
-// Más que eso es un cero de más: se avisa nombrando el cuadro y no se guarda (R35).
-const TOPE_COSTO_CRC = 2_000_000
+// Más que eso es un cero de más: se avisa nombrando el cuadro y no se guarda (R35). El de ₡ vive en `costos.ts` (lo usa
+// también la ficha del producto).
 const TOPE_COSTO_OTRA_MONEDA = 5_000
 const TOPE_CANTIDAD = 100_000
 const TOPE_TIPO_CAMBIO = 2_000
@@ -74,7 +75,6 @@ async function leerPendientes(): Promise<Awaited<ReturnType<typeof getContenidoP
 }
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
-const FUENTE: Record<string, string> = { promedio_90: 'promedio 90 d', ultimo: 'último (sin compras en 90 d)', manual: 'a mano' }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as keyof typeof UNIDAD_TEXTO] : (u ?? ''))
 
 type Correr = (clave: string, accion: () => Promise<{ ok: boolean; error?: string }>, listo: string) => Promise<boolean>
@@ -97,6 +97,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const [pendientesFallo, setPendientesFallo] = useState(false)
   const [verContenido, setVerContenido] = useState(false)
   const [abrirProducto, setAbrirProducto] = useState<string | null>(null)
+  const [filtroSinPrecio, setFiltroSinPrecio] = useState(false)   // entrar a «Productos» con «Solo sin precio» marcado
+  const [verChicos, setVerChicos] = useState(false)
   const completa = puedeCompletar(rol)
 
   const leer = useCallback(async (sincronizar: boolean) => {
@@ -136,6 +138,22 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     return r.ok
   }, [cargar])
 
+  // 27-dic: «Marcar vistos» los chicos, por el mismo camino que «Visto» (208), en fila. Si uno falla, para y dice cuántos quedaron
+  const marcarVistos = useCallback(async (chicos: AvisoPrecio[]) => {
+    if (!window.confirm(`¿Marcar como vistos los ${chicos.length} cambios chicos?\n\nDejan de salir para todos. No cambia ningún costo; queda con tu nombre y la hora.`)) return
+    setOcupado('vistos'); setAviso(null)
+    let hechos = 0
+    let falla: string | null = null
+    for (const a of chicos) {
+      const r = await avisoVisto(a.movimiento_id)
+      if (!r.ok) { falla = r.error; break }
+      hechos += 1
+    }
+    setOcupado(null)
+    setAviso(falla === null ? `Listo: ${hechos} marcados como vistos.` : `Se marcaron ${hechos} de ${chicos.length}; los demás siguen en la lista. ${falla}`)
+    if (hechos > 0) cargar(false)
+  }, [cargar])
+
   // pieza 4: después de un toque en «Completar contenido», solo la lista y los costos (no toda la pantalla)
   // ronda 2: un toque cambia el ítem en el lugar (no se vuelve a bajar la lista entera); los costos sí se releen
   const cambioContenido = useCallback((c: CambioContenido) => {
@@ -162,51 +180,25 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
   const multilocal = new Set([...costos.map(p => p.location_id), ...cola.grupos.map(g => g.location_id), ...cola.productos.map(p => p.location_id)]).size > 1
   const sinPrecio = costos.filter(p => p.activo && p.sin_precio)
   const fotos = fotosDeCostos(cola.fotos, cola.hoy)
+  const cambios = separarCambios(avisos)
   const local = (id: string) => (multilocal ? ` · ${locNombre.get(id) ?? id}` : '')
 
-  return (
-    <div className="vt-section">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div className="vt-sl" style={{ margin: 0 }}>🧮 Líneas y costos · factura → producto o cuenta</div>
-        <button className="vt-range-btn" onClick={() => cargar(true)} disabled={!!ocupado}>Actualizar</button>
-      </div>
-      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
-        Costos sin IVA. Referencia = promedio de 90 días; el último va al lado. Nada de esta pantalla toca la Caja ni la Bandeja.
-      </p>
-      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
-
-      <div className="vt-kpi-grid" style={{ margin: '1rem 0' }}>
-        <div className={`vt-kpi${avisos.length ? ' red' : ''}`}><div className="vt-kpi-label">Avisos de precio</div><div className="vt-kpi-val">{avisos.length}</div></div>
-        <div className={`vt-kpi${sinPrecio.length ? ' red' : ''}`}><div className="vt-kpi-label">Productos sin precio</div><div className="vt-kpi-val">{sinPrecio.length}</div></div>
-      </div>
-
-      {/* ── Avisos de precio, por plata ── */}
-      {avisos.length > 0 && (
-        <div data-bloque="avisos-precio" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
-          <div className="vt-sl" style={{ marginTop: 0 }}>↑ Cambios de precio (ordenados por impacto del mes)</div>
-          {avisos.map(a => (
-            <div key={a.movimiento_id} data-aviso={a.movimiento_id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
-              <span style={ENVUELVE}>
-                {a.sentido === 'suba' ? '↑' : '↓'} <strong>{a.producto ?? '—'}</strong> · {a.proveedor_nombre ?? a.proveedor ?? '—'}{local(a.location_id)}: {costoTexto(a.antes)} → {costoTexto(a.despues)} por {nUnidad(a.unidad)}
-                {a.pct !== null ? ` (${a.pct > 0 ? '+' : ''}${String(a.pct).replace('.', ',')} %)` : ''} · impacto del mes {fi(a.impacto_mensual)}
-              </span>
-              <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void correr(`v${a.movimiento_id}`, () => avisoVisto(a.movimiento_id), 'Listo: marcado como visto.')}>Visto</button>
-              <button className="tips-btn-ghost" onClick={() => {
-                void navigator.clipboard?.writeText(textoAvisoProveedor(a)).then(() => setAviso('Texto copiado: pegalo vos en el chat del proveedor.'), () => setAviso('No se pudo copiar.'))
-              }}>Copiar texto para el proveedor</button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* ── Factor a confirmar ── */}
-      {cola.a_confirmar.length > 0 && (
-        <>
-          <div className="vt-sl">⚠ Compras a confirmar (no cuentan hasta que alguien las mire)</div>
-          {cola.a_confirmar.map(m => <AConfirmarCard key={m.id} m={m} local={local(m.location_id)} decide={COSTO_A_MANO.includes(rol)} ocupado={!!ocupado} correr={correr} />)}
-        </>
-      )}
-
+  // un cambio de precio: igual en los grandes y en los chicos
+  const filaCambio = (a: AvisoPrecio) => (
+    <div key={a.movimiento_id} data-aviso={a.movimiento_id} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem', marginBottom: '0.4rem' }}>
+      <span style={ENVUELVE}>
+        {a.sentido === 'suba' ? '↑' : '↓'} <strong>{a.producto ?? '—'}</strong> · {a.proveedor_nombre ?? a.proveedor ?? '—'}{local(a.location_id)}: {costoTexto(a.antes)} → {costoTexto(a.despues)} por {nUnidad(a.unidad)}
+        {a.pct !== null ? ` (${a.pct > 0 ? '+' : ''}${String(a.pct).replace('.', ',')} %)` : ''} · impacto del mes {fi(a.impacto_mensual)}
+      </span>
+      <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void correr(`v${a.movimiento_id}`, () => avisoVisto(a.movimiento_id), 'Listo: marcado como visto.')}>Visto</button>
+      <button className="tips-btn-ghost" onClick={() => {
+        void navigator.clipboard?.writeText(textoAvisoProveedor(a)).then(() => setAviso('Texto copiado: pegalo vos en el chat del proveedor.'), () => setAviso('No se pudo copiar.'))
+      }}>Copiar texto para el proveedor</button>
+    </div>
+  )
+  // pieza 4: la franja y su lista, en «Por factura» (después de las facturas) y en «Productos» (arriba)
+  const contenido = (
+    <>
       {/* ── Pieza 4: «Completar contenido» (franja; abre la lista acá mismo, sin pestaña nueva) ── */}
       {completa && pendientesFallo && (
         <div data-franja="completar-contenido-error" role="alert" className="tips-error" style={{ margin: '0 0 0.75rem' }}>
@@ -223,32 +215,79 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
       {completa && pendientes && verContenido && (
         <InvCompletarContenido datos={pendientes} hoy={pendientes.hoy ?? cola.hoy ?? todayCR()} rol={rol} local={local}
           onCambio={cambioContenido} onCerrar={() => setVerContenido(false)}
-          onPasarAOtro={puedeCorregir(rol) ? id => { setVerContenido(false); setVista('productos'); setAbrirProducto(id) } : null} />
+          onPasarAOtro={puedeCorregir(rol) ? id => { setVerContenido(false); setFiltroSinPrecio(false); setVista('productos'); setAbrirProducto(id) } : null} />
       )}
+    </>
+  )
+
+  return (
+    <div className="vt-section">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div className="vt-sl" style={{ margin: 0 }}>🧮 Líneas y costos · factura → producto o cuenta</div>
+        <button className="vt-range-btn" onClick={() => cargar(true)} disabled={!!ocupado}>Actualizar</button>
+      </div>
+      <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.4rem 0 0' }}>
+        Costos sin IVA. Referencia = promedio de 90 días; el último va al lado. Nada de esta pantalla toca la Caja ni la Bandeja.
+      </p>
+      {aviso && <div className="tips-error" role="status" style={{ margin: '0.75rem 0' }}><span>{aviso}</span></div>}
 
       {/* ── Por factura (v2 Fase 0) · Productos (corregir una asociación ya aceptada) ── */}
       <div className="vt-nav-tabs" role="tablist" aria-label="Vista de líneas" style={{ marginTop: '0.5rem' }}>
         {(['factura', 'productos'] as const).map(v => (
-          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => { setVista(v); setAbrirProducto(null) }}>
+          <button key={v} role="tab" aria-selected={vista === v} className={`vt-nav-tab ${vista === v ? 'active' : ''}`} onClick={() => { setVista(v); setAbrirProducto(null); setFiltroSinPrecio(false) }}>
             {v === 'factura' ? 'Por factura' : 'Productos'}
           </button>
         ))}
       </div>
-      {vista === 'factura' ? (
+      {vista === 'productos' ? (
         <>
-          <div className="vt-sl">Facturas con líneas por asociar</div>
-          <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
-            onHecho={() => cargar(false)} rol={cola.rol || rol} gastosEmisor={cola.gastos_emisor} />
-          {cola.historico.length > 0 && (
-            <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
-          )}
+          {contenido}
+          <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
+          <InvProductos key={`${abrirProducto ?? ''}|${filtroSinPrecio}`} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
+            abrir={abrirProducto} soloSinPrecio={filtroSinPrecio} sinContenido={completa && pendientes ? sinContenido : null} contenidoSinComprobar={completa && !pendientes} onHecho={() => cargar(false)} />
         </>
       ) : (
         <>
-          <div className="vt-sl">Productos del catálogo y sus líneas de proveedor</div>
-          <InvProductos key={abrirProducto ?? ''} costos={costos} productos={productos} cuentas={cola.cuentas} rol={rol} local={local}
-            abrir={abrirProducto} sinContenido={completa && pendientes ? sinContenido : null} contenidoSinComprobar={completa && !pendientes} onHecho={() => cargar(false)} />
+      <InvPorFactura grupos={cola.grupos} historico={cola.historico} productos={productos} cuentas={cola.cuentas} ultimoDe={ultimoDe} local={local}
+        onHecho={() => cargar(false)} rol={cola.rol || rol} gastosEmisor={cola.gastos_emisor} />
+      {cola.historico.length > 0 && (
+        <Historico grupos={cola.historico} abierto={verHistorico} onAlternar={() => setVerHistorico(v => !v)} local={local} />
+      )}
+
+      {/* ── Factor a confirmar ── */}
+      {cola.a_confirmar.length > 0 && (
+        <>
+          <div className="vt-sl">⚠ Compras a confirmar (no cuentan hasta que alguien las mire)</div>
+          {cola.a_confirmar.map(m => <AConfirmarCard key={m.id} m={m} local={local(m.location_id)} decide={COSTO_A_MANO.includes(rol)} ocupado={!!ocupado} correr={correr} />)}
         </>
+      )}
+
+      {/* ── Avisos de precio, por plata; los chicos, plegados ── */}
+      {avisos.length > 0 && (
+        <div data-bloque="avisos-precio" style={{ border: '1px solid var(--c-laca-borde)', borderRadius: 8, padding: '0.75rem 1rem', margin: '0 0 1rem' }}>
+          <div className="vt-sl" style={{ marginTop: 0 }}>↑ Cambios de precio ({avisos.length}), por impacto del mes</div>
+          {cambios.grandes.map(filaCambio)}
+          {cambios.chicos.length > 0 && (
+            <div data-bloque="cambios-chicos">
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button className="tips-btn-ghost" aria-expanded={verChicos} onClick={() => setVerChicos(v => !v)}>
+                  {verChicos ? `Ocultar los chicos (${cambios.chicos.length})` : `Ver los chicos (${cambios.chicos.length})`}</button>
+                <button className="tips-btn-ghost" disabled={!!ocupado} onClick={() => void marcarVistos(cambios.chicos)}>
+                  {ocupado === 'vistos' ? 'Marcando…' : `Marcar vistos los ${cambios.chicos.length} chicos`}</button>
+              </div>
+              <p style={{ fontSize: '0.78rem', color: 'var(--c-gris)', margin: '0.3rem 0' }}>{TEXTO_CAMBIO_CHICO}</p>
+              {verChicos && cambios.chicos.map(filaCambio)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {contenido}
+      {sinPrecio.length > 0 && (
+        <p data-bloque="sin-precio" style={{ fontSize: '0.85rem', margin: '0 0 0.75rem' }}>
+          <span style={{ color: 'var(--c-laca)' }}>{sinPrecio.length} {sinPrecio.length === 1 ? 'producto sin precio' : 'productos sin precio'}.</span>{' '}
+          <button className="tips-btn-ghost" onClick={() => { setAbrirProducto(null); setFiltroSinPrecio(true); setVista('productos') }}>Ver sin precio</button>
+        </p>
       )}
       {/* 211 (M2): FE sin fecha legible con regla: no entran al costo */}
       {cola.sin_fecha.length > 0 && (
@@ -319,8 +358,8 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
         </p>
       )}
 
-      {/* ── Catálogo con costos ── */}
-      <Catalogo costos={costos} costoAMano={COSTO_A_MANO.includes(rol)} local={local} ocupado={!!ocupado} correr={correr} />
+        </>
+      )}
     </div>
   )
 }
@@ -624,119 +663,5 @@ function FotoCard({ f, local, productos, cuentas, ocupado, correr }: {
       }} />}
       {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.8rem' }}>{err}</div>}
     </div>
-  )
-}
-
-// ── Catálogo con costos (§7.4 «sin precio») ───────────────────────────────────────────────────────────────────────
-function Catalogo({ costos, costoAMano, local, ocupado, correr }: {
-  costos: CostoProducto[]; costoAMano: boolean; local: (id: string) => string; ocupado: boolean; correr: Correr
-}) {
-  const [manual, setManual] = useState<Record<string, string>>({})
-  const [duda, setDuda] = useState<{ id: string; d: DudaMiles } | null>(null)
-  // 9-dic (celular): los inactivos no se mezclan con los activos; van al final, detrás de «Ver inactivos (N)»
-  const [verInactivos, setVerInactivos] = useState(false)
-  const angosto = useAngosto()
-  const errDe = (p: CostoProducto, v: string) => (v ? errorDeNumeros([{ nombre: `Costo de ${p.nombre}`, valor: v, mayorQue: 0, max: TOPE_COSTO_CRC }]) : null)
-  const guardar = (p: CostoProducto, v: string) => {
-    const d = dudaDeMiles(v)
-    if (d) { setDuda({ id: p.id, d }); return }
-    setDuda(null)
-    if (!v || errDe(p, v)) return
-    void correr(`m${p.id}`, () => costoManual(p.id, numeroDe(v)), `Listo: costo a mano de ${p.nombre}.`)
-  }
-  if (!costos.length) return <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo: se crean al aceptar las líneas de una factura.</p>
-  const sin = costos.filter(p => p.activo && p.sin_precio)
-  const activos = costos.filter(p => p.activo)
-  const inactivos = costos.filter(p => !p.activo)
-  const visibles = verInactivos ? [...activos, ...inactivos] : activos
-
-  // lo mismo en la tabla (compu) y en la tarjeta (celular): un solo lugar para cada cuadro y botón
-  const referencia = (p: CostoProducto) => (p.sin_precio
-    ? <span data-sin-precio style={{ color: 'var(--c-laca)', fontWeight: 600 }}>sin precio</span>
-    : <>{costoTexto(p.referencia)}</>)
-  const costoAManoDe = (p: CostoProducto) => {
-    const v = manual[p.id] ?? ''
-    const err = errDe(p, v)
-    const dudaFila = duda?.id === p.id ? duda.d : null
-    return (
-      <>
-        <span style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <input aria-label={`Costo a mano de ${p.nombre}`} type="text" inputMode="decimal" size={7}
-            placeholder={p.costo_manual !== null ? String(p.costo_manual) : '₡ sin IVA'} value={v}
-            onChange={e => { setManual({ ...manual, [p.id]: e.target.value }); setDuda(null) }} />
-          <button className="tips-btn-ghost" disabled={ocupado || !v || !!err || !!dudaFila} onClick={() => guardar(p, v)}>Guardar</button>
-          {p.costo_manual !== null && <button className="tips-btn-ghost" disabled={ocupado}
-            onClick={() => void correr(`m${p.id}`, () => costoManual(p.id, null), `Listo: se quitó el costo a mano de ${p.nombre}.`)}>Quitar</button>}
-        </span>
-        {dudaFila && <PreguntaMiles nombre={`Costo de ${p.nombre}`} d={dudaFila} ocupado={ocupado} onElegir={t => {
-          setManual({ ...manual, [p.id]: t })
-          guardar(p, t)
-        }} />}
-        {err && <div style={{ color: 'var(--c-laca)', fontSize: '0.75rem' }}>{err}</div>}
-      </>
-    )
-  }
-  const activar = (p: CostoProducto) => (
-    <button className="tips-btn-ghost" disabled={ocupado}
-      onClick={() => void correr(`a${p.id}`, () => activarProducto(p.id, !p.activo), p.activo ? `${p.nombre} quedó inactivo (no se borra).` : `${p.nombre} volvió a estar activo.`)}>
-      {p.activo ? 'Desactivar' : 'Activar'}</button>
-  )
-  const categoria = (p: CostoProducto) => CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria
-  const GRIS = { fontSize: '0.75rem', color: 'var(--c-gris)' }
-
-  return (
-    <>
-      <div className="vt-sl">Catálogo con costo de referencia</div>
-      {sin.length > 0 && (
-        <p data-bloque="sin-precio" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>
-          Sin precio ({sin.length}): {sin.map(p => p.nombre).join(', ')}. No se valorizan en cero: se cargan al llegar la primera compra{costoAMano ? ' o a mano' : ''}.
-        </p>
-      )}
-      {angosto ? (
-        // celular: una tarjeta por artículo (mismo criterio que Caja → Movimientos); nada se corta fuera de la pantalla
-        <div data-bloque="catalogo-tarjetas" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {visibles.map(p => (
-            <div key={p.id} data-producto={p.id} className="cd-prov-card"
-              style={{ padding: '0.7rem 0.9rem', fontSize: '0.85rem', ...(p.activo ? {} : { opacity: 0.6 }) }}>
-              <div style={{ ...ENVUELVE, fontWeight: 600, color: 'var(--c-tinta)' }}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</div>
-              <div style={GRIS}>{nUnidad(p.unidad)} · {categoria(p)}</div>
-              <div data-renglon="costos" style={{ display: 'flex', gap: '0.25rem 0.9rem', flexWrap: 'wrap', marginTop: '0.35rem', fontVariantNumeric: 'tabular-nums' }}>
-                <span><span style={GRIS}>Ref. </span>{referencia(p)}{!p.sin_precio && p.fuente ? <span style={GRIS}> · {FUENTE[p.fuente]}</span> : null}</span>
-                <span><span style={GRIS}>Último </span>{p.ultimo === null ? '—' : costoTexto(p.ultimo)}{p.ultimo_fecha ? <span style={GRIS}> · {p.ultimo_fecha}</span> : null}</span>
-              </div>
-              <div style={{ ...ENVUELVE, ...GRIS, marginTop: '0.15rem' }}>Proveedor: {p.ultimo_proveedor ?? '—'}</div>
-              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between',
-                marginTop: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--c-linea)' }}>
-                {costoAMano && <div data-celda="costo-a-mano" style={{ minWidth: 0 }}>{costoAManoDe(p)}</div>}
-                <div style={{ marginLeft: 'auto' }}>{activar(p)}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="vt-tbl-wrap"><table className="vt-tbl" data-bloque="catalogo-tabla">
-          <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Referencia</th><th className="r">Último</th><th>Proveedor</th>
-            {costoAMano && <th>Costo a mano</th>}<th></th></tr></thead>
-          <tbody>{visibles.map(p => (
-            <tr key={p.id} data-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
-              <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
-              <td>{nUnidad(p.unidad)}</td>
-              <td>{categoria(p)}</td>
-              <td className="r">{referencia(p)}{!p.sin_precio && <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.fuente ? FUENTE[p.fuente] : ''}</div>}</td>
-              <td className="r">{p.ultimo === null ? '—' : costoTexto(p.ultimo)}<div style={{ fontSize: '0.7rem', color: 'var(--c-gris)' }}>{p.ultimo_fecha ?? ''}</div></td>
-              <td style={ENVUELVE}>{p.ultimo_proveedor ?? '—'}</td>
-              {costoAMano && <td style={{ whiteSpace: 'nowrap' }}>{costoAManoDe(p)}</td>}
-              <td>{activar(p)}</td>
-            </tr>
-          ))}</tbody>
-        </table></div>
-      )}
-      {inactivos.length > 0 && (
-        <button type="button" role="switch" aria-checked={verInactivos} data-interruptor="ver-inactivos" className="tips-btn-ghost"
-          style={{ marginTop: '0.6rem' }} onClick={() => setVerInactivos(v => !v)}>
-          {verInactivos ? `Ocultar inactivos (${inactivos.length})` : `Ver inactivos (${inactivos.length})`}
-        </button>
-      )}
-    </>
   )
 }

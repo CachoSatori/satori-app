@@ -1,7 +1,8 @@
 /**
  * InvPorFactura — «🧮 Líneas y costos» v2, Fase 0 (sin migración). Spec: docs/specs/SPEC-lineas-y-costos-v2.md §2, §3, §8.
  *
- *  · Lista de facturas con líneas por asociar (más nueva primero), con «N de M líneas listas» y filtro por proveedor.
+ *  · Lista de facturas con líneas por asociar (más nueva primero), con «N de M líneas listas» y filtro por proveedor. En el
+ *    celular, una tarjeta por factura con «Abrir» a la vista (en la tabla quedaba fuera de la pantalla; 27-dic).
  *  · Al abrir una: a la izquierda el comprobante DIBUJADO desde los datos (`fe_comprobantes`/`fe_lineas`, por RLS; no
  *    abre Storage), a la derecha las mismas líneas en el mismo orden con su estado: ✓ ya aprendida · 💡 sugerida ·
  *    ✏️ falta un dato. Tocar una línea resalta su renglón en la factura. En teléfono, dos pestañas: «Factura» · «Líneas».
@@ -86,6 +87,7 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
   const [lote, setLote] = useState<{ id: string; hechas: number } | null>(null)
   const [avisoLote, setAvisoLote] = useState<string | null>(null)
   const [deshaciendo, setDeshaciendo] = useState(false)
+  const angosto = useAngosto()
   const firma = useMemo(() => JSON.stringify([grupos.map(g => [g.location_id, g.proveedor, g.llave]),
                                                historico.map(g => [g.location_id, g.proveedor, g.llave])]), [grupos, historico])
 
@@ -161,7 +163,20 @@ export default function InvPorFactura({ grupos, historico = [], productos, cuent
               </select>
             </label>
           )}
-          {lista.length === 0 ? <p style={{ opacity: 0.7 }}>Todo asociado. 🎉</p> : (
+          {lista.length === 0 ? <p style={{ opacity: 0.7 }}>Todo asociado. 🎉</p> : angosto ? (
+            <div data-bloque="facturas-tarjetas" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
+              {lista.map(f => (
+                <div key={f.id} data-factura={f.id} className="cd-prov-card" style={{ padding: '0.5rem 0.75rem', fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                  <div style={ENVUELVE}>
+                    <strong>{f.emisor_nombre ?? f.proveedor}{local(f.location_id)}{f.tipo === 'nota_credito' ? ' · NC' : ''}</strong>
+                    <div>{plata(f.total_comprobante, f.moneda)} · {f.fecha ?? '—'} · …{(f.consecutivo ?? f.clave).slice(-6)}</div>
+                    <div style={{ color: 'var(--c-gris)' }}>{f.renglones.length - f.pendientes} de {f.renglones.length} líneas listas</div>
+                  </div>
+                  <button className="tips-btn-ghost" style={{ flexShrink: 0 }} aria-label={`Abrir ${f.emisor_nombre ?? f.proveedor} ${(f.consecutivo ?? f.clave).slice(-6)}`} onClick={() => setAbierta(f.id)}>Abrir</button>
+                </div>
+              ))}
+            </div>
+          ) : (
             <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Facturas con líneas por asociar">
               <thead><tr><th>Proveedor</th><th>Fecha</th><th>N.º</th><th className="r">Total</th><th>Avance</th><th></th></tr></thead>
               <tbody>{lista.map(f => (

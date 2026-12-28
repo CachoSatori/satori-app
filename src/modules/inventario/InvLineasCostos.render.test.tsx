@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
   getCola: vi.fn(async () => ({ ok: true, data: H.cola })),
   getCostos: vi.fn(async () => ({ ok: true, data: { hoy: '2026-11-30', productos: H.costos } })),
   getAvisosPrecio: vi.fn(async () => ({ ok: true, data: H.avisos })),
+  getDetalleProducto: vi.fn(async () => ({ ok: true, data: { asociaciones: [], compras: [], comprasPorRegla: new Map(), nombreProveedor: new Map() } })),
+  getReasignaciones: vi.fn(async () => ({ ok: true, data: [] })),
   resolverLinea: vi.fn(async () => ({ ok: true, data: { resultado: 'asociada' } })),
   crearProducto: vi.fn(async () => ({ ok: true, data: { resultado: 'creado', id: 'p-nuevo' } })),
   activarProducto: vi.fn(async () => ({ ok: true, data: {} })),
@@ -77,39 +79,39 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks())
 
 describe('InvLineasCostos', () => {
-  it('al abrir aplica lo aprendido (sincroniza) y muestra «sin precio» — nunca ₡0 — con la lista aparte', async () => {
+  it('al abrir aplica lo aprendido (sincroniza); en «Productos», «sin precio» — nunca ₡0', async () => {
     render(<InvLineasCostos rol="manager" />)
-    const filaC = (await screen.findByText('Producto C')).closest('tr') as HTMLElement
+    fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
     expect(api.sincronizarCompras).toHaveBeenCalledTimes(1)
+    const filaC = (await screen.findByText('Producto C')).closest('tr') as HTMLElement
     expect(within(filaC).getByText('sin precio')).toBeTruthy()
     expect(filaC.textContent).not.toMatch(/₡0(?![\d.,])/)
-    expect(document.querySelector('[data-bloque="sin-precio"]')?.textContent).toContain('Producto C')
     const filaA = screen.getByText('Producto A', { selector: 'td' }).closest('tr') as HTMLElement
     expect(filaA.textContent).toContain('₡1.043,24')
-    expect(filaA.textContent).toContain('promedio 90 d')
     expect(filaA.textContent).toContain('₡1.100')
   })
 
-  it('manager: ve costos de su local pero NO el costo a mano; contador sí', async () => {
-    const { unmount } = render(<InvLineasCostos rol="manager" />)
-    await screen.findByText('Producto C')
-    expect(screen.queryByLabelText(/Costo a mano de/)).toBeNull()
-    unmount()
+  it('27-dic: empieza por las facturas; después las compras a confirmar y los cambios de precio', async () => {
+    H.cola = cola({ a_confirmar: [aConfirmarFe] })
     render(<InvLineasCostos rol="contador" />)
-    fireEvent.change(await screen.findByLabelText('Costo a mano de Producto C'), { target: { value: '12500' } })
-    fireEvent.click(within(screen.getByLabelText('Costo a mano de Producto C').closest('td') as HTMLElement).getByText('Guardar'))
-    await waitFor(() => expect(api.costoManual).toHaveBeenCalledWith('pC', 12500))
+    const facturas = await waitFor(() => { const e = document.querySelector('[data-bloque="por-factura"]'); expect(e).toBeTruthy(); return e as HTMLElement })
+    const confirmar = document.querySelector('[data-a-confirmar]') as HTMLElement
+    const precios = document.querySelector('[data-bloque="avisos-precio"]') as HTMLElement
+    expect(facturas.compareDocumentPosition(confirmar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(confirmar.compareDocumentPosition(precios) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('costo a mano ilegible o cero: aviso que nombra el cuadro y no se guarda (R35)', async () => {
     render(<InvLineasCostos rol="owner" />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Productos' }))
+    fireEvent.click(within((await screen.findByText('Producto C')).closest('tr') as HTMLElement).getByText('Abrir'))
     const caja = await screen.findByLabelText('Costo a mano de Producto C')
+    const btn = () => screen.getByRole('button', { name: 'Guardar costo' }) as HTMLButtonElement
     fireEvent.change(caja, { target: { value: '12x' } })
     expect(screen.getByText(/«Costo de Producto C»: lo escrito no es un número/)).toBeTruthy()
-    const btn = within(caja.closest('td') as HTMLElement).getByText('Guardar') as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
+    expect(btn().disabled).toBe(true)
     fireEvent.change(caja, { target: { value: '0' } })
-    expect((within(caja.closest('td') as HTMLElement).getByText('Guardar') as HTMLButtonElement).disabled).toBe(true)
+    expect(btn().disabled).toBe(true)
     expect(api.costoManual).not.toHaveBeenCalled()
   })
 
@@ -159,14 +161,36 @@ describe('InvLineasCostos', () => {
       expect(b).toBeTruthy()
       return b as HTMLElement
     })
-    const filas = [...bloque.querySelectorAll('[data-aviso]')].map(x => x.getAttribute('data-aviso'))
-    expect(filas).toEqual(['m1', 'm2'])
+    const filas = () => [...bloque.querySelectorAll('[data-aviso]')].map(x => x.getAttribute('data-aviso'))
+    expect(filas()).toEqual(['m1'])   // m2 mueve ₡300 por mes: chico, plegado
+    fireEvent.click(within(bloque).getByRole('button', { name: 'Ver los chicos (1)' }))
+    expect(filas()).toEqual(['m1', 'm2'])
     expect(bloque.textContent).toContain('+10 %')
     expect(bloque.textContent).toContain('₡8.200')
     fireEvent.click(within(bloque.querySelector('[data-aviso="m1"]') as HTMLElement).getByText('Copiar texto para el proveedor'))
     await waitFor(() => expect(escribir).toHaveBeenCalledWith(expect.stringContaining('¿Nos confirma si es correcto?')))
     fireEvent.click(within(bloque.querySelector('[data-aviso="m1"]') as HTMLElement).getByText('Visto'))
     await waitFor(() => expect(api.avisoVisto).toHaveBeenCalledWith('m1'))
+  })
+
+  it('27-dic · «Marcar vistos»: solo los chicos, uno por uno y con confirmación; si uno falla, para y dice cuántos quedaron', async () => {
+    const chicos = ['c1', 'c2', 'c3'].map(movimiento_id => aviso({ movimiento_id, impacto_mensual: 300 }))
+    H.avisos = [aviso({ movimiento_id: 'm1' }), ...chicos]
+    render(<InvLineasCostos rol="contador" />)
+    const boton = await screen.findByRole('button', { name: 'Marcar vistos los 3 chicos' })
+    expect(screen.getByText(/mueve menos de ₡5\.000 por mes/)).toBeTruthy()
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    fireEvent.click(boton)
+    expect(api.avisoVisto).not.toHaveBeenCalled()
+    api.avisoVisto.mockResolvedValueOnce({ ok: true, data: {} }).mockResolvedValueOnce({ ok: false, error: 'No se pudo marcar como visto.' } as never)
+    fireEvent.click(boton)
+    expect(await screen.findByText(/Se marcaron 1 de 3; los demás siguen en la lista\. No se pudo marcar como visto\./)).toBeTruthy()
+    expect((api.avisoVisto.mock.calls as unknown as string[][]).map(c => c[0])).toEqual(['c1', 'c2'])
+    await waitFor(() => expect(api.getAvisosPrecio).toHaveBeenCalledTimes(2))
+    api.avisoVisto.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Marcar vistos los 3 chicos' }))
+    expect(await screen.findByText('Listo: 3 marcados como vistos.')).toBeTruthy()
+    expect((api.avisoVisto.mock.calls as unknown as string[][]).map(c => c[0])).toEqual(['c1', 'c2', 'c3'])   // nunca m1
   })
 
   it('ronda 2 (D4/D5): solo «recibo sin FE» de los últimos 45 días; las «falta FE» no se ofrecen y el texto dice de dónde sale su costo', async () => {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { cambioTxt, colones, compararMinimo, cuentaTxt, errorCuenta, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, tarifaTxt } from './logica'
+import { cambioTxt, colones, compararMinimo, cuentaTxt, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, tarifaTxt } from './logica'
 import type { PersonaLista } from './tipos'
 
-const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], ...x })
+const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], baja_pedida: false, ...x })
 /** Un IBAN inventado con el control bien calculado. */
 const iban = (resto: string) => { let r = 0; for (const x of `${resto}CR00`) for (const d of String(parseInt(x, 36))) r = (r * 10 + Number(d)) % 97; return `CR${String(98 - r).padStart(2, '0')}${resto}` }
 
@@ -16,6 +16,13 @@ describe('plata', () => {
     expect(tarifaTxt({ por_hora: 1500, fijo: null })).toBe('₡1.500 por hora')
     expect(tarifaTxt({ por_hora: 1500, fijo: 100000 })).toBe('₡1.500 por hora + ₡100.000 fijos por quincena')
   })
+})
+
+it('montos, teléfono y documento: lo mismo que frena la base se dice antes', () => {
+  for (const x of [0, NaN, -1, 0.001, 1e12]) { expect(errorMontos(x, null), String(x)).toMatch(/Revisá/); expect(errorMontos(null, x), String(x)).toMatch(/Revisá/) }
+  expect(errorMontos(1500, null)).toBeNull(); expect(errorMontos(null, null)).toBeNull()
+  expect(errorTelefono('12-3')).toMatch(/faltan/); expect(errorTelefono('')).toBeNull(); expect(errorTelefono('8000-0001')).toBeNull()
+  expect(errorDocumento('--')).toMatch(/Revisá/); expect(errorDocumento('A-123')).toBeNull()
 })
 
 describe('salario mínimo', () => {
@@ -51,8 +58,12 @@ describe('cuenta', () => {
 
 describe('lista', () => {
   it('parte en por completar, al día y de baja', () => {
-    const r = partirLista([p('A', { faltan: ['banco'] }), p('B'), p('C', { activa: false, faltan: ['x'] })])
+    const r = partirLista([p('A', { faltan: ['banco'] }), p('B'), p('C', { activa: false })])
     expect([r.completar, r.listas, r.bajas].map(x => x.map(y => y.nombre))).toEqual([['A'], ['B'], ['C']])
+  })
+  it('quien está de baja y activaron en Admin va a «por completar», no se esconde en las bajas', () => {
+    const r = partirLista([p('A', { activa: false, faltan: ['reactivada'] })])
+    expect([r.completar.length, r.bajas.length]).toEqual([1, 0])
   })
   it('dice qué falta en palabras, con tope', () => {
     expect(faltaTxt(['relacion', 'tarifa', 'banco', 'documento'], 3)).toBe('tipo de relación, tarifa, cuenta del banco y 1 más')

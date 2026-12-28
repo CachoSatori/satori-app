@@ -9,12 +9,14 @@
 --     Cómo le dicen y el puesto principal siguen en employees (los usan propinas y horarios): acá no se repiten.
 --   · per_contratos: ingreso, salida y motivo, tipo de relación, avisos al seguro y a la Caja. Uno vigente por persona y local.
 --   · per_tarifas: por hora y/o fijo por quincena, con «desde» y opcional por puesto. Solo inserta. La primera rige desde el ingreso.
---   · per_banco: banco, cuenta y titular. Una cuenta nueva queda «por confirmar» y nadie confirma la suya.
+--   · per_banco: banco, cuenta y titular. Una cuenta nueva queda «por confirmar»; no la confirma quien la cargó, ni nadie la suya.
+--   · per_bajas_pedidas: el encargado pide la baja; la da el dueño o el contador. Una sola pedida por persona. Queda quién pidió y quién resolvió.
 --   · salarios_minimos: por decreto, puesto y vigencia. Solo inserta. Los carga el contador o el dueño; acá no va ningún valor.
 --   · per_cambios: solo inserta. Quién, cuándo, qué y por qué. De los datos personales y del banco guarda QUÉ cambió, nunca el valor.
--- Quién: owner y contador ('todo'); manager de su local ('encargado'): teléfono, emergencia, ingreso y tarifa (solo ver). Nombre completo,
+-- Quién: owner y contador ('todo'); manager de su local ('encargado'): teléfono, emergencia, ingreso, tarifa (solo ver) y pedir una baja. Nombre completo,
 -- documento, nacimiento, relación, banco y el rastro, solo owner y contador. Los demás roles y anon, nada.
 -- Tablas: RLS sin políticas ni permisos; todo por funciones. El rol nulo (cuenta inactiva o sin perfil) es «no».
+-- Ningún error lleva datos de la ficha: todo se revisa antes de escribir y, si algo igual frena en la tabla, sale sin el detalle de Postgres.
 -- employees: solo el alta inserta la fila (igual que «+ Agregar» de Admin) y la baja o la vuelta cambian is_active. Nada sensible va ahí.
 -- No toca caja (I5), propinas ni sagrados; no reemplaza ninguna función. Sin pg_net.
 -- Pendiente para el PR de la quincena: una tarifa con fecha dentro de una quincena aprobada va a pedir un ajuste (hoy no hay quincena).
@@ -103,8 +105,8 @@ create table public.per_tarifas (
   ficha_id           uuid          not null references public.per_fichas (id),
   location_id        text          not null references public.locations (id),
   puesto_id          uuid          references public.hor_puestos (id),         -- null = vale para todos sus puestos
-  por_hora_crc       numeric(12,2) check (por_hora_crc > 0),
-  fijo_quincenal_crc numeric(12,2) check (fijo_quincenal_crc > 0),
+  por_hora_crc       numeric(12,2) check (por_hora_crc between 0.01 and 99999999),         -- NaN es «mayor» que todo: así tampoco entra
+  fijo_quincenal_crc numeric(12,2) check (fijo_quincenal_crc between 0.01 and 99999999),
   desde              date          not null,
   por                uuid          not null,
   en                 timestamptz   not null default now(),
@@ -130,12 +132,30 @@ create unique index per_banco_confirmada_uq on public.per_banco (ficha_id) where
 create unique index per_banco_por_confirmar_uq on public.per_banco (ficha_id) where estado = 'por_confirmar';
 create index per_banco_ficha_idx on public.per_banco (ficha_id);
 
+create table public.per_bajas_pedidas (
+  id             uuid        primary key default gen_random_uuid(),
+  ficha_id       uuid        not null references public.per_fichas (id),
+  location_id    text        not null references public.locations (id),
+  salida         date        not null,
+  motivo         text        not null check (length(motivo) between 3 and 300),
+  estado         text        not null default 'pedida' check (estado in ('pedida', 'confirmada', 'rechazada', 'retirada')),
+  por            uuid        not null,
+  en             timestamptz not null default clock_timestamp(),
+  resuelta_por   uuid,
+  resuelta_en    timestamptz,
+  respuesta      text        check (length(respuesta) between 3 and 300),
+  check ((estado = 'pedida') = (resuelta_en is null)),
+  check (estado <> 'rechazada' or respuesta is not null)
+);
+create unique index per_bajas_pedidas_una_uq on public.per_bajas_pedidas (ficha_id) where estado = 'pedida';
+create index per_bajas_pedidas_ficha_idx on public.per_bajas_pedidas (ficha_id, location_id, en desc);
+
 create table public.salarios_minimos (
   n            bigint            generated always as identity primary key,
   location_id  text              not null references public.locations (id),
   rol          public.user_role  not null,
   decreto      text              not null check (length(decreto) between 3 and 80),
-  por_mes_crc  numeric(12,2)     not null check (por_mes_crc > 0),
+  por_mes_crc  numeric(12,2)     not null check (por_mes_crc between 0.01 and 99999999),
   desde        date              not null,
   por          uuid              not null,
   en           timestamptz       not null default now()
@@ -146,7 +166,7 @@ create table public.per_cambios (
   n            bigint      generated always as identity primary key,
   ficha_id     uuid        not null references public.per_fichas (id),
   location_id  text        not null references public.locations (id),
-  accion       text        not null check (accion in ('alta', 'datos', 'contrato', 'tarifa', 'banco', 'banco_confirmar', 'banco_descartar', 'confirmar', 'baja', 'vuelta', 'unir')),
+  accion       text        not null check (accion in ('alta', 'datos', 'contrato', 'tarifa', 'banco', 'banco_confirmar', 'banco_descartar', 'confirmar', 'baja', 'baja_pedir', 'baja_rechazar', 'baja_retirar', 'vuelta', 'unir')),
   detalle      jsonb       not null default '{}',        -- qué cambió; nunca un dato personal ni una cuenta
   motivo       text,
   por          uuid        not null,
@@ -162,7 +182,7 @@ do $rls$ declare t text; begin
     execute format('create trigger %I before update or delete on public.%I for each row execute function public._per_solo_inserta()', t || '_solo_inserta', t);
     execute format('revoke all on sequence public.%I from public, anon, authenticated', t || '_n_seq');
   end loop;
-  foreach t in array array['per_fichas', 'per_ficha_empleados', 'per_contratos', 'per_tarifas', 'per_banco', 'salarios_minimos', 'per_cambios'] loop
+  foreach t in array array['per_fichas', 'per_ficha_empleados', 'per_contratos', 'per_tarifas', 'per_banco', 'per_bajas_pedidas', 'salarios_minimos', 'per_cambios'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from public, anon, authenticated', t);
   end loop;
@@ -178,14 +198,17 @@ create function public._per_acceso(p_local text) returns text language sql stabl
               when r in ('owner', 'contador') then 'todo' when r = 'manager' then 'encargado' end
     from (select (select public.get_my_role())::text as r) x $$;
 
--- Lo que esta sesión puede de ESTA ficha en ESTE local. La ficha tiene que ser del local; quien se fue y hoy trabaja en otro ya no es
--- asunto del encargado de acá.
+-- ¿Es asunto del encargado de este local? Tiene contrato vigente acá, o se fue y no trabaja en ningún otro.
+create function public._per_de_aca(p_ficha uuid, p_local text) returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(bool_or(c.location_id = p_local and c.salida is null) or (bool_or(c.location_id = p_local) and not bool_or(c.salida is null)), false)
+    from public.per_contratos c where c.ficha_id = p_ficha $$;
+
+-- Lo que esta sesión puede de ESTA ficha en ESTE local: la ficha tiene que ser del local
 create function public._per_acceso_ficha(p_ficha uuid, p_local text) returns text language sql stable security definer set search_path = public, pg_temp as $$
   select case
       when a is null or not exists (select 1 from public.per_fichas f where f.id = p_ficha and f.unida_a is null) then null
       when not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.location_id = p_local) then null
-      when a = 'encargado' and not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.location_id = p_local and c.salida is null)
-           and exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.salida is null) then null
+      when a = 'encargado' and not public._per_de_aca(p_ficha, p_local) then null
       else a end
     from (select public._per_acceso(p_local) as a) x $$;
 
@@ -205,6 +228,17 @@ end $$;
 create function public._per_anotar(p_ficha uuid, p_local text, p_accion text, p_detalle jsonb, p_motivo text default null) returns void
 language sql volatile security definer set search_path = public, pg_temp as $$
   insert into public.per_cambios (ficha_id, location_id, accion, detalle, motivo, por) values (p_ficha, p_local, p_accion, coalesce(p_detalle, '{}'), p_motivo, auth.uid()) $$;
+
+-- Los datos de una ficha, revisados ANTES de escribir: si los frenara la tabla, el error de Postgres traería la fila entera en su detalle
+create function public._per_revisar(f public.per_fichas) returns void language plpgsql stable set search_path = public, pg_temp as $$
+begin
+  if length(f.telefono) not between 6 and 25 or length(regexp_replace(f.telefono, '[^0-9]', '', 'g')) < 6 then raise exception 'revisá el teléfono: le faltan números' using errcode = '22023'; end if;
+  if length(f.emergencia_nombre) not between 2 and 80 then raise exception 'escribí el nombre del contacto de emergencia' using errcode = '22023'; end if;
+  if length(f.emergencia_telefono) not between 6 and 25 or length(regexp_replace(f.emergencia_telefono, '[^0-9]', '', 'g')) < 6 then raise exception 'revisá el teléfono del contacto de emergencia: le faltan números' using errcode = '22023'; end if;
+  if length(f.nombre_completo) not between 3 and 120 then raise exception 'revisá el nombre completo' using errcode = '22023'; end if;
+  if length(f.documento) not between 4 and 40 or length(regexp_replace(f.documento, '[^0-9A-Za-z]', '', 'g')) < 4 then raise exception 'revisá el documento' using errcode = '22023'; end if;
+  if f.nacimiento not between date '1920-01-01' and public._per_hoy() - 365 * 14 then raise exception 'revisá la fecha de nacimiento' using errcode = '22023'; end if;
+end $$;
 
 create function public._per_nombre(p_ficha uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
   select e.full_name from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where x.ficha_id = p_ficha and x.principal $$;
@@ -239,14 +273,16 @@ language sql stable security definer set search_path = public, pg_temp as $$
            where f.unida_a is null and f.id is distinct from p_menos and x.por is not null
            order by x.por, f.en limit 1) q $$;
 
--- Lo que falta de una ficha con contrato vigente en el local. Nunca impide trabajar: solo se muestra.
+-- Lo que falta de una ficha en el local. Nunca impide trabajar: solo se muestra. De baja, lo único que se avisa es que la activaron en Admin sin
+-- pasar por acá: figura trabajando y no tiene ingreso.
 create function public._per_faltan(p_ficha uuid, p_local text, p_todo boolean) returns text[]
 language sql stable security definer set search_path = public, pg_temp as $$
   select coalesce(array_agg(x.que order by x.i), '{}') from public.per_fichas f
-    join public.per_contratos c on c.ficha_id = f.id and c.location_id = p_local and c.salida is null
-    left join lateral (select bool_or(b.estado = 'confirmada') as si, bool_or(b.estado = 'por_confirmar') as espera from public.per_banco b where b.ficha_id = f.id) b on true
+    cross join lateral (select k.* from public.per_contratos k where k.ficha_id = f.id and k.location_id = p_local order by k.salida is null desc, k.ingreso desc limit 1) c
+    cross join lateral (select exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where x.ficha_id = f.id and e.is_active and e.location_id = p_local) as si) act
+    left join lateral (select bool_or(b.estado = 'confirmada') as si, bool_or(b.estado = 'por_confirmar') as espera from public.per_banco b where b.ficha_id = f.id) b on p_todo
     cross join lateral (values
-      (1, 'inactiva', p_todo and not exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where x.ficha_id = f.id and e.is_active and e.location_id = p_local)),
+      (1, 'inactiva', p_todo and not act.si),
       (2, 'banco_confirmar', p_todo and b.espera is true),
       (3, 'relacion', p_todo and c.relacion is null),
       (4, 'tarifa', p_todo and not exists (select 1 from public.per_tarifas t where t.ficha_id = f.id and t.location_id = p_local and t.en >= c.en)),
@@ -259,8 +295,10 @@ language sql stable security definer set search_path = public, pg_temp as $$
       (11, 'aviso_seguro', p_todo and c.relacion = 'planilla' and c.aviso_seguro_en is null),
       (12, 'aviso_caja', p_todo and c.relacion = 'planilla' and c.aviso_caja_en is null),
       (13, 'telefono', f.telefono is null),
-      (14, 'emergencia', f.emergencia_nombre is null or f.emergencia_telefono is null)) x(i, que, falta)
-   where f.id = p_ficha and x.falta $$;
+      (14, 'emergencia', f.emergencia_nombre is null or f.emergencia_telefono is null),
+      (0, 'baja_pedida', p_todo and exists (select 1 from public.per_bajas_pedidas x where x.ficha_id = f.id and x.location_id = p_local and x.estado = 'pedida')),
+      (15, 'reactivada', act.si)) x(i, que, falta)
+   where f.id = p_ficha and x.falta and (x.que = 'reactivada') = (c.salida is not null) $$;
 
 -- ── 3. Leer ──
 -- El equipo del local: con ficha y sin ficha (los que ya estaban en Empleados), activos y de baja. Nada sensible.
@@ -272,20 +310,20 @@ begin
     select jsonb_agg(p order by p->>'nombre', p->>'empleado') from (
       select jsonb_build_object('ficha', f.ficha_id, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role,
                'roles', (select jsonb_agg(distinct e2.role) from public.per_ficha_empleados x2 join public.employees e2 on e2.id = x2.empleado_id where x2.ficha_id = f.ficha_id and (e2.is_active or e2.id = e.id)),
-               'activa', c.salida is null, 'ingreso', c.ingreso, 'salida', c.salida, 'faltan', to_jsonb(public._per_faltan(f.ficha_id, p_local, v_acc = 'todo'))) as p
+               'activa', c.salida is null, 'baja_pedida', exists (select 1 from public.per_bajas_pedidas b where b.ficha_id = f.ficha_id and b.location_id = p_local and b.estado = 'pedida'), 'ingreso', c.ingreso, 'salida', c.salida, 'faltan', to_jsonb(public._per_faltan(f.ficha_id, p_local, v_acc = 'todo'))) as p
         from (select distinct ficha_id from public.per_contratos where location_id = p_local) f
         join public.per_ficha_empleados x on x.ficha_id = f.ficha_id and x.principal
         join public.employees e on e.id = x.empleado_id
         cross join lateral (select k.ingreso, k.salida from public.per_contratos k where k.ficha_id = f.ficha_id and k.location_id = p_local order by k.salida is null desc, k.ingreso desc limit 1) c
-       where public._per_acceso_ficha(f.ficha_id, p_local) is not null
+       where v_acc = 'todo' or public._per_de_aca(f.ficha_id, p_local)   -- rol y local ya se miraron una vez, arriba
       union all
       select jsonb_build_object('ficha', null, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role, 'roles', jsonb_build_array(e.role),
-               'activa', e.is_active, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
+               'activa', e.is_active, 'baja_pedida', false, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
         from public.employees e where e.location_id = p_local and not exists (select 1 from public.per_ficha_empleados x where x.empleado_id = e.id)) q), '[]'::jsonb));
 end $$;
 
 create function public.per_ficha(p_ficha uuid, p_local text) returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare v_acc text := public._per_acceso_ficha(p_ficha, p_local); f public.per_fichas; v_rol public.user_role; v jsonb;
+declare v_acc text := public._per_acceso_ficha(p_ficha, p_local); f public.per_fichas; v_rol public.user_role; v jsonb; v_locales text[] := public.mis_locales_estricto();
 begin
   if v_acc is null then raise exception 'sin acceso a esta ficha' using errcode = '42501'; end if;
   select * into f from public.per_fichas where id = p_ficha;
@@ -303,18 +341,23 @@ begin
     'tarifas', coalesce((select jsonb_agg(jsonb_build_object('n', t.n, 'por_hora', t.por_hora_crc, 'fijo', t.fijo_quincenal_crc, 'desde', t.desde, 'puesto', (select nombre from public.hor_puestos where id = t.puesto_id),
                     'rige', t.n in (select r.n from public._per_tarifa_en(p_ficha, p_local, public._per_hoy(), t.puesto_id) r), 'por', (select full_name from public.profiles where id = t.por), 'en', t.en) order by t.desde desc, t.n desc)
                     from public.per_tarifas t where t.ficha_id = p_ficha and t.location_id = p_local), '[]'::jsonb),
+    -- la baja que espera, o la última que se rechazó en este contrato (para que quien la pidió sepa por qué)
+    'baja', (select case when b.estado in ('pedida', 'rechazada') then jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida, 'motivo', b.motivo, 'mia', b.por = auth.uid(), 'por', (select full_name from public.profiles where id = b.por), 'en', b.en,
+                                'respuesta', b.respuesta, 'resuelta_por', (select full_name from public.profiles where id = b.resuelta_por), 'resuelta_en', b.resuelta_en) end
+               from public.per_bajas_pedidas b join public.per_contratos c on c.ficha_id = b.ficha_id and c.location_id = b.location_id and c.salida is null and b.en >= c.en
+              where b.ficha_id = p_ficha and b.location_id = p_local order by b.estado = 'pedida' desc, b.en desc limit 1),
     'minimo', (select jsonb_build_object('por_mes', m.por_mes_crc, 'decreto', m.decreto, 'desde', m.desde) from public.salarios_minimos m
                 where m.location_id = p_local and m.rol = v_rol and m.desde <= public._per_hoy() order by m.desde desc, m.n desc limit 1));
   if v_acc is distinct from 'todo' then return v; end if;
   return v || jsonb_build_object('es_mia', public._per_es_mia(p_ficha),
     'nombre_completo', f.nombre_completo, 'documento', f.documento, 'documento_vence', f.documento_vence, 'nacimiento', f.nacimiento, 'documento_visto_en', f.documento_visto_en,
     'consentimiento_version', f.consentimiento_version, 'consentimiento_en', f.consentimiento_en,
-    'banco', coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'banco', b.banco, 'cuenta', b.cuenta, 'titular', b.titular, 'estado', b.estado, 'por', (select full_name from public.profiles where id = b.por), 'en', b.en)
+    'banco', coalesce((select jsonb_agg(jsonb_build_object('id', b.id, 'banco', b.banco, 'cuenta', b.cuenta, 'titular', b.titular, 'estado', b.estado, 'la_cargue', b.por = auth.uid(), 'por', (select full_name from public.profiles where id = b.por), 'en', b.en)
                 order by b.estado = 'por_confirmar' desc) from public.per_banco b where b.ficha_id = p_ficha and b.estado in ('por_confirmar', 'confirmada')), '[]'::jsonb),
     -- las otras filas de Empleados que se le pueden sumar: de este local, o de otro si allá ya tiene ficha
     'sumables', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'nombre', e.full_name, 'rol', e.role, 'activo', e.is_active, 'otro_local', case when e.location_id <> p_local then e.location_id end)
                  order by e.is_active desc, e.full_name, e.id) from public.employees e left join public.per_ficha_empleados x on x.empleado_id = e.id
-                 where x.ficha_id is distinct from p_ficha and (e.location_id = p_local or (x.ficha_id is not null and public.puede_ver_local_estricto(e.location_id)))), '[]'::jsonb),
+                 where x.ficha_id is distinct from p_ficha and (e.location_id = p_local or (x.ficha_id is not null and e.location_id = any (v_locales)))), '[]'::jsonb),
     'cambios', coalesce((select jsonb_agg(jsonb_build_object('accion', q.accion, 'detalle', q.detalle, 'motivo', q.motivo, 'por', (select full_name from public.profiles where id = q.por), 'en', q.en) order by q.n desc)
                  from (select * from public.per_cambios where ficha_id = p_ficha order by n desc limit 50) q), '[]'::jsonb));
 end $$;
@@ -325,7 +368,7 @@ end $$;
 create function public.per_alta(p_local text, p_ficha uuid, p_nombre text, p_rol text, p_ingreso date, p_empleado uuid default null, p_telefono text default null, p_documento text default null,
                                 p_por_hora numeric default null, p_fijo numeric default null, p_otra_persona boolean default false)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare v_acc text; v_misma jsonb; v_emp uuid := p_empleado; v_tel text := nullif(btrim(p_telefono), ''); v_doc text := nullif(btrim(p_documento), '');
+declare v_acc text; v_misma jsonb; v_emp uuid := p_empleado; v_tel text := nullif(btrim(p_telefono), ''); v_doc text := nullif(btrim(p_documento), ''); n public.per_fichas;
 begin
   v_acc := public._per_porton(p_local, null, false);
   if v_acc is distinct from 'todo' and (v_doc is not null or p_por_hora is not null or p_fijo is not null) then
@@ -333,6 +376,8 @@ begin
   end if;
   if p_ficha is null then raise exception 'falta el id de la ficha' using errcode = '22023'; end if;
   if exists (select 1 from public.per_fichas where id = p_ficha and por = auth.uid()) then return public.per_ficha(p_ficha, p_local); end if;   -- reenvío
+  if exists (select 1 from public.per_fichas where id = p_ficha) then raise exception 'cerrá y volvé a empezar el alta' using errcode = '22023'; end if;
+  n.telefono := v_tel; n.documento := v_doc; perform public._per_revisar(n);
   if p_ingreso is null or p_ingreso not between date '1990-01-01' and public._per_hoy() + 90 then raise exception 'revisá desde cuándo trabaja' using errcode = '22023'; end if;
   if v_emp is null then
     if length(coalesce(btrim(p_nombre), '')) not between 2 and 60 then raise exception 'escribí cómo le dicen' using errcode = '22023'; end if;
@@ -352,8 +397,9 @@ begin
   insert into public.per_ficha_empleados (empleado_id, ficha_id, location_id, principal, por) values (v_emp, p_ficha, p_local, true, auth.uid());
   insert into public.per_contratos (ficha_id, location_id, ingreso, por) values (p_ficha, p_local, p_ingreso, auth.uid());
   perform public._per_anotar(p_ficha, p_local, 'alta', jsonb_build_object('ingreso', p_ingreso, 'ya_estaba', p_empleado is not null, 'mismo_telefono', v_misma is not null));
-  if p_por_hora is not null or p_fijo is not null then return public.per_tarifa_guardar(p_ficha, p_local, p_por_hora, p_fijo); end if;
+  if p_por_hora is not null or p_fijo is not null then return public.per_tarifa_guardar(p_ficha, p_local, 1, p_por_hora, p_fijo); end if;
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 5. Datos: p_datos trae solo lo que cambia. El encargado, nada más que teléfono y contacto de emergencia ──
@@ -379,7 +425,7 @@ begin
   if p_datos ? 'documento' then n.documento := nullif(btrim(p_datos->>'documento'), ''); end if;
   if p_datos ? 'documento_vence' then n.documento_vence := nullif(p_datos->>'documento_vence', '')::date; end if;
   if p_datos ? 'nacimiento' then n.nacimiento := nullif(p_datos->>'nacimiento', '')::date; end if;
-  if n.nacimiento is not null and n.nacimiento not between date '1920-01-01' and public._per_hoy() - 365 * 14 then raise exception 'revisá la fecha de nacimiento' using errcode = '22023'; end if;
+  perform public._per_revisar(n);
   v_misma := public._per_misma(p_local, p_ficha, case when n.documento is distinct from f.documento then n.documento end, case when n.telefono is distinct from f.telefono then n.telefono end);
   if v_misma is not null and (v_misma->>'por' = 'documento' or p_otra_persona is not true) then return jsonb_build_object('misma', v_misma); end if;
   select array_agg(q.k order by q.k) into v_que from (values ('telefono', n.telefono is distinct from f.telefono), ('emergencia', (n.emergencia_nombre, n.emergencia_telefono) is distinct from (f.emergencia_nombre, f.emergencia_telefono)),
@@ -392,6 +438,7 @@ begin
    where id = p_ficha;
   perform public._per_anotar(p_ficha, p_local, 'datos', jsonb_build_object('que', to_jsonb(v_que)));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 6. Contrato: ingreso y tipo de relación. Corregir lo que ya estaba pide el porqué ──
@@ -416,26 +463,33 @@ begin
   update public.per_fichas set version = version + 1 where id = p_ficha;
   perform public._per_anotar(p_ficha, p_local, 'contrato', jsonb_build_object('antes', jsonb_build_object('ingreso', c.ingreso, 'relacion', c.relacion), 'despues', jsonb_build_object('ingreso', p_ingreso, 'relacion', p_relacion)), v_motivo);
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 7. Tarifa: siempre una fila nueva. La primera de la persona rige desde el ingreso, diga lo que diga p_desde ──
-create function public.per_tarifa_guardar(p_ficha uuid, p_local text, p_por_hora numeric, p_fijo numeric, p_desde date default null, p_puesto uuid default null)
+create function public.per_tarifa_guardar(p_ficha uuid, p_local text, p_version integer, p_por_hora numeric, p_fijo numeric, p_desde date default null, p_puesto uuid default null)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare c public.per_contratos; v_desde date := p_desde;
 begin
   perform public._per_porton(p_local, p_ficha, true);
   select * into c from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null;
   if not found then raise exception 'esta persona está de baja' using errcode = 'P0001', detail = 'de_baja'; end if;
-  if coalesce(p_por_hora, p_fijo) is null or p_por_hora <= 0 or p_fijo <= 0 then raise exception 'la tarifa tiene que ser mayor que cero' using errcode = '22023'; end if;
+  if (select version from public.per_fichas where id = p_ficha) is distinct from p_version then raise exception 'otra persona cambió esta ficha: volvé a abrirla' using errcode = 'P0001', detail = 'cambio'; end if;
+  if coalesce(p_por_hora, p_fijo) is null or p_por_hora not between 0.01 and 99999999 or p_fijo not between 0.01 and 99999999 then raise exception 'revisá el monto: tiene que ser mayor que cero' using errcode = '22023'; end if;
+  if p_puesto is not null and not exists (select 1 from public.per_tarifas where ficha_id = p_ficha and location_id = p_local and puesto_id is null) then
+    raise exception 'primero cargá la tarifa que vale para todos sus puestos' using errcode = '22023';
+  end if;
   if p_puesto is not null and not exists (select 1 from public.hor_puestos where id = p_puesto and location_id = p_local and activo) then raise exception 'ese puesto no es de este local' using errcode = '22023'; end if;
   if not exists (select 1 from public.per_tarifas where ficha_id = p_ficha and location_id = p_local) then v_desde := c.ingreso; end if;
   if v_desde is null or v_desde < c.ingreso or v_desde > greatest(public._per_hoy(), c.ingreso) + 366 then raise exception 'revisá desde cuándo rige: no puede ser antes del ingreso' using errcode = '22023'; end if;
   insert into public.per_tarifas (ficha_id, location_id, puesto_id, por_hora_crc, fijo_quincenal_crc, desde, por) values (p_ficha, p_local, p_puesto, p_por_hora, p_fijo, v_desde, auth.uid());
+  update public.per_fichas set version = version + 1 where id = p_ficha;
   perform public._per_anotar(p_ficha, p_local, 'tarifa', jsonb_build_object('desde', v_desde));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
--- ── 8. Banco: lo nuevo espera; mientras tanto vale la cuenta confirmada que ya estaba ──
+-- ── 8. Banco: la confirma siempre una persona distinta de la que la cargó, y nadie la suya. Lo nuevo espera; mientras tanto vale la cuenta confirmada que ya estaba ──
 create function public.per_banco_guardar(p_ficha uuid, p_local text, p_banco text, p_cuenta text, p_titular text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare v_cuenta text := upper(regexp_replace(coalesce(p_cuenta, ''), '[\s.-]', '', 'g')); v_banco text := btrim(coalesce(p_banco, '')); v_tit text := btrim(coalesce(p_titular, ''));
@@ -450,6 +504,7 @@ begin
   insert into public.per_banco (ficha_id, location_id, banco, cuenta, titular, por) values (p_ficha, p_local, v_banco, v_cuenta, v_tit, auth.uid());
   perform public._per_anotar(p_ficha, p_local, 'banco', null);
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- p_cuenta = la que se vio en pantalla: si mientras tanto cargaron otra, no se confirma a ciegas
@@ -458,6 +513,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 begin
   perform public._per_porton(p_local, p_ficha, true);
   if p_vale is null then raise exception 'falta decir si la cuenta vale' using errcode = '22023'; end if;
+  if p_vale and exists (select 1 from public.per_banco where id = p_cuenta and por = auth.uid()) then raise exception 'la cuenta la confirma otra persona, no quien la cargó' using errcode = '42501'; end if;
   if p_vale and public._per_es_mia(p_ficha) then raise exception 'nadie confirma su propia cuenta: la tiene que confirmar otra persona' using errcode = '42501'; end if;
   perform 1 from public.per_banco where id = p_cuenta and ficha_id = p_ficha and estado = 'por_confirmar' for update;
   if not found then raise exception 'esa cuenta ya no está por confirmar: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
@@ -467,6 +523,7 @@ begin
   update public.per_banco set estado = case when p_vale then 'confirmada' else 'descartada' end, resuelta_por = auth.uid(), resuelta_en = now() where id = p_cuenta;
   perform public._per_anotar(p_ficha, p_local, case when p_vale then 'banco_confirmar' else 'banco_descartar' end, null);
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 9. Casillas con fecha: documento visto, aviso al seguro, aviso a la Caja. p_fecha null = desmarcar ──
@@ -487,22 +544,71 @@ begin
   end if;
   perform public._per_anotar(p_ficha, p_local, 'confirmar', jsonb_build_object('que', p_que, 'fecha', p_fecha));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 10. Baja y vuelta: la ficha no se borra. La cuenta para entrar a la app se corta aparte (Admin → Usuarios) ──
+-- La baja la da el dueño o el contador, directo o confirmando un pedido del encargado. Mientras está pedida no cambia nada: la persona sigue activa.
+create function public._per_baja_revisar(p_ficha uuid, p_local text, p_salida date, p_motivo text) returns void
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_ingreso date;
+begin
+  select ingreso into v_ingreso from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null;
+  if not found then raise exception 'esta persona ya está de baja' using errcode = 'P0001', detail = 'de_baja'; end if;
+  if p_salida is null or p_salida < v_ingreso or p_salida > public._per_hoy() then raise exception 'revisá la fecha de salida: va del ingreso a hoy' using errcode = '22023'; end if;
+  if p_motivo is null or length(p_motivo) not between 3 and 300 then raise exception 'escribí el motivo de la baja' using errcode = 'P0001', detail = 'falta_motivo'; end if;
+end $$;
+
+create function public._per_dar_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  perform public._per_baja_revisar(p_ficha, p_local, p_salida, p_motivo);
+  update public.per_contratos set salida = p_salida, salida_motivo = p_motivo where ficha_id = p_ficha and location_id = p_local and salida is null;
+  update public.employees e set is_active = false from public.per_ficha_empleados x where x.ficha_id = p_ficha and e.id = x.empleado_id and e.location_id = p_local and e.is_active;
+  -- si había un pedido, queda resuelto por quien la dio
+  update public.per_bajas_pedidas set estado = 'confirmada', resuelta_por = auth.uid(), resuelta_en = now() where ficha_id = p_ficha and location_id = p_local and estado = 'pedida';
+  perform public._per_anotar(p_ficha, p_local, 'baja', jsonb_build_object('salida', p_salida), p_motivo);
+end $$;
+
 create function public.per_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
-declare c public.per_contratos; v_motivo text := nullif(btrim(p_motivo), '');
 begin
   perform public._per_porton(p_local, p_ficha, true);
-  select * into c from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null for update;
-  if not found then raise exception 'esta persona ya está de baja' using errcode = 'P0001', detail = 'de_baja'; end if;
-  if p_salida is null or p_salida < c.ingreso or p_salida > public._per_hoy() then raise exception 'revisá la fecha de salida: va del ingreso a hoy' using errcode = '22023'; end if;
-  if v_motivo is null or length(v_motivo) not between 3 and 300 then raise exception 'escribí el motivo de la baja' using errcode = 'P0001', detail = 'falta_motivo'; end if;
-  update public.per_contratos set salida = p_salida, salida_motivo = v_motivo where id = c.id;
-  update public.employees e set is_active = false from public.per_ficha_empleados x where x.ficha_id = p_ficha and e.id = x.empleado_id and e.location_id = p_local and e.is_active;
-  perform public._per_anotar(p_ficha, p_local, 'baja', jsonb_build_object('salida', p_salida), v_motivo);
+  perform public._per_dar_baja(p_ficha, p_local, p_salida, btrim(p_motivo));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
+end $$;
+
+create function public.per_baja_pedir(p_ficha uuid, p_local text, p_salida date, p_motivo text)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  if public._per_porton(p_local, p_ficha, false) = 'todo' then raise exception 'vos podés darla directo: no hace falta pedirla' using errcode = '22023'; end if;
+  perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
+  if exists (select 1 from public.per_bajas_pedidas where ficha_id = p_ficha and estado = 'pedida') then raise exception 'ya hay una baja pedida para esta persona' using errcode = 'P0001', detail = 'ya_pedida'; end if;
+  insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid());
+  perform public._per_anotar(p_ficha, p_local, 'baja_pedir', jsonb_build_object('salida', p_salida), btrim(p_motivo));
+  return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
+end $$;
+
+-- p_pedido = el que se vio en pantalla. confirmar y rechazar: dueño o contador. retirar: solo quien lo pidió.
+create function public.per_baja_resolver(p_ficha uuid, p_local text, p_pedido uuid, p_que text, p_respuesta text default null)
+returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare b public.per_bajas_pedidas; v_resp text := nullif(btrim(p_respuesta), '');
+begin
+  if p_que is null or p_que not in ('confirmar', 'rechazar', 'retirar') then raise exception 'falta decir qué se hace con el pedido' using errcode = '22023'; end if;
+  perform public._per_porton(p_local, p_ficha, p_que <> 'retirar');
+  select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local and estado = 'pedida' for update;
+  if not found then raise exception 'ese pedido ya no está: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
+  if p_que = 'confirmar' then perform public._per_dar_baja(p_ficha, p_local, b.salida, b.motivo);
+  else
+    if p_que = 'retirar' and b.por is distinct from auth.uid() then raise exception 'el pedido lo retira quien lo hizo' using errcode = '42501'; end if;
+    if p_que = 'rechazar' and (v_resp is null or length(v_resp) not between 3 and 300) then raise exception 'escribí por qué no' using errcode = 'P0001', detail = 'falta_motivo'; end if;
+    update public.per_bajas_pedidas set estado = case p_que when 'rechazar' then 'rechazada' else 'retirada' end, respuesta = case when p_que = 'rechazar' then v_resp end, resuelta_por = auth.uid(), resuelta_en = now() where id = b.id;
+    perform public._per_anotar(p_ficha, p_local, case p_que when 'rechazar' then 'baja_rechazar' else 'baja_retirar' end, null, case when p_que = 'rechazar' then v_resp end);
+  end if;
+  return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 create function public.per_volver(p_ficha uuid, p_local text, p_ingreso date)
@@ -520,10 +626,12 @@ begin
   update public.employees set is_active = true where id = v_emp and not is_active;
   perform public._per_anotar(p_ficha, p_local, 'vuelta', jsonb_build_object('ingreso', p_ingreso));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 11. Una persona, una ficha: sumar otra fila de Empleados. Si esa fila ya tenía ficha y todavía no hay tarifas ni cuentas, se juntan:
--- lo que a esta le falta lo toma de la otra, y el contrato de otro local pasa a esta. Una fila de otro local tiene que tener ficha allá ──
+-- lo que a esta le falta lo toma de la otra, queda el ingreso más viejo, y el contrato de otro local pasa a esta. La cuenta de esta vuelve a
+-- «por confirmar»: se confirmó para otra persona. Una fila de otro local tiene que tener ficha allá ──
 create function public.per_unir(p_ficha uuid, p_local text, p_empleado uuid)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare v_otra uuid; v_loc text; o public.per_fichas;
@@ -538,7 +646,7 @@ begin
     insert into public.per_ficha_empleados (empleado_id, ficha_id, location_id, por) values (p_empleado, p_ficha, v_loc, auth.uid());
   else
     if exists (select 1 from public.per_tarifas where ficha_id = v_otra) or exists (select 1 from public.per_banco where ficha_id = v_otra)
-       or exists (select 1 from public.per_contratos where ficha_id = v_otra and salida is not null) then
+       or exists (select 1 from public.per_contratos where ficha_id = v_otra and salida is not null) or exists (select 1 from public.per_bajas_pedidas where ficha_id = v_otra and estado = 'pedida') then
       raise exception 'la otra ficha ya tiene tarifa, cuenta o una baja: abrí esa y sumale esta' using errcode = 'P0001', detail = 'tiene_datos';
     end if;
     update public.per_fichas set unida_a = p_ficha, version = version + 1 where id = v_otra returning * into o;
@@ -547,12 +655,22 @@ begin
            emergencia_nombre = case when f.emergencia_telefono is null then o.emergencia_nombre else f.emergencia_nombre end, emergencia_telefono = coalesce(f.emergencia_telefono, o.emergencia_telefono)
      where f.id = p_ficha;
     update public.per_ficha_empleados set ficha_id = p_ficha, principal = false where ficha_id = v_otra;
+    -- las dos trabajando en el mismo local: queda el contrato de esta, con el ingreso más viejo (si no pisa un período ya cerrado)
+    update public.per_contratos c set relacion = coalesce(c.relacion, x.relacion), aviso_seguro_en = coalesce(c.aviso_seguro_en, x.aviso_seguro_en), aviso_seguro_por = case when c.aviso_seguro_en is null then x.aviso_seguro_por else c.aviso_seguro_por end,
+           aviso_caja_en = coalesce(c.aviso_caja_en, x.aviso_caja_en), aviso_caja_por = case when c.aviso_caja_en is null then x.aviso_caja_por else c.aviso_caja_por end,
+           ingreso = case when x.ingreso < c.ingreso and not exists (select 1 from public.per_contratos z where z.ficha_id = p_ficha and z.location_id = c.location_id and z.salida >= x.ingreso) then x.ingreso else c.ingreso end
+      from public.per_contratos x where c.ficha_id = p_ficha and c.salida is null and x.ficha_id = v_otra and x.location_id = c.location_id;
     update public.per_contratos c set ficha_id = p_ficha where c.ficha_id = v_otra
        and not exists (select 1 from public.per_contratos x where x.ficha_id = p_ficha and x.location_id = c.location_id and x.salida is null);
     perform public._per_anotar(v_otra, p_local, 'unir', jsonb_build_object('a', p_ficha));
   end if;
+  update public.per_banco b set estado = case when exists (select 1 from public.per_banco x where x.ficha_id = p_ficha and x.estado = 'por_confirmar') then 'reemplazada' else 'por_confirmar' end,
+         resuelta_por = case when exists (select 1 from public.per_banco x where x.ficha_id = p_ficha and x.estado = 'por_confirmar') then auth.uid() end,
+         resuelta_en = case when exists (select 1 from public.per_banco x where x.ficha_id = p_ficha and x.estado = 'por_confirmar') then now() end
+   where b.ficha_id = p_ficha and b.estado = 'confirmada';
   perform public._per_anotar(p_ficha, p_local, 'unir', jsonb_build_object('empleado', p_empleado, 'otra', v_otra));
   return public.per_ficha(p_ficha, p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 12. Salarios mínimos: los carga el contador o el dueño ──
@@ -569,10 +687,11 @@ begin
   perform public._per_porton(p_local, null, true);
   if p_rol is null or p_rol not in ('salonero', 'barman', 'barback', 'runner', 'cocina', 'cajero', 'manager') then raise exception 'elegí el puesto' using errcode = '22023'; end if;
   if length(coalesce(btrim(p_decreto), '')) not between 3 and 80 then raise exception 'escribí el número del decreto' using errcode = '22023'; end if;
-  if p_por_mes is null or p_por_mes <= 0 then raise exception 'el mínimo tiene que ser mayor que cero' using errcode = '22023'; end if;
+  if p_por_mes is null or p_por_mes not between 0.01 and 99999999 then raise exception 'revisá el mínimo: tiene que ser mayor que cero' using errcode = '22023'; end if;
   if p_desde is null or p_desde not between date '2000-01-01' and public._per_hoy() + 400 then raise exception 'revisá desde cuándo rige' using errcode = '22023'; end if;
   insert into public.salarios_minimos (location_id, rol, decreto, por_mes_crc, desde, por) values (p_local, p_rol::public.user_role, btrim(p_decreto), p_por_mes, p_desde, auth.uid());
   return public.per_minimos(p_local);
+exception when integrity_constraint_violation then raise exception 'no se pudo guardar: hay un dato repetido o mal escrito' using errcode = '22023';   -- sin el detalle de Postgres
 end $$;
 
 -- ── 13. Permisos: anon nada; authenticated, solo las de la app ──
@@ -585,7 +704,7 @@ do $perm$ declare f record; begin
 end $perm$;
 
 comment on table public.per_fichas       is '327: una ficha por persona. Datos personales: solo por funciones; el encargado ve teléfono y emergencia, el resto owner y contador.';
-comment on table public.per_banco        is '327: cuentas para pagar. Solo owner y contador, por funciones. Una nueva espera «por confirmar»; nadie confirma la suya.';
+comment on table public.per_banco        is '327: cuentas para pagar. Solo owner y contador, por funciones. Una nueva espera «por confirmar»; no la confirma quien la cargó.';
 comment on table public.per_tarifas      is '327: solo inserta. La que rige un día la dice _per_tarifa_en: nunca cero, vacío si no hay.';
 comment on table public.salarios_minimos is '327: mínimos por mes, por decreto, puesto y vigencia. Solo inserta. Los carga el contador o el dueño.';
 

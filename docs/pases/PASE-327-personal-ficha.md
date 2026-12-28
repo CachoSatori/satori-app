@@ -7,13 +7,16 @@
 ## Qué pasa y qué no
 
 - **Pasa:** módulo nuevo «Empleados» (`/empleados`) para owner, contador y manager. Tarjeta nueva en el Inicio de esos tres roles y un botón en «Admin → Empleados».
-- **Esquema:** 7 tablas nuevas (RLS sin políticas ni permisos), 25 funciones (14 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
+- **Esquema:** 8 tablas nuevas (RLS sin políticas ni permisos), 31 funciones (16 de la app), 3 candados «solo inserta». **No reemplaza ninguna función ni altera tablas que ya existen.**
 - **Datos personales y de pago:** viven solo en esas tablas y salen solo por funciones que miran rol y local. Nada sensible va a `employees`.
 - **Escribe en `employees`** cuando una persona lo pide: el alta inserta una fila (como «+ Agregar») y la baja o la vuelta cambian `is_active`.
 - **No siembra** personas ni valores de decreto. **No toca** caja (I5), propinas, sagrados ni Edge. Sin `pg_net`, sin cron.
+- **Errores sin datos:** todo se revisa antes de escribir; lo que igual frene una tabla sale sin el detalle de Postgres, que traería la fila entera.
+- **Cuentas:** hacen falta dos personas con rol owner o contador activas; la que carga una cuenta no la confirma.
+- **Bajas:** el encargado las pide; las da el dueño o el contador. Mientras está pedida, nada cambia.
 - **Cambia algo que ya se podía hacer:** una fila de `employees` con ficha no se puede **borrar** (23503); se desactiva, como hoy se hace.
 
-`sha256` de `supabase/migrations/327_personal_ficha.sql`: `095b508fe287d7a9288e0362900c6e9c621662b3c9ceb01409548da2e258d323`
+`sha256` de `supabase/migrations/327_personal_ficha.sql`: `dab5ffdaf66cc2007d7627178fcd7b4d5670a32d8ec0dd5ed21c4941e035d5c4`
 
 ## Responsables
 
@@ -24,9 +27,9 @@ Ejecuta la sesión coordinadora con turno de prod. Controla otra persona o sesi�
 ```sql
 begin read only;
 select max(version) from supabase_migrations.schema_migrations;                 -- antes 326 o más · después 327
-select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and (relname like 'per\_%' or relname = 'salarios_minimos'); -- 0 · 7
+select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and (relname like 'per\_%' or relname = 'salarios_minimos'); -- 0 · 8
 select proname, right(md5(regexp_replace(prosrc, '\s', '', 'g')), 12), has_function_privilege('anon', oid, 'execute') as anon, has_function_privilege('authenticated', oid, 'execute') as auth
-  from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'per\_%' or proname like '\_per\_%') order by 1;    -- después: anon siempre false; auth solo en las 14 per_*
+  from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'per\_%' or proname like '\_per\_%') order by 1;    -- después: anon siempre false; auth solo en las 16 per_*
 select relname, relrowsecurity, has_table_privilege('authenticated', oid, 'select') as lee, has_table_privilege('anon', oid, 'select') as anon from pg_class
  where relkind = 'r' and relnamespace = 'public'::regnamespace and (relname like 'per\_%' or relname = 'salarios_minimos');         -- true, false, false
 select count(*), count(*) filter (where is_active) from public.employees;       -- igual antes y después
@@ -38,49 +41,56 @@ commit;
 | Función | Huella |
 |---|---|
 | `_per_acceso` | `…c53e10c1a575` |
-| `_per_acceso_ficha` | `…7722356b1be6` |
+| `_per_acceso_ficha` | `…e7668d5c8efc` |
 | `_per_anotar` | `…89798a773451` |
+| `_per_baja_revisar` | `…63f40b0cfac4` |
+| `_per_dar_baja` | `…f4cf35ac08aa` |
+| `_per_de_aca` | `…6534c956229e` |
 | `_per_es_mia` | `…707821631515` |
-| `_per_faltan` | `…1d60d2eab318` |
+| `_per_faltan` | `…f2caafef6339` |
 | `_per_hoy` | `…fc220fa1dd65` |
 | `_per_misma` | `…baba7c27069a` |
 | `_per_nombre` | `…26e412b69da1` |
 | `_per_porton` | `…9db01923f4cb` |
+| `_per_revisar` | `…57a8e6ea69ce` |
 | `_per_solo_inserta` | `…268a10ea5789` |
 | `_per_tarifa_en` | `…aae65c3b0ee0` |
-| `per_alta` | `…edce769a8ba2` |
-| `per_baja` | `…c23810625836` |
-| `per_banco_confirmar` | `…f3b449a797ce` |
-| `per_banco_guardar` | `…7f5a7889770b` |
-| `per_confirmar` | `…44ce8e4a6f26` |
-| `per_contrato_guardar` | `…3e6b68742edd` |
-| `per_datos_guardar` | `…212bce39531c` |
-| `per_ficha` | `…0bc23b8082d7` |
-| `per_lista` | `…a739e0dbdaab` |
-| `per_minimo_guardar` | `…6e4c5f0eef41` |
+| `per_alta` | `…03a375c7b67f` |
+| `per_baja` | `…d9fe4c0c0b78` |
+| `per_baja_pedir` | `…e3231a8346b8` |
+| `per_baja_resolver` | `…662b9fda3800` |
+| `per_banco_confirmar` | `…484d123d4d7a` |
+| `per_banco_guardar` | `…36a09ebd73cf` |
+| `per_confirmar` | `…664a6b512d57` |
+| `per_contrato_guardar` | `…17f909f346d7` |
+| `per_datos_guardar` | `…4e2e2ec89400` |
+| `per_ficha` | `…ed1f821127c6` |
+| `per_lista` | `…e55290da0e6b` |
+| `per_minimo_guardar` | `…b77cfd835888` |
 | `per_minimos` | `…d4f91d6db24a` |
-| `per_tarifa_guardar` | `…f564ec0b53ef` |
-| `per_unir` | `…2f6d49629312` |
-| `per_volver` | `…0e0af4fb45a3` |
+| `per_tarifa_guardar` | `…d63fc9e49ff9` |
+| `per_unir` | `…62bd6dd2e5e5` |
+| `per_volver` | `…bd2d429bee06` |
 
 ## Pruebas (28-dic)
 
-- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 100 casos (24 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
+- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 153 casos (45 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
   JWT de una cuenta del rol: salonero, cajero, cocina, encargado, encargado de otro local, encargado sin local, cuenta inactiva y `anon`.
-- **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar.
+- **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar; dos tarifas a la vez,
+  entra una; dos bajas pedidas a la vez, queda una; uno confirma y otro rechaza, vale el primero.
 - **Ida, vuelta e ida:** OK.
 - **P2** (`scripts/sql/327_medir.sql`, local; cada persona con 6 tarifas, 3 cuentas y 40 cambios):
 
 | Personas | Lista | Ficha | Alta | Aviso de la misma persona | Guardar datos |
 |---|---|---|---|---|---|
-| 30 (staging tiene 28 activas) | 27 ms | 5 ms | 7 ms | 1 ms | 5 ms |
-| 300 | 493 ms | 11 ms | 13 ms | 2 ms | 8 ms |
+| 30 (staging tiene 28 activas) | 5 ms | 8 ms | 10 ms | 2 ms | 7 ms |
+| 300 | 37 ms | 13 ms | 11 ms | 2 ms | 9 ms |
 
 - **No se corrió en staging.** La base local (`local_armar_base.sh`) deja afuera las migraciones que esperan huellas o datos de prod; la guarda de la 327 pasa y no las usa.
 
 ## Criterios de parada
 
-La guarda frena (falta la 324, o ya hay tablas `per_*`) · alguna función con `anon` en true · alguna tabla que `authenticated` pueda leer · un encargado recibe banco o documento.
+La guarda frena (falta la 324, o ya hay tablas `per_*`) · alguna función con `anon` en true · alguna tabla que `authenticated` pueda leer · un encargado recibe banco o documento · un error de las `per_*` trae `details` con datos.
 
 ## Vuelta atrás
 

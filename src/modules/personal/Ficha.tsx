@@ -1,20 +1,21 @@
 // La ficha de una persona, por secciones. Lo que el encargado no puede ver no llega de la base: esa sección no se dibuja.
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { confirmarBanco, darBaja, guardarBanco, guardarContrato, guardarDatos, guardarTarifa, juntar, leerFicha, marcarCasilla, reactivar, type Res } from '../../shared/api/personal'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { confirmarBanco, darBaja, guardarBanco, guardarContrato, guardarDatos, guardarTarifa, juntar, leerFicha, marcarCasilla, pedirBaja, reactivar, resolverBaja, type Res } from '../../shared/api/personal'
 import { dateCR } from '../../shared/utils'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import ComparaMinimo from './ComparaMinimo'
 import Formulario from './Formulario'
-import { cambioTxt, cuentaTxt, errorCuenta, faltaTxt, fechaTxt, leerMonto, puestoTxt, RELACION, tarifaTxt } from './logica'
+import { cambioTxt, cuentaTxt, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, puestoTxt, RELACION, tarifaTxt } from './logica'
 import type { FichaOMisma, FichaPersona, Relacion } from './tipos'
 
-type Abierta = 'contacto' | 'datos' | 'trabajo' | 'tarifa' | 'banco' | 'juntar' | 'baja' | 'volver'
+type Abierta = 'contacto' | 'datos' | 'trabajo' | 'tarifa' | 'banco' | 'juntar' | 'baja' | 'pedir' | 'rechazar' | 'volver'
 
 export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; local: string; onAbrir: (ficha: string) => void; onVolver: () => void }) {
   const [f, setF] = useState<FichaPersona | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [abierta, setAbierta] = useState<Abierta | null>(null)
   const [ocupado, setOcupado] = useState(false)
+  const enVuelo = useRef(false)
   const leer = useCallback(async () => { const r = await leerFicha(id, local); if (r.ok) { setF(r.dato); setError(null) } else setError(r.error) }, [id, local])
   // eslint-disable-next-line react-hooks/set-state-in-effect -- lectura al entrar
   useEffect(() => { void leer() }, [leer])
@@ -23,25 +24,38 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
   const todo = f.acceso === 'todo', c = f.contratos[0], activa = c.salida === null
   const poner = (x: FichaOMisma) => { setF(x as FichaPersona); setAbierta(null); setError(null) }
   /** Un botón que guarda sin hoja (casillas, confirmar la cuenta). Si no entró, se vuelve a leer: alguien pudo haberla cambiado. */
-  const hacer = async (p: Promise<Res<FichaPersona>>) => { setOcupado(true); const r = await p; setOcupado(false); if (r.ok) poner(r.dato); else { if (!r.red) await leer(); setError(r.error) } }
+  const hacer = async (pedir: () => Promise<Res<FichaPersona>>) => { if (enVuelo.current) return; enVuelo.current = true; setOcupado(true); const r = await pedir(); enVuelo.current = false; setOcupado(false); if (r.ok) poner(r.dato); else { if (!r.red) await leer(); setError(r.error) } }
   /** Con «otra persona la cambió», detrás de la hoja queda lo nuevo. */
   const oLeer = async <T,>(p: Promise<Res<T>>) => { const r = await p; if (!r.ok && r.detalle === 'cambio') await leer(); return r }
   const comun = { onCerrar: () => setAbierta(null), onListo: poner, onAbrir }
+  const pedida = f.baja?.estado === 'pedida' ? f.baja : null, rechazada = f.baja?.estado === 'rechazada' ? f.baja : null
+  const dormidas = f.empleados.some(e => e.activo) ? f.empleados.filter(e => !e.activo) : []
   const rige = f.tarifas.find(t => t.rige && !t.puesto), otras = f.tarifas.filter(t => t !== rige)
   const confirmada = f.banco?.find(b => b.estado === 'confirmada'), espera = f.banco?.find(b => b.estado === 'por_confirmar')
   const rel = c.relacion ? RELACION[c.relacion] : null
   const casilla = (que: 'documento' | 'seguro' | 'caja', txt: string, fecha: string | null | undefined, puede = true) => (
-    <Casilla key={que} txt={txt} fecha={fecha ?? null} hoy={f.hoy} ocupado={ocupado || !puede} onMarcar={x => void hacer(marcarCasilla(f.id, local, que, x))} />
+    <Casilla key={que} txt={txt} fecha={fecha ?? null} hoy={f.hoy} ocupado={ocupado || !puede} onMarcar={x => void hacer(() => marcarCasilla(f.id, local, que, x))} />
   )
 
   return (
     <div className="per-ficha">
       <div className="per-quien">
         <h2 className="est-titulo-bloque">{f.nombre}</h2>
-        {!activa && <Pildora estado="neutro">De baja</Pildora>}
+        {!activa && <Pildora estado="neutro">De baja</Pildora>}{pedida && <Pildora estado="pendiente">Baja pedida</Pildora>}
         <p className="est-nota">{[...new Set(f.empleados.filter(e => e.activo || e.principal).map(e => puestoTxt(e.rol)))].join(' y ')}{f.puestos.length > 0 && ` · En Horarios cubre: ${f.puestos.map(p => p.nombre).join(', ')}`}</p>
       </div>
       {error && <Aviso tipo="error" titulo={error} />}
+      {pedida && <Aviso tipo="atencion" titulo={`${pedida.mia ? 'Pediste' : `${pedida.por ?? 'El encargado'} pidió`} la baja, con último día el ${fechaTxt(pedida.salida)}.`}>
+        «{pedida.motivo}». Hasta que el dueño o el contador la confirmen, sigue activa en todo.
+        {(todo || pedida.mia) && <span className="hor-fila-botones">
+          {todo && <Boton disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, pedida.id, 'confirmar', null))}>Confirmar la baja</Boton>}
+          {todo && <Boton variante="texto" disabled={ocupado} onClick={() => setAbierta('rechazar')}>Rechazar</Boton>}
+          {!todo && <Boton variante="texto" disabled={ocupado} onClick={() => void hacer(() => resolverBaja(f.id, local, pedida.id, 'retirar', null))}>Retirar el pedido</Boton>}
+        </span>}
+      </Aviso>}
+      {rechazada && <Aviso titulo={`${rechazada.resuelta_por ?? 'El dueño'} no confirmó la baja que ${rechazada.mia ? 'pediste' : `pidió ${rechazada.por ?? 'el encargado'}`}.`}>«{rechazada.respuesta}»</Aviso>}
+      {f.faltan.includes('reactivada') && <Aviso tipo="atencion" titulo="En Empleados figura activa, pero acá está de baja.">Si volvió a trabajar, tocá «Volvió a trabajar». Si no, hay que desactivarla en Admin → Empleados.</Aviso>}
+      {activa && dormidas.length > 0 && <Aviso titulo={`${dormidas.map(e => `${e.nombre} (${puestoTxt(e.rol)})`).join(', ')} sigue inactiva en Empleados.`}>Es otra fila de la misma persona. Si también trabaja en ese puesto, hay que activarla en Admin → Empleados.</Aviso>}
       {activa && f.faltan.length > 0 && <Aviso tipo="atencion" titulo="Por completar:">{faltaTxt(f.faltan)}.</Aviso>}
 
       <Seccion titulo="Contacto" accion={<Boton variante="texto" onClick={() => setAbierta('contacto')}>Cambiar</Boton>}>
@@ -78,8 +92,8 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         {espera && <Aviso tipo="atencion" titulo={confirmada ? 'Cuenta nueva por confirmar' : 'Por confirmar'}>
           <DatosCuenta c={espera} />
           <small className="est-nota">La cargó {espera.por ?? 'alguien'} el {fechaTxt(dateCR(espera.en))}.{confirmada && ' Hasta que se confirme, vale la anterior.'}</small>
-          {f.es_mia ? <p>Es tu cuenta: la tiene que confirmar otra persona.</p>
-            : <span className="hor-fila-botones"><Boton disabled={ocupado} onClick={() => void hacer(confirmarBanco(f.id, local, espera.id, true))}>La revisé: confirmar</Boton><Boton variante="texto" disabled={ocupado} onClick={() => void hacer(confirmarBanco(f.id, local, espera.id, false))}>No vale</Boton></span>}
+          {(f.es_mia || espera.la_cargue) && <p>{f.es_mia ? 'Es tu cuenta: la tiene que confirmar otra persona.' : 'La cargaste vos: la tiene que confirmar otra persona, el dueño o el contador.'}</p>}
+          <span className="hor-fila-botones">{!f.es_mia && !espera.la_cargue && <Boton disabled={ocupado} onClick={() => void hacer(() => confirmarBanco(f.id, local, espera.id, true))}>La revisé: confirmar</Boton>}<Boton variante="texto" disabled={ocupado} onClick={() => void hacer(() => confirmarBanco(f.id, local, espera.id, false))}>No vale</Boton></span>
         </Aviso>}
       </Seccion>}
 
@@ -90,17 +104,18 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
       {(f.cambios?.length ?? 0) > 0 && <details className="per-seccion"><summary>Historial</summary><ul className="hor-historial">{f.cambios!.map((x, i) => <li key={i}><strong>{cambioTxt(x)}</strong>{x.motivo && <span>«{x.motivo}»</span>}<small>{x.por} · {fechaTxt(dateCR(x.en))}</small></li>)}</ul></details>}
 
       <div className="per-pie">
-        {activa ? todo && <Boton variante="peligro" detalle="La ficha no se borra: queda de baja y se puede reactivar." onClick={() => setAbierta('baja')}>Dar de baja</Boton>
+        {activa && !todo && !pedida && <Boton variante="peligro" detalle="La confirma el dueño o el contador. Mientras tanto sigue activa." onClick={() => setAbierta('pedir')}>Pedir la baja</Boton>}
+        {activa ? todo && !pedida && <Boton variante="peligro" detalle="La ficha no se borra: queda de baja y se puede reactivar." onClick={() => setAbierta('baja')}>Dar de baja</Boton>
           : <Boton variante="primario" onClick={() => setAbierta('volver')}>Volvió a trabajar</Boton>}
       </div>
 
       {abierta === 'contacto' && <Formulario<FichaOMisma> {...comun} titulo="Contacto" boton="Guardar" inicial={{ telefono: f.telefono ?? '', emergencia_nombre: f.emergencia_nombre ?? '', emergencia_telefono: f.emergencia_telefono ?? '' }}
         campos={[{ k: 'telefono', txt: 'Teléfono', tipo: 'tel', largo: 25 }, { k: 'emergencia_nombre', txt: 'En una emergencia, llamar a', largo: 80 }, { k: 'emergencia_telefono', txt: 'Teléfono de esa persona', tipo: 'tel', largo: 25 }]}
-        revisar={v => ([v.telefono, v.emergencia_telefono].some(t => t.trim() && t.replace(/\D/g, '').length < 6) ? 'Revisá el teléfono: le faltan números.' : null)}
+        revisar={v => errorTelefono(v.telefono) ?? errorTelefono(v.emergencia_telefono) ?? (v.emergencia_nombre.trim().length === 1 ? 'Escribí el nombre del contacto de emergencia.' : null)}
         onGuardar={(v, otra) => oLeer(guardarDatos(f.id, local, f.version, v, otra))} />}
       {abierta === 'datos' && <Formulario<FichaOMisma> {...comun} titulo="Datos personales" boton="Guardar" inicial={{ nombre_completo: f.nombre_completo ?? '', documento: f.documento ?? '', documento_vence: f.documento_vence ?? '', nacimiento: f.nacimiento ?? '' }}
         campos={[{ k: 'nombre_completo', txt: 'Nombre completo, como en el documento' }, { k: 'documento', txt: 'Cédula, DIMEX o pasaporte', largo: 40 }, { k: 'documento_vence', txt: 'Vence', tipo: 'date' }, { k: 'nacimiento', txt: 'Fecha de nacimiento', tipo: 'date', max: f.hoy }]}
-        revisar={v => (v.nombre_completo.trim() && v.nombre_completo.trim().length < 3 ? 'Escribí el nombre completo.' : v.documento.trim() && v.documento.replace(/[^0-9a-z]/gi, '').length < 4 ? 'Revisá el documento.' : null)}
+        revisar={v => (v.nombre_completo.trim() && v.nombre_completo.trim().length < 3 ? 'Escribí el nombre completo.' : errorDocumento(v.documento))}
         onGuardar={(v, otra) => oLeer(guardarDatos(f.id, local, f.version, v, otra))} />}
       {abierta === 'trabajo' && <Formulario<FichaPersona> {...comun} titulo="Trabajo" boton="Guardar" inicial={{ ingreso: c.ingreso, relacion: c.relacion ?? '', motivo: '' }}
         campos={[{ k: 'ingreso', txt: 'Trabaja desde', tipo: 'date' }, { k: 'relacion', txt: 'Tipo de relación', opciones: [...(c.relacion ? [] : [{ v: '', txt: 'Sin definir' }]), ...(Object.keys(RELACION) as Relacion[]).map(r => ({ v: r, txt: RELACION[r].txt }))] },
@@ -113,20 +128,25 @@ export default function Ficha({ id, local, onAbrir, onVolver }: { id: string; lo
         inicial={{ hora: rige?.por_hora != null ? String(rige.por_hora).replace('.', ',') : '', fijo: rige?.fijo != null ? String(rige.fijo).replace('.', ',') : '', desde: f.tarifas.length ? '' : c.ingreso, puesto: '' }}
         campos={[{ k: 'hora', txt: 'Paga por hora, en colones', tipo: 'plata' }, { k: 'fijo', txt: 'Fijo por quincena, en colones', tipo: 'plata', nota: 'Dejá vacío lo que no va.' },
           ...(f.tarifas.length ? [{ k: 'desde', txt: 'Rige desde', tipo: 'date' as const, min: c.ingreso }] : []),
-          ...(f.tarifas.length && f.puestos.length > 1 ? [{ k: 'puesto', txt: 'Vale para', opciones: [{ v: '', txt: 'Todos sus puestos' }, ...f.puestos.map(p => ({ v: p.id, txt: `Solo ${p.nombre}` }))] }] : [])]}
+          ...(f.tarifas.some(t => !t.puesto) && f.puestos.length > 1 ? [{ k: 'puesto', txt: 'Vale para', opciones: [{ v: '', txt: 'Todos sus puestos' }, ...f.puestos.map(p => ({ v: p.id, txt: `Solo ${p.nombre}` }))] }] : [])]}
         extra={v => { const h = leerMonto(v.hora), x = leerMonto(v.fijo); return (h || x) && <ComparaMinimo alCargar minimo={f.minimo} porHora={h || null} fijo={x || null} /> }}
-        revisar={v => { const h = leerMonto(v.hora), x = leerMonto(v.fijo); return h === null && x === null ? 'Escribí cuánto se le paga.' : [h, x].some(m => m !== null && !(m > 0)) ? 'Revisá el monto: por ejemplo, 1.500.' : !v.desde ? 'Elegí desde cuándo rige.' : null }}
-        onGuardar={v => guardarTarifa(f.id, local, leerMonto(v.hora), leerMonto(v.fijo), v.desde, v.puesto || null)} />}
-      {abierta === 'banco' && <Formulario<FichaPersona> {...comun} titulo="Cuenta para pagarle" boton="Guardar" nota="Queda por confirmar hasta que el dueño o el contador la revisen." inicial={{ banco: '', cuenta: '', titular: '' }}
+        revisar={v => { const h = leerMonto(v.hora), x = leerMonto(v.fijo); return h === null && x === null ? 'Escribí cuánto se le paga.' : errorMontos(h, x) ? errorMontos(h, x) : !v.desde ? 'Elegí desde cuándo rige.' : null }}
+        onGuardar={v => oLeer(guardarTarifa(f.id, local, f.version, leerMonto(v.hora), leerMonto(v.fijo), v.desde, v.puesto || null))} />}
+      {abierta === 'banco' && <Formulario<FichaPersona> {...comun} titulo="Cuenta para pagarle" boton="Guardar" nota="Queda por confirmar. La confirma otra persona, el dueño o el contador: no quien la cargó." inicial={{ banco: '', cuenta: '', titular: '' }}
         campos={[{ k: 'banco', txt: 'Banco', largo: 60 }, { k: 'cuenta', txt: 'Cuenta IBAN', largo: 45 }, { k: 'titular', txt: 'Titular, tal cual figura en el banco' }]}
         revisar={v => (v.banco.trim().length < 2 ? 'Escribí el banco.' : errorCuenta(v.cuenta) ?? (v.titular.trim().length < 3 ? 'Escribí el titular.' : null))}
         onGuardar={v => guardarBanco(f.id, local, v.banco, v.cuenta, v.titular)} />}
-      {abierta === 'juntar' && <Formulario<FichaPersona> {...comun} titulo="Es la misma persona" boton="Juntar" nota="Las dos filas de Empleados siguen existiendo; la ficha, la tarifa y la cuenta pasan a ser una sola. No se puede separar desde la app." inicial={{ otra: '' }}
+      {abierta === 'juntar' && <Formulario<FichaPersona> {...comun} titulo="Es la misma persona" boton="Juntar" nota="Las dos filas de Empleados siguen existiendo; la ficha, la tarifa y la cuenta pasan a ser una sola. Si había una cuenta confirmada, se vuelve a confirmar. No se puede separar desde la app." inicial={{ otra: '' }}
         campos={[{ k: 'otra', txt: `${f.nombre} es también`, opciones: [{ v: '', txt: 'Elegí a quién' }, ...(f.sumables ?? []).map(e => ({ v: e.id, txt: `${e.nombre} · ${puestoTxt(e.rol)}${e.activo ? '' : ' (inactiva)'}${e.otro_local ? ' (otro local)' : ''}` }))] }]}
         revisar={v => (v.otra ? null : 'Elegí a quién.')} onGuardar={v => juntar(f.id, local, v.otra)} />}
       {abierta === 'baja' && <Formulario<FichaPersona> {...comun} peligro titulo={`Dar de baja a ${f.nombre}`} boton="Dar de baja" nota="Deja de salir en Propinas y Horarios. Si tiene cuenta para entrar a la app, cortala aparte en Admin → Usuarios." inicial={{ salida: f.hoy, motivo: '' }}
         campos={[{ k: 'salida', txt: 'Último día', tipo: 'date', min: c.ingreso, max: f.hoy }, { k: 'motivo', txt: 'Motivo', largo: 300 }]}
         revisar={v => (!v.salida ? 'Elegí el último día.' : v.motivo.trim().length < 3 ? 'Escribí el motivo.' : null)} onGuardar={v => darBaja(f.id, local, v.salida, v.motivo.trim())} />}
+      {abierta === 'pedir' && <Formulario<FichaPersona> {...comun} titulo={`Pedir la baja de ${f.nombre}`} boton="Pedir la baja" nota="La confirma el dueño o el contador. Mientras tanto sigue activa en Propinas, Horarios y Conteo." inicial={{ salida: f.hoy, motivo: '' }}
+        campos={[{ k: 'salida', txt: 'Último día', tipo: 'date', min: c.ingreso, max: f.hoy }, { k: 'motivo', txt: 'Motivo', largo: 300 }]}
+        revisar={v => (!v.salida ? 'Elegí el último día.' : v.motivo.trim().length < 3 ? 'Escribí el motivo.' : null)} onGuardar={v => pedirBaja(f.id, local, v.salida, v.motivo.trim())} />}
+      {abierta === 'rechazar' && pedida && <Formulario<FichaPersona> {...comun} titulo="Rechazar la baja" boton="Rechazar" nota="Sigue activa. Quien la pidió va a leer el porqué." inicial={{ porque: '' }}
+        campos={[{ k: 'porque', txt: 'Por qué no', largo: 300 }]} revisar={v => (v.porque.trim().length < 3 ? 'Escribí por qué no.' : null)} onGuardar={v => oLeer(resolverBaja(f.id, local, pedida.id, 'rechazar', v.porque.trim()))} />}
       {abierta === 'volver' && <Formulario<FichaPersona> {...comun} titulo={`${f.nombre} volvió`} boton="Reactivar" nota="Es la misma ficha. La relación, los avisos y la tarifa se vuelven a revisar." inicial={{ ingreso: f.hoy }}
         campos={[{ k: 'ingreso', txt: 'Trabaja de nuevo desde', tipo: 'date' }]} revisar={v => (v.ingreso ? null : 'Elegí desde cuándo.')} onGuardar={v => reactivar(f.id, local, v.ingreso)} />}
     </div>

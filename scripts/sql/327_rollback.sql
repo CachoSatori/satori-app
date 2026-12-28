@@ -21,6 +21,6 @@ do $f$ declare f record; begin
              and (p.proname like 'per\_%' or p.proname like '\_per\_%') loop
     execute format('drop function if exists %s cascade', f.sig);
   end loop;
-  drop table if exists public.per_cambios, public.per_banco, public.per_tarifas, public.per_contratos, public.per_ficha_empleados, public.per_fichas, public.salarios_minimos;
+  drop table if exists public.per_cambios, public.per_bajas_pedidas, public.per_banco, public.per_tarifas, public.per_contratos, public.per_ficha_empleados, public.per_fichas, public.salarios_minimos;
 end $f$;
 commit;

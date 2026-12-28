@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Boton, ErrorLectura } from '../../shared/ui/estandar'
 import { guardarMinimo, leerMinimos } from '../../shared/api/personal'
 import Formulario from './Formulario'
-import { colones, fechaTxt, leerMonto, PUESTOS, puestoTxt } from './logica'
+import { colones, errorMontos, fechaTxt, leerMonto, PUESTOS, puestoTxt } from './logica'
 import type { Minimos as Datos } from './tipos'
 
 export default function Minimos({ local }: { local: string }) {
@@ -28,7 +28,7 @@ export default function Minimos({ local }: { local: string }) {
         nota="Lo ya cargado no se borra: si te equivocaste, cargalo de nuevo con la misma fecha y vale el último."
         inicial={{ rol: cargar, decreto: '', monto: '', desde: '' }}
         campos={[{ k: 'rol', txt: 'Puesto', opciones: PUESTOS.map(p => ({ v: p, txt: puestoTxt(p) })) }, { k: 'decreto', txt: 'Decreto (número)', largo: 80 }, { k: 'monto', txt: 'Mínimo por mes, en colones', tipo: 'plata' }, { k: 'desde', txt: 'Rige desde', tipo: 'date' }]}
-        revisar={v => (v.decreto.trim().length < 3 ? 'Escribí el número del decreto.' : !leerMonto(v.monto) ? 'Escribí el monto por mes.' : !v.desde ? 'Elegí desde cuándo rige.' : null)}
+        revisar={v => (v.decreto.trim().length < 3 ? 'Escribí el número del decreto.' : leerMonto(v.monto) === null ? 'Escribí el monto por mes.' : errorMontos(leerMonto(v.monto), null) ? errorMontos(leerMonto(v.monto), null) : !v.desde ? 'Elegí desde cuándo rige.' : null)}
         onGuardar={v => guardarMinimo(local, v.rol, v.decreto, leerMonto(v.monto)!, v.desde)} />}
     </section>
   )

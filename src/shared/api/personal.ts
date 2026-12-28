@@ -6,7 +6,7 @@ import { errorEnPalabras } from './recetarioPublicar'
 import type { FichaOMisma, FichaPersona, Lista, Minimos, Relacion } from '../../modules/personal/tipos'
 
 const sb = supabase as unknown as SupabaseClient
-export type Detalle = 'cambio' | 'falta_motivo' | 'de_baja' | 'activa' | 'ya_tiene' | 'igual' | 'tiene_datos'
+export type Detalle = 'cambio' | 'falta_motivo' | 'de_baja' | 'ya_pedida' | 'activa' | 'ya_tiene' | 'igual' | 'tiene_datos'
 export type Res<T> = { ok: true; dato: T } | { ok: false; error: string; red: boolean; detalle?: Detalle }
 const TOPE_MS = 20_000
 
@@ -39,8 +39,8 @@ export const guardarDatos = (ficha: string, local: string, version: number, dato
   rpc<FichaOMisma>('per_datos_guardar', { p_ficha: ficha, p_local: local, p_version: version, p_datos: datos, p_otra_persona: otraPersona }, NO)
 export const guardarContrato = (ficha: string, local: string, version: number, ingreso: string, relacion: Relacion | null, motivo: string | null) =>
   rpc<FichaPersona>('per_contrato_guardar', { p_ficha: ficha, p_local: local, p_version: version, p_ingreso: ingreso, p_relacion: relacion, p_motivo: motivo }, NO)
-export const guardarTarifa = (ficha: string, local: string, porHora: number | null, fijo: number | null, desde: string, puesto: string | null) =>
-  rpc<FichaPersona>('per_tarifa_guardar', { p_ficha: ficha, p_local: local, p_por_hora: porHora, p_fijo: fijo, p_desde: desde, p_puesto: puesto }, NO)
+export const guardarTarifa = (ficha: string, local: string, version: number, porHora: number | null, fijo: number | null, desde: string, puesto: string | null) =>
+  rpc<FichaPersona>('per_tarifa_guardar', { p_ficha: ficha, p_local: local, p_version: version, p_por_hora: porHora, p_fijo: fijo, p_desde: desde, p_puesto: puesto }, NO)
 export const guardarBanco = (ficha: string, local: string, banco: string, cuenta: string, titular: string) =>
   rpc<FichaPersona>('per_banco_guardar', { p_ficha: ficha, p_local: local, p_banco: banco, p_cuenta: cuenta, p_titular: titular }, NO)
 export const confirmarBanco = (ficha: string, local: string, cuenta: string, vale: boolean) =>
@@ -49,6 +49,11 @@ export const marcarCasilla = (ficha: string, local: string, que: 'documento' | '
   rpc<FichaPersona>('per_confirmar', { p_ficha: ficha, p_local: local, p_que: que, p_fecha: fecha }, NO)
 export const darBaja = (ficha: string, local: string, salida: string, motivo: string) =>
   rpc<FichaPersona>('per_baja', { p_ficha: ficha, p_local: local, p_salida: salida, p_motivo: motivo }, NO)
+/** El encargado la pide; mientras tanto la persona sigue activa. */
+export const pedirBaja = (ficha: string, local: string, salida: string, motivo: string) =>
+  rpc<FichaPersona>('per_baja_pedir', { p_ficha: ficha, p_local: local, p_salida: salida, p_motivo: motivo }, NO)
+export const resolverBaja = (ficha: string, local: string, pedido: string, que: 'confirmar' | 'rechazar' | 'retirar', respuesta: string | null) =>
+  rpc<FichaPersona>('per_baja_resolver', { p_ficha: ficha, p_local: local, p_pedido: pedido, p_que: que, p_respuesta: respuesta }, NO)
 export const reactivar = (ficha: string, local: string, ingreso: string) => rpc<FichaPersona>('per_volver', { p_ficha: ficha, p_local: local, p_ingreso: ingreso }, NO)
 export const juntar = (ficha: string, local: string, empleado: string) => rpc<FichaPersona>('per_unir', { p_ficha: ficha, p_local: local, p_empleado: empleado }, NO)
 export const leerMinimos = (local: string) => rpc<Minimos>('per_minimos', { p_local: local }, 'No se pudieron leer los mínimos.')

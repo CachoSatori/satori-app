@@ -6,11 +6,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { localesDeHorarios, type LocalHorario } from '../../shared/api/horarios'
 import { crearFicha, leerLista, type Alta } from '../../shared/api/personal'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
-import { Aviso, Boton, ErrorLectura } from '../../shared/ui/estandar'
+import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
 import Ficha from './Ficha'
 import Formulario, { type Campo } from './Formulario'
 import Minimos from './Minimos'
-import { faltaTxt, fechaTxt, leerMonto, parecida, partirLista, PUESTOS, puestoTxt } from './logica'
+import { errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, PUESTOS, puestoTxt } from './logica'
 import type { FichaOMisma, FichaPersona, Lista, PersonaLista } from './tipos'
 import '../horarios/horarios.css'
 import './personal.css'
@@ -58,8 +58,8 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
   const fila = (p: PersonaLista) => (
     <li key={p.ficha ?? p.empleado}>
       <button type="button" className="per-fila" disabled={!p.ficha && !p.activa} onClick={() => abrir(p)}>
-        <span><b>{p.nombre}</b> <em>{(p.roles ?? [p.rol]).map(puestoTxt).join(' y ')}</em>
-          <small data-falta={p.activa && p.faltan.length > 0 ? '' : undefined}>{!p.activa ? (p.salida ? `Se fue el ${fechaTxt(p.salida)}` : 'Inactiva, sin ficha') : p.faltan.length ? `Falta: ${faltaTxt(p.faltan, 3)}` : `Desde el ${fechaTxt(p.ingreso)}`}</small></span>
+        <span><b>{p.nombre}</b> <em>{(p.roles ?? [p.rol]).map(puestoTxt).join(' y ')}</em>{p.baja_pedida && <> <Pildora estado="pendiente">Baja pedida</Pildora></>}
+          <small data-falta={p.faltan.length > 0 ? '' : undefined}>{!p.activa && p.faltan.length === 0 ? (p.salida ? `Se fue el ${fechaTxt(p.salida)}` : 'Inactiva, sin ficha') : p.faltan.length ? `Falta: ${faltaTxt(p.faltan, 3)}` : `Desde el ${fechaTxt(p.ingreso)}`}</small></span>
         {(p.ficha || p.activa) && <span className="hor-flecha" aria-hidden>›</span>}
       </button>
     </li>
@@ -95,8 +95,7 @@ function HojaAlta({ id, de, d, local, onAbrir, onCerrar }: { id: string; de: Per
         if (!de && v.nombre.trim().length < 2) return 'Escribí cómo le dicen.'
         if (!de && !v.rol) return 'Elegí el puesto.'
         if (!v.ingreso) return 'Elegí desde cuándo trabaja.'
-        const m = [leerMonto(v.hora), leerMonto(v.fijo)]
-        return m.some(x => x !== null && !(x > 0)) ? 'Revisá el monto: por ejemplo, 1.500.' : null
+        return errorTelefono(v.telefono) ?? errorDocumento(v.documento) ?? errorMontos(leerMonto(v.hora), leerMonto(v.fijo))
       }}
       extra={v => {
         const p = de ? undefined : parecida(v.nombre, d.personas)

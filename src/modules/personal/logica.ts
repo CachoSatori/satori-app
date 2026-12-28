@@ -8,8 +8,9 @@ export const puestoTxt = (rol: string) => ROLE_LABELS[rol] ?? rol
 
 /** Cada cosa que puede faltar (`_per_faltan` de la 327, más «ficha» de la lista). */
 export const FALTA: Record<string, string> = {
-  ficha: 'abrir la ficha', inactiva: 'fecha de baja: en Empleados figura inactiva', banco_confirmar: 'confirmar la cuenta', relacion: 'tipo de relación', tarifa: 'tarifa', banco: 'cuenta del banco',
+  ficha: 'abrir la ficha', baja_pedida: 'resolver la baja pedida', inactiva: 'fecha de baja: en Empleados figura inactiva', banco_confirmar: 'confirmar la cuenta', relacion: 'tipo de relación', tarifa: 'tarifa', banco: 'cuenta del banco',
   nombre: 'nombre completo', documento: 'documento', documento_vencido: 'documento vencido', documento_visto: 'ver el documento', nacimiento: 'fecha de nacimiento',
+  reactivada: 'desde cuándo volvió: en Empleados la activaron',
   aviso_seguro: 'aviso al seguro', aviso_caja: 'aviso a la Caja', telefono: 'teléfono', emergencia: 'contacto de emergencia',
 }
 export const faltaTxt = (xs: readonly string[], tope = xs.length): string => {
@@ -18,7 +19,8 @@ export const faltaTxt = (xs: readonly string[], tope = xs.length): string => {
 }
 
 export function partirLista(ps: readonly PersonaLista[]) {
-  return { completar: ps.filter(p => p.activa && p.faltan.length > 0), listas: ps.filter(p => p.activa && p.faltan.length === 0), bajas: ps.filter(p => !p.activa) }
+  // alguien de baja que activaron en Admin también está por completar
+  return { completar: ps.filter(p => p.faltan.length > 0), listas: ps.filter(p => p.activa && p.faltan.length === 0), bajas: ps.filter(p => !p.activa && p.faltan.length === 0) }
 }
 
 const sinTildes = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()
@@ -51,6 +53,12 @@ export function fechaTxt(iso: string | null | undefined): string {
 }
 export const tarifaTxt = (t: { por_hora: number | null; fijo: number | null }) =>
   [t.por_hora != null && `${colones(t.por_hora)} por hora`, t.fijo != null && `${colones(t.fijo)} fijos por quincena`].filter(Boolean).join(' + ')
+
+// ── Lo que la base también revisa: acá se dice antes de mandar ──
+export const errorMontos = (hora: number | null, fijo: number | null) =>
+  [hora, fijo].some(m => m !== null && !(m >= 0.01 && m <= 99_999_999)) ? 'Revisá el monto: por ejemplo, 1.500.' : null
+export const errorTelefono = (s: string) => (s.trim() && s.replace(/\D/g, '').length < 6 ? 'Revisá el teléfono: le faltan números.' : null)
+export const errorDocumento = (s: string) => (s.trim() && s.replace(/[^0-9a-z]/gi, '').length < 4 ? 'Revisá el documento.' : null)
 
 // ── Salario mínimo: el decreto lo da por mes. Por hora = mes ÷ 30 días ÷ horas de la jornada ──
 export const JORNADAS = [{ horas: 8, txt: 'de día (8 h)' }, { horas: 7, txt: 'mixta (7 h)' }, { horas: 6, txt: 'de noche (6 h)' }] as const
@@ -89,6 +97,9 @@ export function cambioTxt(c: Cambio): string {
     case 'banco_descartar': return 'Descartó la cuenta que esperaba'
     case 'confirmar': return `${d.fecha ? 'Marcó' : 'Desmarcó'} «${CASILLA[String(d.que)] ?? d.que}»${d.fecha ? ` con fecha ${fechaTxt(d.fecha)}` : ''}`
     case 'baja': return `Dio la baja, con salida el ${fechaTxt(d.salida)}`
+    case 'baja_pedir': return `Pidió la baja, con último día el ${fechaTxt(d.salida)}`
+    case 'baja_rechazar': return 'Rechazó la baja pedida'
+    case 'baja_retirar': return 'Retiró su pedido de baja'
     case 'vuelta': return `La reactivó desde el ${fechaTxt(d.ingreso)}`
     case 'unir': return 'Juntó en esta ficha otra fila de la misma persona'
     case 'contrato': {

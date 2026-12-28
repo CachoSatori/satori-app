@@ -2,41 +2,43 @@
 // Personal · la pantalla según lo que manda la base: el dueño ve y confirma; el encargado no tiene ni la sección ni el botón. Los permisos de
 // verdad se prueban con el JWT de cada rol en scripts/sql/327_pruebas.sql.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { FichaPersona, Lista } from './tipos'
 
-const A = vi.hoisted(() => ({ lista: null as unknown, ficha: null as unknown, llamadas: [] as [string, unknown[]][], sigue: {} as Record<string, unknown[]> }))
+const A = vi.hoisted(() => ({ lista: null as unknown, ficha: null as unknown, llamadas: [] as [string, unknown[]][], sigue: {} as Record<string, unknown[]>, pausa: false, soltar: [] as (() => void)[] }))
 vi.mock('../../shared/api/horarios', () => ({ localesDeHorarios: async () => [{ id: 'uno', nombre: 'Local Uno' }] }))
 vi.mock('../../shared/api/personal', () => {
-  const f = (n: string) => async (...a: unknown[]) => { A.llamadas.push([n, a]); return A.sigue[n]?.shift() ?? { ok: true, dato: A.ficha } }
-  return { leerLista: async () => ({ ok: true, dato: A.lista }), leerFicha: f('leerFicha'), ...Object.fromEntries(['crearFicha', 'guardarDatos', 'guardarContrato', 'guardarTarifa', 'guardarBanco', 'confirmarBanco', 'marcarCasilla', 'darBaja', 'reactivar', 'juntar', 'leerMinimos', 'guardarMinimo'].map(n => [n, f(n)])) }
+  const f = (n: string) => async (...a: unknown[]) => { A.llamadas.push([n, a]); if (A.pausa) await new Promise<void>(r => A.soltar.push(r)); return A.sigue[n]?.shift() ?? { ok: true, dato: A.ficha } }
+  return { leerLista: async () => ({ ok: true, dato: A.lista }), leerFicha: f('leerFicha'), ...Object.fromEntries(['crearFicha', 'guardarDatos', 'guardarContrato', 'guardarTarifa', 'guardarBanco', 'confirmarBanco', 'marcarCasilla', 'darBaja', 'pedirBaja', 'resolverBaja', 'reactivar', 'juntar', 'leerMinimos', 'guardarMinimo'].map(n => [n, f(n)])) }
 })
 import PersonalModule from './PersonalModule'
 
 const lista = (x: Partial<Lista> = {}): Lista => ({
   local: 'uno', acceso: 'todo', hoy: '2026-12-28', personas: [
-    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'] },
-    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, ingreso: null, salida: null, faltan: ['ficha'] },
-    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, ingreso: '2025-01-01', salida: '2026-05-01', faltan: [] }], ...x,
+    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja_pedida: true },
+    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, ingreso: null, salida: null, faltan: ['ficha'], baja_pedida: false },
+    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja_pedida: false }], ...x,
 })
 const base = { id: 'f1', local: 'uno', version: 3, hoy: '2026-12-28', nombre: 'ANA', rol: 'cocina', empleados: [{ id: 'e1', nombre: 'ANA', rol: 'cocina', activo: true, principal: true }], puestos: [], telefono: '8000-0001', emergencia_nombre: null, emergencia_telefono: null,
-  minimo: { por_mes: 240000, decreto: 'Decreto ficticio', desde: '2026-01-01' }, tarifas: [{ n: 1, por_hora: 1100, fijo: null, desde: '2026-01-10', puesto: null, rige: true, por: 'X', en: '2026-01-10T12:00:00Z' }] }
+  baja: null, minimo: { por_mes: 240000, decreto: 'Decreto ficticio', desde: '2026-01-01' }, tarifas: [{ n: 1, por_hora: 1100, fijo: null, desde: '2026-01-10', puesto: null, rige: true, por: 'X', en: '2026-01-10T12:00:00Z' }] }
 const DUENO: FichaPersona = { ...base, acceso: 'todo', faltan: ['banco_confirmar'], contratos: [{ ingreso: '2026-01-10', salida: null, salida_motivo: null, relacion: 'planilla', aviso_seguro_en: null, aviso_caja_en: null }], es_mia: false, nombre_completo: 'Ana Ficticia', documento: '1-0000-0001', documento_vence: null, nacimiento: null, documento_visto_en: null,
-  banco: [{ id: 'b1', banco: 'Banco Ficticio', cuenta: '0000000001', titular: 'Ana Ficticia', estado: 'por_confirmar', por: 'Conta', en: '2026-12-20T05:30:00Z' }], sumables: [], cambios: [] }
+  banco: [{ id: 'b1', banco: 'Banco Ficticio', cuenta: '0000000001', titular: 'Ana Ficticia', estado: 'por_confirmar', la_cargue: false, por: 'Conta', en: '2026-12-20T05:30:00Z' }], sumables: [], cambios: [] }
 const ENCARGADO: FichaPersona = { ...base, acceso: 'encargado', faltan: ['emergencia'], contratos: [{ ingreso: '2026-01-10', salida: null }] }
 
 const abrir = (en = '/empleados') => render(<MemoryRouter initialEntries={[en]}><PersonalModule /></MemoryRouter>)
 const pedido = (n: string) => A.llamadas.filter(x => x[0] === n).map(x => x[1])
-beforeEach(() => { A.lista = lista(); A.ficha = DUENO; A.llamadas = []; A.sigue = {} })
+beforeEach(() => { A.lista = lista(); A.ficha = DUENO; A.llamadas = []; A.sigue = {}; A.pausa = false; A.soltar = [] })
 afterEach(cleanup)
+
+const llenar = (x: Record<string, string>) => { for (const [k, v] of Object.entries(x)) fireEvent.change(screen.getByLabelText(new RegExp(`^${k}`)), { target: { value: v } }) }
 
 describe('la lista', () => {
   it('«Por completar» primero, con lo que falta en palabras; las bajas, aparte', async () => {
     abrir()
     expect(await screen.findByText('Falta: tarifa, cuenta del banco')).toBeTruthy()
     expect(screen.getByText('Falta: abrir la ficha')).toBeTruthy()
-    expect(screen.getByText('De baja (1)')).toBeTruthy()
+    expect(screen.getByText('De baja (1)')).toBeTruthy(); expect(screen.getAllByText('Baja pedida')).toHaveLength(1)
     expect(screen.getByText('Cocina y Cajero')).toBeTruthy()
   })
   it('tocar a quien no tiene ficha la abre sobre su fila: no crea otra persona', async () => {
@@ -66,6 +68,16 @@ describe('el alta', () => {
     const [a, b] = pedido('crearFicha') as [string, { ficha: string }, boolean][]
     expect(b[1].ficha).toBe(a[1].ficha); expect([a[2], b[2]]).toEqual([false, true])
   })
+  it('la hora y el fijo van cada uno a su lugar', async () => {
+    abrir(); fireEvent.click(await screen.findByText('Agregar persona')); llenar({ 'Cómo le dicen': 'Dani', 'Puesto principal': 'runner', 'Paga por hora, en colones': '1.500', 'Fijo por quincena, en colones': '200.000' })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar' })); await waitFor(() => expect(pedido('crearFicha')).toHaveLength(1))
+    expect(pedido('crearFicha')[0][1]).toMatchObject({ porHora: 1500, fijo: 200000 })
+  })
+  it('dos toques seguidos en «Agregar» mandan un solo pedido, y mientras tanto el botón queda apagado', async () => {
+    abrir(); fireEvent.click(await screen.findByText('Agregar persona')); llenar({ 'Cómo le dicen': 'Dani', 'Puesto principal': 'runner' }); A.pausa = true
+    const b = screen.getByRole('button', { name: 'Agregar' }); act(() => { b.click(); b.click() })
+    expect(pedido('crearFicha')).toHaveLength(1); expect((screen.getByRole('button', { name: 'Guardando…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
   it('con el documento repetido no hay «es otra persona»; y avisa si el nombre ya está en la lista', async () => {
     A.sigue.crearFicha = [{ ok: true, dato: { misma: { por: 'documento', ficha: 'f3', nombre: 'CARO', activa: false } } }]
     abrir(); fireEvent.click(await screen.findByText('Agregar persona'))
@@ -91,6 +103,20 @@ describe('la ficha', () => {
     await waitFor(() => expect(pedido('confirmarBanco')).toEqual([['f1', 'uno', 'b1', true]]))
     expect(screen.getByText(/La cargó Conta el 19 dic 2026/)).toBeTruthy()   // 23:30 del 19 en Costa Rica
   })
+  it('«No vale» descarta: nunca confirma', async () => {
+    abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('No vale'))
+    await waitFor(() => expect(pedido('confirmarBanco')).toEqual([['f1', 'uno', 'b1', false]]))
+  })
+  it('quien la cargó no tiene el botón de confirmar, y la app le dice quién puede', async () => {
+    A.ficha = { ...DUENO, banco: [{ ...DUENO.banco![0], la_cargue: true }] }; abrir('/empleados?ficha=f1')
+    expect(await screen.findByText(/La cargaste vos: la tiene que confirmar otra persona/)).toBeTruthy(); expect(screen.queryByText('La revisé: confirmar')).toBeNull(); expect(screen.getByText('No vale')).toBeTruthy()
+  })
+  it('dos toques seguidos en confirmar mandan un solo pedido', async () => {
+    A.pausa = true; abrir('/empleados?ficha=f1'); A.soltar.forEach(s => s()); A.soltar = []
+    await waitFor(() => { A.soltar.forEach(s => s()); expect(screen.getByText('La revisé: confirmar')).toBeTruthy() }); A.soltar = []
+    const b = screen.getByText('La revisé: confirmar'); act(() => { b.click(); b.click() })
+    expect(pedido('confirmarBanco')).toHaveLength(1)
+  })
   it('si la cuenta es la suya, no hay botón de confirmar', async () => {
     A.ficha = { ...DUENO, es_mia: true }; abrir('/empleados?ficha=f1')
     expect(await screen.findByText('Es tu cuenta: la tiene que confirmar otra persona.')).toBeTruthy(); expect(screen.queryByText('La revisé: confirmar')).toBeNull()
@@ -98,6 +124,55 @@ describe('la ficha', () => {
   it('avisa que la tarifa queda por debajo del mínimo, y dice en qué jornada', async () => {
     abrir('/empleados?ficha=f1'); const s = within(await screen.findByLabelText('Tarifa'))
     expect(s.getByText('Queda por debajo del mínimo:').parentElement!.textContent).toMatch(/mixta \(7 h\).*de noche \(6 h\)/)
+  })
+  const cambiarTarifa = async (x: Record<string, string>) => { abrir('/empleados?ficha=f1'); fireEvent.click(within(await screen.findByLabelText('Tarifa')).getByText('Cambiar')); llenar(x); fireEvent.click(screen.getByRole('button', { name: 'Guardar' })) }
+  it('la tarifa nueva va con su versión, cada monto en su lugar y desde el día elegido', async () => {
+    await cambiarTarifa({ 'Paga por hora, en colones': '1.600', 'Fijo por quincena, en colones': '90.000', 'Rige desde': '2027-01-16' })
+    await waitFor(() => expect(pedido('guardarTarifa')).toEqual([['f1', 'uno', 3, 1600, 90000, '2027-01-16', null]]))
+  })
+  it.each(['0', 'mil', '1,500.00'])('un monto «%s» no sale', async m => {
+    await cambiarTarifa({ 'Paga por hora, en colones': m, 'Rige desde': '2027-01-16' })
+    expect(await screen.findByText(/Revisá el monto/)).toBeTruthy(); expect(pedido('guardarTarifa')).toHaveLength(0)
+  })
+  it('una tarifa futura no se muestra como la de hoy', async () => {
+    A.ficha = { ...DUENO, tarifas: [{ n: 2, por_hora: 9000, fijo: null, desde: '2027-02-01', puesto: null, rige: false, por: 'X', en: '2026-12-01T12:00:00Z' }, ...base.tarifas] }; abrir('/empleados?ficha=f1')
+    const s = await screen.findByLabelText('Tarifa')
+    expect(s.querySelector('.per-tarifa')!.textContent).toBe('₡1.100 por horaDesde el 10 ene 2026'); expect(within(s).getByText('Va a regir desde el 1 feb 2027')).toBeTruthy()
+  })
+  it('la baja lleva el último día elegido, no hoy', async () => {
+    abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Dar de baja')); llenar({ 'Último día': '2026-12-20', Motivo: 'temporada' })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Dar de baja' })); await waitFor(() => expect(pedido('darBaja')).toEqual([['f1', 'uno', '2026-12-20', 'temporada']]))
+  })
+  const PEDIDA = { id: 'p1', estado: 'pedida' as const, salida: '2026-12-20', motivo: 'se va', mia: true, por: 'Encargado', en: '2026-12-21T05:30:00Z', respuesta: null, resuelta_por: null, resuelta_en: null }
+  it('el encargado pide la baja con el día y el motivo; no la da', async () => {
+    A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir la baja')); llenar({ 'Último día': '2026-12-20', Motivo: 'se va' })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' })); await waitFor(() => expect(pedido('pedirBaja')).toEqual([['f1', 'uno', '2026-12-20', 'se va']])); expect(pedido('darBaja')).toHaveLength(0)
+  })
+  it('pedida: el encargado puede retirarla y nada más; si la pidió otro, ni eso', async () => {
+    A.ficha = { ...ENCARGADO, baja: PEDIDA }; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Retirar el pedido'))
+    await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'retirar', null]]))
+    for (const x of ['Confirmar la baja', 'Rechazar', 'Pedir la baja']) expect(screen.queryByText(x), x).toBeNull()
+    cleanup(); A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); await screen.findByText('Baja pedida'); expect(screen.queryByText('Retirar el pedido')).toBeNull()
+  })
+  it('el dueño la confirma, o la rechaza diciendo por qué', async () => {
+    A.ficha = { ...DUENO, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Encargado pidió la baja, con último día el 20 dic 2026.')).toBeTruthy()
+    fireEvent.click(screen.getByText('Confirmar la baja')); await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'confirmar', null]]))
+    fireEvent.click(screen.getByText('Rechazar')); const h = within(screen.getByRole('dialog')); fireEvent.click(h.getByRole('button', { name: 'Rechazar' })); expect(await screen.findByText('Escribí por qué no.')).toBeTruthy()
+    llenar({ 'Por qué no': 'falta gente' }); fireEvent.click(h.getByRole('button', { name: 'Rechazar' })); await waitFor(() => expect(pedido('resolverBaja')[1]).toEqual(['f1', 'uno', 'p1', 'rechazar', 'falta gente']))
+  })
+  it('rechazada: el encargado lee por qué y puede volver a pedirla', async () => {
+    A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, estado: 'rechazada', respuesta: 'falta gente', resuelta_por: 'Dueño' } }; abrir('/empleados?ficha=f1')
+    expect((await screen.findByText('Dueño no confirmó la baja que pediste.')).parentElement!.textContent).toContain('«falta gente»'); expect(screen.getByText('Pedir la baja')).toBeTruthy()
+  })
+  it('dice si otra fila quedó inactiva, y si la activaron en Admin estando de baja', async () => {
+    A.ficha = { ...ENCARGADO, empleados: [...base.empleados, { id: 'e9', nombre: 'ANA CAJA', rol: 'cajero', activo: false, principal: false }] }; abrir('/empleados?ficha=f1')
+    expect(await screen.findByText('ANA CAJA (Cajero) sigue inactiva en Empleados.')).toBeTruthy(); cleanup()
+    A.ficha = { ...ENCARGADO, faltan: ['reactivada'], contratos: [{ ingreso: '2026-01-10', salida: '2026-12-01' }] }; abrir('/empleados?ficha=f1')
+    expect(await screen.findByText('En Empleados figura activa, pero acá está de baja.')).toBeTruthy(); expect(screen.getByText('Volvió a trabajar')).toBeTruthy()
+  })
+  it('un contacto de emergencia de una letra no sale', async () => {
+    abrir('/empleados?ficha=f1'); fireEvent.click(within(await screen.findByLabelText('Contacto')).getByText('Cambiar')); llenar({ 'En una emergencia, llamar a': 'x' }); fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByText('Escribí el nombre del contacto de emergencia.')).toBeTruthy(); expect(pedido('guardarDatos')).toHaveLength(0)
   })
   it('el encargado: contacto y tarifa para mirar; ni banco, ni documentos, ni relación, ni baja, ni cambiar la tarifa', async () => {
     A.ficha = ENCARGADO; abrir('/empleados?ficha=f1'); await screen.findByLabelText('Contacto')

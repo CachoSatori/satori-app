@@ -1,5 +1,5 @@
 // Una hoja con campos: la usan todas las secciones de la ficha. Si algo falla, lo escrito queda.
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Aviso, Boton } from '../../shared/ui/estandar'
 import Hoja from '../horarios/Hoja'
 import type { Res } from '../../shared/api/personal'
@@ -23,12 +23,15 @@ export default function Formulario<T>({ titulo, campos, inicial, boton, nota, re
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [misma, setMisma] = useState<Misma | null>(null)
+  const enVuelo = useRef(false)   // dos toques seguidos llegan antes de que el botón se apague
   const poner = (k: string, x: string) => { setV(a => ({ ...a, [k]: x })); setMisma(null); setError(null) }
   const guardar = async (otra: boolean) => {
+    if (enVuelo.current) return
     const mal = revisar?.(v)
     if (mal) { setError(mal); return }
-    setOcupado(true); setError(null)
+    enVuelo.current = true; setOcupado(true); setError(null)
     const r = await onGuardar(v, otra)
+    enVuelo.current = false
     setOcupado(false)
     if (!r.ok) { setError(r.error); return }
     const m = (r.dato as Partial<Extract<FichaOMisma, { misma: Misma }>>).misma

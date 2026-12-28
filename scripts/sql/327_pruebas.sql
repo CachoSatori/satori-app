@@ -15,15 +15,15 @@ declare v uuid; begin
   if v is null then insert into _k327 (k) values (p_k) returning id into v; end if; return v; end $f$;
 -- como X (null = anon); un error vuelve como {"error": "<sqlstate>:<mensaje>", "detalle": …}
 create function pg_temp.como(p_q text, p_sql text) returns jsonb language plpgsql as $f$
-declare r jsonb; v_det text; v_uid uuid := case when p_q is not null then pg_temp.k(p_q) end; begin
+declare r jsonb; v_det text; v_hint text; v_uid uuid := case when p_q is not null then pg_temp.k(p_q) end; begin
   if v_uid is null then perform set_config('request.jwt.claims', '{"role":"anon"}', true); set local role anon;
   else perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true); set local role authenticated; end if;
   execute 'select to_jsonb((' || p_sql || '))' into r;
   reset role; perform set_config('request.jwt.claims', '', true); return r;
 exception when others then
-  get stacked diagnostics v_det = pg_exception_detail;
+  get stacked diagnostics v_det = pg_exception_detail, v_hint = pg_exception_hint;
   reset role; perform set_config('request.jwt.claims', '', true);
-  return jsonb_build_object('error', sqlstate || ':' || sqlerrm, 'detalle', v_det);
+  return jsonb_build_object('error', sqlstate || ':' || sqlerrm, 'detalle', nullif(v_det, ''), 'pista', nullif(v_hint, ''));
 end $f$;
 create function pg_temp.err(p jsonb) returns text language sql as $f$ select left(p->>'error', 5) $f$;
 create function pg_temp.hoy() returns date language sql as $f$ select public._per_hoy() $f$;
@@ -51,8 +51,8 @@ create function pg_temp.en_lista(p jsonb, p_nombre text) returns jsonb language 
 create function pg_temp.ver_n(p_f text) returns int language sql as $f$ select version from public.per_fichas where id = pg_temp.k(p_f) $f$;
 create function pg_temp.datos(p_q text, p_f text, p_d jsonb, p_otra boolean default false, p_v int default null, p_loc text default 'p327a') returns jsonb language sql as $f$
   select pg_temp.como(p_q, format('public.per_datos_guardar(%L, %L, %s, %L::jsonb, %L)', pg_temp.k(p_f), p_loc, coalesce(p_v, pg_temp.ver_n(p_f)), p_d, p_otra)) $f$;
-create function pg_temp.tarifa(p_q text, p_f text, p_hora numeric, p_fijo numeric, p_desde date default null, p_puesto text default null, p_loc text default 'p327a') returns jsonb language sql as $f$
-  select pg_temp.como(p_q, format('public.per_tarifa_guardar(%L, %L, %L, %L, %L, %L)', pg_temp.k(p_f), p_loc, p_hora, p_fijo, p_desde, case when p_puesto is not null then pg_temp.k(p_puesto) end)) $f$;
+create function pg_temp.tarifa(p_q text, p_f text, p_hora numeric, p_fijo numeric, p_desde date default null, p_puesto text default null, p_v int default null) returns jsonb language sql as $f$
+  select pg_temp.como(p_q, format('public.per_tarifa_guardar(%L, %L, %s, %L, %L, %L, %L)', pg_temp.k(p_f), 'p327a', coalesce(p_v, pg_temp.ver_n(p_f), 0), p_hora, p_fijo, p_desde, case when p_puesto is not null then pg_temp.k(p_puesto) end)) $f$;
 create function pg_temp.rige(p_f text, p_dia date, p_puesto text default null) returns numeric language sql as $f$
   select por_hora_crc from public._per_tarifa_en(pg_temp.k(p_f), 'p327a', p_dia, case when p_puesto is not null then pg_temp.k(p_puesto) end) $f$;
 create function pg_temp.banco(p_q text, p_f text, p_cuenta text) returns jsonb language sql as $f$
@@ -60,9 +60,14 @@ create function pg_temp.banco(p_q text, p_f text, p_cuenta text) returns jsonb l
 create function pg_temp.cuenta(p_f text, p_estado text) returns uuid language sql as $f$ select id from public.per_banco where ficha_id = pg_temp.k(p_f) and estado = p_estado $f$;
 create function pg_temp.conf(p_q text, p_f text, p_vale boolean default true, p_id uuid default null) returns jsonb language sql as $f$
   select pg_temp.como(p_q, format('public.per_banco_confirmar(%L, %L, %L, %L)', pg_temp.k(p_f), 'p327a', coalesce(p_id, pg_temp.cuenta(p_f, 'por_confirmar')), p_vale)) $f$;
-create function pg_temp.contrato(p_q text, p_f text, p_ing date, p_rel text, p_motivo text default null) returns jsonb language sql as $f$
-  select pg_temp.como(p_q, format('public.per_contrato_guardar(%L, %L, %s, %L, %L, %L)', pg_temp.k(p_f), 'p327a', pg_temp.ver_n(p_f), p_ing, p_rel, p_motivo)) $f$;
+create function pg_temp.contrato(p_q text, p_f text, p_ing date, p_rel text, p_motivo text default null, p_v int default null) returns jsonb language sql as $f$
+  select pg_temp.como(p_q, format('public.per_contrato_guardar(%L, %L, %s, %L, %L, %L)', pg_temp.k(p_f), 'p327a', coalesce(p_v, pg_temp.ver_n(p_f)), p_ing, p_rel, p_motivo)) $f$;
 create function pg_temp.baja(p_q text, p_f text, p_sal date, p_motivo text) returns jsonb language sql as $f$ select pg_temp.como(p_q, format('public.per_baja(%L, %L, %L, %L)', pg_temp.k(p_f), 'p327a', p_sal, p_motivo)) $f$;
+create function pg_temp.pedir(p_q text, p_f text, p_sal date, p_motivo text, p_loc text default 'p327a') returns jsonb language sql as $f$ select pg_temp.como(p_q, format('public.per_baja_pedir(%L, %L, %L, %L)', pg_temp.k(p_f), p_loc, p_sal, p_motivo)) $f$;
+create function pg_temp.pedida(p_f text) returns uuid language sql as $f$ select id from public.per_bajas_pedidas where ficha_id = pg_temp.k(p_f) and estado = 'pedida' $f$;
+create function pg_temp.resolver(p_q text, p_f text, p_que text, p_resp text default null, p_id uuid default null, p_loc text default 'p327a') returns jsonb language sql as $f$
+  select pg_temp.como(p_q, format('public.per_baja_resolver(%L, %L, %L, %L, %L)', pg_temp.k(p_f), p_loc, coalesce(p_id, pg_temp.pedida(p_f)), p_que, p_resp)) $f$;
+create function pg_temp.activa(p_f text) returns boolean language sql as $f$ select e.is_active from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where x.ficha_id = pg_temp.k(p_f) and x.principal $f$;
 create function pg_temp.volver(p_q text, p_f text, p_ing date) returns jsonb language sql as $f$ select pg_temp.como(p_q, format('public.per_volver(%L, %L, %L)', pg_temp.k(p_f), 'p327a', p_ing)) $f$;
 create function pg_temp.unir(p_q text, p_f text, p_e text) returns jsonb language sql as $f$ select pg_temp.como(p_q, format('public.per_unir(%L, %L, %L)', pg_temp.k(p_f), 'p327a', pg_temp.k(p_e))) $f$;
 
@@ -96,21 +101,22 @@ select pg_temp.r('P03 el encargado ve teléfono, emergencia y tarifa', v @> '{"t
 select pg_temp.r('P04 el encargado NO recibe banco, documento, nombre completo, nacimiento, relación, avisos, motivos ni el rastro', not (v ?| array['banco', 'documento', 'documento_vence', 'nombre_completo', 'nacimiento', 'cambios', 'sumables', 'consentimiento_en'])
   and v::text !~ 'CR0000|Banco Fict|Titular|Prueba|0000-0001|1995|planilla|aviso_' and not v->'faltan' ?| array['banco', 'banco_confirmar', 'documento', 'documento_visto', 'relacion'], left(v::text, 900)) from (select pg_temp.ver('MA', 'mar') v) q;
 select pg_temp.r('P05 owner y contador ven todo', bool_and(v->'banco'->0->>'cuenta' = 'CR00000000000000000001' and v->>'documento' = '1-0000-0001' and v->'contratos'->0->>'relacion' = 'planilla' and jsonb_array_length(v->'cambios') > 0)) from unnest(array['OW', 'CO']) q, lateral (select pg_temp.ver(q, 'mar') v) x;
+select pg_temp.r('P11 en la lista, al encargado no le dice nada de lo del dueño', pg_temp.en_lista(pg_temp.lista('MA'), 'MAR')->'faltan' = '[]' and pg_temp.en_lista(pg_temp.lista('OW'), 'MAR')->'faltan' ? 'banco_confirmar');
 select pg_temp.r('P06 la lista no trae nada sensible', pg_temp.lista(q)::text !~ 'CR0000|8000|Prueba|1000') from unnest(array['OW', 'MA']) q;
 select pg_temp.r('P07 las tablas, directo: ninguna para nadie; todas con RLS y sin políticas', (select bool_and(not has_table_privilege(r, 'public.' || t, p)) from unnest(array['anon', 'authenticated']) r,
-    unnest(array['per_fichas', 'per_ficha_empleados', 'per_contratos', 'per_tarifas', 'per_banco', 'salarios_minimos', 'per_cambios']) t, unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p)
-  and (select count(*) = 7 and bool_and(relrowsecurity) from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and (relname like 'per\_%' or relname = 'salarios_minimos'))
+    unnest(array['per_fichas', 'per_ficha_empleados', 'per_contratos', 'per_tarifas', 'per_banco', 'per_bajas_pedidas', 'salarios_minimos', 'per_cambios']) t, unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p)
+  and (select count(*) = 8 and bool_and(relrowsecurity) from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace and (relname like 'per\_%' or relname = 'salarios_minimos'))
   and not exists (select 1 from pg_policies where tablename like 'per\_%' or tablename = 'salarios_minimos')
   and (select bool_and(pg_temp.err(pg_temp.como(q, '(select count(*) from public.' || t || ')')) = '42501') from unnest(array['SA', 'MA', 'OW', null]) q, unnest(array['per_banco', 'per_tarifas', 'per_fichas']) t));
-select pg_temp.r('P08 anon no ejecuta ninguna; authenticated, ninguna interna; secuencias cerradas', (select count(*) = 14 and bool_and(not has_function_privilege('anon', oid, 'execute') and has_function_privilege('authenticated', oid, 'execute')) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'per\_%')
+select pg_temp.r('P08 anon no ejecuta ninguna; authenticated, ninguna interna; secuencias cerradas', (select count(*) = 16 and bool_and(not has_function_privilege('anon', oid, 'execute') and has_function_privilege('authenticated', oid, 'execute')) from pg_proc where pronamespace = 'public'::regnamespace and proname like 'per\_%')
   and (select bool_and(not has_function_privilege('anon', oid, 'execute') and not has_function_privilege('authenticated', oid, 'execute')) from pg_proc where pronamespace = 'public'::regnamespace and proname like '\_per\_%')
   and (select count(*) = 3 and bool_and(not has_sequence_privilege(r, oid, 'usage') and not has_sequence_privilege(r, oid, 'select')) from pg_class, (values ('anon')) x(r) where relkind = 'S' and (relname like 'per\_%' or relname like 'salarios_minimos%')));
-select pg_temp.r('P09 toda función con security definer y search_path fijo', bool_and(prosecdef or proname in ('_per_hoy', '_per_solo_inserta')) and bool_and(array_to_string(proconfig, ',') like '%search_path=public, pg_temp%')) from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'per\_%' or proname like '\_per\_%');
+select pg_temp.r('P09 toda función con security definer y search_path fijo', bool_and(prosecdef or proname in ('_per_hoy', '_per_solo_inserta', '_per_revisar')) and bool_and(array_to_string(proconfig, ',') like '%search_path=public, pg_temp%')) from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'per\_%' or proname like '\_per\_%');
 select pg_temp.r('P10 employees no ganó ninguna columna', not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'employees' and column_name ~ 'cuenta_crc|documento|telefono|nacimiento|ficha'));
 
 -- ── E · permisos de escritura ──
 create function pg_temp.escribe(p_q text) returns text language sql as $f$ select string_agg(distinct coalesce(pg_temp.err(pg_temp.como(p_q, x)), 'entró'), ',') from unnest(array[
-  format('public.per_contrato_guardar(%L, %L, 1, %L, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy(), 'socio'), format('public.per_tarifa_guardar(%L, %L, 5, null, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy()),
+  format('public.per_contrato_guardar(%L, %L, 1, %L, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy(), 'socio'), format('public.per_tarifa_guardar(%L, %L, 1, 5, null, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy()),
   format('public.per_banco_guardar(%L, %L, %L, %L, %L)', pg_temp.k('mar'), 'p327a', 'Otro', '12345', 'Otro Titular'), format('public.per_banco_confirmar(%L, %L, %L, true)', pg_temp.k('mar'), 'p327a', pg_temp.cuenta('mar', 'por_confirmar')),
   format('public.per_confirmar(%L, %L, %L, %L)', pg_temp.k('mar'), 'p327a', 'seguro', pg_temp.hoy()), format('public.per_baja(%L, %L, %L, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy(), 'motivo'),
   format('public.per_unir(%L, %L, %L)', pg_temp.k('mar'), 'p327a', pg_temp.k('e_ana2')), $$public.per_minimos('p327a')$$, format('public.per_minimo_guardar(%L, %L, %L, 1, %L)', 'p327a', 'cocina', 'Decreto', pg_temp.hoy())]) x $f$;
@@ -127,15 +133,41 @@ create function pg_temp.dir(p_sql text) returns text language plpgsql as $f$ beg
 select pg_temp.r('E09 tarifas, mínimos y rastro solo insertan, ni siquiera el dueño de la base', pg_temp.dir('update public.per_tarifas set por_hora_crc = 1') = '42501' and pg_temp.dir('delete from public.per_tarifas') = '42501' and pg_temp.dir('delete from public.per_cambios') = '42501');
 select pg_temp.r('E10 con ficha, la persona no se borra de Empleados', pg_temp.dir(format('delete from public.employees where id = %L', pg_temp.k('e_ana'))) = '23503');
 
+-- ── F · ningún error lleva datos de la ficha (ni en el mensaje, ni en el detalle, ni en la pista) ──
+create temp table _f on commit drop as select q, x, pg_temp.como(q, x) as v from unnest(array['MA', 'OW']) q, unnest(array[
+  format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"emergencia_nombre": "x"}'), format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"telefono": "1"}'),
+  format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"telefono": "sin numeros"}'), format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), jsonb_build_object('emergencia_telefono', repeat('8', 30))),
+  format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"documento": "--"}'), format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"nombre_completo": "x"}'),
+  format('public.per_datos_guardar(%L, %L, %s, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), '{"nacimiento": "hola"}'), format('public.per_alta(%L, %L, %L, %L, %L, null, %L)', 'p327a', pg_temp.k('fz'), 'zeta', 'cocina', pg_temp.hoy(), '123'),
+  format('public.per_alta(%L, %L, %L, %L, %L, null, null, %L)', 'p327a', pg_temp.k('fz'), 'zeta', 'cocina', pg_temp.hoy(), '-'), format('public.per_alta(%L, %L, %L, %L, %L, null, null, null, 0.001)', 'p327a', pg_temp.k('fz'), 'zeta', 'cocina', pg_temp.hoy()),
+  format('public.per_tarifa_guardar(%L, %L, %s, %L, null, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), 'NaN', pg_temp.hoy()), format('public.per_tarifa_guardar(%L, %L, %s, null, 1e15, %L)', pg_temp.k('mar'), 'p327a', pg_temp.ver_n('mar'), pg_temp.hoy()),
+  format('public.per_banco_guardar(%L, %L, %L, %L, %L)', pg_temp.k('mar'), 'p327a', 'B', '1', 'x'), format('public.per_baja(%L, %L, %L, %L)', pg_temp.k('mar'), 'p327a', pg_temp.hoy(), 'x'),
+  format('public.per_minimo_guardar(%L, %L, %L, %L, %L)', 'p327a', 'cocina', 'Decreto', 'NaN', pg_temp.hoy())]) x;
+select pg_temp.r('F01 datos mal escritos: 22023 o 42501 (o la conversión de lo propio), y sin detalle ni pista', bool_and(pg_temp.err(v) in ('22023', '42501', '22007') or v->>'detalle' = 'falta_motivo') and bool_and(v->>'detalle' is null or v->>'detalle' = 'falta_motivo') and bool_and(coalesce(v->>'pista', '') = '') and count(*) = 30,
+  string_agg(v::text, ' | ') filter (where pg_temp.err(v) not in ('22023', '42501', '22007'))) from _f;
+select pg_temp.r('F02 ningún error nombra a la persona, su documento, su nacimiento ni su cuenta', bool_and(v::text !~ 'Mar Fict|0000-0001|1995|CR0000|0002')) from _f;
+select pg_temp.r('F03 el mensaje dice qué está mal, sin nombrar la tabla', bool_and(v->>'error' !~* 'constraint|relation|per_fichas|violates') and count(*) filter (where v->>'error' ~ 'contacto de emergencia') >= 4 and count(*) filter (where v->>'error' ~ 'revisá el teléfono: le faltan números') >= 4) from _f;
+select pg_temp.r('F04 quien reusa el id de una ficha ajena no se entera de nada', v->>'error' = '22023:cerrá y volvé a empezar el alta' and v->>'detalle' is null, v::text) from (select pg_temp.alta('MA', 'mar', 'robo', pg_temp.hoy()) v) q;
+select pg_temp.r('F05 toda función que escribe tapa el detalle de lo que frene la tabla', count(*) = 13 and bool_and(prosrc ~ 'exception when integrity_constraint_violation then raise exception ''no se pudo guardar'), string_agg(proname, ',') filter (where prosrc !~ 'exception when integrity_constraint_violation'))
+  from pg_proc where pronamespace = 'public'::regnamespace and proname like 'per\_%' and provolatile = 'v';
+-- la red sola: sin la revisión previa, lo que frena la tabla sale igual sin la fila
+create function pg_temp.solo_red() returns jsonb language plpgsql as $f$ declare v jsonb; begin
+  execute $g$create or replace function public._per_revisar(f public.per_fichas) returns void language sql stable set search_path = public, pg_temp as 'select null::void'$g$;
+  v := pg_temp.datos('MA', 'mar', '{"emergencia_nombre": "x"}'); raise exception '%', v; exception when others then return sqlerrm::jsonb; end $f$;
+select pg_temp.r('F06 si algo se le escapa a la revisión, la red responde sin detalle', pg_temp.solo_red() @> '{"error": "22023:no se pudo guardar: hay un dato repetido o mal escrito", "detalle": null, "pista": null}', pg_temp.solo_red()::text);
+
 -- ── T · tarifa con fecha ──
 select pg_temp.tarifa('OW', 'mar', 1500, null, pg_temp.hoy() + 5);
 select pg_temp.r('T01 una tarifa futura no cambia ayer ni hoy; ese día, sí', pg_temp.rige('mar', pg_temp.hoy() - 1) = 1000 and pg_temp.rige('mar', pg_temp.hoy()) = 1000 and pg_temp.rige('mar', pg_temp.hoy() + 5) = 1500);
 select pg_temp.r('T02 cero, negativa, vacía o de antes del ingreso: no', bool_and(pg_temp.err(x) = '22023')) from unnest(array[pg_temp.tarifa('OW', 'mar', 0, null, pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', -5, null, pg_temp.hoy()),
   pg_temp.tarifa('OW', 'mar', null, null, pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', 1200, 0, pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', 1200, null, pg_temp.hoy() - 61), pg_temp.tarifa('OW', 'mar', 1200, null, null)]) x;
+select pg_temp.r('T08 NaN, casi cero o un disparate: no', bool_and(x->>'error' = '22023:revisá el monto: tiene que ser mayor que cero')) from unnest(array[pg_temp.tarifa('OW', 'mar', 'NaN', null, pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', 0.001, null, pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', 1000, 'NaN', pg_temp.hoy()), pg_temp.tarifa('OW', 'mar', 1e12, null, pg_temp.hoy())]) x;
+select pg_temp.r('T09 dos cambian la tarifa a la vez: el segundo, con la versión vieja, no entra', pg_temp.tarifa('CO', 'mar', 1400, null, pg_temp.hoy(), null, pg_temp.ver_n('mar') - 1)->>'detalle' = 'cambio');
 select pg_temp.tarifa('OW', 'mar', 1550, null, pg_temp.hoy() + 5);
 select pg_temp.r('T03 corregir el mismo día: vale la última, y queda la anterior', pg_temp.rige('mar', pg_temp.hoy() + 5) = 1550 and (select count(*) = 3 from public.per_tarifas where ficha_id = pg_temp.k('mar')));
 select pg_temp.tarifa('OW', 'mar', 1800, null, pg_temp.hoy() - 10, 'h_barra');
 select pg_temp.r('T04 la del puesto gana en su puesto; en los demás y antes de su fecha, la general', pg_temp.rige('mar', pg_temp.hoy(), 'h_barra') = 1800 and pg_temp.rige('mar', pg_temp.hoy(), 'h_salon') = 1000 and pg_temp.rige('mar', pg_temp.hoy() - 11, 'h_barra') = 1000);
+select pg_temp.r('T10 la primera no puede ser de un solo puesto: los demás quedarían sin tarifa', pg_temp.tarifa('OW', 'luz', 1800, null, pg_temp.hoy(), 'h_barra')->>'error' ~ 'primero cargá la tarifa que vale para todos');
 select pg_temp.r('T05 un puesto de otro local, no', pg_temp.err(pg_temp.tarifa('OW', 'mar', 1800, null, pg_temp.hoy(), 'h_b')) = '22023');
 select pg_temp.r('T06 sin tarifa o fuera del contrato no devuelve nada (vacío, no cero)', pg_temp.rige('luz', pg_temp.hoy()) is null and pg_temp.rige('mar', pg_temp.hoy() - 61) is null);
 select pg_temp.contrato('CO', 'mar', pg_temp.hoy() - 70, 'planilla', 'entró antes');
@@ -155,7 +187,10 @@ select pg_temp.datos('OW', 'mar', '{"documento": "1-0000-0002"}');
 select pg_temp.r('C06 cambiar el documento pide volver a verlo', pg_temp.ver('OW', 'mar')->'faltan' ? 'documento_visto');
 select pg_temp.r('C07 uno vigente por persona y local', pg_temp.dir(format('insert into public.per_contratos (ficha_id, location_id, ingreso) values (%L, ''p327a'', current_date)', pg_temp.k('mar'))) = '23505');
 
+select pg_temp.r('C08 el contrato, con la versión vieja, no pisa', pg_temp.contrato('OW', 'mar', pg_temp.hoy() - 70, 'socio', 'motivo', pg_temp.ver_n('mar') - 1)->>'detalle' = 'cambio');
+
 -- ── B · banco ──
+select pg_temp.r('B08 quien la cargó no la confirma, aunque no sea suya; y la pantalla lo sabe', pg_temp.conf('CO', 'mar')->>'error' ~ '^42501:la cuenta la confirma otra persona' and (pg_temp.ver('CO', 'mar')->'banco'->0->>'la_cargue')::boolean and not (pg_temp.ver('OW', 'mar')->'banco'->0->>'la_cargue')::boolean);
 select pg_temp.r('B01 la cuenta nueva espera: no está confirmada', pg_temp.cuenta('mar', 'confirmada') is null and pg_temp.cuenta('mar', 'por_confirmar') is not null);
 select pg_temp.conf('OW', 'mar');
 select pg_temp.banco('CO', 'mar', '00000-00002');
@@ -169,7 +204,8 @@ select pg_temp.banco('CO', 'mar', '00000-00004'); select pg_temp.conf('OW', 'mar
 select pg_temp.r('B05 confirmada la nueva, la vieja queda en la historia', (select cuenta from public.per_banco where id = pg_temp.cuenta('mar', 'confirmada')) = '0000000004' and (select count(*) = 4 from public.per_banco where ficha_id = pg_temp.k('mar')));
 select pg_temp.alta('OW', 'conta', null, pg_temp.hoy() - 5, format(', %L', pg_temp.k('e_conta')));
 select pg_temp.banco('CO', 'conta', '00000-00009');
-select pg_temp.r('B06 nadie confirma la suya; otra persona, sí', pg_temp.err(pg_temp.conf('CO', 'conta')) = '42501' and pg_temp.err(pg_temp.conf('OW', 'conta')) is null and pg_temp.cuenta('conta', 'confirmada') is not null);
+select pg_temp.conf('OW', 'conta'); select pg_temp.banco('OW', 'conta', '00000-00008');
+select pg_temp.r('B06 nadie confirma la suya, aunque la haya cargado otro', pg_temp.conf('CO', 'conta')->>'error' ~ '^42501:nadie confirma su propia cuenta' and pg_temp.cuenta('conta', 'confirmada') is not null);
 select pg_temp.r('B07 un IBAN incompleto o la misma cuenta: no', pg_temp.err(pg_temp.banco('OW', 'mar', 'CR123')) = '22023' and pg_temp.banco('OW', 'mar', '0000000004')->>'detalle' = 'igual');
 
 -- ── U · una persona, una ficha ──
@@ -186,17 +222,65 @@ select pg_temp.unir('OW', 'luz', 'e_b');
 select pg_temp.r('U05 la misma persona en dos locales: una ficha, un contrato vigente en cada uno, y cada encargado ve lo suyo', (select count(*) = 2 from public.per_contratos where ficha_id = pg_temp.k('luz') and salida is null) and pg_temp.err(pg_temp.ver('MB', 'luz', 'p327b')) is null
   and jsonb_array_length(pg_temp.ver('MB', 'luz', 'p327b')->'contratos') = 1 and pg_temp.err(pg_temp.ver('MB', 'luz', 'p327a')) = '42501');
 
+-- el atajo: ficha inventada, cuenta confirmada por otro, y después se le suma la fila propia
+insert into public.employees (id, full_name, role, location_id, profile_id) values (pg_temp.k('e_co2'), 'CONTA DOS', 'manager', 'p327a', pg_temp.k('CO')), (pg_temp.k('e_sin'), 'SIN LOCAL', 'cocina', null, null), (pg_temp.k('e_b2'), 'BRISA B', 'cocina', 'p327b', null);
+select pg_temp.alta('CO', 'fan', 'fantasma', pg_temp.hoy() - 3); select pg_temp.banco('CO', 'fan', '00000-00077'); select pg_temp.conf('OW', 'fan');
+select pg_temp.unir('CO', 'fan', 'e_co2');
+select pg_temp.r('U06 al juntar, la cuenta confirmada vuelve a esperar, y quien la cargó sigue sin poder', pg_temp.cuenta('fan', 'confirmada') is null and pg_temp.cuenta('fan', 'por_confirmar') is not null and pg_temp.err(pg_temp.conf('CO', 'fan')) = '42501');
+select pg_temp.conf('OW', 'fan'); select pg_temp.banco('CO', 'fan', '00000-00078');
+insert into public.employees (id, full_name, role, location_id) values (pg_temp.k('e_f3'), 'FANTASMA TRES', 'cocina', 'p327a');
+select pg_temp.alta('OW', 'f3', null, pg_temp.hoy() - 400, format(', %L', pg_temp.k('e_f3'))); select pg_temp.contrato('OW', 'f3', pg_temp.hoy() - 400, 'planilla');
+select pg_temp.unir('OW', 'fan', 'e_f3');
+select pg_temp.r('U07 si ya esperaba otra, queda esa y ninguna confirmada', pg_temp.cuenta('fan', 'confirmada') is null and (select cuenta from public.per_banco where id = pg_temp.cuenta('fan', 'por_confirmar')) = '0000000078');
+select pg_temp.r('U08 al juntar dos que trabajan acá queda el ingreso más viejo y la relación ya cargada', (select ingreso = pg_temp.hoy() - 400 and relacion = 'planilla' from public.per_contratos where ficha_id = pg_temp.k('fan') and salida is null));
+select pg_temp.r('U09 una fila sin local, o de otro local sin ficha allá, no se junta', pg_temp.unir('OW', 'luz', 'e_sin')->>'error' ~ 'no es de un local que veas' and pg_temp.unir('OW', 'luz', 'e_b2')->>'error' ~ 'primero abrile la ficha en su local');
+
 -- ── S · baja y vuelta ──
 select pg_temp.r('S01 la baja pide fecha del ingreso a hoy, y motivo', pg_temp.err(pg_temp.baja('OW', 'mar', pg_temp.hoy() + 1, 'se fue')) = '22023' and pg_temp.baja('OW', 'mar', pg_temp.hoy(), ' ')->>'detalle' = 'falta_motivo');
 select pg_temp.baja('OW', 'mar', pg_temp.hoy() - 1, 'se fue');
 select pg_temp.r('S02 no se borra: queda inactiva en Empleados y con su historia', (select not is_active from public.employees where id = pg_temp.k('e_mar')) and pg_temp.en_lista(pg_temp.lista('OW'), 'MAR') @> '{"activa": false, "faltan": []}' and pg_temp.rige('mar', pg_temp.hoy() - 1) = 1000 and pg_temp.rige('mar', pg_temp.hoy()) is null);
 select pg_temp.r('S03 de baja no se le carga tarifa ni otra baja', pg_temp.tarifa('OW', 'mar', 2000, null, pg_temp.hoy())->>'detalle' = 'de_baja' and pg_temp.baja('OW', 'mar', pg_temp.hoy(), 'otra vez')->>'detalle' = 'de_baja');
 select pg_temp.r('S04 al crearla de nuevo, el documento avisa que ya tiene ficha y está de baja', pg_temp.alta('OW', 'mar_b', 'mar', pg_temp.hoy(), ', null, null, ''1-0000-0002''')->'misma' @> '{"nombre": "MAR", "activa": false}');
+create function pg_temp.reac(p_q text) returns jsonb language plpgsql as $f$ declare v jsonb; begin
+  update public.employees set is_active = true where id = pg_temp.k('e_mar'); v := pg_temp.en_lista(pg_temp.lista(p_q), 'MAR'); update public.employees set is_active = false where id = pg_temp.k('e_mar'); return v; end $f$;
+select pg_temp.r('S08 si la activaron en Admin sin pasar por la ficha, lo dice a los dos', pg_temp.reac('OW') @> '{"activa": false, "faltan": ["reactivada"]}' and pg_temp.reac('MA')->'faltan' = '["reactivada"]');
 select pg_temp.r('S05 no vuelve antes de haberse ido', pg_temp.err(pg_temp.volver('MA', 'mar', pg_temp.hoy() - 1)) = '22023');
 select pg_temp.volver('MA', 'mar', pg_temp.hoy());
 select pg_temp.r('S06 vuelve la MISMA ficha, activa, con dos períodos; relación y tarifa se vuelven a pedir', (select is_active from public.employees where id = pg_temp.k('e_mar')) and jsonb_array_length(pg_temp.ver('OW', 'mar')->'contratos') = 2 and pg_temp.ver('OW', 'mar')->'faltan' ? 'relacion');
+select pg_temp.baja('OW', 'luz', pg_temp.hoy(), 'temporada'); select pg_temp.volver('OW', 'luz', pg_temp.hoy() + 1);
+select pg_temp.r('S09 con dos filas, vuelve la principal y la ficha dice cuál sigue inactiva', (select count(*) = 1 from jsonb_array_elements(pg_temp.ver('MA', 'luz')->'empleados') x where x @> '{"nombre": "SOL", "activo": false}') and pg_temp.ver('MA', 'luz')->'empleados'->0 @> '{"nombre": "LUZ", "activo": true}');
 insert into public.per_contratos (ficha_id, location_id, ingreso) values (pg_temp.k('ana'), 'p327b', pg_temp.hoy()); select pg_temp.baja('OW', 'ana', pg_temp.hoy(), 'pasa al otro local');
 select pg_temp.r('S07 quien se fue y hoy trabaja en otro local ya no lo ve el encargado de acá; el dueño, sí', pg_temp.err(pg_temp.ver('MA', 'ana')) = '42501' and pg_temp.en_lista(pg_temp.lista('MA'), 'ANA') is null and pg_temp.err(pg_temp.ver('OW', 'ana')) is null);
+
+-- ── D · la baja la pide el encargado y la da el dueño o el contador ──
+select pg_temp.alta('OW', 'ped', 'pedro', pg_temp.hoy() - 40, ', null, null, ''PED-SECRETO''');
+select pg_temp.r('D01 no la piden el salonero, el cajero, la cocina, el encargado de otro local, el que no tiene local, el inactivo ni anon', bool_and(pg_temp.err(pg_temp.pedir(q, 'ped', pg_temp.hoy(), 'se va')) = '42501' and pg_temp.err(pg_temp.pedir(q, 'ped', pg_temp.hoy(), 'se va', 'p327b')) = '42501') and pg_temp.pedida('ped') is null)
+  from unnest(array['SA', 'CA', 'KA', 'MB', 'SN', 'IN', null]) q;
+select pg_temp.r('D02 pide fecha del ingreso a hoy, y motivo; el error no trae datos', bool_and(pg_temp.err(v) = '22023' or v->>'detalle' = 'falta_motivo') and bool_and(v::text !~ 'PED-|PEDRO' and v->>'pista' is null and coalesce(v->>'detalle', 'falta_motivo') = 'falta_motivo'), string_agg(v::text, ' | ')) from unnest(array[
+  pg_temp.pedir('MA', 'ped', pg_temp.hoy() + 1, 'se va'), pg_temp.pedir('MA', 'ped', pg_temp.hoy() - 41, 'se va'), pg_temp.pedir('MA', 'ped', null, 'se va'), pg_temp.pedir('MA', 'ped', pg_temp.hoy(), ' x '), pg_temp.pedir('MA', 'ped', pg_temp.hoy(), repeat('x', 301))]) v;
+select pg_temp.pedir('MA', 'ped', pg_temp.hoy() - 1, 'se va de viaje');
+select pg_temp.r('D03 pedida: sigue activa en todo, con su contrato vigente', pg_temp.activa('ped') and exists (select 1 from public.per_contratos where ficha_id = pg_temp.k('ped') and salida is null) and pg_temp.en_lista(pg_temp.lista('MA'), 'PEDRO') @> '{"activa": true, "baja_pedida": true}');
+select pg_temp.r('D04 «Por completar» lo dice a quien confirma; la ficha, a los dos', pg_temp.en_lista(pg_temp.lista('OW'), 'PEDRO')->'faltan'->>0 = 'baja_pedida' and pg_temp.en_lista(pg_temp.lista('CO'), 'PEDRO')->'faltan'->>0 = 'baja_pedida' and not pg_temp.en_lista(pg_temp.lista('MA'), 'PEDRO')->'faltan' ? 'baja_pedida'
+  and pg_temp.ver('MA', 'ped')->'baja' @> '{"estado": "pedida", "mia": true, "motivo": "se va de viaje"}' and pg_temp.ver('OW', 'ped')->'baja' @> '{"estado": "pedida", "mia": false, "por": "Ficticio 327 MA"}');
+select pg_temp.r('D05 una sola por persona, y el aviso no filtra nada', v->>'detalle' = 'ya_pedida' and v->>'error' = 'P0001:ya hay una baja pedida para esta persona' and pg_temp.dir(format('insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, por) values (%L, ''p327a'', current_date, ''otra'', %L)', pg_temp.k('ped'), pg_temp.k('MA'))) = '23505')
+  from (select pg_temp.pedir('MA', 'ped', pg_temp.hoy(), 'otra vez') v) q;
+select pg_temp.r('D06 el encargado no confirma ni rechaza; otro local, el personal y anon, nada', (select bool_and(pg_temp.err(pg_temp.resolver(q, 'ped', x, 'motivo')) = '42501') from unnest(array['MA', 'MB', 'SA', 'CA', 'KA', 'SN', 'IN', null]) q, unnest(array['confirmar', 'rechazar']) x)
+  and (select bool_and(pg_temp.err(pg_temp.resolver(q, 'ped', 'retirar')) = '42501') from unnest(array['MB', 'SA', 'CA', 'KA', 'SN', 'IN', 'OW', 'CO', null]) q) and pg_temp.pedida('ped') is not null and pg_temp.activa('ped'));
+select pg_temp.r('D07 rechazar pide decir por qué', pg_temp.resolver('OW', 'ped', 'rechazar', ' ')->>'detalle' = 'falta_motivo' and pg_temp.pedida('ped') is not null);
+insert into _k327 (k, id) values ('viejo', pg_temp.pedida('ped')); select pg_temp.resolver('CO', 'ped', 'rechazar', 'terminá la semana');
+select pg_temp.r('D08 rechazada: sigue activa, y el encargado lee por qué y quién', pg_temp.activa('ped') and pg_temp.ver('MA', 'ped')->'baja' @> '{"estado": "rechazada", "respuesta": "terminá la semana", "resuelta_por": "Ficticio 327 CO"}' and not pg_temp.ver('OW', 'ped')->'faltan' ? 'baja_pedida');
+select pg_temp.r('D09 un pedido ya resuelto no se resuelve de nuevo', bool_and(pg_temp.resolver('OW', 'ped', x, 'motivo', pg_temp.k('viejo'))->>'detalle' = 'cambio')) from unnest(array['confirmar', 'rechazar']) x;
+select pg_temp.pedir('MA', 'ped', pg_temp.hoy(), 'ahora sí'); select pg_temp.resolver('MA', 'ped', 'retirar');
+select pg_temp.r('D10 quien la pidió la retira', pg_temp.pedida('ped') is null and pg_temp.activa('ped') and pg_temp.ver('OW', 'ped')->'baja' = 'null');
+select pg_temp.pedir('MA', 'ped', pg_temp.hoy() - 2, 'se fue nomás'); select pg_temp.r('D11 el dueño no la pide: la da', pg_temp.err(pg_temp.pedir('OW', 'conta', pg_temp.hoy(), 'motivo')) = '22023');
+select pg_temp.resolver('CO', 'ped', 'confirmar');
+select pg_temp.r('D12 confirmada: baja con la fecha y el motivo pedidos, y queda quién pidió, quién confirmó y cuándo', not pg_temp.activa('ped') and (select salida = pg_temp.hoy() - 2 and salida_motivo = 'se fue nomás' from public.per_contratos where ficha_id = pg_temp.k('ped'))
+  and exists (select 1 from public.per_bajas_pedidas where ficha_id = pg_temp.k('ped') and estado = 'confirmada' and por = pg_temp.k('MA') and resuelta_por = pg_temp.k('CO') and resuelta_en is not null)
+  and exists (select 1 from public.per_cambios where ficha_id = pg_temp.k('ped') and accion = 'baja_pedir' and por = pg_temp.k('MA')) and exists (select 1 from public.per_cambios where ficha_id = pg_temp.k('ped') and accion = 'baja' and por = pg_temp.k('CO')));
+select pg_temp.volver('OW', 'ped', pg_temp.hoy()); select pg_temp.pedir('MA', 'ped', pg_temp.hoy(), 'otra más'); select pg_temp.baja('OW', 'ped', pg_temp.hoy(), 'directa');
+select pg_temp.r('D13 si el dueño la da directo, el pedido queda resuelto', pg_temp.pedida('ped') is null and not pg_temp.activa('ped') and pg_temp.pedir('MA', 'ped', pg_temp.hoy(), 'tarde')->>'detalle' = 'de_baja');
+select pg_temp.alta('OW', 'pd2', 'pablo', pg_temp.hoy() - 3); select pg_temp.pedir('MA', 'pd2', pg_temp.hoy(), 'se va'); insert into _k327 (k, id) select 'e_pd2', empleado_id from public.per_ficha_empleados where ficha_id = pg_temp.k('pd2');
+select pg_temp.r('D14 con una baja pedida no se junta callado', pg_temp.unir('OW', 'luz', 'e_pd2')->>'detalle' = 'tiene_datos');
 
 -- ── M · mínimos ──
 create function pg_temp.min(p_m numeric, p_d date) returns jsonb language sql as $f$ select pg_temp.como('CO', format('public.per_minimo_guardar(%L, %L, %L, %s, %L)', 'p327a', 'cocina', 'Decreto ficticio', p_m, p_d)) $f$;
@@ -218,7 +302,7 @@ declare v_def text; v_ok boolean; v_antes boolean; v_e text; begin
   exception when others then v_e := sqlerrm; end;
   insert into _m327 values (p_nombre || case when v_antes is not true then ' (el chequeo no se cumple sin mutar)' when v_e like 'MUT:%' then '' else ' (' || left(v_e, 90) || ')' end, coalesce(v_antes and v_e = 'MUT:cae', false));
 end $f$;
-select pg_temp.banco('CO', 'mar', '00000-00005'); select pg_temp.banco('CO', 'conta', '00000-00010');
+select pg_temp.banco('CO', 'mar', '00000-00005'); select pg_temp.banco('OW', 'conta', '00000-00010');
 select pg_temp.mutar('X01 cualquier local', '_per_acceso(text)', 'public.puede_ver_local_estricto(p_local) is not true', 'false', $$pg_temp.err(pg_temp.lista('MB')) = '42501'$$);
 select pg_temp.mutar('X02 sin rol y sin mirar el local, el nulo es sí', '_per_acceso(text)', $$select case when public.puede_ver_local_estricto(p_local) is not true then null
               when r in ('owner', 'contador') then 'todo'$$, $$select case when r is null or r in ('owner', 'contador') then 'todo'$$, $$pg_temp.err(pg_temp.lista('IN')) = '42501'$$);
@@ -226,8 +310,8 @@ select pg_temp.mutar('X03 el salonero entra como encargado', '_per_acceso(text)'
 select pg_temp.mutar('X04 el encargado recibe el banco', 'public.per_ficha(uuid,text)', $$if v_acc is distinct from 'todo' then return v; end if;$$, '', $$not pg_temp.ver('MA', 'mar') ? 'banco'$$);
 select pg_temp.mutar('X05 el encargado recibe la relación', 'public.per_ficha(uuid,text)', $$case when v_acc = 'todo' then jsonb_build_object('salida_motivo'$$, $$case when true then jsonb_build_object('salida_motivo'$$, $$pg_temp.ver('MA', 'mar')::text !~ 'relacion'$$);
 select pg_temp.mutar('X06 lo que falta le cuenta al encargado lo del banco', 'public.per_ficha(uuid,text)', $$public._per_faltan(p_ficha, p_local, v_acc = 'todo')$$, 'public._per_faltan(p_ficha, p_local, true)', $$not pg_temp.ver('MA', 'mar')->'faltan' ? 'banco_confirmar'$$);
-create function pg_temp.baja_ajena() returns boolean language plpgsql as $f$ begin perform pg_temp.baja('OW', 'conta', pg_temp.hoy(), 'se fue'); return pg_temp.err(pg_temp.ver('MB', 'conta', 'p327b')) = '42501'; end $f$;
-select pg_temp.mutar('X07 el encargado abre la ficha de otro local', '_per_acceso_ficha(uuid,text)', 'when not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.location_id = p_local) then null', '', 'pg_temp.baja_ajena()');
+create function pg_temp.baja_ajena() returns boolean language plpgsql as $f$ begin perform pg_temp.baja('OW', 'conta', pg_temp.hoy(), 'se fue'); return pg_temp.err(pg_temp.ver('OW', 'conta', 'p327b')) = '42501'; end $f$;
+select pg_temp.mutar('X07 una ficha se abre desde un local que no es el suyo', '_per_acceso_ficha(uuid,text)', 'when not exists (select 1 from public.per_contratos c where c.ficha_id = p_ficha and c.location_id = p_local) then null', '', 'pg_temp.baja_ajena()');
 select pg_temp.mutar('X08 el encargado sigue viendo a quien pasó a otro local', '_per_acceso_ficha(uuid,text)', $$when a = 'encargado' and$$, $$when false and$$, $$pg_temp.err(pg_temp.ver('MA', 'ana')) = '42501'$$);
 select pg_temp.mutar('X09 el encargado escribe lo del dueño', '_per_porton(text,uuid,boolean)', $$if p_solo_todo is not false and v is distinct from 'todo' then$$, 'if false then', $$pg_temp.err(pg_temp.tarifa('MA', 'mar', 9, null, pg_temp.hoy())) = '42501'$$);
 select pg_temp.mutar('X10 el portón no mira el acceso', '_per_porton(text,uuid,boolean)', 'if v is null then', 'if false then', $$pg_temp.datos('SA', 'mar', '{"telefono": "80000009"}')->>'error' ~ 'sin acceso al personal'$$);
@@ -240,18 +324,47 @@ select pg_temp.mutar('X16 el ingreso corregido deja días sin tarifa', '_per_tar
 select pg_temp.mutar('X17 la del puesto no gana', '_per_tarifa_en(uuid,text,date,uuid)', 'order by (t.puesto_id is not null) desc, t.desde desc', 'order by t.puesto_id is not null, t.desde desc', $$pg_temp.rige('mar', pg_temp.hoy(), 'h_barra') = 1800$$);
 create function pg_temp.primera() returns boolean language plpgsql as $f$ begin perform pg_temp.alta('OW', 'pri', 'pri', pg_temp.hoy() - 20); perform pg_temp.tarifa('OW', 'pri', 700, null, pg_temp.hoy());
   return (select min(desde) = pg_temp.hoy() - 20 from public.per_tarifas where ficha_id = pg_temp.k('pri')); end $f$;
-select pg_temp.mutar('X18 la primera rige desde hoy', 'public.per_tarifa_guardar(uuid,text,numeric,numeric,date,uuid)', 'then v_desde := c.ingreso; end if;', 'then null; end if;', 'pg_temp.primera()');
+select pg_temp.mutar('X18 la primera rige desde hoy', 'public.per_tarifa_guardar(uuid,text,integer,numeric,numeric,date,uuid)', 'then v_desde := c.ingreso; end if;', 'then null; end if;', 'pg_temp.primera()');
 select pg_temp.mutar('X19 cada uno confirma su cuenta', 'public.per_banco_confirmar(uuid,text,uuid,boolean)', 'p_vale and public._per_es_mia(p_ficha)', 'false', $$pg_temp.err(pg_temp.conf('CO', 'conta')) = '42501'$$);
 create function pg_temp.no_ciega() returns boolean language plpgsql as $f$ declare v jsonb; begin v := pg_temp.conf('OW', 'mar', true, pg_temp.k('vista')); return v->>'detalle' = 'cambio'; end $f$;
 select pg_temp.mutar('X20 confirma una cuenta que ya no espera', 'public.per_banco_confirmar(uuid,text,uuid,boolean)', $$and ficha_id = p_ficha and estado = 'por_confirmar' for update$$, 'for update', 'pg_temp.no_ciega()');
 select pg_temp.mutar('X21 la relación cambia sin motivo', 'public.per_contrato_guardar(uuid,text,integer,date,text,text)', '(v_motivo is null or length(v_motivo) not between 3 and 300)', 'false', $$pg_temp.contrato('OW', 'conta', pg_temp.hoy() - 6, 'socio')->>'detalle' = 'falta_motivo'$$);
 create function pg_temp.vale_baja() returns boolean language plpgsql as $f$ begin perform pg_temp.baja('OW', 'conta', pg_temp.hoy(), 'se fue'); return (select not is_active from public.employees where id = pg_temp.k('e_conta')); end $f$;
-select pg_temp.mutar('X22 la baja deja a la persona activa', 'public.per_baja(uuid,text,date,text)', 'set is_active = false', 'set is_active = true', 'pg_temp.vale_baja()');
+select pg_temp.mutar('X22 la baja deja a la persona activa', '_per_dar_baja(uuid,text,date,text)', 'set is_active = false', 'set is_active = true', 'pg_temp.vale_baja()');
 create function pg_temp.vence_visto() returns boolean language plpgsql as $f$ begin perform pg_temp.casilla('documento', pg_temp.hoy()); perform pg_temp.datos('OW', 'mar', '{"documento_vence": "2030-01-01"}'); return pg_temp.ver('OW', 'mar')->'faltan' ? 'documento_visto'; end $f$;
 select pg_temp.mutar('X23 el documento nuevo queda «visto»', 'public.per_datos_guardar(uuid,text,integer,jsonb,boolean)', $$case when 'documento' = any (v_que) then null else documento_visto_en end$$, 'documento_visto_en', 'pg_temp.vence_visto()');
 create function pg_temp.unir_pri() returns boolean language plpgsql as $f$ begin perform pg_temp.primera(); delete from _k327 where k = 'e_pri';
   insert into _k327 (k, id) select 'e_pri', empleado_id from public.per_ficha_empleados where ficha_id = pg_temp.k('pri'); return pg_temp.unir('OW', 'luz', 'e_pri')->>'detalle' = 'tiene_datos'; end $f$;
 select pg_temp.mutar('X24 se juntan fichas con tarifas y se pierden', 'public.per_unir(uuid,text,uuid)', 'if exists (select 1 from public.per_tarifas where ficha_id = v_otra) or', 'if false and', 'pg_temp.unir_pri()');
+select pg_temp.mutar('X25 datos sin revisar: el mensaje ya no dice qué', 'public.per_datos_guardar(uuid,text,integer,jsonb,boolean)', 'perform public._per_revisar(n);', '', $$pg_temp.datos('MA', 'luz', '{"emergencia_nombre": "x"}')->>'error' ~ 'contacto de emergencia'$$);
+select pg_temp.mutar('X26 sin la red, lo que frena la tabla trae la fila entera', 'public.per_datos_guardar(uuid,text,integer,jsonb,boolean)', 'exception when integrity_constraint_violation then', 'exception when division_by_zero then', $$pg_temp.solo_red()->>'detalle' is null$$);
+select pg_temp.mutar('X27 el alta no revisa', 'public.per_alta(text,uuid,text,text,date,uuid,text,text,numeric,numeric,boolean)', 'perform public._per_revisar(n);', '', $$pg_temp.alta('MA', 'xt', 'zeta', pg_temp.hoy(), ', null, ''123''')->>'error' ~ 'le faltan números'$$);
+select pg_temp.mutar('X28 confirma quien la cargó', 'public.per_banco_confirmar(uuid,text,uuid,boolean)', 'if p_vale and exists (select 1 from public.per_banco where id = p_cuenta and por = auth.uid())', 'if false', $$pg_temp.err(pg_temp.conf('CO', 'mar')) = '42501'$$);
+create function pg_temp.atajo() returns boolean language plpgsql as $f$ begin delete from _k327 where k in ('at', 'e_at'); insert into public.employees (id, full_name, role, location_id) values (pg_temp.k('e_at'), 'ATAJO', 'cocina', 'p327a');
+  perform pg_temp.alta('CO', 'at', 'at', pg_temp.hoy()); perform pg_temp.banco('CO', 'at', '00000-00099'); perform pg_temp.conf('OW', 'at'); if pg_temp.cuenta('at', 'confirmada') is null then return null; end if;
+  perform pg_temp.unir('CO', 'at', 'e_at'); return pg_temp.cuenta('at', 'confirmada') is null; end $f$;
+select pg_temp.mutar('X29 al juntar, la cuenta sigue confirmada', 'public.per_unir(uuid,text,uuid)', $$where b.ficha_id = p_ficha and b.estado = 'confirmada'$$, 'where false', 'pg_temp.atajo()');
+create function pg_temp.viejo() returns boolean language plpgsql as $f$ begin delete from _k327 where k in ('v1', 'v2', 'e_v2'); perform pg_temp.alta('OW', 'v1', 'v uno', pg_temp.hoy() - 5); perform pg_temp.alta('OW', 'v2', 'v dos', pg_temp.hoy() - 90);
+  insert into _k327 (k, id) select 'e_v2', empleado_id from public.per_ficha_empleados where ficha_id = pg_temp.k('v2'); perform pg_temp.unir('OW', 'v1', 'e_v2'); return (select ingreso = pg_temp.hoy() - 90 from public.per_contratos where ficha_id = pg_temp.k('v1')); end $f$;
+select pg_temp.mutar('X30 al juntar se pierde el ingreso más viejo', 'public.per_unir(uuid,text,uuid)', 'case when x.ingreso < c.ingreso and', 'case when false and', 'pg_temp.viejo()');
+select pg_temp.mutar('X31 volver no pasa por el portón', 'public.per_volver(uuid,text,date)', 'perform public._per_porton(p_local, p_ficha, false);', '', $$pg_temp.volver('SA', 'ana', pg_temp.hoy() + 1)->>'error' ~ 'sin acceso al personal'$$);
+select pg_temp.mutar('X32 el contrato pisa lo que otro cambió', 'public.per_contrato_guardar(uuid,text,integer,date,text,text)', 'is distinct from p_version', 'is null', $$pg_temp.contrato('OW', 'mar', pg_temp.hoy(), 'socio', 'motivo', 1)->>'detalle' = 'cambio'$$);
+select pg_temp.mutar('X33 se junta una fila de un local que no se ve', 'public.per_unir(uuid,text,uuid)', $$v_loc is null or public._per_acceso(v_loc) is distinct from 'todo'$$, 'false', $$pg_temp.unir('OW', 'luz', 'e_sin')->>'error' ~ 'no es de un local que veas'$$);
+select pg_temp.mutar('X34 la lista del encargado dice lo que le falta al dueño', 'public.per_lista(text)', $$v_acc = 'todo'))$$, 'true))', $$not pg_temp.en_lista(pg_temp.lista('MA'), 'MAR')->'faltan' ? 'banco_confirmar'$$);
+select pg_temp.mutar('X35 la lista muestra a quien pasó a otro local', 'public.per_lista(text)', $$v_acc = 'todo' or public._per_de_aca(f.ficha_id, p_local)$$, 'true', $$pg_temp.en_lista(pg_temp.lista('MA'), 'ANA') is null$$);
+select pg_temp.mutar('X36 la tarifa pisa lo que otro cambió', 'public.per_tarifa_guardar(uuid,text,integer,numeric,numeric,date,uuid)', 'is distinct from p_version', 'is null', $$pg_temp.tarifa('OW', 'mar', 1400, null, pg_temp.hoy() + 1, null, 1)->>'detalle' = 'cambio'$$);
+select pg_temp.mutar('X37 la primera tarifa puede ser de un solo puesto', 'public.per_tarifa_guardar(uuid,text,integer,numeric,numeric,date,uuid)', 'if p_puesto is not null and not exists (select 1 from public.per_tarifas', 'if false and not exists (select 1 from public.per_tarifas', $$pg_temp.tarifa('OW', 'luz', 1800, null, pg_temp.hoy() + 1, 'h_barra')->>'error' ~ 'primero cargá'$$);
+select pg_temp.mutar('X38 NaN pasa como tarifa', 'public.per_tarifa_guardar(uuid,text,integer,numeric,numeric,date,uuid)', 'p_por_hora not between 0.01 and 99999999', 'p_por_hora <= 0', $$pg_temp.tarifa('OW', 'mar', 'NaN', null, pg_temp.hoy() + 1)->>'error' ~ 'revisá el monto'$$);
+create function pg_temp.reac_conta() returns boolean language plpgsql as $f$ begin perform pg_temp.baja('OW', 'conta', pg_temp.hoy(), 'se fue'); update public.employees set is_active = true where id = pg_temp.k('e_conta'); return pg_temp.en_lista(pg_temp.lista('OW'), 'CONTA')->'faltan' = '["reactivada"]'; end $f$;
+select pg_temp.mutar('X39 nadie avisa que la activaron en Admin', '_per_faltan(uuid,text,boolean)', '(15, ''reactivada'', act.si)', '(15, ''reactivada'', false)', 'pg_temp.reac_conta()');
+create function pg_temp.sigue() returns boolean language plpgsql as $f$ begin perform pg_temp.resolver('MA', 'pd2', 'retirar'); perform pg_temp.pedir('MA', 'pd2', pg_temp.hoy(), 'se va'); return pg_temp.activa('pd2'); end $f$;
+create function pg_temp.otra_vez() returns boolean language plpgsql as $f$ declare v uuid := pg_temp.pedida('pd2'); begin perform pg_temp.resolver('OW', 'pd2', 'rechazar', 'todavía no', v); return pg_temp.resolver('OW', 'pd2', 'confirmar', null, v)->>'detalle' = 'cambio'; end $f$;
+select pg_temp.mutar('X40 el encargado se confirma la baja solo', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$p_que <> 'retirar'$$, 'false', $$pg_temp.err(pg_temp.resolver('MA', 'pd2', 'confirmar')) = '42501'$$);
+select pg_temp.mutar('X41 cualquiera retira el pedido', 'public.per_baja_resolver(uuid,text,uuid,text,text)', 'b.por is distinct from auth.uid()', 'false', $$pg_temp.err(pg_temp.resolver('OW', 'pd2', 'retirar')) = '42501'$$);
+select pg_temp.mutar('X42 rechaza sin decir por qué', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$if p_que = 'rechazar' and (v_resp$$, $$if false and (v_resp$$, $$pg_temp.resolver('OW', 'pd2', 'rechazar')->>'detalle' = 'falta_motivo'$$);
+select pg_temp.mutar('X43 resuelve un pedido que ya no está', 'public.per_baja_resolver(uuid,text,uuid,text,text)', $$ and estado = 'pedida' for update$$, ' for update', $$pg_temp.resolver('OW', 'pd2', 'rechazar', 'motivo', pg_temp.k('viejo'), 'p327a')->>'detalle' = 'cambio' and pg_temp.otra_vez()$$);
+select pg_temp.mutar('X44 pedir ya da la baja', 'public.per_baja_pedir(uuid,text,date,text)', 'insert into public.per_bajas_pedidas', 'perform public._per_dar_baja(p_ficha, p_local, p_salida, btrim(p_motivo)); insert into public.per_bajas_pedidas', 'pg_temp.sigue()');
+select pg_temp.mutar('X45 el dueño no se entera del pedido', '_per_faltan(uuid,text,boolean)', $$(0, 'baja_pedida', p_todo and$$, $$(0, 'baja_pedida', false and$$, $$pg_temp.en_lista(pg_temp.lista('OW'), 'PABLO')->'faltan' ? 'baja_pedida'$$);
 insert into _r327 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m327;
 
 -- ── vuelta atrás ──

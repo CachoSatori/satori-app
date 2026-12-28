@@ -22,6 +22,7 @@ vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
 const H_SIN = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: H_SIN }))   // «Se compra y no se cuenta» (su prueba: SinContar.render)
+vi.mock('./QuePedir', () => ({ QuePedir: (p: { local: string; usuario: string }) => <div data-testid="que-pedir">{p.local} {p.usuario}</div> }))   // 310 (su prueba: QuePedir.render)
 import InvConteos from './InvConteos'
 
 const ok = <T,>(data: T) => ({ ok: true, data })
@@ -83,6 +84,17 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     expect(screen.queryByTestId('inv-revision-conteos')).toBeNull()
     expect(screen.queryByText('Descargar para el contador')).toBeNull()
     expect(H.conteoRevision).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Qué pedir' })).toBeNull()   // 310
+  })
+
+  it.each(['owner', 'manager', 'contador'])('310 · %s: al lado de «Ver conteos» está «Qué pedir», con su local', async rol => {
+    const u = userEvent.setup()
+    render(<InvConteos rol={rol} usuario="u-otro" soloRevision />)
+    await u.click(await screen.findByRole('button', { name: 'Qué pedir' }))
+    expect((await screen.findByTestId('que-pedir')).textContent).toBe('local-ficticio u-otro')
+    expect(screen.queryByTestId('inv-revision-conteos')).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Ver conteos' }))
+    expect(await screen.findByTestId('inv-revision-conteos')).toBeTruthy()
   })
 
   it('sin soloRevision (la pestaña en pausa) todo sigue como antes: Contar, Lugares y Stock anterior', async () => {

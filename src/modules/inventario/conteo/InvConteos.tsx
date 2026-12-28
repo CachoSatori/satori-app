@@ -3,7 +3,8 @@
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
 // `soloRevision` (decisión del dueño, 14-dic): Inventario → «🗂 Ver conteos», fuera de pausa: solo esa subpestaña (para
 // los roles que ya la tenían: owner, manager y contador); Contar, Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+// 310: al lado, «Qué pedir» (mismos roles), también con `soloRevision`.
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
@@ -15,6 +16,8 @@ import { InvAparatos, InvAreasConteo } from './InvAparatos'
 import { InvRevisionConteos } from './InvRevisionConteos'
 import './conteo.css'
 
+const QuePedir = lazy(() => import('./QuePedir').then(m => ({ default: m.QuePedir })))   // 310
+
 type Sub = SubConteo
 const SUBS = SUBS_CONTEO
 
@@ -23,8 +26,8 @@ const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuari
 
 export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false, irACostos }: {
   rol: string; usuario: string
-  /** Solo «Ver conteos» (la pestaña fuera de pausa): sin barra de subpestañas, así no hay Contar, Lugares, Aparatos,
-   *  Áreas ni «Stock anterior». */
+  /** Solo «Ver conteos» y «Qué pedir» (la pestaña fuera de pausa): sin Contar, Lugares, Aparatos, Áreas ni «Stock
+   *  anterior». */
   soloRevision?: boolean
   /** Inventario → «Stock y conteos»: la pantalla de stock vieja (ingredientes), como subpestaña «Stock anterior». */
   stockAnterior?: () => ReactNode
@@ -34,7 +37,7 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
   const [locales, setLocales] = useState<LocalVisible[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
-  const subs = soloRevision ? subsDeRol(rol).filter(x => x === 'revision') : subsDeRol(rol)
+  const subs = soloRevision ? subsDeRol(rol).filter(x => x === 'revision' || x === 'pedir') : subsDeRol(rol)
   const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')   // 254: el contador no tiene «Contar»
 
   // 256: solo las áreas que la sesión cuenta en ese local (la base igual frena las otras). Si no se puede leer (sin
@@ -86,18 +89,18 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
           </label>
         )}
         {locales.length === 1 && <span className="cnt-local">{locales[0].nombre}</span>}
-        {!soloRevision && <nav className="cnt-subnav" aria-label="Stock y conteos">
+        <nav className="cnt-subnav" aria-label="Stock y conteos">
           {subs.map(id => (
             <button key={id} type="button" aria-current={sub === id ? 'page' : undefined}
               className={`cnt-subtab${sub === id ? ' activa' : ''}`} onClick={() => setSub(id)}>
               {SUBS.find(s => s.id === id)?.label}
             </button>
           ))}
-          {stockAnterior && (
+          {stockAnterior && !soloRevision && (
             <button type="button" aria-current={sub === 'anterior' ? 'page' : undefined}
               className={`cnt-subtab${sub === 'anterior' ? ' activa' : ''}`} onClick={() => setSub('anterior')}>Stock anterior</button>
           )}
-        </nav>}
+        </nav>
       </div>
       {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
         <div key={local}>
@@ -109,6 +112,8 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}
+          {sub === 'pedir' && subs.includes('pedir') && (
+            <Suspense fallback={<p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>}><QuePedir local={local} usuario={usuario} /></Suspense>)}
           {sub === 'revision' && subs.includes('revision') && <InvRevisionConteos local={local} rol={rol} usuario={usuario}
             irALugares={subs.includes('lugares') && rol !== 'contador' ? () => setSub('lugares') : undefined}   // el contador ahí solo mira
             irACostos={puedeEditar(rol) ? irACostos : undefined} />}

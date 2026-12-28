@@ -1,0 +1,208 @@
+// @vitest-environment happy-dom
+// «Qué pedir» (mig 310) en pantalla. Los 22 casos a mano son los MISMOS que corre la batería SQL (scripts/sql/310_casos.json).
+// Reglas duras: sin «Hay» no hay número; «A ojo» y «Sin datos», casillero vacío; el número vale solo con el «Hay» que se ve;
+// nada se guarda en la base y la app no manda nada. Datos ficticios.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+
+const rpc = vi.hoisted(() => vi.fn())
+vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc } }))
+import { QuePedir } from './QuePedir'
+import { CASOS, cuentaBase, pedidoBase, productoBase } from './quePedir.testutil'
+
+const LISTA = { local: 'local-ficticio', hoy: '2026-12-14', semanas: 13, proveedores: [
+  { supplier_id: 's1', nombre: 'Proveedor de prueba 1', activado: true, dias: [1, 2], demora: 1, pide: '2026-12-14', llega: '2026-12-15', productos: 2, facturas: 40, propuesta: [1, 2], por_dia: [] },
+  { supplier_id: 's2', nombre: 'Proveedor de prueba 2', activado: true, dias: [4], demora: 0, pide: '2026-12-17', llega: '2026-12-17', productos: 1, facturas: 12, propuesta: [4], por_dia: [] },
+  { supplier_id: 's3', nombre: 'Proveedor de prueba 3', activado: false, dias: null, demora: null, pide: null, llega: null, productos: 5, facturas: 11, propuesta: [2], por_dia: [] }] }
+/** La base falsa: `f(hay)` arma los productos con el «Hay» que llegó. */
+let productos: (hay: Record<string, number>) => unknown[]
+let extra: Record<string, unknown> = {}
+let lista: unknown = LISTA
+beforeEach(() => {
+  extra = {}; lista = LISTA; productos = () => []; globalThis.localStorage.clear()
+  rpc.mockImplementation(async (_f: string, a: { p_supplier: string | null; p_hay: Record<string, number> }) =>
+    ({ data: a.p_supplier === null ? lista : pedidoBase(productos(a.p_hay), extra), error: null }))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); rpc.mockReset() })
+
+const A = (hay: Record<string, number>) => hay['p-a'] === undefined ? productoBase()
+  : productoBase({ pedir: Math.max(0, 20 - hay['p-a'] / 1000), rango: [12, 18], cuenta: cuentaBase(hay['p-a']) })
+const Z = productoBase({ producto_id: 'p-z', nombre: 'Producto Z', nombre_proveedor: 'Z POR CAJA', palabra: 'a_ojo', motivo: 'varia_mucho', suelto: false, factor: 2000, ultima: { fecha: '2026-12-11', cantidad: 12000 } })
+const montar = () => render(<MemoryRouter><QuePedir local="local-ficticio" usuario="u1" /></MemoryRouter>)
+const abrir = async () => { const r = montar(); fireEvent.click(await screen.findByRole('button', { name: /Proveedor de prueba 1/ })); await screen.findByTestId('que-pedir-pedido'); return r }
+const campo = (n: string) => screen.getByLabelText(n) as HTMLInputElement
+const escribir = (n: string, v: string) => fireEvent.change(campo(n), { target: { value: v } })
+
+describe('la lista', () => {
+  it('activados por día y, aparte, los que faltan con la propuesta y el enlace a su ficha', async () => {
+    montar()
+    expect(within(await screen.findByRole('region', { name: 'Para pedir hoy' })).getByRole('button').textContent).toContain('Se le pide lunes y martes · llega mañana martes 15 · 2 productos')
+    expect(within(screen.getByRole('region', { name: 'Otros días' })).getByRole('button').textContent).toContain('próximo, el jueves 17')
+    expect(screen.getByText(/Según sus facturas: martes/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Cargar días' }).getAttribute('href')).toBe('/proveedores?p=s3')
+  })
+  it('sin activados lo dice; sin acceso, también', async () => {
+    lista = { ...LISTA, proveedores: [LISTA.proveedores[2]] }
+    montar(); expect(await screen.findByText('Todavía no hay proveedores activados.')).toBeTruthy(); cleanup()
+    rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'sin acceso' } })
+    montar(); expect(await screen.findByText('No tenés acceso a los pedidos de este local.')).toBeTruthy()
+  })
+})
+
+describe('los 22 casos a mano, en pantalla', () => {
+  it('son los 22 de la batería SQL', () => expect(CASOS).toHaveLength(22))
+  it.each(CASOS.map(c => [c.caso, c] as const))('%s', async (_n, c) => {
+    const id = `p-${c.producto}`
+    const x = { producto_id: id, nombre: `Producto ${c.producto}`, unidad: c.unidad, factor: c.factor, suelto: c.suelto, palabra: c.palabra, motivo: c.motivo ?? null }
+    productos = hay => [productoBase(hay[id] === undefined || c.palabra !== 'aproximado' ? x : { ...x, pedir: c.pedir, aviso: c.aviso, despues: c.aviso === 'tope_corto' ? { hasta: '2026-12-15', falta: c.unidad === 'g' ? 60000 : 1 } : null, rango: c.pedir === null ? null : [c.pedir, c.pedir], cuenta: cuentaBase(hay[id]) })]
+    await abrir()
+    expect(campo(`Pedir de Producto ${c.producto}`).value).toBe('')            // sin «Hay», siempre vacío
+    if (c.hay !== null) {
+      escribir(`Hay de Producto ${c.producto}`, String(c.unidad === 'g' ? c.hay / 1000 : c.hay).replace('.', ','))
+      await waitFor(() => expect(rpc).toHaveBeenLastCalledWith('inv_que_pedir', { p_local: 'local-ficticio', p_supplier: 's1', p_hay: { [id]: c.hay } }), { timeout: 2000 })
+      await waitFor(() => expect(screen.queryByText(/calculando/)).toBeNull())
+    }
+    await waitFor(() => expect(campo(`Pedir de Producto ${c.producto}`).value).toBe(c.pantalla))
+    expect(!!screen.queryByTestId('qp-aviso')).toBe(c.aviso !== null)
+    expect(screen.getByTestId('qp-palabra').textContent).toContain({ aproximado: 'Aproximado · por compras', a_ojo: 'A ojo · por compras', sin_datos: 'Sin datos' }[c.palabra])
+  })
+})
+
+describe('reglas duras', () => {
+  it('aunque la base mandara un número con «A ojo», no se escribe', async () => {
+    productos = () => [{ ...Z, pedir: 9, rango: [8, 10], cuenta: cuentaBase(0) }]
+    await abrir(); escribir('Hay de Producto Z', '1')
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(3), { timeout: 2000 })
+    expect(campo('Pedir de Producto Z').value).toBe(''); expect(screen.queryByText(/El porqué/)).toBeNull()
+  })
+  it('al cambiar «Hay», el número viejo se va hasta que llega el nuevo', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5')
+    await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+    escribir('Hay de Producto A', '8')
+    expect(campo('Pedir de Producto A').value).toBe(''); expect(screen.getByText(/calculando/)).toBeTruthy()
+    await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('12'), { timeout: 2000 })
+  })
+  it('sin señal no queda ningún número viejo y se puede volver a calcular', async () => {
+    productos = h => [A(h)]
+    await abrir(); rpc.mockRejectedValueOnce(new Error('fetch failed')); escribir('Hay de Producto A', '5')
+    expect(await screen.findByText('Sin señal: probá de nuevo en un rato.', {}, { timeout: 2000 })).toBeTruthy()
+    expect(campo('Pedir de Producto A').value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a calcular' }))
+    await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+  })
+  it('«No sé»: sin número, se puede escribir a mano', async () => {
+    productos = h => [A(h)]
+    await abrir(); fireEvent.click(campo('No sé cuánto hay de Producto A'))
+    expect(screen.getByText(/sin saber cuánto hay no hay número/)).toBeTruthy(); expect(campo('Pedir de Producto A').value).toBe('')
+    escribir('Pedir de Producto A', '7')
+    expect(campo('Texto del pedido').value).toContain('• 7 kg — PRODUCTO A FRESCO')
+  })
+})
+
+describe('el pedido', () => {
+  it('«El porqué» muestra uso, personas, días, colchón, tope y redondeo', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5')
+    fireEvent.click(await screen.findByRole('button', { name: 'El porqué' }, { timeout: 2000 }))
+    const t = screen.getByTestId('qp-porque').textContent ?? ''
+    for (const x of ['100 g por persona', '320 kg en 28 días para 3200 personas', 'lunes 14, 100 · martes 15, 99', 'Hay: 5 kg.', 'Antes de que llegue el pedido (martes 15) se gastan 0 kg: quedan 5 kg', 'hasta el pedido siguiente (miércoles 16), 1 día: 10 kg', 'Colchón: 1 día más, 10 kg', 'Aguanta 2 días desde que llega: en ese plazo se gastan 20 kg', 'Para pedir: 15 kg', 'medio kilo']) expect(t).toContain(x)
+    expect(screen.getByTestId('qp-palabra').textContent).toContain('15 kg (entre 12 y 18)')
+  })
+  const conHay = async (x: Record<string, unknown>, cuenta: Record<string, unknown>, hay: string) => {
+    productos = h => [h['p-a'] === undefined ? productoBase() : productoBase({ ...x, rango: x.pedir === null ? null : [x.pedir, x.pedir], cuenta: cuentaBase(h['p-a'], cuenta) })]
+    await abrir(); escribir('Hay de Producto A', hay)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'El porqué' })).toBeTruthy(), { timeout: 2000 })
+    fireEvent.click(screen.getByRole('button', { name: 'El porqué' }))
+    return { porque: screen.getByTestId('qp-porque').textContent ?? '', aviso: screen.queryByTestId('qp-aviso')?.textContent, antes: screen.queryByTestId('qp-antes')?.textContent, fila: screen.getByTestId('qp-palabra').textContent ?? '' }
+  }
+  it('lo que hay no alcanza hasta que llegue: se ve hasta cuándo, cuánto falta y que este pedido no lo cubre', async () => {
+    extra = { llega: '2026-12-17', llega_siguiente: '2026-12-18' }
+    const v = await conHay({ pedir: 20, antes: { hasta: '2026-12-15', falta: 10000 } }, { antes_de_llegar: 30000, cubre: 40000, sirve: 20000, queda: 0 }, '35')
+    expect(v.antes).toBe('Lo que hay alcanza hasta mañana martes 15 (aguanta 2 días) y el pedido llega el jueves 17: van a faltar 10 kg. Este pedido no lo cubre: conseguilo aparte.')
+    expect(v.porque).toContain('Hay: 35 kg. Aguanta 2 días: cuentan 20 kg.')
+    expect(v.porque).toContain('Antes de que llegue el pedido (jueves 17) se gastan 30 kg: faltan 10 kg, que este pedido no cubre.')
+    expect(screen.getByTestId('qp-antes').className).toContain('qp-aviso')
+  })
+  it('sin nada para hoy, también', async () => {
+    expect((await conHay({ pedir: 20, antes: { hasta: null, falta: 10000 } }, { antes_de_llegar: 10000 }, '0')).antes).toContain('Lo que hay no alcanza ni para hoy y el pedido llega mañana martes 15: van a faltar 10 kg.')
+  })
+  it('con pedido 0 que no llega al siguiente no dice «no hace falta pedir»; la fecha de otro mes lleva el mes', async () => {
+    extra = { hoy: '2026-12-28', pide: '2026-12-28', llega: '2026-12-28', llega_siguiente: '2027-01-04' }
+    const v = await conHay({ pedir: 0, aviso: 'tope_corto', despues: { hasta: '2026-12-29', falta: 60000 } }, { sirve: 20000, queda: 20000 }, '40')
+    expect(v.fila).toContain('hoy no entra más'); expect(v.fila).not.toContain('no hace falta pedir'); expect(v.antes).toBeUndefined()
+    expect(v.aviso).toBe('Hoy no entra más, pero lo que hay alcanza hasta mañana martes 29 (aguanta 2 días) y el siguiente llega el lunes 4 de enero: van a faltar 60 kg.')
+    expect(screen.getByTestId('qp-aviso').className).toContain('qp-aviso')
+  })
+  it('si alcanza, «no hace falta pedir» y sin avisos', async () => {
+    const v = await conHay({ pedir: 0 }, {}, '25')
+    expect(v.fila).toContain('no hace falta pedir'); expect(v.aviso).toBeUndefined(); expect(v.antes).toBeUndefined()
+  })
+  it('no entra ni una: dice si el lugar lo ocupa lo que ya hay', async () => {
+    const x = { pedir: null, aviso: 'no_entra', suelto: false, factor: 5000 }
+    expect((await conHay(x, { tope: 20000, queda: 18000 }, '18')).aviso).toBe('Lo mínimo que se pide (1 × 5 kg) no entra: en los 2 días que aguanta desde que llega se gastan 20 kg y todavía quedarían 18 kg de lo que hay. Decidilo vos.')
+    cleanup(); globalThis.localStorage.clear()
+    expect((await conHay(x, { tope: 3000, queda: 0 }, '0')).aviso).toBe('Lo mínimo que se pide (1 × 5 kg) no entra: en los 2 días que aguanta desde que llega se gastan 3 kg. Decidilo vos.')
+  })
+  it('dice el criterio con lo que hay; sin vida útil no', async () => {
+    productos = () => [A({})]
+    await abrir(); expect(screen.getByTestId('qp-criterio').textContent).toBe('No sabemos cuándo llegó lo que hay: lo contamos bueno como mucho 2 días, hasta mañana martes 15. Si es más viejo, no lo pongas en «Hay».')
+    cleanup(); extra = { vida_util_dias: null }; await abrir(); expect(screen.queryByTestId('qp-criterio')).toBeNull()
+  })
+  it('el texto al proveedor lleva el mes si llega en otro', async () => {
+    productos = h => [A(h)]; extra = { hoy: '2026-12-28', pide: '2026-12-28', llega: '2027-01-04', llega_siguiente: '2027-01-11' }
+    await abrir(); escribir('Hay de Producto A', '5')
+    expect((await screen.findByLabelText('Texto del pedido', {}, { timeout: 2000 }) as HTMLTextAreaElement).value).toContain('para el lunes 4 de enero:')
+  })
+  it('última compra a la vista y lo facturado hace poco, aparte', async () => {
+    productos = () => [{ ...Z, recientes: [{ fecha: '2026-12-12', cantidad: 4000 }] }]
+    await abrir()
+    expect(screen.getByTestId('qp-ultima').textContent).toBe('La última vez: 6 × 2 kg, el viernes 11 de diciembre.')
+    expect(screen.getByTestId('qp-reciente').textContent).toContain('Facturado hace poco, confirmá si llegó: 4 kg el sábado 12')
+  })
+  it('no deja copiar sin contestar «Hay»; el texto va con el nombre y la presentación del proveedor, sin precios', async () => {
+    productos = h => [A(h), Z]
+    await abrir()
+    expect(screen.getByTestId('qp-falta').textContent).toContain('Falta contestar «Hay» (o «No sé») en: Producto A')
+    escribir('Hay de Producto A', '5'); await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+    escribir('Pedir de Producto Z', '3'); expect(screen.getByTestId('qp-falta').textContent).toContain('Producto Z')
+    fireEvent.click(campo('No sé cuánto hay de Producto Z'))
+    expect(campo('Texto del pedido').value).toBe('Hola, buen día. Pedido de Satori Local Ficticio\npara mañana martes 15:\n\n• 15 kg — PRODUCTO A FRESCO\n• 3 × 2 kg — Z POR CAJA\n\nGracias.')
+  })
+  it('copia; si el portapapeles falla, deja el texto seleccionado', async () => {
+    productos = h => [A(h)]
+    const escribe = vi.fn(async () => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: escribe }, configurable: true })
+    await abrir(); escribir('Hay de Producto A', '5')
+    fireEvent.click(await screen.findByRole('button', { name: 'Copiar para WhatsApp' }, { timeout: 2000 }))
+    expect(await screen.findByText(/Copiado/)).toBeTruthy(); expect(escribe).toHaveBeenCalledWith(campo('Texto del pedido').value)
+    escribe.mockRejectedValueOnce(new Error('no'))
+    const sel = vi.spyOn(campo('Texto del pedido'), 'select')
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar para WhatsApp' }))
+    expect(await screen.findByText(/El texto quedó seleccionado/)).toBeTruthy(); expect(sel).toHaveBeenCalled()
+  })
+  it('lo escrito a mano se respeta y se puede volver a lo sugerido', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5'); await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+    escribir('Pedir de Producto A', '11'); expect(campo('Texto del pedido').value).toContain('• 11 kg')
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a 15' })); expect(campo('Pedir de Producto A').value).toBe('15')
+  })
+  it('queda en el aparato solo por hoy; a la base va solo la lectura', async () => {
+    productos = h => [A(h)]
+    const r = await abrir(); escribir('Hay de Producto A', '5'); await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+    r.unmount(); await abrir(); await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
+    cleanup(); extra = { hoy: '2026-12-15' }; await abrir(); expect(campo('Hay de Producto A').value).toBe('')
+    expect(new Set(rpc.mock.calls.map(c => c[0]))).toEqual(new Set(['inv_que_pedir']))
+  })
+  it('número ambiguo («1.500») no se usa y se avisa', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '1.500')
+    expect(screen.getByTestId('qp-falta').textContent).toContain('No se entiende el número en: Producto A')
+  })
+  it('PoS atrasado y vinos afuera: se dicen', async () => {
+    productos = () => [Z]; extra = { ventas_al_dia: false, vinos_afuera: 3, de_otro: ['Producto M'] }
+    await abrir()
+    expect(screen.getByText('Faltan ventas del PoS de estos días.')).toBeTruthy(); expect(screen.getByText(/Vinos y sakes todavía no salen acá \(3\)/)).toBeTruthy(); expect(screen.getByText(/a otro proveedor: Producto M/)).toBeTruthy()
+  })
+})

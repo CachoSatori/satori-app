@@ -50,6 +50,8 @@ export interface RevGuardada {
   /** Lo que confirmó: el reintento manda ESTA acción. */
   accion: AccionJefe
   rev: Revision
+  /** Quién la corrigió o la mandó por última vez (tablet): si quedó sin enviar, el reintento sale a su nombre. Lo guardado antes no lo trae. */
+  por?: string
   /** Sobre qué estado de la base se hizo (`sello`): si la base cambió, no se pisa sin mostrarlo. */
   base: string
   /** Huellas de lo que esta tablet ya mandó con este id: si se perdió la respuesta, reconoce lo suyo. */

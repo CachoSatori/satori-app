@@ -129,6 +129,9 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
     }
     if (r.noHabilitado) { revocado(r.error); return }
     if (r.red) {
+      // Cocina la revisan dos personas: con más de un jefe en la lista guardada se pregunta quién es, no se supone el último
+      const l = !emp && fuente.modo === 'aparato' && area === 'cocina' ? leerLista(donde) : null
+      if (l && l.datos.jefes.length > 1) { setDatos(l.datos); setGuardadoEn(l.guardadoEn); setEligiendo(true); setError(null); return }
       // sin señal: la última lista guardada (en la tablet, con el último jefe que revisó en este aparato)
       const quien = fuente.modo === 'sesion' ? null : emp ?? leerUltimoJefe(donde)
       const g = fuente.modo === 'sesion' || quien ? leerLista(donde) : null
@@ -137,7 +140,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
       return
     }
     setError(r.error)
-  }, [fuente, donde, leer, revocado])
+  }, [fuente, area, donde, leer, revocado])
 
   useEffect(() => {
     if (sinRecargar.current) { sinRecargar.current = false; return }
@@ -189,7 +192,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
         <p className="cnt-nota">Revisás cada receta una vez: tocás solo lo que está distinto y mandás «Así lo hacemos». El dueño la publica. Solo el jefe de {NOMBRE_AREA[area]} revisa las recetas.</p>
         <h3 className="cnt-subtitulo">¿Quién revisa?</h3>
         <div className="cnt-opciones nombres">
-          {datos.jefes.map(j => <button key={j.id} type="button" className="cnt-opcion" onClick={() => { if (estacion) guardarUltimoJefe(donde, j.id); setJefe(j.id); setEligiendo(false); setDatos(null) }}>{j.nombre}</button>)}
+          {datos.jefes.map(j => <button key={j.id} type="button" className="cnt-opcion" onClick={() => { setJefe(j.id); setEligiendo(false); setDatos(null) }}>{j.nombre}</button>)}
         </div>
         <div className="cnt-pie"><button type="button" className="cnt-accion texto" onClick={onSalir}>Volver</button></div>
       </section>
@@ -419,7 +422,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     rev: nueva, actualizado: new Date().toISOString(),
   })
   const cambiar = (nueva: Revision) => {
-    const x = conRev(nueva)
+    const x = { ...conRev(nueva), por: empleado ?? undefined }   // la corrige quien está ahora
     const ok = poner(x.estado === 'enviada' ? { ...x, estado: 'borrador' } : x)
     if (!ok) setNota({ tipo: 'error', texto: MSG_NO_GUARDO })
   }
@@ -432,7 +435,11 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
    */
   async function mandar(accion: AccionJefe, revNueva: Revision) {
     setOcupado(true); setNota(null); setConfirmarNoSeHace(false)
-    let x: RevGuardada = { ...conRev(revNueva), accion, estado: 'sin_enviar', porSenal: false }
+    // lo que otra persona ya había confirmado y no salió se manda a su nombre, si sigue siendo jefe; lo demás, al de quien está
+    let jefes = datos.jefes
+    const deOtro = g?.estado === 'sin_enviar' && g.accion === accion ? g.por : undefined
+    const aNombreDe = () => (deOtro && jefes.some(j => j.id === deOtro) ? deOtro : empleado)
+    let x: RevGuardada = { ...conRev(revNueva), accion, estado: 'sin_enviar', porSenal: false, por: aNombreDe() ?? undefined }
     let quedo = poner(x)
     const fin = (n: Nota) => { setOcupado(false); setNota(n) }
     const fallo = (e: { error: string; red?: boolean; noHabilitado?: boolean }) => {
@@ -444,6 +451,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     const fresca = async (): Promise<FichaJefe | null> => {
       const l = await releer(empleado)
       if (!l.ok) { fallo(l); return null }
+      jefes = l.data.jefes
       const nueva = l.data.fichas?.find(y => y.id === f.id) ?? null
       if (!nueva) fin({ tipo: 'error', texto: l.data.fichas ? 'Esta ficha ya no está en tu lista: avisale al dueño.' : 'Ya no figurás como jefe de esta área: avisale al encargado.' })
       return nueva
@@ -469,12 +477,13 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
 
     const ahora = await fresca()
     if (!ahora || !sigue(ahora)) return
-    x = { ...x, id: idParaMandar(ahora, x), base: sello(ahora), intentos: [...x.intentos, huella(accion, revNueva)].slice(-10) }
+    const quien = aNombreDe()
+    x = { ...x, por: quien ?? undefined, id: idParaMandar(ahora, x), base: sello(ahora), intentos: [...x.intentos, huella(accion, revNueva)].slice(-10) }
     quedo = poner(x)
-    const a = await fuente.guardar(area, empleado, x.id, f.id, accion, contenidoDe(accion, revNueva), ahora.fuenteVersion)
+    const a = await fuente.guardar(area, quien, x.id, f.id, accion, contenidoDe(accion, revNueva), ahora.fuenteVersion)
     if (!a.ok) { fallo(a); return }
     if (!a.data.ok) { await cambioEnElMedio(a.data.motivo, a.data.empezo); return }
-    const e = await fuente.enviar(area, empleado, x.id)
+    const e = await fuente.enviar(area, quien, x.id)
     if (!e.ok) { fallo(e); return }
     if (!e.data.ok) { await cambioEnElMedio(e.data.motivo, e.data.empezo); return }
     // recién acá, con la respuesta de la base, se da por enviada (si mientras tanto la corrigió de nuevo, eso queda)
@@ -494,6 +503,9 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
   const textoEnviar = nDudas > 0 ? `Enviar con ${nDudas} ${nDudas === 1 ? 'duda' : 'dudas'} para el dueño` : 'Así lo hacemos · Enviar ✓'
   const enviarAsi = () => void mandar('asi_lo_hacemos', rev)
 
+  // lo dejó otra persona sin enviar: se dice, porque «Enviar» sin cambiar nada sale a su nombre
+  const loDejo = r.tipo === 'local' && r.g.estado === 'sin_enviar' && !ocupado && r.g.por !== empleado ? datos.jefes.find(j => j.id === r.g.por)?.nombre : undefined
+
   const encabezado = (
     <>
       <header className="cnt-encabezado">
@@ -510,6 +522,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
       )}
       {f.estado === 'devuelta' && r.tipo !== 'enviada' && r.tipo !== 'conflicto' && <Aviso tipo="info" titulo={`Te la devolvieron${f.revision?.motivo ? `: «${f.revision.motivo}»` : ''}.`} />}
       {nota && <Aviso tipo={nota.tipo === 'error' ? 'error' : nota.tipo === 'exito' ? 'hecho' : 'info'} titulo={nota.texto} />}
+      {loDejo && <p className="cnt-nota" data-testid="rj-lo-dejo">Lo dejó {loDejo} sin enviar. Si no cambiás nada, sale a su nombre.</p>}
     </>
   )
 
@@ -518,7 +531,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     <Conflicto encabezado={encabezado} motivo={motivoConflicto(f, r.g)} ahora={renglonesServidor(f, datos)} mia={renglones(r.g.accion, r.g.rev)}
       onDejar={() => { quitar(); setNota(null); setCambioAlgo(false); setHoja(null) }}
       onMia={() => {
-        const ok = poner({ ...rebasar(f, r.g, nuevoId()), actualizado: new Date().toISOString() })
+        const ok = poner({ ...rebasar(f, r.g, nuevoId()), por: empleado ?? undefined, actualizado: new Date().toISOString() })
         setNota(ok ? { tipo: 'info', texto: 'Seguís con lo tuyo. Todavía no se mandó: tocá «Enviar».' } : { tipo: 'error', texto: MSG_NO_GUARDO })
       }} />
   )

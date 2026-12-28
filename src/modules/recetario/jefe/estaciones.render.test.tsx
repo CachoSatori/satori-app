@@ -127,24 +127,113 @@ describe('quién revisa al cambiar de estación', () => {
     await soy('Beto R.'); await screen.findByTestId('rj-lista')
     expect(nombres()).toEqual(['00 cocina'])
   })
-  it('sin señal también pregunta, con los jefes guardados; al reabrir sin señal sigue siendo quien contestó', async () => {
+  const quienRevisa = () => screen.getByText(/^Revisa:/).textContent
+  /** Ana abre con señal (queda la lista guardada y ella como última) y se corta. */
+  const conAnaSinSenal = async () => {
     const S = servidor292(dos()); const t = tablet(S)
     montar(t); await soy('Ana P.'); await elegir('Cocina'); await screen.findByTestId('rj-lista')
     t.senal = 'sin'
-    montar(t); await screen.findByText(/es la lista guardada/)
-    await u.click(boton(/^Sushi$/)); await soy('Beto R.')
-    await screen.findByTestId('rj-lista')
-    montar(t); await screen.findByTestId('rj-lista')
-    expect(screen.getByText(/^Revisa:/).textContent).toMatch(/Beto R\./)
+    return { S, t }
+  }
+  it('sin señal también pregunta: al abrir, al cambiar de estación y al salir de la pregunta y volver', async () => {
+    const { S, t } = await conAnaSinSenal()
+    montar(t); await soy('Ana P.'); await screen.findByText(/es la lista guardada/)
+    await u.click(boton(/^Sushi$/)); await screen.findByText('¿Quién revisa?')
+    montar(t)   // salió sin contestar y volvió a entrar
+    await soy('Beto R.'); await screen.findByTestId('rj-lista')
+    expect(quienRevisa()).toMatch(/Beto R\./)
     t.senal = 'bien'
     await u.click(screen.getAllByTestId('rj-fila')[0]); await enviar(S)
     expect(S.abierta(ID(1001))?.empezo).toBe('Beto R.')
+  })
+  it('sin señal, «Cambiar» pregunta', async () => {
+    await conAnaSinSenal()
+    await u.click(screen.getByRole('button', { name: 'Cambiar' })); await soy('Beto R.')
+    await screen.findByText(/es la lista guardada/)
+    expect(quienRevisa()).toMatch(/Beto R\./)
+  })
+  it('sin señal y sin estación guardada: primero quién, después la estación', async () => {
+    const { t } = await conAnaSinSenal()
+    localStorage.removeItem('rec.jefe.estacion:aparato:tablet:local-ficticio:cocina')
+    montar(t); await soy('Beto R.'); await elegir('Sushi')
+    expect(quienRevisa()).toMatch(/Beto R\./)
+    expect(nombres()[0]).toBe('01 sushi')
+  })
+  it('sin señal y con un solo jefe, entra directo', async () => {
+    const t = tablet(servidor292(mundo(MEZCLA)))
+    montar(t); await elegir('Cocina'); t.senal = 'sin'
+    montar(t); await screen.findByText(/es la lista guardada/)
+    expect(quienRevisa()).toMatch(/Ana P\./)
   })
   it('con un solo jefe no pregunta nada', async () => {
     montar(tablet(servidor292(mundo(MEZCLA)))); await elegir('Cocina')
     await u.click(boton(/^Sushi$/))
     expect(screen.queryByTestId('rj-quien')).toBeNull()
     expect(nombres()[0]).toBe('01 sushi')
+  })
+})
+
+describe.each(['cocina', 'barra'] as const)('lo que otra persona dejó sin enviar · %s', area => {
+  const ANA = 'Ana P.'; const BETO = 'Beto R.'
+  const CLAVE = `rec.jefe.rev:aparato:tablet:local-ficticio:${area}:${ID(1000)}`
+  const entrar = async (t: T, n: string) => {
+    montar(t, area); await screen.findByText('¿Quién revisa?'); await u.click(screen.getByRole('button', { name: n })); await screen.findByTestId('rj-lista')
+  }
+  const abrir = async () => { await u.click(screen.getAllByTestId('rj-fila')[0]); await screen.findByTestId('rj-enviar') }
+  /** Ana toca Enviar (o «No lo hacemos más») sin señal; vuelve la señal y entra Beto. */
+  const dejaAna = async (antes?: () => void, noSeHace = false) => {
+    const S = servidor292({ ...mundo([area, area]), jefes: [{ id: ID(1), nombre: ANA }, { id: ID(2), nombre: BETO }] }); const t = tablet(S)
+    if (area === 'cocina') localStorage.setItem('rec.jefe.estacion:aparato:tablet:local-ficticio:cocina', '"cocina"')
+    await entrar(t, ANA); await abrir()
+    t.senal = 'sin'
+    if (noSeHace) { await u.click(screen.getByRole('button', { name: 'No lo hacemos más' })); await u.click(screen.getByRole('button', { name: 'Sí, no lo hacemos más' })) }
+    else await u.click(screen.getByTestId('rj-enviar'))
+    await screen.findByText(/quedó guardado en esta tablet/)
+    expect(JSON.parse(localStorage.getItem(CLAVE)!)).toMatchObject({ estado: 'sin_enviar', por: ID(1) })
+    t.senal = 'bien'; antes?.()
+    await entrar(t, BETO); await abrir()
+    return S
+  }
+  const deQuien = (S: ReturnType<typeof servidor292>) => S.abierta(ID(1000))?.empezo
+  const corregir = async () => { await u.click(screen.getAllByTestId('rj-linea')[0]); await u.click(screen.getByRole('button', { name: 'No lleva' })) }
+
+  it.each([false, true])('sin tocar nada sale a nombre de quien lo dejó, y la ficha lo dice (no se hace más: %s)', async noSeHace => {
+    const S = await dejaAna(undefined, noSeHace)
+    expect(screen.getByTestId('rj-lo-dejo').textContent).toMatch(/^Lo dejó Ana P\. sin enviar/)
+    await enviar(S)
+    expect(deQuien(S)).toBe(ANA)
+  })
+  it('corregida por la otra persona, sale a nombre de quien corrigió', async () => {
+    const S = await dejaAna()
+    await corregir()
+    expect(screen.queryByTestId('rj-lo-dejo')).toBeNull()
+    await enviar(S)
+    expect(deQuien(S)).toBe(BETO)
+  })
+  it('con otra acción, sale a nombre de quien la eligió', async () => {
+    const S = await dejaAna()
+    await u.click(screen.getByRole('button', { name: 'No lo hacemos más' })); await u.click(screen.getByRole('button', { name: 'Sí, no lo hacemos más' }))
+    await waitFor(() => expect(S.enviados).toHaveLength(1))
+    expect(deQuien(S)).toBe(BETO)
+  })
+  it('si quien lo dejó ya no es jefe (aunque la lista de la pantalla sea vieja), sale a nombre de quien está', async () => {
+    const S = await dejaAna()
+    ;(S.base as unknown as { jefes: { id: string }[] }).jefes = [{ id: ID(2), nombre: BETO } as { id: string }]
+    await enviar(S)
+    expect(deQuien(S)).toBe(BETO)
+  })
+  it('lo guardado antes, sin nombre, se manda como hasta ahora', async () => {
+    const S = await dejaAna(() => { const g = JSON.parse(localStorage.getItem(CLAVE)!); delete g.por; localStorage.setItem(CLAVE, JSON.stringify(g)) })
+    expect(screen.queryByTestId('rj-lo-dejo')).toBeNull()
+    await enviar(S)
+    expect(deQuien(S)).toBe(BETO)
+  })
+  it('si la base cambió y la otra persona elige «Seguir con lo mío», sale a su nombre', async () => {
+    const S = await dejaAna()
+    S.publicar(ID(1000), 77)
+    await u.click(screen.getByTestId('rj-enviar'))
+    await u.click(await screen.findByRole('button', { name: /^Seguir con lo mío/ })); await enviar(S)
+    expect(deQuien(S)).toBe(BETO)
   })
 })
 

@@ -13,6 +13,7 @@
 //   CLUB_PASE_SYNC_KEY; sin él, no hace nada.
 import { manejar } from '../functions/_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from './interno.js'
+import { baseCorrecta, entornoDe, ENCABEZADO_ENTORNO } from './entorno.js'
 import { rutaApi, marcar } from './ruta.js'
 import { vencerBajasProgramado } from './programado.js'
 
@@ -25,6 +26,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url)
     if (url.hostname !== HOST_INTERNO) return marcar(new Response('no encontrado', { status: 404 }), ORIGEN)
+    // (28-dic) el sitio de prueba y el de verdad no se cruzan: ni la base de uno en el otro, ni el binding equivocado
+    if (!baseCorrecta(env) || (request.headers.get(ENCABEZADO_ENTORNO) || 'prod') !== entornoDe(env)) {
+      console.error(JSON.stringify({ alerta: 'club-web-entorno', entorno: entornoDe(env) }))
+      return marcar(json(503, { error: 'entorno_equivocado' }), ORIGEN)
+    }
     const ruta = rutaApi(url.pathname)
     if (ruta === null) return marcar(new Response('no encontrado', { status: 404 }), ORIGEN)
     const ip = request.headers.get(ENCABEZADO_IP) || ''
@@ -39,6 +45,7 @@ export default {
   },
   // (12-nov, opción c) el cron de wrangler.toml: vencer en Google Wallet los pases de las bajas (programado.js)
   async scheduled(_evento, env, ctx) {
+    if (!baseCorrecta(env)) return
     ctx.waitUntil(vencerBajasProgramado(env))
   },
 }

@@ -12,6 +12,11 @@ API del Club Satori en Cloudflare Workers. El código vive en esta carpeta (`ind
 - Los secretos (`CLUB_PASE_SYNC_KEY`, `CLUB_WEB_KEY`, `TURNSTILE_SECRET`) se cargan en el panel del Worker como
   **Secret**, solo en *Production*. Nunca van al repo.
 
+## El de prueba
+
+`../worker-staging/wrangler.toml` publica **este mismo código** como `satori-club-api-staging`, contra la base de staging. `entorno.js` no deja que se
+crucen. Pasos: `docs/club-satori/PORTAL-STAGING.md`.
+
 ## Cron
 
 `[triggers] crons = ["*/10 * * * *"]`: cada 10 minutos `programado.js` le pide al Edge `club-pase` que venza en Google

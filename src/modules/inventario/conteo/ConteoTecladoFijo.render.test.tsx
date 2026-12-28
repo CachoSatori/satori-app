@@ -151,6 +151,13 @@ describe('Conteo · un toque en camino no contesta ni abre otra cosa', () => {
     expect(tecleado()).toBe('7')
   })
 
+  it('tocar una fila y enseguida «No hay (0)» entra al instante', async () => {
+    await entrar(0)
+    fireEvent.click(screen.getByTestId('prod-a3')); await pasa(60)
+    await toca('No hay (0)')
+    expect(valor('a3')).toBe('0 botella')
+  })
+
   it('doble toque al abrir un lugar: el segundo no teclea, no abre otro producto ni guarda', async () => {
     abrir(0)
     await pasa(0)

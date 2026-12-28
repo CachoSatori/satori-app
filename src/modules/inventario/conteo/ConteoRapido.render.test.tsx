@@ -149,6 +149,13 @@ describe('«Muy distinto» llega después, en su fila', () => {
     expect(borrador()!.a1).toMatchObject({ cantidad: 5, fuera: false })
   })
 
+  it('40, 50 y otra vez 40, con la primera consulta fallida: la respuesta del 40 actual marca', async () => {
+    await entrar()
+    for (const x of ['40', '50', '40']) { toca(id('prod-a1')); teclear(x); toca('Listo ›') }
+    await consultas[0].contestar({ ok: false, error: 'x', red: true }); await consultas[2].contestar(FUERA)
+    expect([consultas.length, marcadas()]).toEqual([3, ['prod-a1: Muy distinto: mirar']])
+  })
+
   it('desde el buscador, tocar uno marcado abre la pregunta', async () => {
     await entrar()
     teclear('40'); toca('Listo ›'); await consultas[0].contestar(FUERA)
@@ -351,14 +358,21 @@ describe('tablet horizontal: lista y teclado lado a lado', () => {
     pantalla(true); await entrar(); expect(subir).toHaveBeenCalledWith(0, 0)
     cleanup(); subir.mockClear(); pantalla(false); await entrar(); expect(subir).not.toHaveBeenCalled()
   })
-  it('lado a lado, «No hay (0)» y «No está en este lugar» se ven solo en la fila activa; en vertical, en todas', async () => {
+  it('lado a lado, ninguna fila muestra «No hay (0)» ni «No está», tampoco la que se acaba de tocar: van en el panel del teclado; en vertical, en las filas', async () => {
     const css = document.createElement('style'); css.textContent = readFileSync('src/modules/inventario/conteo/conteo.css', 'utf8'); document.head.append(css)
     const seVen = () => ['a1', 'a2', 'a3', 'a4'].filter(p => getComputedStyle(id(`no-esta-${p}`).parentElement!).display !== 'none')
     pantalla(true); await entrar()
-    expect(seVen()).toEqual(['a1'])
-    toca(id('prod-a3')); expect(seVen()).toEqual(['a3'])
-    cleanup(); pantalla(false); await entrar(); expect(seVen()).toEqual(['a1', 'a2', 'a3', 'a4'])
+    expect(seVen()).toEqual([])
+    toca(id('prod-a3')); expect(seVen()).toEqual([])
+    expect(id('hoja-conteo').contains(id('no-esta-teclado'))).toBe(true)
+    cleanup(); pantalla(false); await entrar(); expect([seVen(), screen.queryByTestId('no-esta-teclado')]).toEqual([['a1', 'a2', 'a3', 'a4'], null])
     css.remove()
+  })
+  it('«No está en este lugar» del panel: vale para el producto activo, repetirlo no cambia nada, y no se ofrece con un número puesto', async () => {
+    pantalla(true); await entrar()
+    toca(id('prod-a3')); toca(id('no-esta-teclado')); toca(id('no-esta-teclado'))
+    expect([activo(), borrador(), id('no-esta-teclado').getAttribute('aria-pressed')]).toEqual(['prod-a3', { a3: expect.objectContaining({ no_esta: true, cantidad: null }) }, 'true'])
+    toca(id('prod-a1')); teclear('5'); expect((id('no-esta-teclado') as HTMLButtonElement).disabled).toBe(true)
   })
   it('en vertical o en el celular, y con sesión (tiene menú lateral), queda como estaba', async () => {
     pantalla(false); await entrar(); expect(lado()).toBe(false)

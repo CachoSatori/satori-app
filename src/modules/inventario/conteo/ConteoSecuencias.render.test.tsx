@@ -113,7 +113,9 @@ async function secuencia(semilla: number, largo: number) {
     for (let i = 0; i < 30 && (enElLugar() || screen.queryByTestId('pantalla-responder')); i++) {
       if (screen.queryByRole('dialog')) { await responder(); continue }
       if (i % 3 === 2) {                                                     // quedó un «Revisar»: volver al lugar y «Listo» hace la pregunta
-        await tocar(porNombre(/^Volver al lugar/)); await tocar(porNombre(/^Listo/)); mirar(); continue
+        await tocar(porNombre(/^Volver al lugar/)); await tocar(porNombre(/^Listo/))
+        if (enElLugar()) mirar()                                               // «Guardar» pudo terminar mientras tanto: ya no hay filas para leer
+        continue
       }
       if (!(await tocar(screen.queryByTestId('guardar-a-medias') ?? screen.queryByTestId('guardar-seguir')))) {
         await act(async () => { await new Promise(ok => setTimeout(ok, 4)) }); i--; if (++esperas > 100) break      // «Revisando…»: espera a la base

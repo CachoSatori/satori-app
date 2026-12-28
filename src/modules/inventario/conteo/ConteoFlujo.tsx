@@ -768,8 +768,8 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
   const [preguntando, setPreguntando] = useState<ReadonlySet<string> | null>(null)
   const faltan = aceptaNoEsta ? sinResponder(lugar, valores) : []
   const [sinGuardar] = useState(() => !hayStorage())
-  /** Por qué número de cada producto ya se preguntó (no se repite) y las consultas que «Guardar» todavía espera (cada una, hasta `esperaVezMs`). */
-  const preguntado = useRef(new Map<string, number>())
+  /** La última consulta de cada producto (el mismo número no se repite) y las consultas que «Guardar» todavía espera (cada una, hasta `esperaVezMs`). */
+  const preguntado = useRef(new Map<string, Consulta>())
   const enVuelo = useRef(new Set<Promise<void>>())
   /** «Guardar» esperando esas respuestas. Tocar otra fila, contestar algo o salir del lugar lo anula. `listo`: ya se puede guardar. */
   const [porGuardar, setPorGuardar] = useState<{ aMedias: boolean; listo: boolean } | null>(null)
@@ -901,7 +901,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
    */
   const consultar = (p: ProductoConteo, v: ValorLinea) => {
     const cantidad = v.cantidad
-    if (sinPistas || cantidad === null || v.fuera_confirmado || pendienteDe(v, p) !== null || preguntado.current.get(p.id) === cantidad) return
+    if (sinPistas || cantidad === null || v.fuera_confirmado || pendienteDe(v, p) !== null || preguntado.current.get(p.id)?.cantidad === cantidad) return
     const c: Consulta = { lugar: lugar.id, fecha, producto: p.id, cantidad, respuesta: fuente.vezPasada(lugar.id, p.id, cantidad).catch(() => ({ ok: false as const })) }
     consultas.current.add(c)
     void c.respuesta.then(() => { consultas.current.delete(c) })
@@ -909,15 +909,15 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
   }
   /** Espera la respuesta de una consulta. Solo vale la del ÚLTIMO número que se preguntó de ese producto: una vieja no pisa a la nueva. */
   const atender = (c: Consulta) => {
-    preguntado.current.set(c.producto, c.cantidad)
+    preguntado.current.set(c.producto, c)
     let tope = 0
     const demasiado = new Promise<void>(ya => { tope = window.setTimeout(ya, fuente.esperaVezMs ?? 2500) })
     const llego = c.respuesta.then(r => {
       const fuera = r.ok && r.data.fuera
       if (!abierta.current) { if (fuera) marcarDistintoEnBorrador(fuente.modo, fuente.local, c.lugar, c.fecha, c.producto, c.cantidad); return }
-      if (preguntado.current.get(c.producto) !== c.cantidad) return
-      if (!r.ok) preguntado.current.delete(c.producto)
-      else if (fuera) setDistintos(ds => ({ ...ds, [c.producto]: { cantidad: c.cantidad, fecha: r.data.fecha, vez: r.data.cantidad } }))
+      const ultima = preguntado.current.get(c.producto)
+      if (!r.ok) { if (ultima === c) preguntado.current.delete(c.producto); return }      // sin señal: ese número se puede volver a preguntar
+      if (fuera && ultima?.cantidad === c.cantidad) setDistintos(ds => ({ ...ds, [c.producto]: { cantidad: c.cantidad, fecha: r.data.fecha, vez: r.data.cantidad } }))
     })
     // «Guardar» la espera hasta el tope; si contesta después, la marca llega igual mientras siga en el lugar
     const espera: Promise<void> = Promise.race([llego, demasiado]).then(() => { window.clearTimeout(tope); enVuelo.current.delete(espera) })
@@ -1085,7 +1085,7 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
           const v = valores[p.id] ?? VACIO
           const pend = p.id === activo && teclado?.tecleado && !pregunta ? null : pendienteDe(v, p)   // mientras teclea, todavía no
           return (
-            <li key={p.id} className={`cnt-producto-fila${p.id === activo ? ' cnt-fila-activa' : ''}`} data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
+            <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
               <button type="button" data-testid={`prod-${p.id}`}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
                 onClick={() => { if (buscando) elegir(p); else mirar(p) }}>
@@ -1210,6 +1210,11 @@ function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, 
                 onNoHay={teclado.sumando ? undefined : () => { setTeclado(alAbrir(enTeclado, NO_HAY)); revisar(enTeclado, conNuevoValor(valores[enTeclado.id] ?? VACIO, NO_HAY)) }}
                 onVaciar={() => { setTeclado(alAbrir(enTeclado, VACIO)); fijar(enTeclado, VACIO) }}
                 onListo={listo} />
+              {/* lado a lado, las dos salidas van acá y no en la fila: así nunca aparecen debajo del dedo que la tocó */}
+              {alLado && aceptaNoEsta && (
+                <button type="button" className="cnt-accion cnt-no-esta" data-testid="no-esta-teclado" aria-pressed={valores[enTeclado.id]?.no_esta === true}
+                  disabled={teclado.sumando || (valores[enTeclado.id]?.cantidad ?? 0) > 0} onClick={() => responderAca(enTeclado.id, NO_ESTA)}>No está en este lugar</button>
+              )}
             </div>
           )}
 

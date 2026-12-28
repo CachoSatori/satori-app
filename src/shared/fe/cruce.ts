@@ -658,13 +658,46 @@ export function tienePagoUnido(c: Pick<ComprobanteCruce, 'pago_via' | 'pago_movi
   return c.pago_via === 'grupo' && c.pago_movimiento !== null && (c.pago_estado === 'aprobado' || c.pago_estado === 'pendiente')
 }
 
-/** Las «FE sin recepción», en dos: `faltan` (sin foto NI pago: hay que mirarlas) y `conPago` (ya resueltas; quedan para
- *  consultar). La base no le busca foto a una factura con pago unido (mig 273), así que preguntar por ella no lleva a nada.
- *  Con `pagosLeidos` en false no se aparta ninguna: ante la duda, se muestran todas. */
-export function repartirSinFoto(facturas: readonly ComprobanteCruce[], pagosLeidos: boolean): { faltan: ComprobanteCruce[]; conPago: ComprobanteCruce[] } {
-  const sinFoto = facturas.filter(c => c.estado === 'fe_sin_recepcion')
-  if (!pagosLeidos) return { faltan: sinFoto, conPago: [] }
-  return { faltan: sinFoto.filter(c => !tienePagoUnido(c)), conPago: sinFoto.filter(tienePagoUnido) }
+export interface SinFoto { faltan: ComprobanteCruce[]; conPago: ComprobanteCruce[]; enEspera: ComprobanteCruce[] }
+/** Facturas sin foto: `faltan` (sin foto NI pago y con el plazo vencido: `fe_sin_recepcion`, 30 días o el de la ficha del
+ *  proveedor), `conPago` (vencidas pero con su pago unido: quedan para consultar) y `enEspera` (sin foto ni pago, todavía
+ *  dentro del plazo: no son una alarma, pero se cuentan y se pueden ver; la más vieja primero). La base no le busca foto a
+ *  una factura con pago unido (mig 273), así que preguntar por ella no lleva a nada.
+ *  Con `pagosLeidos` en false no se aparta ninguna por su pago: ante la duda, se muestran todas. */
+export function repartirSinFoto(facturas: readonly ComprobanteCruce[], pagosLeidos: boolean): SinFoto {
+  const pagada = (c: ComprobanteCruce) => pagosLeidos && tienePagoUnido(c)
+  const vencidas = facturas.filter(c => c.estado === 'fe_sin_recepcion')
+  return {
+    faltan: vencidas.filter(c => !pagada(c)), conPago: vencidas.filter(pagada),
+    enEspera: facturas.filter(c => c.estado === 'espera_recepcion' && !pagada(c))
+      .sort((a, b) => (a.fecha_emision ?? '9999').localeCompare(b.fecha_emision ?? '9999') || a.id.localeCompare(b.id)),
+  }
+}
+
+/** Desde cuántos días de emitida una factura en espera ya merece una mirada (solo se cuenta; no cambia su estado). */
+export const DIAS_ESPERA_LARGA = 14
+/** Días desde la emisión hasta hoy (las dos, fechas de Costa Rica que manda la base). null si falta alguna. */
+export function diasDesde(fecha: string | null, hoy: string | null): number | null {
+  const d = fecha && hoy ? Math.round((Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${fecha}T00:00:00Z`)) / 86400000) : NaN
+  return Number.isFinite(d) ? d : null
+}
+
+/** Un pago con las facturas que cubre (vínculos vigentes), leído de Caja. */
+export interface PagoConFacturas { crc: number | null; usd: number | null; comprobantes: string[] }
+/** Si el pago unido no da el monto de lo que cubre, el texto que lo dice; '' si coincide (₡1, o 0,01 en otra moneda).
+ *  Un pago puede cubrir varias facturas: se compara con la suma. Si falta un dato (el pago no se pudo leer, o cubre una
+ *  factura que esta pantalla no trae), dice que no se pudo comparar: nunca supone que coincide. */
+export function textoPagoDistinto(c: ComprobanteCruce, pagos: ReadonlyMap<string, PagoConFacturas> | null, porId: ReadonlyMap<string, ComprobanteCruce>): string {
+  const p = c.pago_movimiento ? pagos?.get(c.pago_movimiento) : undefined
+  const cubre = p?.comprobantes.map(id => porId.get(id)) ?? []
+  const pago = c.moneda === 'USD' ? p?.usd : c.moneda === 'CRC' ? p?.crc : null
+  if (!p || pago === null || pago === undefined || !p.comprobantes.includes(c.id)
+    || cubre.some(x => !x || x.moneda !== c.moneda || (x.esperado ?? x.total) === null)) return 'no se pudo comparar con el monto del pago'
+  const suma = cubre.reduce((s, x) => s + (x?.esperado ?? x?.total ?? 0), 0)
+  const dif = Math.abs(pago) - suma
+  if (Math.abs(dif) <= (c.moneda === 'CRC' ? 1 : 0.01) + 1e-9) return ''
+  const n = p.comprobantes.length
+  return `⚠ el pago es de ${monto(Math.abs(pago), c.moneda)} y ${n > 1 ? `sus ${n} facturas suman` : 'la factura es de'} ${monto(suma, c.moneda)}`
 }
 
 export interface GrupoEmisor { clave: string; nombre: string; facturas: ComprobanteCruce[] }

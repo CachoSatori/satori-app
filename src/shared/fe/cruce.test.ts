@@ -4,7 +4,7 @@
 // el filtro de avisos.
 import { describe, expect, it } from 'vitest'
 import {
-  agruparPorEmisor, avisosCompras, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
+  agruparPorEmisor, avisosCompras, diasDesde, textoPagoDistinto, type PagoConFacturas, fichasProveedor, gemelaDe, MAX_CANDIDATAS_GRUPO, monto, parsearConciliacion, parsearGemelas, proveedorDelPagoManda, recepcionCompatible, repartirSinFoto,
   senalPendiente,
   sugerirPagoAgrupado, parsearPagoExactas, type ParExacto,
   type ComprobanteCruce, type Conciliacion, type RecepcionCruce,
@@ -410,6 +410,27 @@ describe('repartirSinFoto · sin foto, ¿ya tiene su pago? (27-dic)', () => {
   it('si los pagos no se pudieron leer, no se aparta ninguna', () => {
     const r = repartirSinFoto([sf('nada'), sf('aprobado', unida('aprobado'))], false)
     expect([ids(r.faltan), r.conPago]).toEqual([['nada', 'aprobado'], []])
+  })
+  it('en espera: sin foto ni pago, la más vieja primero; la que ya tiene pago no cuenta, salvo que los pagos no se hayan leído', () => {
+    const fs = [comp({ id: 'nueva', fecha_emision: '2026-12-20' }), comp({ id: 'vieja', fecha_emision: '2026-12-03' }),
+                comp({ id: 'paga', fecha_emision: '2026-12-01', ...unida('pendiente') }), sf('vencida')]
+    expect(ids(repartirSinFoto(fs, true).enEspera)).toEqual(['vieja', 'nueva'])
+    expect(ids(repartirSinFoto(fs, false).enEspera)).toEqual(['paga', 'vieja', 'nueva'])
+    expect([diasDesde('2026-12-03', '2026-12-27'), diasDesde(null, '2026-12-27'), diasDesde('2026-12-03', null)]).toEqual([24, null, null])
+  })
+  it('pago que no da el monto: compara con la suma de lo que cubre; sin todos los datos dice que no pudo, nunca que coincide', () => {
+    const a = sf('a', { ...unida('aprobado'), esperado: 1000 }), b = sf('b', { ...unida('aprobado'), esperado: 500 })
+    const porId = new Map([['a', a], ['b', b]])
+    const pago = (o: Partial<PagoConFacturas>) => new Map([['m1', { crc: 1500, usd: null, comprobantes: ['a', 'b'], ...o }]])
+    const NO = 'no se pudo comparar con el monto del pago'
+    expect(textoPagoDistinto(a, pago({}), porId)).toBe('')
+    expect(textoPagoDistinto(a, pago({ crc: -1500 }), porId)).toBe('')   // los egresos pueden venir en negativo
+    expect(textoPagoDistinto(a, pago({ crc: 1200 }), porId)).toBe('⚠ el pago es de ₡1.200 y sus 2 facturas suman ₡1.500')
+    expect(textoPagoDistinto(a, pago({ crc: 900, comprobantes: ['a'] }), porId)).toBe('⚠ el pago es de ₡900 y la factura es de ₡1.000')
+    expect(textoPagoDistinto(a, pago({ comprobantes: ['a', 'fuera'] }), porId)).toBe(NO)
+    expect(textoPagoDistinto(a, pago({ crc: null }), porId)).toBe(NO)
+    expect(textoPagoDistinto(a, new Map(), porId)).toBe(NO)
+    expect(textoPagoDistinto(a, null, porId)).toBe(NO)
   })
   it('por emisor, primero el que tiene menos; no pierde ni repite ninguna, y dos sin cédula con otro nombre no se mezclan', () => {
     const fs = [sf('a1', { emisor_cedula: '1', emisor_nombre: 'Ferretería' }), sf('a2', { emisor_cedula: '1', emisor_nombre: 'Ferretería' }),

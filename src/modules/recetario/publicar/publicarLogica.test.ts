@@ -226,7 +226,7 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
   })
   it('deshacer: no deja publicado un incompleto, ni vuelve a uno de antes; lo que ya estaba incompleto no lo frena', () => {
     const T = ['2026-12-21T10:00:00Z', '2026-12-21T11:00:00Z', '2026-12-21T12:00:00Z']
-    const pub = (r: string, t: number, subs: string[] = [], over = {}) => f(r, subs, { id: `p-${r}-${t}`, estado: 'publicada', actualizado_en: T[t], ...over })
+    const pub = (r: string, t: number, subs: string[] = [], over = {}) => f(r, subs, { id: `p-${r}-${t}`, estado: 'publicada', actualizado_en: T[t], requiere_tipo_cambio: true, ...over })
     const listas = (cant: number[], ...x: unknown[]) => parsearPropuestas({ ...lista(x), lotes: cant.map((publicadas, i) => ({ id: `L${i}`, hecho_en: T[i], yo: true, publicadas })) })!
     const publicada = (s: string) => ({ ahora: { lineas: [{ subreceta_id: s, subreceta: s, sub_publicada: true, cantidad: 1, unidad: 'g' }], dudas: [] } })
     // la salsa entró en un lote y el plato en otro
@@ -234,16 +234,32 @@ describe('el plato junto con sus preparaciones, en el mismo lote', () => {
     expect(trabaDeshacer(dos, ['L0'])).toMatchObject({ receta: 'plato', texto: expect.stringMatching(/«plato» está publicada y lleva «salsa»/) as string })
     expect(trabaDeshacer(dos, ['L1'])).toBeNull()
     expect(trabaDeshacer(dos, ['L1', 'L0'])).toBeNull()
-    // la salsa tiene otra versión publicada, antes o después: deshacer no la deja sin publicar
-    expect(trabaDeshacer(listas([1, 1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')), pub('salsa', 2)), ['L2'])).toBeNull()
-    // reenviada igual («sin_cambios»): las dos revisiones son la misma versión, y deshacer la primera deja al plato sin salsa
-    const igual = listas([1, 1, 1], pub('salsa', 0), pub('plato', 1, [], publicada('salsa')), pub('salsa', 2))
-    expect(trabaDeshacer(igual, ['L0'])).toMatchObject({ receta: 'salsa', texto: expect.stringMatching(/^No se puede deshacer: «salsa» se volvió a publicar después\. Deshacé primero el lote del 21-dic.*6:00.*\(«salsa»\)\.$/) as string })
-    expect(trabaDeshacer(igual, ['L0', 'L2'])).toMatchObject({ receta: 'plato' })
+    // reenviada igual («sin_cambios»): las dos revisiones son la misma versión. Frena por el plato y manda al lote del plato (L1),
+    // no al de la revisión repetida: deshacer ese antes deja trabado a L0 (23505)
+    const plato1 = pub('plato', 1, [], publicada('salsa'))
+    const igual = listas([1, 1, 1], pub('salsa', 0), plato1, pub('salsa', 2))
+    for (const l of ['L0', 'L2']) expect(trabaDeshacer(igual, [l]), l).toMatchObject({ receta: 'plato', texto: expect.stringMatching(/^No se puede deshacer: «plato» está publicada y lleva «salsa»\. Deshacé primero el lote del 21-dic.*5:00.*\(«plato»\)\.$/) as string })
+    expect(trabaDeshacer(igual, ['L1'])).toBeNull()
+    // sin ningún plato publicado que la lleve, se deshace, aunque se haya republicado
+    expect(trabaDeshacer(listas([1, 0, 1], pub('salsa', 0), pub('salsa', 2)), ['L0'])).toBeNull()
+    expect(trabaDeshacer(listas([1, 0, 1], pub('salsa', 0), f('plato', ['salsa']), pub('salsa', 2)), ['L0'])).toBeNull()
+    // el plato también se republicó igual: manda a la primera vez; ya retirado, no frena aunque su otra revisión diga «publicada»
+    const platoDos = (vale: boolean) => listas([1, 1, 1], pub('salsa', 0), ...(vale ? [plato1] : []), pub('plato', 2, [], { ...publicada('salsa'), requiere_tipo_cambio: vale }))
+    expect(trabaDeshacer(platoDos(true), ['L0'])!.texto).toMatch(/el lote del 21-dic.*5:00/)
+    expect(trabaDeshacer({ ...platoDos(false), lotes: platoDos(false).lotes.filter(l => l.id !== 'L1') }, ['L0'])).toBeNull()
+    // otra versión: la corrección se deshace (vuelve la de antes); la primera sigue frenada por el plato
+    const otraVersion = listas([1, 1, 1], pub('salsa', 0), plato1, pub('salsa', 2, [], { ahora: { lineas: [{ insumo_id: 'i-1', insumo: 'Ingrediente uno', cantidad: 2, unidad: 'g' }], dudas: [] } }))
+    expect(trabaDeshacer(otraVersion, ['L2'])).toBeNull()
+    expect(trabaDeshacer(otraVersion, ['L0'])).toMatchObject({ receta: 'plato' })
+    // el ingrediente que la primera vez era nuevo y después ya estaba en el glosario: es la misma versión
+    const li = (x: object) => ({ ahora: { lineas: [{ insumo: 'Ajo', cantidad: 1, unidad: 'g', ...x }], dudas: [] } })
+    expect(trabaDeshacer(listas([1, 1, 1], pub('salsa', 0, [], li({ insumo_nuevo: true })), plato1, pub('salsa', 2, [], li({ insumo_id: 'i-9' }))), ['L2'])).toMatchObject({ receta: 'plato' })
     // el lote del plato ya no está (más de 30 días): no manda a deshacer algo que no se ve
     expect(trabaDeshacer({ ...dos, lotes: dos.lotes.slice(0, 1) }, ['L0'])!.texto).toMatch(/ese lote ya no se puede deshacer/)
     // volvería a valer el plato de antes, incompleto
     expect(trabaDeshacer(listas([1, 1], pub('plato', 0, ['salsa']), pub('plato', 1)), ['L1'])).toMatchObject({ receta: 'salsa' })
+    // también si la nueva se republicó igual: se va con el lote y vuelve la de antes
+    expect(trabaDeshacer(listas([1, 1, 1], pub('plato', 0, ['salsa']), pub('plato', 1), pub('plato', 2)), ['L1'])).toMatchObject({ receta: 'salsa' })
     expect(trabaDeshacer(listas([1, 1], pub('plato', 0), pub('plato', 1)), ['L1'])).toBeNull()
     // otro que ya estaba incompleto no se toca ni frena
     expect(trabaDeshacer(listas([1, 1], pub('otro', 0, ['lejos']), pub('plato', 1)), ['L1'])).toBeNull()

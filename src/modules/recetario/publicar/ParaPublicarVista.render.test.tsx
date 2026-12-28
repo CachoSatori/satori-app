@@ -582,7 +582,7 @@ describe('el plato junto con sus preparaciones', () => {
     fireEvent.click(screen.getByTestId('publicar-marcadas'))
     await screen.findByText('1 ficha publicada.')
   })
-  const PUB = (t: string) => ({ estado: 'publicada', actualizado_en: t })
+  const PUB = (t: string) => ({ estado: 'publicada', actualizado_en: t, requiere_tipo_cambio: true })
   const [T1, T2] = ['2026-12-21T17:00:00Z', '2026-12-21T18:00:00Z']
   const dosLotes = (platoPublicado: boolean) => parsearPropuestas({ local: 'santa-teresa', puede_publicar: true,
     propuestas: [propuestaCruda({ id: 'sa', ...receta('sa', 'Salsa sa', 'preparacion'), ...PUB(T1) }), sola({ ...conSalsa(true), ...(platoPublicado ? PUB(T2) : {}) })],

@@ -147,7 +147,7 @@ export function parsearPropuestas(d: unknown): ListaPropuestas | null {
       id: String(p.id), recetaId: String(rec.id), nombre: str(rec.nombre) ?? '(sin nombre)', area: str(rec.area) ?? '',
       tipo: str(rec.tipo) ?? '', ventaPct: num(p.venta_pct) ?? 0, estado, accion,
       quien: str(p.quien), aparato: str(p.aparato), enviadoEn: str(p.enviado_en), actualizadoEn: str(p.actualizado_en),
-      motivoDevolucion: str(p.motivo_devolucion), requiereTipoCambio: p.requiere_tipo_cambio === true,
+      motivoDevolucion: str(p.motivo_devolucion), requiereTipoCambio: estado === 'publicada' ? p.requiere_tipo_cambio !== false : p.requiere_tipo_cambio === true,
       antes: arr(p.antes).map(linea), sinAntes: p.antes === null || p.antes === undefined || arr(p.antes).length === 0,
       ahora: lineas, ilegible: !Array.isArray(ahora.lineas) || lineas.some(l => l.ilegible), rindeAntes: rindeTexto(p.rinde_antes), rindeAhora: rindeTexto(ahora.rinde),
       dudas: arr(ahora.dudas).map(z => str(o(z).texto)).filter((t): t is string => !!t), nota: str(ahora.nota),
@@ -262,38 +262,53 @@ export const fichasDelLote = (ps: readonly Propuesta[], l: Pick<Lote, 'hechoEn'>
 /** «Plato A, Plato B, Plato C y 4 más»: para reconocer un lote. */
 export const nombresTexto = (ns: readonly string[]): string => (ns.length > 4 ? `${ns.slice(0, 3).join(', ')} y ${ns.length - 3} más` : ns.join(', '))
 
+/** Mismo contenido: publicarla otra vez da «sin_cambios», y las dos revisiones son la MISMA versión. Por nombre: un ingrediente que
+ *  la primera vez era nuevo, la segunda ya está en el glosario. */
+const contenido = (p: Propuesta) => JSON.stringify([p.rindeAhora, p.ahora.map(l => [l.nombre.trim().toLowerCase(), l.cantidad, l.unidad])])
+const hora = (p: Propuesta) => p.actualizadoEn ?? ''
+
 /**
  * Por qué no se puede deshacer un toque; null = se puede. Deshacer saca lo que el toque publicó y vuelve a valer lo de antes: no
  * puede quedar publicada una ficha que lleva una preparación sin publicar. `receta` = la ficha para ir a mirar.
  *   · Si las fichas de un lote no dan las que el lote dice, no se sabe, y no se deshace. Un lote que ya no está en la lista lo
  *     contesta la base («ya deshecho»).
- *   · Si una ficha se volvió a publicar después, primero va ese lote. Reenviada IGUAL, la base contesta «sin_cambios» y las dos
- *     revisiones apuntan a la misma versión: deshacer la primera la saca aunque la segunda siga diciendo «publicada».
+ *   · Que la preparación se haya republicado después no alcanza: si era igual es la misma versión, y se va con el lote. La salva solo
+ *     una versión anterior distinta. Frena únicamente si una ficha publicada la lleva, y manda al lote donde ESA versión se publicó
+ *     por primera vez: deshacer antes la revisión repetida deja trabada a la primera (23505: dos revisiones enviadas).
+ *   · Una revisión puede decir «publicada» con su versión ya retirada: si está publicada lo dice `requiereTipoCambio` (la base).
  */
 export function trabaDeshacer(d: Pick<ListaPropuestas, 'propuestas' | 'lotes'>, ids: readonly string[]): { texto: string; receta: string | null } | null {
-  const publicadas = d.propuestas.filter(p => p.estado === 'publicada')
-  const primero = (p: Propuesta) => (d.lotes.some(l => l.hechoEn === p.actualizadoEn)
-    ? `Deshacé primero el lote del ${cuando(p.actualizadoEn)} («${p.nombre}»).`
-    : `«${p.nombre}» se publicó el ${cuando(p.actualizadoEn)} y ese lote ya no se puede deshacer.`)
-  const salen = new Set<Propuesta>()
+  const revisiones = d.propuestas.filter(p => p.estado === 'publicada').sort((a, b) => hora(b).localeCompare(hora(a)))   // la última, primero
+  const salen = new Map<string, Propuesta>()
   for (const l of d.lotes.filter(x => ids.includes(x.id))) {
-    const suyas = fichasDelLote(publicadas, l)
+    const suyas = fichasDelLote(revisiones, l)
     if (suyas.length !== l.publicadas) return { texto: 'No se pudo leer qué fichas quedarían incompletas, y sin eso no se deshace.', receta: null }
-    for (const p of suyas) salen.add(p)
+    for (const p of suyas) if (!salen.has(p.recetaId) || hora(p) < hora(salen.get(p.recetaId)!)) salen.set(p.recetaId, p)
   }
-  const queda = new Map<string, Propuesta>()   // por ficha, la última que sigue publicada
-  for (const p of publicadas) if (!salen.has(p) && (p.actualizadoEn ?? '') >= (queda.get(p.recetaId)?.actualizadoEn ?? '')) queda.set(p.recetaId, p)
-  for (const p of salen) {
-    const otra = queda.get(p.recetaId)
-    if (otra && (otra.actualizadoEn ?? '') > (p.actualizadoEn ?? '')) return { texto: `No se puede deshacer: «${p.nombre}» se volvió a publicar después. ${primero(otra)}`, receta: p.recetaId }
+  const deToque = new Set(d.lotes.filter(x => ids.includes(x.id)).flatMap(l => fichasDelLote(revisiones, l)))
+  const quedan = revisiones.filter(p => !deToque.has(p))
+  /** Lo que vuelve a valer al sacar esta: la versión anterior, si es otra. */
+  const anterior = (receta: string) => { const s = salen.get(receta)!; return quedan.find(p => p.recetaId === receta && hora(p) < hora(s) && contenido(p) !== contenido(s)) }
+  const primero = (p: Propuesta) => {
+    let raiz = p
+    for (const q of revisiones) if (q.recetaId === p.recetaId && hora(q) < hora(raiz)) { if (contenido(q) !== contenido(p)) break; raiz = q }
+    return d.lotes.some(l => l.hechoEn === raiz.actualizadoEn)
+      ? `Deshacé primero el lote del ${cuando(raiz.actualizadoEn)} («${p.nombre}»).`
+      : `«${p.nombre}» se publicó el ${cuando(raiz.actualizadoEn)} y ese lote ya no se puede deshacer.`
   }
-  const fuera = new Set([...salen].map(p => p.recetaId))
-  for (const p of queda.values()) {
-    const suya = p.ahora.find(l => l.subId !== null && fuera.has(l.subId) && !queda.has(l.subId))
-    if (suya) return { texto: `No se puede deshacer: «${p.nombre}» está publicada y lleva «${suya.nombre}». ${primero(p)}`, receta: p.recetaId }
-    if (!fuera.has(p.recetaId)) continue       // ya estaba publicada y sigue igual: no se toca
-    if (p.ilegible) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes y no se pudo leer si está completa.`, receta: null }
-    const falta = p.ahora.find(l => l.subSinPublicar)
+  const vistas = new Set<string>()
+  for (const p of quedan) {
+    if (vistas.has(p.recetaId)) continue       // solo la última de cada ficha
+    vistas.add(p.recetaId)
+    if (p.requiereTipoCambio === false) continue   // su versión ya está retirada: no es una ficha publicada
+    const vuelve = salen.has(p.recetaId) ? anterior(p.recetaId) : undefined
+    for (const q of new Set([p, ...(vuelve ? [vuelve] : [])])) {
+      const suya = q.ahora.find(l => l.subId !== null && salen.has(l.subId) && !anterior(l.subId))
+      if (suya) return { texto: `No se puede deshacer: «${q.nombre}» está publicada y lleva «${suya.nombre}». ${primero(q)}`, receta: q.recetaId }
+    }
+    if (!vuelve) continue                      // ya estaba publicada y sigue igual: no se toca
+    if (vuelve.ilegible) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes y no se pudo leer si está completa.`, receta: null }
+    const falta = vuelve.ahora.find(l => l.subSinPublicar)
     if (falta) return { texto: `No se puede deshacer: volvería a valer la «${p.nombre}» de antes, que lleva «${falta.nombre}», sin publicar. Publicá primero «${falta.nombre}».`, receta: falta.subId }
   }
   return null

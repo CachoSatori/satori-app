@@ -13,7 +13,7 @@
 //   CLUB_PASE_SYNC_KEY; sin él, no hace nada.
 import { manejar } from '../functions/_lib/api.js'
 import { HOST_INTERNO, ENCABEZADO_IP } from './interno.js'
-import { baseCorrecta, entornoDe, ENCABEZADO_ENTORNO } from './entorno.js'
+import { baseCorrecta, entornoDe, envDelEntorno, ENCABEZADO_ENTORNO } from './entorno.js'
 import { motivoSinAcceso } from './acceso.js'
 import { rutaApi, marcar } from './ruta.js'
 import { vencerBajasProgramado } from './programado.js'
@@ -47,11 +47,11 @@ export default {
     h.delete(ENCABEZADO_IP)
     const pedido = new Request(request.url, { method: request.method, headers: h,
       body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer() })
-    return marcar(await manejar(pedido, env, ruta), ORIGEN)
+    return marcar(await manejar(pedido, envDelEntorno(env), ruta), ORIGEN)
   },
   // (12-nov, opción c) el cron de wrangler.toml: vencer en Google Wallet los pases de las bajas (programado.js)
   async scheduled(_evento, env, ctx) {
     if (!baseCorrecta(env)) return
-    ctx.waitUntil(vencerBajasProgramado(env))
+    ctx.waitUntil(vencerBajasProgramado(envDelEntorno(env)))
   },
 }

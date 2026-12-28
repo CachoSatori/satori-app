@@ -20,10 +20,11 @@ export async function onRequest({ request, env, params }) {
   // (28-dic) Sitio de PRUEBA: contesta SOLO su Worker, que valida el token de Cloudflare Access (worker/acceso.js) antes de mirar nada. Sin el
   // binding no se responde con las variables de Pages: esta función no valida, así que no puede dar datos.
   const prueba = esSitioDePrueba(new URL(request.url).hostname)
-  if (prueba && typeof env.CLUB_API?.fetch !== 'function') {
-    return sinIndexar(new Response('{"error":"falta_el_binding_club_api"}', { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }))
+  const api = prueba ? env.CLUB_API_STAGING : env.CLUB_API   // cada sitio lee SOLO su binding: el del otro, puesto por error, no hace nada
+  if (prueba && typeof api?.fetch !== 'function') {
+    return sinIndexar(new Response('{"error":"falta_el_binding_club_api_staging"}', { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }))
   }
-  if (env.CLUB_API && typeof env.CLUB_API.fetch === 'function') {
+  if (api && typeof api.fetch === 'function') {
     const ip = request.headers.get('CF-Connecting-IP') || ''
     const origen = new URL(request.url)
     const h = new Headers(request.headers)
@@ -31,7 +32,7 @@ export async function onRequest({ request, env, params }) {
     if (prueba) h.set(ENCABEZADO_ENTORNO, 'staging'); else h.delete(ENCABEZADO_ENTORNO)   // lo pone el sitio, nunca el cliente
     const pedido = new Request(`https://${HOST_INTERNO}${origen.pathname}${origen.search}`,
       { method: request.method, headers: h, body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer() })
-    const r = await env.CLUB_API.fetch(pedido)
+    const r = await api.fetch(pedido)
     return prueba ? sinIndexar(r) : r
   }
   const path = Array.isArray(params.path) ? params.path.join('/') : String(params.path || '')

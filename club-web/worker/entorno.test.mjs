@@ -3,7 +3,7 @@
 import { test, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import worker from './index.js'
-import { baseCorrecta, ENCABEZADO_ENTORNO, entornoDe, esSitioDePrueba, REF_STAGING } from './entorno.js'
+import { baseCorrecta, CLAVES_STAGING, ENCABEZADO_ENTORNO, entornoDe, envDelEntorno, esSitioDePrueba, REF_STAGING } from './entorno.js'
 import { motivoSinAcceso } from './acceso.js'
 import { onRequest } from '../functions/api/[[path]].js'
 import { errorDeSitio, esUrlDePrueba, marcarPrueba } from '../src/clubUrl.ts'
@@ -13,12 +13,13 @@ const STG = leer('../worker-staging/wrangler.toml'), PROD = leer('./wrangler.tom
 const valor = (t, k) => new RegExp(`^${k} = "([^"]*)"`, 'm').exec(t)?.[1]
 const PRUEBA = 'https://satori-club-staging.pages.dev', VERDAD = 'https://club.ejemplo.test'
 const tope = { limit: async () => ({ success: true }) }
-const comun = { SUPABASE_ANON_KEY: 'anon', CLUB_WEB_KEY: 'k'.repeat(40), CLUB_PASE_SYNC_KEY: 's'.repeat(40), TURNSTILE_SECRET: 't', RL_CREAR: tope, RL_LEER: tope, RL_EQUIPO: tope }
+const claves = (pre, x) => ({ [`${pre}SUPABASE_ANON_KEY`]: `anon-${x}`, [`${pre}CLUB_WEB_KEY`]: x.repeat(40), [`${pre}CLUB_PASE_SYNC_KEY`]: x.repeat(41) })
+const comun = { TURNSTILE_SECRET: 't', RL_CREAR: tope, RL_LEER: tope, RL_EQUIPO: tope }
 const URL_PROD = 'https://abcdefghijklmnopqrst.supabase.co'
 /** El Worker de prueba con lo que dice SU archivo; el de verdad, como está en el panel. */
 const EQUIPO = 'https://equipo-falso.cloudflareaccess.com', AUD = 'a1'.repeat(32)
-const envStg = { ...comun, TEAM_DOMAIN: EQUIPO, POLICY_AUD: AUD, CLUB_ENTORNO: valor(STG, 'CLUB_ENTORNO'), SUPABASE_URL: valor(STG, 'SUPABASE_URL') }
-const envProd = { ...comun, SUPABASE_URL: URL_PROD }
+const envStg = { ...comun, ...claves('STAGING_', 's'), TEAM_DOMAIN: EQUIPO, POLICY_AUD: AUD, CLUB_ENTORNO: valor(STG, 'CLUB_ENTORNO'), SUPABASE_URL: valor(STG, 'SUPABASE_URL') }
+const envProd = { ...comun, ...claves('', 'p'), SUPABASE_URL: URL_PROD }
 
 // Un equipo de Access FALSO: claves generadas acá, tokens firmados como los firma Cloudflare
 const b64 = x => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url')
@@ -37,18 +38,18 @@ beforeAll(async () => {
   ACCESO = conToken(await token())
 })
 
-let salidas = [], lecturas = 0
+let salidas = [], enviado = [], lecturas = 0
 beforeEach(() => {
-  salidas = []; lecturas = 0
+  salidas = []; enviado = []; lecturas = 0
   certs = async () => new Response(JSON.stringify(await jwks(suya)))
   vi.spyOn(console, 'error').mockImplementation(() => {}); vi.spyOn(console, 'log').mockImplementation(() => {})
-  globalThis.fetch = vi.fn(async u => {
+  globalThis.fetch = vi.fn(async (u, i) => {
     if (String(u) === `${EQUIPO}/cdn-cgi/access/certs`) { lecturas++; return certs() }
-    salidas.push(new URL(String(u)).hostname); return new Response('{}')
+    salidas.push(new URL(String(u)).hostname); enviado.push(Object.fromEntries(new Headers(i?.headers))); return new Response('{}')
   })
 })
 const pedir = (sitio, env, h = {}) => onRequest({ request: new Request(`${sitio}/api/portal/${'a'.repeat(64)}`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...h } }), params: { path: [] },
-  env: env ? { CLUB_API: { fetch: r => worker.fetch(r, env) } } : {} })
+  env: env ? { [sitio === PRUEBA ? 'CLUB_API_STAGING' : 'CLUB_API']: { fetch: r => worker.fetch(r, env) } } : {} })
 
 test('la configuración de prueba: otro nombre, base de staging escrita en el archivo, sin URL pública y con topes propios', () => {
   expect(valor(STG, 'name')).toBe('satori-club-api-staging')
@@ -116,7 +117,7 @@ test('el sitio de verdad ignora el encabezado del cliente y sigue igual', async 
 
 // Cada caso usa un equipo o una hora distinta cuando le importa que las claves NO estén guardadas de antes.
 const intento = async (h, env = envStg, ruta = 'locales') => {
-  const r = await onRequest({ request: new Request(`${PRUEBA}/api/${ruta}`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...h } }), params: { path: [ruta] }, env: { CLUB_API: { fetch: q => worker.fetch(q, env) } } })
+  const r = await onRequest({ request: new Request(`${PRUEBA}/api/${ruta}`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...h } }), params: { path: [ruta] }, env: { CLUB_API_STAGING: { fetch: q => worker.fetch(q, env) } } })
   return [r.status, (await r.json()).error]
 }
 test('Access: un encabezado inventado no abre nada, en ninguna ruta', async () => {
@@ -170,6 +171,45 @@ test('en el sitio de prueba, cada respuesta de la API dice «no me indexes»; la
   const con = (sitio, env, h) => pedir(sitio, env, h).then(r => r.headers.get('X-Robots-Tag'))
   expect([await con(PRUEBA, envStg, ACCESO), await con(PRUEBA, envStg), await con(PRUEBA, undefined)]).toEqual(Array(3).fill('noindex, nofollow'))
   expect(await con(VERDAD, envProd)).toBeNull()
+})
+
+test('claves: en el Worker de verdad, cada nombre de prueba se ignora; mandan las suyas', async () => {
+  const conTodo = { ...envProd, ...claves('STAGING_', 's'), TEAM_DOMAIN: EQUIPO, POLICY_AUD: AUD }
+  expect(envDelEntorno(conTodo)).toBe(conTodo)
+  const lo = async env => { enviado = []; const r = await pedir(VERDAD, env); return [r.status, await r.text(), enviado] }
+  const siempre = await lo(envProd)
+  expect(siempre[2][0]).toMatchObject({ apikey: 'anon-p', 'x-club-web': 'p'.repeat(40) })
+  for (const k of ['STAGING_SUPABASE_ANON_KEY', 'STAGING_CLUB_WEB_KEY', 'STAGING_CLUB_PASE_SYNC_KEY', 'TEAM_DOMAIN', 'POLICY_AUD']) {
+    expect(await lo({ ...envProd, [k]: conTodo[k] }), k).toEqual(siempre)
+    enviado = []
+    const p = []
+    await worker.scheduled({}, { ...envProd, [k]: conTodo[k] }, { waitUntil: x => p.push(x) }); await Promise.all(p)
+    expect(enviado[0], k).toMatchObject({ apikey: 'anon-p', 'x-club-pase-sync': 'p'.repeat(41) })
+  }
+})
+test('claves: en el Worker de prueba, el nombre viejo no alcanza y no tapa al nuevo', async () => {
+  expect(CLAVES_STAGING).toEqual(['SUPABASE_ANON_KEY', 'CLUB_WEB_KEY', 'CLUB_PASE_SYNC_KEY'])
+  const salud = async env => (await onRequest({ request: new Request(`${PRUEBA}/api/salud`, { headers: { 'CF-Connecting-IP': '198.51.100.23', ...ACCESO } }), params: { path: ['salud'] }, env: { CLUB_API_STAGING: { fetch: q => worker.fetch(q, env) } } })).json()
+  const cron = async env => { enviado = []; const p = []; await worker.scheduled({}, env, { waitUntil: x => p.push(x) }); await Promise.all(p); return enviado }
+  expect(await salud(envStg)).toMatchObject({ club_web_key: true, supabase: true })
+  await pedir(PRUEBA, { ...envStg, ...claves('', 'p') }, ACCESO)
+  expect(enviado[0]).toMatchObject({ apikey: 'anon-s', 'x-club-web': 's'.repeat(40) })
+  expect((await cron({ ...envStg, ...claves('', 'p') }))[0]).toMatchObject({ apikey: 'anon-s', 'x-club-pase-sync': 's'.repeat(41) })
+  const sin = k => ({ ...envStg, ...claves('', 'p'), [`STAGING_${k}`]: undefined })
+  expect((await salud(sin('SUPABASE_ANON_KEY'))).supabase).toBe(false)
+  expect((await salud(sin('CLUB_WEB_KEY'))).club_web_key).toBe(false)
+  expect(await cron(sin('CLUB_PASE_SYNC_KEY'))).toEqual([])
+})
+test('binding: el sitio de verdad ignora CLUB_API_STAGING; al de prueba no le alcanza CLUB_API', async () => {
+  const usados = []
+  const a = n => ({ fetch: async () => { usados.push(n); return new Response('{}') } })
+  const ir = async (sitio, env) => { usados.length = 0; const r = await onRequest({ request: new Request(`${sitio}/api/locales`), params: { path: ['locales'] }, env }); return [r.status, ...usados] }
+  const dos = { CLUB_API: a('verdad'), CLUB_API_STAGING: a('prueba') }
+  expect(await ir(VERDAD, dos)).toEqual([200, 'verdad'])
+  expect(await ir(PRUEBA, dos)).toEqual([200, 'prueba'])
+  expect(await ir(PRUEBA, { CLUB_API: dos.CLUB_API })).toEqual([503])
+  // sin el suyo, el de verdad hace lo de siempre (contesta Pages): no pasa al de prueba
+  expect(await ir(VERDAD, { CLUB_API_STAGING: dos.CLUB_API_STAGING })).toEqual(await ir(VERDAD, {}))
 })
 
 test('cron: con la base equivocada no llama a nadie', async () => {

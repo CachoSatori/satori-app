@@ -15,7 +15,7 @@ API del Club Satori en Cloudflare Workers. El código vive en esta carpeta (`ind
 ## El de prueba
 
 `../worker-staging/wrangler.toml` publica **este mismo código** como `satori-club-api-staging`, contra la base de staging. `entorno.js` no deja que se
-crucen. Pasos: `docs/club-satori/PORTAL-STAGING.md`.
+crucen; sus claves se llaman `STAGING_…` y su binding, `CLUB_API_STAGING`. Pasos: `docs/club-satori/PORTAL-STAGING.md`.
 
 ## Cron
 

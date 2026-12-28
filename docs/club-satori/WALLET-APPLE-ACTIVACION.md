@@ -15,13 +15,13 @@
 5. **«Regenerar» o «Revocar» el botón Canjear, «Regenerar QR» o pasar de socio a anfitrión:** la tarjeta anterior queda **reemplazada**. Su
    token deja de servir para bajar datos y para registrarse; el iPhone recibe un aviso más y baja su anulación: «Tarjeta reemplazada ·
    Agréguela de nuevo desde su portal», y que pida su link nuevo a Satori si el que tiene no abre (con el QR nuevo o al pasar a anfitrión
-   cambia; la app se lo recuerda al manager). La persona agrega otra (el portal se lo explica). Revocado: no hay tarjeta hasta que se regenere.
+   cambia; la app se lo recuerda al manager, solo donde `wallet_apple_activo` está en true). La persona agrega otra (el portal se lo explica). Revocado: no hay tarjeta hasta que se regenere.
    Es así porque Apple no deja cambiar el token ni la serie de una tarjeta ya entregada: la serie lleva una huella de los tokens de la
    persona (`club_apple_serie`), sin columna nueva. Si el iPhone está sin señal, sigue mostrando lo último que bajó hasta que se conecte.
 
 Código: `src/shared/wallet/` (`applePase.ts` arma y firma, `appleIdentidad.ts` revisa los secretos, `edgeApple.ts` las rutas,
 `appleAvisos.ts` los avisos). La tarjeta no se puede compartir desde el iPhone (`sharingProhibited`). Hasta 20 iPhone por persona; después cede
-el lugar el que hace más que no se registra. El servicio tiene un tope de 120 pedidos por minuto y por IP para lo que no trae un token válido. Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
+el lugar el que hace más que no se registra. El servicio tiene un tope de 120 pedidos por minuto y por IP (en IPv6, por red /64) para lo que no trae un token válido. Google va por su camino de siempre. Apagar la bandera quita el botón y deja de dar tarjetas
 nuevas; las ya agregadas **se siguen actualizando** (si no, quedarían con créditos viejos y una baja no se anularía).
 
 ## 2. Los avisos: certificado, no clave .p8

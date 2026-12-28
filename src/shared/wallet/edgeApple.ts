@@ -93,10 +93,19 @@ function pasa(clave: string, tope: number, ahora: Date): boolean {
  * La IP de quien llama: SOLO la que pone Cloudflare (`cf-connecting-ip`; pisa la que mande el cliente). `x-forwarded-for` se inventa.
  * Sin ella, o si es la que Cloudflare usa para TODOS los pedidos que salen de un Worker, null: no hay tope por IP. Es a propósito:
  * con una dirección compartida, uno solo dejaría a todos sin servicio. Qué mirar en staging: WALLET-APPLE-ACTIVACION.md §6.
+ * En IPv6 cuenta la RED (/64), no la dirección: cada casa o teléfono recibe una entera y podría cambiar de dirección en cada pedido.
  */
 function ipDe(req: Request): string | null {
   const ip = (req.headers.get('cf-connecting-ip') ?? '').trim().toLowerCase()
-  return /^[0-9a-f:.]{3,45}$/.test(ip) && ip !== '2a06:98c0:3600::103' ? ip : null
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip
+  if (!/^[0-9a-f:.]{2,45}$/.test(ip) || !ip.includes(':')) return null
+  let h: string
+  try { h = new URL(`http://[${ip}]`).hostname.slice(1, -1) } catch { return null }   // la deja en su forma única
+  const v4 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h)                         // una IPv4 escrita como IPv6
+  if (v4) return [v4[1], v4[2]].flatMap(x => { const n = parseInt(x, 16); return [n >> 8, n & 255] }).join('.')
+  const [a, b] = h.split('::').map(x => (x ? x.split(':') : []))
+  const red = (b ? [...a, ...Array<string>(8 - a.length - b.length).fill('0'), ...b] : a).slice(0, 4).join(':')
+  return red === '2a06:98c0:3600:0' ? null : `${red}::/64`
 }
 
 /** Arma y firma el .pkpass. `pase` recibe la configuración y el token de esa serie. */

@@ -318,6 +318,25 @@ describe('servicio de actualización (lo que llama el iPhone)', () => {
       for (let i = 0; i < 130; i++) expect(await lista(h)).toBe(204)
     }
   })
+  it('tope por IP en IPv6: cuenta la red (/64), aunque cambie de dirección en cada pedido o la escriba distinto', async () => {
+    let min = 10
+    const probar = async (gasta: (i: number) => string, pide: string) => {
+      const ahora = new Date(AHORA.getTime() + ++min * 60_000)
+      const uno = (ip: string) => manejarApple(new Request('https://x.test/club-pase/apple/v1/x', { headers: { 'cf-connecting-ip': ip } }),
+        { tipo: 'servicio', partes: ['v1', 'devices', 'aparato-de-prueba', 'registrations', TIPO] }, { env, rpc: base().rpc, abrirRed: sinRed, ahora }).then(r => r.status)
+      for (let i = 0; i < 120; i++) expect(await uno(gasta(i))).toBe(204)
+      return uno(pide)
+    }
+    const rota = (i: number) => `2001:db8:1:2:${i.toString(16)}::${i + 1}`
+    expect(await probar(rota, '2001:db8:1:2::9')).toBe(429)
+    expect(await probar(rota, '2001:0DB8:0001:0002:ffff:ffff:ffff:ffff')).toBe(429)
+    expect(await probar(rota, '2001:db8:1:3::9')).toBe(204)                                   // la red de al lado no paga
+    expect(await probar(i => `2001:db8::${i + 1}`, '2001:db8:0:0:5::1')).toBe(429)           // ceros abreviados
+    expect(await probar(i => `2001:db8::${i + 1}`, '2001:db8:0:1::1')).toBe(204)
+    expect(await probar(() => '::ffff:198.51.100.30', '198.51.100.30')).toBe(429)            // IPv4 escrita como IPv6: la misma
+    expect(await probar(() => '::ffff:198.51.100.30', '::ffff:198.51.100.31')).toBe(204)     // y no junta a todas las IPv4
+    for (const rara of ['2a06:98c0:3600::7', '1:2:3', ':::', '::1::2']) expect(await probar(() => rara, rara), rara).toBe(204)
+  })
   it('log: 200, y al registro van pocas líneas sin ids ni tokens', async () => {
     const r = await pedir('apple/v1/log', { method: 'POST', body: JSON.stringify({ logs: [`falló ${S1} con ${PUSH}\ninyectada de ana@ejemplo.test al 8000 0001`, ...Array(12).fill('palabra '.repeat(110)), 7] }) }, base().rpc)
     expect(r.status).toBe(200)

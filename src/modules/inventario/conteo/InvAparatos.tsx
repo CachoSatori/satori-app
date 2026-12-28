@@ -1,4 +1,4 @@
-// Inventario C2 · «Aparatos» y «Áreas» (owner o manager del local).
+// Inventario C2 · «Tablets» (InvAparatos) y «Áreas» (owner o manager del local): enlace al pie de «Ver conteos».
 //   Aparatos: generar el código de 10 minutos para habilitar una tablet o celular, ver la lista y revocar.
 //     «Puede contar» ofrece solo las áreas HABILITADAS del local (inv_conteo_areas con «activo»); sin ninguna, lo avisa y
 //     no deja generar. «Generar código» va apagado sin nombre o sin área, y cada intento borra el código anterior de la

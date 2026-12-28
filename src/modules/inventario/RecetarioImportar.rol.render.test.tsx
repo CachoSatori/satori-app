@@ -10,17 +10,15 @@ const H = vi.hoisted(() => ({ profile: { id: 'u-ficticio', role: 'owner' }, getL
 vi.mock('../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: H.profile }) }))
-vi.mock('../../shared/api/inventario', () => ({ getIngredients: vi.fn().mockResolvedValue([]), getMovements: vi.fn().mockResolvedValue([]) }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: H.getLocalesCorreo }))
 vi.mock('../../shared/api/club', () => ({ localActual: () => null }))
 vi.mock('./conteo/InvConteos', () => ({ default: () => <div data-testid="pantalla-conteos">conteos</div> }))
 vi.mock('./RecetarioImportar', () => ({ default: () => <div data-testid="importar-fichas">importar</div> }))
 vi.mock('./RecetasLoQueFalta', () => ({ default: () => <div data-testid="recetas-lo-que-falta">lo que falta</div> }))
-for (const m of ['InvDashboard', 'InvIngredientes', 'InvRecetas', 'InvMovimientos', 'InvConsumo', 'InvFoodCost', 'InvRevision',
-  'InvFacturasFe', 'InvCruceFe', 'InvLineasCostos', 'InvCoberturaFotos']) vi.doMock(`./${m}`, () => ({ default: () => null }))
+for (const m of ['InvFacturasFe', 'InvCruceFe', 'InvLineasCostos', 'InvCoberturaFotos']) vi.doMock(`./${m}`, () => ({ default: () => null }))
 
 import InventarioModule from './InventarioModule'
-import { guardarVerNovedad } from '../../shared/pantallasPausa'
+import { guardarVerNovedad } from '../../shared/novedades'
 
 const abrir = () => render(
   <MemoryRouter initialEntries={['/inventario?vista=dashboard']}>

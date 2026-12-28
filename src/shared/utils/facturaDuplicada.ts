@@ -145,7 +145,7 @@ export const MSG_NO_VERIFICA = 'No se pudo verificar si la factura ya está carg
  */
 export function mensajePostPago(enlaceFallo: boolean, extrasFallidos: number): string | null {
   if (enlaceFallo) {
-    // (5-dic, hallazgo 217) No manda a Revisión de inventario (en pausa y sin acceso del cajero): ofrece lo que sí puede
+    // (5-dic, hallazgo 217) No manda a Revisión de inventario (salió el 28-dic): ofrece lo que sí puede
     // hacer el cajero (reintentar el enlace en el mismo asistente) o avisar al encargado.
     const base = 'El pago se registró, pero la factura no se enlazó: tocá «Reintentar enlace»; si sigue fallando, avisá al encargado. No la subas a la Bandeja: se pagaría dos veces.'
     return extrasFallidos > 0 ? `${base} Tampoco pasaron ${extrasFallidos} documento(s) más de la foto: avisá al encargado.` : base

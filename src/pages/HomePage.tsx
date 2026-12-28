@@ -10,8 +10,6 @@ import { restarDias, ventasDelRango } from '../modules/ventas/ventasFuente'
 import { totalesDelDia, totalesDelRango } from '../modules/ventas/totalesVentas'
 import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
-import AvisoProvisorio from '../shared/AvisoProvisorio'
-import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
 import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES, type FilasInicio, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
@@ -60,9 +58,6 @@ interface HomeStatus {
   caja:             DiaCaja
   /** El mes del PoS que se leyó para la meta: de ahí sale la última venta, sin otra lectura. */
   mes:              DiasMap | null
-  invTotal:         number
-  invLowStock:      number
-  invOutStock:      number
   /** Mig 307: conteos sin cerrar por el jefe, o con el correo sin salir. */
   conteos:          CierrePendiente[]
   /**
@@ -85,7 +80,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   const curMonth = today.slice(0, 7)
 
   const [tipRes, cashRes, pendRes, metaRes, sopsRes, ventasRes, suppliersRes,
-         tipDetailRes, cashSessionsRes, cashMovsRes, ingredientsRes, conteosRes] = await Promise.allSettled([
+         tipDetailRes, cashSessionsRes, cashMovsRes, conteosRes] = await Promise.allSettled([
     // Open tip session
     supabase.from('tip_sessions').select('shift_type,created_at').eq('status', 'open').limit(1).maybeSingle(),
     // Open cash session
@@ -114,11 +109,6 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
       .select('session_id,movement_type,amount_crc')
       .gte('created_at', today + 'T00:00:00')
       .neq('status', 'rechazado'),
-    // Ingredients (stock levels for low-stock alert). Compras P1 (2-dic): con «📊 Stock» en pausa no se lee: no hay aviso
-    // de stock que mostrar y una falla de esta lectura no debe dar «no se pudo comprobar todo».
-    STOCK_EN_PAUSA
-      ? Promise.resolve({ data: [] as Array<{ current_stock: number; min_stock: number }>, error: null })
-      : supabase.from('ingredients').select('current_stock,min_stock'),
     // Conteos sin cerrar (307): la base contesta solo a gerencia de sus locales; una lectura chica
     cierresPendientes(),
   ])
@@ -128,7 +118,6 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
   if (fallo(cashRes))        fallas.add('caja')
   if (fallo(pendRes))        fallas.add('movimientos')
   if (fallo(sopsRes))        fallas.add('procedimientos')
-  if (fallo(ingredientsRes)) fallas.add('inventario')
   if (fallo(conteosRes))     fallas.add('conteo')
   if (fallo(metaRes))        fallas.add('meta')
   if (fallo(ventasRes))      fallas.add('venta')
@@ -193,14 +182,6 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     cashSessionsRes.status === 'fulfilled' ? (cashSessionsRes.value.data as TurnoCaja[] | null) ?? [] : [],
     cashMovsRes.status === 'fulfilled' ? (cashMovsRes.value.data as MovCaja[] | null) ?? [] : [])
 
-  // ── Inventario: stock bajo / sin stock ──────────────────────
-  const ingData = ingredientsRes.status === 'fulfilled'
-    ? (ingredientsRes.value.data as Array<{ current_stock: number; min_stock: number }> ?? [])
-    : []
-  const invTotal    = ingData.length
-  const invOutStock = ingData.filter(i => i.current_stock <= 0).length
-  const invLowStock = ingData.filter(i => i.min_stock > 0 && i.current_stock > 0 && i.current_stock <= i.min_stock).length
-
   return {
     tipOpen:          !!tipSession,
     tipShift:         tipSession?.shift_type ?? '',
@@ -219,9 +200,6 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
     tipWorkers,
     caja,
     mes,
-    invTotal,
-    invLowStock,
-    invOutStock,
     conteos:          conteosRes.status === 'fulfilled' ? conteosRes.value : [],
     fallas:           [...fallas],
   }
@@ -230,7 +208,7 @@ async function fetchHomeStatus(): Promise<HomeStatus> {
 /** Si `fetchHomeStatus` falla entero: ninguna señal vale, todas «sin comprobar». */
 const SIN_DATOS = {
   cashOpen: false, cashOpenHours: 0, tipOpen: false, tipOpenHours: 0, pendingCount: 0,
-  invOutStock: 0, invLowStock: 0, sopsCount: 0, esLunes: false,
+  sopsCount: 0, esLunes: false,
   diasSinCierre: null, turnosViejos: null, sinComprobar: TODAS_LAS_SENALES,
 }
 
@@ -422,8 +400,6 @@ function Inicio() {
       tipOpen:       status.tipOpen,
       tipOpenHours:  status.tipOpenHours,
       pendingCount:  status.pendingCount,
-      invOutStock:   status.invOutStock,
-      invLowStock:   status.invLowStock,
       sopsCount:     status.sopsCount,
       esLunes,
       diasSinCierre: alertaOk ? alertaOk.dias.length : null,
@@ -656,8 +632,6 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
             ))}
           </ul>
         )}
-        {/* Fase 0 (P4, 27-nov): los pendientes de stock salen de un stock sin base real; se etiquetan, no se ocultan. */}
-        {!cargando && pendientes.some(p => p.id === 'sin-stock' || p.id === 'stock-bajo') && <AvisoProvisorio compacto />}
         {!cargando && alertaCargando && pendientes.length > 0 && (
           <p className="inicio-vacio">Revisando los días sin cierre…</p>
         )}

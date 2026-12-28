@@ -30,17 +30,6 @@ export interface SupplierItemMap {
   factor_conversion: number
 }
 
-export interface IngredientPrice {
-  id: string
-  ingredient_id: string
-  supplier_id: string | null
-  fecha: string | null
-  precio_unitario: number
-  unidad: string | null
-  document_id: string | null
-  created_at: string
-}
-
 // Línea de inventario lista para commitear (resuelta por el humano).
 export interface InvLine {
   codigo: string | null
@@ -115,14 +104,6 @@ export async function hasInventoryForDocument(documentId: string): Promise<boole
   const { count } = await supabase.from('inventory_movements')
     .select('id', { count: 'exact', head: true }).eq('document_id', documentId)
   return (count ?? 0) > 0
-}
-
-// ── Historial de precios ─────────────────────────────────────
-export async function getIngredientPrices(ingredientId: string): Promise<IngredientPrice[]> {
-  const { data, error } = await supabase.from('ingredient_prices')
-    .select('*').eq('ingredient_id', ingredientId).order('fecha', { ascending: false }).limit(24)
-  if (error) throw new Error(error.message)
-  return (data ?? []) as IngredientPrice[]
 }
 
 // ── Commit del inventario de una factura ─────────────────────
@@ -238,31 +219,4 @@ export async function resolveEditLines(lines: EditLine[], ingredients: Ingredien
     })
   }
   return resolved
-}
-
-// ── F3: líneas para complete_inventory_review ────────────────
-// Mismo cálculo factor/qty/cost que commitInventoryForDocument (NO re-derivar). A diferencia
-// del flujo viejo, esto SOLO arma el payload de la RPC: no toca cost_per_unit ni ingredient_prices.
-export type ReviewLine = {
-  ingredient_id: string
-  qty_delta: number
-  unit: string
-  unit_cost: number
-  notes: string
-}
-export function buildReviewLines(lines: InvLine[]): ReviewLine[] {
-  return lines
-    .filter(l => l.es_inventario && l.ingredient_id)
-    .map(l => {
-      const factor = l.factor_conversion || 1
-      const qtyBase = l.cantidad * factor
-      const costBase = factor ? l.precio_unitario / factor : l.precio_unitario
-      return {
-        ingredient_id: l.ingredient_id as string,
-        qty_delta: qtyBase,
-        unit: l.ingredient_unit,
-        unit_cost: costBase,
-        notes: `Factura · ${l.descripcion}`.slice(0, 200),
-      }
-    })
 }

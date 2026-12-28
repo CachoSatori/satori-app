@@ -140,12 +140,12 @@ describe('lista vieja, estado, orden, fecha, subpestañas', () => {
   })
   it('fecha larga sin zona', () => { expect(fechaLarga('2026-12-07')).toBe('Lunes 7 de diciembre') })
   it('Aparatos y Áreas solo owner y manager', () => {
-    expect(subsDeRol('owner')).toEqual(['contar', 'lugares', 'aparatos', 'areas', 'revision'])
+    expect(subsDeRol('owner')).toEqual(['contar', 'lugares', 'aparatos', 'areas', 'jefes', 'revision'])
     expect(subsDeRol('barman')).toEqual(['contar', 'lugares'])
     // 254: el contador lee, no cuenta
     expect(subsDeRol('contador')).toEqual(['lugares', 'revision'])
     expect(subsDeRol('barback')).toEqual(['contar', 'lugares'])
-    expect(subsDeRol('manager')).toContain('revision')
+    expect(subsDeRol('manager')).toEqual(['contar', 'lugares', 'aparatos', 'areas', 'revision'])   // «Jefes», solo el owner
   })
 })
 

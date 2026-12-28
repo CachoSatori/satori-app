@@ -14,7 +14,6 @@ import { ROLE_LABELS } from '../../shared/constants'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { leerLoginsSinEmpleado, localDeEmpleado, POS_LOGIN_RE, DIAS_LOGINS, type LoginSinEmpleado } from './loginsPosSinEmpleado'
 import { LOCALES } from '../ventas/ventasEnVivoTypes'
-import { JefeAreaCasillas } from '../inventario/conteo/JefeAreaCasillas'
 
 /** D2: '' = sin login; si no, 3 dígitos. Devuelve el mensaje de error o null. */
 const errorLogin = (v: string) => v.trim() === '' || POS_LOGIN_RE.test(v.trim()) ? null : 'El login del PoS son 3 dígitos (ej. 041).'
@@ -338,8 +337,6 @@ export default function EmployeeList({ employees, onRefresh }: Props) {
                         </select>
                       </div>
                     )}
-                    {/* Inventario C2: «Jefe de Barra» / «Jefe de Cocina» (solo owner; en pausa con el conteo). */}
-                    {esOwner && <JefeAreaCasillas empleado={emp.id} rol={profile?.role ?? ''} usuario={profile?.id} />}
                     {error && <div className="field-error" style={{ fontSize: '0.72rem' }}>{error}</div>}
                   </td>
                   <td>

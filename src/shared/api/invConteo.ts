@@ -243,12 +243,19 @@ export const areaConfigurar = (local: string, area: Area, arranque: string, acti
   rpc('inv_conteo_area_configurar', { p_local: local, p_area: area, p_arranque: arranque, p_activo: activo },
     'No se pudo guardar el área.', () => true)
 
-export interface JefeArea { local: string; area: Area }
-export async function jefesDeEmpleado(empleado: string): Promise<Resultado<JefeArea[]>> {
+export interface EmpleadoJefe { id: string; nombre: string; areas: Area[] }
+/** Empleados activos con las áreas de las que son jefe vigente en ese local. Solo id y nombre del empleado. */
+export async function jefesDelLocal(local: string): Promise<Resultado<EmpleadoJefe[]>> {
   try {
-    const { data, error } = await sb.from('inv_jefes_area').select('location_id, area').eq('employee_id', empleado).eq('vigente', true)
-    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer las marcas de jefe.'), code: error.code }
-    return { ok: true, data: a(data).map(x => { const r = o(x); return { local: s(r.location_id), area: r.area as Area } }).filter(r => esArea(r.area)) }
+    const [emp, jef] = await Promise.all([
+      sb.from('employees').select('id, full_name').eq('is_active', true).order('full_name'),
+      sb.from('inv_jefes_area').select('employee_id, area').eq('location_id', local).eq('vigente', true),
+    ])
+    const error = emp.error ?? jef.error
+    if (error) return { ok: false, error: textoError(error, 'No se pudieron leer los jefes de área.'), code: error.code }
+    const marcas = a(jef.data).map(o)
+    return { ok: true, data: a(emp.data).map(o).map(e => ({ id: s(e.id), nombre: s(e.full_name),
+      areas: AREAS.filter(x => marcas.some(m => m.employee_id === e.id && m.area === x)) })) }
   } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.', red: true } }
 }
 export const jefeMarcar = (empleado: string, local: string, area: Area, jefe: boolean) =>

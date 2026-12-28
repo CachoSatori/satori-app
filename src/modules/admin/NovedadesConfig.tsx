@@ -1,32 +1,23 @@
-// Admin → Locales · «Ver pantallas en pausa» de Inventario (Compras P1, SPEC-bandeja-compras-ia §2.2 y §5.1).
-// Solo el owner, local por local. No toca la base: se recuerda en este navegador (`shared/pantallasPausa.ts`).
-// Mig 226 (PASE-226 §9, opción b del dueño 5-dic): segunda columna, la novedad de pantalla del cruce «exacta».
+// Admin → Locales · «Inventario · novedades»: los interruptores de lo que entra oculto hasta la validación del dueño.
+// Solo el owner, local por local. No toca la base: se recuerda en este navegador (`shared/novedades.ts`).
 import { useEffect, useState } from 'react'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import type { LocalCorreo } from './aliasCorreo'
-import {
-  guardarVerNovedad, guardarVerPausa, leerVerNovedad, leerVerPausa, NOVEDADES, puedeVerPausa, PANTALLAS_EN_PAUSA,
-} from '../../shared/pantallasPausa'
+import { guardarVerNovedad, leerVerNovedad, NOVEDADES, puedeVerNovedades } from '../../shared/novedades'
 
-const NOMBRES: Record<string, string> = {
-  dashboard: 'Stock', revision: 'Revisión', ingredientes: 'Ingredientes', recetas: 'Recetas',
-  consumo: 'Consumo', foodcost: 'Food Cost', movimientos: 'Movimientos',
-}
-
-export default function PantallasPausaConfig({ rol, usuario }: { rol: string | null | undefined; usuario: string | null | undefined }) {
+export default function NovedadesConfig({ rol, usuario }: { rol: string | null | undefined; usuario: string | null | undefined }) {
   const [locales, setLocales] = useState<LocalCorreo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [, refrescar] = useState(0)
 
   useEffect(() => {
-    if (!puedeVerPausa(rol)) return
+    if (!puedeVerNovedades(rol)) return
     getLocalesCorreo().then(setLocales).catch(e => { setError(e instanceof Error ? e.message : 'No se pudieron leer los locales'); setLocales([]) })
   }, [rol])
 
-  if (!puedeVerPausa(rol)) return null
+  if (!puedeVerNovedades(rol)) return null
   if (locales === null) return null
 
-  const cambiar = (local: string, ver: boolean) => avisar(guardarVerPausa(rol, usuario, local, ver))
   const cambiarCruce = (local: string, ver: boolean) => avisar(guardarVerNovedad('cruce226', rol, usuario, local, ver))
   const cambiarCobertura = (local: string, ver: boolean) => avisar(guardarVerNovedad('cobertura239', rol, usuario, local, ver))
   const cambiarRecetas = (local: string, ver: boolean) => avisar(guardarVerNovedad('recetas280', rol, usuario, local, ver))
@@ -38,14 +29,12 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
   }
 
   return (
-    <div className="admin-section" style={{ maxWidth: 820, marginTop: '1.5rem' }} data-testid="pantallas-pausa">
+    <div className="admin-section" style={{ maxWidth: 820, marginTop: '1.5rem' }} data-testid="novedades-inventario">
       <div className="admin-section-header">
-        <span className="admin-section-title">Inventario · pantallas en pausa</span>
+        <span className="admin-section-title">Inventario · novedades</span>
       </div>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
-        {PANTALLAS_EN_PAUSA.map(id => NOMBRES[id] ?? id).join(', ')} están fuera de la barra de Inventario para todos
-        mientras ordenamos Compras. No se borró nada. Prendelo para volver a verlas vos en ese local; el resto del equipo
-        no las ve igual. Queda guardado en este navegador.
+        Lo que prendas acá lo ves solo vos, en ese local. Queda guardado en este navegador.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
         «{NOVEDADES.cruce226}»: lo nuevo de «🔗 Cruce de compras» para validarlo antes de mostrarlo al equipo (el aviso
@@ -56,19 +45,18 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
         ya tienen su factura electrónica, por semana). Solo el dueño; prendido lo ves vos en ese local.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
-        «{NOVEDADES.recetas280}»: arriba de «Stock y conteos» en Inventario, lo que respondieron los jefes de Barra y Cocina
+        «{NOVEDADES.recetas280}»: arriba de «Ver conteos» en Inventario, lo que respondieron los jefes de Barra y Cocina
         sobre lo que le falta a cada ficha, y el interruptor para mostrar esas preguntas en Satori Conteo. Solo el dueño.
       </p>
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', marginBottom: '1rem', lineHeight: 1.5 }}>
-        «{NOVEDADES.fichas248}»: arriba de «Stock y conteos» en Inventario, cargar el lote.json de las fichas técnicas de
+        «{NOVEDADES.fichas248}»: arriba de «Ver conteos» en Inventario, cargar el lote.json de las fichas técnicas de
         Drive en el recetario de la marca (resumen antes, confirmación e historial). Solo el dueño.
       </p>
       {error && <p className="field-error" role="alert" style={{ marginBottom: '0.75rem' }}>{error}</p>}
       <table className="admin-table">
-        <thead><tr><th>Local</th><th>Ver pantallas en pausa</th><th>{NOVEDADES.cruce226}</th><th>{NOVEDADES.cobertura239}</th><th>{NOVEDADES.recetas280}</th><th>{NOVEDADES.fichas248}</th></tr></thead>
+        <thead><tr><th>Local</th><th>{NOVEDADES.cruce226}</th><th>{NOVEDADES.cobertura239}</th><th>{NOVEDADES.recetas280}</th><th>{NOVEDADES.fichas248}</th></tr></thead>
         <tbody>
           {locales.map(l => {
-            const on = leerVerPausa(rol, usuario, l.id)
             const onCruce = leerVerNovedad('cruce226', rol, usuario, l.id)
             const onCobertura = leerVerNovedad('cobertura239', rol, usuario, l.id)
             const onRecetas = leerVerNovedad('recetas280', rol, usuario, l.id)
@@ -76,13 +64,6 @@ export default function PantallasPausaConfig({ rol, usuario }: { rol: string | n
             return (
               <tr key={l.id}>
                 <td>{l.name}{!l.is_active && <span style={{ marginLeft: '0.4rem', fontSize: '0.65rem', color: 'var(--c-gris)' }}>(apagado)</span>}</td>
-                <td>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minHeight: 44, cursor: 'pointer' }}>
-                    <input type="checkbox" aria-label={`Ver pantallas en pausa en ${l.name}`} checked={on}
-                      onChange={e => cambiar(l.id, e.target.checked)} />
-                    {on ? 'Prendido' : 'Apagado'}
-                  </label>
-                </td>
                 <td>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', minHeight: 44, cursor: 'pointer' }}>
                     <input type="checkbox" aria-label={`Ver lo nuevo del cruce en ${l.name}`} checked={onCruce}

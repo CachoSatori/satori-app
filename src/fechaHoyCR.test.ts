@@ -1,6 +1,6 @@
 // (16-nov) «Hoy» es Costa Rica (UTC-6): `new Date().toISOString().slice(0, 10)` es la fecha UTC y desde las 18:00 CR ya
 // es «mañana». Guarda: ningún archivo de src/ (fuera de pruebas) usa ese patrón, salvo los lugares listados abajo.
-import { test, expect, vi, afterEach } from 'vitest'
+import { test, expect } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 
@@ -29,19 +29,4 @@ test('ningún «hoy» con la fecha UTC del aparato en src/ fuera de los lugares 
     if (n > (PERMITIDOS[rel] ?? 0)) malos.push(`${rel}: ${n}`)
   }
   expect(malos).toEqual([])
-})
-
-const H = vi.hoisted(() => ({ filas: [] as unknown[] }))
-vi.mock('./shared/api/supabase', () => ({
-  supabase: { from: () => ({ insert: async (fila: unknown) => { H.filas.push(fila); return { error: null } } }) },
-}))
-afterEach(() => { vi.useRealTimers(); H.filas.length = 0 })
-
-test('ajuste de stock a las 23:30 CR (05:30 UTC del día siguiente): reference_id = el día CR', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(new Date('2026-11-17T05:30:00Z'))   // 16-nov 23:30 en Costa Rica
-  const { setStockLevel } = await import('./shared/api/inventario')
-  await setStockLevel('ing-ficticio', 5, 2, 'kg', 'Persona Ficticia')
-  expect(H.filas).toHaveLength(1)
-  expect((H.filas[0] as { reference_id: string }).reference_id).toBe('2026-11-16')
 })

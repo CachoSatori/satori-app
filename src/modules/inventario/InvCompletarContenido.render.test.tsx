@@ -258,10 +258,10 @@ describe('residual de 312/314: las guardas reciben el catálogo CON contenido', 
 })
 
 describe('sin pestañas nuevas (decisión del 2-dic)', () => {
-  it('Inventario sigue con sus 10 pestañas y «Líneas y costos» con sus 2 vistas', () => {
+  it('Inventario tiene 4 pestañas (28-dic) y «Líneas y costos» con sus 2 vistas', () => {
     const mod = readFileSync(join(__dirname, 'InventarioModule.tsx'), 'utf8')
     const tabs = mod.slice(mod.indexOf('const TABS'), mod.indexOf(']\n', mod.indexOf('const TABS')))
-    expect([...tabs.matchAll(/\{ id: '/g)].length).toBe(10)
+    expect([...tabs.matchAll(/\{ id: '/g)].length).toBe(4)
     expect(mod).not.toMatch(/contenido/i)
     const lc = readFileSync(join(__dirname, 'InvLineasCostos.tsx'), 'utf8')
     expect(lc).toContain("(['factura', 'productos'] as const)")

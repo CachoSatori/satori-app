@@ -123,20 +123,3 @@ export function lowStockCrossings(
   }
   return out
 }
-
-/**
- * Extrae unidades vendidas por producto desde el JSON de un día de ventas.
- * Suma qty de prods[] de todos los saloneros/cajeros.
- */
-export function unitsFromDiaData(
-  data: { saloneros?: Record<string, { prods?: [string, number, number][] }> } | null | undefined,
-): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const s of Object.values(data?.saloneros ?? {})) {
-    for (const [name, qty] of (s.prods ?? [])) {
-      const k = String(name)
-      out[k] = (out[k] ?? 0) + (Number(qty) || 0)
-    }
-  }
-  return out
-}

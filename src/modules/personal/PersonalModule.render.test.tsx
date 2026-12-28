@@ -16,9 +16,9 @@ import PersonalModule from './PersonalModule'
 
 const lista = (x: Partial<Lista> = {}): Lista => ({
   local: 'uno', acceso: 'todo', hoy: '2026-12-28', personas: [
-    { ficha: 'f1', empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, acceso_app: null, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja: { id: 'p1', estado: 'pedida', salida: '2027-01-15' } },
-    { ficha: null, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, acceso_app: null, ingreso: null, salida: null, faltan: ['ficha'], baja: null },
-    { ficha: 'f3', empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, acceso_app: 'no', ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja: null }], ...x,
+    { ficha: 'f1', es_mia: false, empleado: 'e1', nombre: 'ANA', rol: 'cocina', roles: ['cocina', 'cajero'], activa: true, acceso_app: null, ingreso: '2026-01-10', salida: null, faltan: ['tarifa', 'banco'], baja: { id: 'p1', estado: 'pedida', salida: '2027-01-15' } },
+    { ficha: null, es_mia: false, empleado: 'e2', nombre: 'BETO', rol: 'salonero', roles: ['salonero'], activa: true, acceso_app: null, ingreso: null, salida: null, faltan: ['ficha'], baja: null },
+    { ficha: 'f3', es_mia: false, empleado: 'e3', nombre: 'CARO', rol: 'barman', roles: ['barman'], activa: false, acceso_app: 'no', ingreso: '2025-01-01', salida: '2026-05-01', faltan: [], baja: null }], ...x,
 })
 const base = { es_mia: false, id: 'f1', local: 'uno', version: 3, hoy: '2026-12-28', nombre: 'ANA', rol: 'cocina', empleados: [{ id: 'e1', nombre: 'ANA', rol: 'cocina', activo: true, principal: true }], puestos: [], telefono: '8000-0001', emergencia_nombre: null, emergencia_telefono: null,
   baja: null, minimo: { por_mes: 240000, decreto: 'Decreto ficticio', desde: '2026-01-01' }, tarifas: [{ n: 1, por_hora: 1100, fijo: null, desde: '2026-01-10', puesto: null, rige: true, por: 'X', en: '2026-01-10T12:00:00Z' }] }
@@ -152,7 +152,7 @@ describe('la ficha', () => {
     A.ficha = { ...ENCARGADO, baja: PEDIDA }; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Retirar el pedido'))
     await waitFor(() => expect(pedido('resolverBaja')).toEqual([['f1', 'uno', 'p1', 'retirar', null]]))
     for (const x of ['Confirmar la baja', 'Rechazar', 'Pedir la baja']) expect(screen.queryByText(x), x).toBeNull()
-    cleanup(); A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); await screen.findByText('Baja pedida'); expect(screen.queryByText('Retirar el pedido')).toBeNull()
+    cleanup(); A.ficha = { ...ENCARGADO, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); await screen.findByText('Baja pedida'); for (const x of ['Retirar el pedido', 'Corregir']) expect(screen.queryByText(x), x).toBeNull()
   })
   it('el dueño la confirma, o la rechaza diciendo por qué', async () => {
     A.ficha = { ...DUENO, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Encargado pidió la baja, con último día el 20 dic 2026.')).toBeTruthy()
@@ -203,9 +203,20 @@ describe('la ficha', () => {
   it('en la suya, nadie se reactiva ni frena la baja que le cargó otra persona; la propia, sí', async () => {
     A.ficha = { ...DUENO, es_mia: true, faltan: [], contratos: [{ ...DUENO.contratos[0], salida: '2026-12-20' }] }; abrir('/empleados?ficha=f1')
     expect(await screen.findByText('Es tu ficha: la reactiva otra persona.')).toBeTruthy(); expect(screen.queryByText('Volvió a trabajar')).toBeNull(); cleanup()
-    A.ficha = { ...DUENO, es_mia: true, baja: FIRME }; abrir('/empleados?ficha=f1'); await screen.findByText(/Baja confirmada, trabaja/); for (const x of ['Corregir', 'Anular la baja']) expect(screen.queryByText(x), x).toBeNull(); cleanup()
-    A.ficha = { ...DUENO, es_mia: true, baja: { ...PEDIDA, mia: false } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Confirmar la baja')).toBeTruthy(); for (const x of ['Confirmar con otra fecha', 'Rechazar']) expect(screen.queryByText(x), x).toBeNull(); cleanup()
-    A.ficha = { ...DUENO, es_mia: true, baja: { ...FIRME, mia: true } }; abrir('/empleados?ficha=f1'); expect(await screen.findByText('Anular la baja')).toBeTruthy(); expect(screen.getByText('Corregir')).toBeTruthy()
+    const BOTONES = ['Confirmar la baja', 'Confirmar con otra fecha', 'Rechazar', 'Corregir', 'Anular la baja', 'Dar de baja', 'Ya terminó: dar de baja', 'Pedir mi baja', 'Pedir la baja']
+    for (const baja of [FIRME, { ...FIRME, mia: true }, { ...FIRME, mia: true, salida: '2026-12-28' }, { ...FIRME, mia: true, salida: '2026-12-20' }, { ...PEDIDA, mia: false }, PEDIDA]) {
+      A.ficha = { ...DUENO, es_mia: true, baja }; abrir('/empleados?ficha=f1'); await screen.findByLabelText('Contacto')
+      for (const x of BOTONES) expect(screen.queryByText(x), `${x} · ${baja.estado} ${baja.salida}`).toBeNull()
+      expect(!!screen.queryByText('Retirar el pedido')).toBe(baja === PEDIDA); cleanup()
+    }
+  })
+  it('el dueño con ficha pide la suya, no se la da', async () => {
+    A.ficha = { ...DUENO, es_mia: true }; abrir('/empleados?ficha=f1'); fireEvent.click(await screen.findByText('Pedir mi baja')); expect(screen.queryByText('Dar de baja')).toBeNull(); llenar({ 'Último día': '2027-01-15', Motivo: 'me voy' })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pedir la baja' })); await waitFor(() => expect(pedido('pedirBaja')).toEqual([['f1', 'uno', '2027-01-15', 'me voy']])); expect(pedido('darBaja')).toHaveLength(0)
+  })
+  it('en la lista, la suya vencida no trae botón, y otra fila suya no se abre', async () => {
+    const l = lista(); l.personas[0] = { ...l.personas[0], es_mia: true, baja: { id: 'p9', estado: 'programada', salida: '2026-12-27' }, faltan: ['baja_vencida'] }; l.personas[1] = { ...l.personas[1], es_mia: true }; A.lista = l; abrir()
+    expect((await screen.findByText('ANA trabajó hasta ayer.')).parentElement!.textContent).toMatch(/la cierre otra persona/); expect(screen.queryByText('Dar de baja: ANA')).toBeNull(); expect((screen.getByText('BETO').closest('button') as HTMLButtonElement).disabled).toBe(true)
   })
   it('de baja y con la cuenta activa: lo dice, y no ofrece cortarla desde acá', async () => {
     const DE_BAJA = { ...DUENO, faltan: [], contratos: [{ ...DUENO.contratos[0], salida: '2026-12-20', salida_motivo: 'se fue' }] }

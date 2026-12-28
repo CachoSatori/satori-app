@@ -68,12 +68,13 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
     enVuelo.current = false; setCerrando(false); setError(r.ok ? null : r.error)
   }
   const abrir = (p: PersonaLista) => { if (p.ficha) onAbrir(p.ficha); else if (p.activa) setAlta({ id: crypto.randomUUID(), de: p }) }
+  const tengoFicha = d.personas.some(p => p.ficha && p.es_mia), tocable = (p: PersonaLista) => !!p.ficha || (p.activa && !(p.es_mia && tengoFicha))   // otra fila propia la junta otra persona
   const fila = (p: PersonaLista) => (
     <li key={p.ficha ?? p.empleado}>
-      <button type="button" className="per-fila" disabled={!p.ficha && !p.activa} onClick={() => abrir(p)}>
+      <button type="button" className="per-fila" disabled={!tocable(p)} onClick={() => abrir(p)}>
         <span><b>{p.nombre}</b> <em>{(p.roles ?? [p.rol]).map(puestoTxt).join(' y ')}</em>{p.baja && <> <Pildora estado="pendiente">{p.baja.estado === 'pedida' ? 'Baja pedida' : `Hasta el ${fechaTxt(p.baja.salida)}`}</Pildora></>}
           <small data-falta={p.faltan.length > 0 ? '' : undefined}>{!p.activa && p.faltan.length === 0 ? (p.salida ? `Se fue el ${fechaTxt(p.salida)}` : 'Inactiva, sin ficha') : p.faltan.length ? `Falta: ${faltaTxt(p.faltan, 3)}` : `Desde el ${fechaTxt(p.ingreso)}`}</small></span>
-        {(p.ficha || p.activa) && <span className="hor-flecha" aria-hidden>›</span>}
+        {tocable(p) && <span className="hor-flecha" aria-hidden>›</span>}
       </button>
     </li>
   )
@@ -84,8 +85,8 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
         {d.acceso === 'todo' && <Boton variante="texto" onClick={onMinimos}>Salarios mínimos</Boton>}
       </div>
       {error && <Aviso tipo="error" titulo={error} />}
-      {vencidas.map(p => <Aviso key={p.ficha} tipo="atencion" titulo={`${p.nombre} trabajó hasta ${trabajoHasta(p.baja!.salida, d.hoy)}.`}>La baja está confirmada, pero sigue activa en Propinas, Horarios y Conteo hasta que la cierres.
-        <span className="hor-fila-botones"><Boton disabled={cerrando} onClick={() => void cerrar(p)}>Dar de baja: {p.nombre}</Boton></span></Aviso>)}
+      {vencidas.map(p => <Aviso key={p.ficha} tipo="atencion" titulo={`${p.nombre} trabajó hasta ${trabajoHasta(p.baja!.salida, d.hoy)}.`}>La baja está confirmada, pero sigue activa en Propinas, Horarios y Conteo hasta que {p.es_mia ? 'la cierre otra persona' : 'la cierres'}.
+        {!p.es_mia && <span className="hor-fila-botones"><Boton disabled={cerrando} onClick={() => void cerrar(p)}>Dar de baja: {p.nombre}</Boton></span>}</Aviso>)}
       {entran.length > 0 && <Aviso tipo="atencion" titulo={`${entran.length === 1 ? 'Todavía puede' : 'Todavía pueden'} entrar a la app: ${entran.map(p => p.nombre).join(', ')}.`}>De baja, pero con la cuenta activa. Se corta en Admin → Usuarios.</Aviso>}
       {sinSaber && <Aviso titulo={`${sinSaber.nombre} quedó de baja.`}>{NO_SE_SABE}</Aviso>}
       {d.personas.length === 0 && <p>Todavía no hay nadie en este local.</p>}

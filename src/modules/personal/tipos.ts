@@ -6,7 +6,7 @@ export type Relacion = 'planilla' | 'servicios' | 'socio'
 export type AccesoApp = 'si' | 'no' | 'no_se' | null
 
 export interface PersonaLista {
-  ficha: string | null; empleado: string; nombre: string; rol: string; roles: string[]
+  ficha: string | null; /** Es la de quien mira. */ es_mia: boolean; empleado: string; nombre: string; rol: string; roles: string[]
   activa: boolean; ingreso: string | null; salida: string | null; faltan: string[]; acceso_app: AccesoApp; /** Pedida o ya confirmada (`programada`): hasta el último día inclusive, y hasta que alguien la cierre, sigue activa. */ baja: { id: string; estado: 'pedida' | 'programada'; salida: string } | null
 }
 export interface Lista { local: string; acceso: Acceso; hoy: string; personas: PersonaLista[] }

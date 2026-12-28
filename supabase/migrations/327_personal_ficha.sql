@@ -258,6 +258,22 @@ create function public._per_fila_es_mia(p_empleado uuid) returns boolean languag
   select exists (select 1 from public.employees e where e.id = p_empleado and e.profile_id = auth.uid())
       or exists (select 1 from public.per_ficha_empleados x where x.empleado_id = p_empleado and public._per_es_mia(x.ficha_id)) $$;
 
+-- LA REGLA SOBRE UNO MISMO, para toda función que toca una baja o un estado activo y con cualquier rol. En la propia ficha una persona solo puede
+-- pedir su baja, y retirar ese pedido mientras nadie más lo tocó (sigue «pedida» y es suya: si otro la confirma o la corrige deja de estarlo).
+-- Confirmar, corregir, anular, rechazar, cerrar, darla directo, volver, juntarse o abrirse otra ficha lo hace otra persona. Se llama apenas pasa el
+-- portón, antes de mirar ningún estado, y contesta siempre lo mismo: no cuenta si hay una baja. Sin cuenta vinculada no hay «propia ficha».
+-- Al encargado no se le abre el pedido de la suya: el «ya hay una» le contaría una baja que no tiene que ver. La carga el dueño o el contador.
+create function public._per_sobre_si(p_que text, p_ficha uuid, p_empleado uuid default null, p_pedido uuid default null) returns void
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if public._per_es_mia(p_ficha) or public._per_fila_es_mia(p_empleado) then
+    if p_que = 'pedir' and (select public.get_my_role())::text in ('owner', 'contador') then return; end if;
+    if p_que = 'retirar' and exists (select 1 from public.per_bajas_pedidas b where b.id = p_pedido and b.ficha_id = p_ficha and b.estado = 'pedida' and b.por = auth.uid()) then return; end if;
+    if p_que = 'abrir' and not exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where e.profile_id = auth.uid()) then return; end if;   -- la primera: no estaba de baja
+    raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501';
+  end if;
+end $$;
+
 -- De quien ya no trabaja en ningún local, ¿puede entrar a la app? 'si' · 'no' (su cuenta está deshabilitada) · 'no_se' (ninguna cuenta vinculada).
 -- null = todavía trabaja. Solo avisa: el acceso se corta en Admin → Usuarios
 create function public._per_acceso_app(p_ficha uuid) returns text language sql stable security definer set search_path = public, pg_temp as $$
@@ -329,7 +345,7 @@ begin
   if v_acc is null then raise exception 'sin acceso al personal de este local' using errcode = '42501'; end if;
   return jsonb_build_object('local', p_local, 'acceso', v_acc, 'hoy', public._per_hoy(), 'personas', coalesce((
     select jsonb_agg(p order by p->>'nombre', p->>'empleado') from (
-      select jsonb_build_object('ficha', f.ficha_id, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role,
+      select jsonb_build_object('ficha', f.ficha_id, 'es_mia', public._per_es_mia(f.ficha_id), 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role,
                'roles', (select jsonb_agg(distinct e2.role) from public.per_ficha_empleados x2 join public.employees e2 on e2.id = x2.empleado_id where x2.ficha_id = f.ficha_id and (e2.is_active or e2.id = e.id)),
                'activa', c.salida is null, 'acceso_app', case when v_acc = 'todo' and c.salida is not null then public._per_acceso_app(f.ficha_id) end, -- sin el motivo; y al encargado, nada de la suya
                'baja', (select jsonb_build_object('id', b.id, 'estado', b.estado, 'salida', b.salida) from public.per_bajas_pedidas b where b.ficha_id = f.ficha_id and b.location_id = p_local and b.estado in ('pedida', 'programada')
@@ -340,7 +356,7 @@ begin
         cross join lateral (select k.ingreso, k.salida from public.per_contratos k where k.ficha_id = f.ficha_id and k.location_id = p_local order by k.salida is null desc, k.ingreso desc limit 1) c
        where v_acc = 'todo' or public._per_de_aca(f.ficha_id, p_local)   -- rol y local ya se miraron una vez, arriba
       union all
-      select jsonb_build_object('ficha', null, 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role, 'roles', jsonb_build_array(e.role),
+      select jsonb_build_object('ficha', null, 'es_mia', public._per_fila_es_mia(e.id), 'empleado', e.id, 'nombre', e.full_name, 'rol', e.role, 'roles', jsonb_build_array(e.role),
                'activa', e.is_active, 'acceso_app', null, 'baja', null, 'ingreso', null, 'salida', null, 'faltan', case when e.is_active then '["ficha"]'::jsonb else '[]'::jsonb end)
         from public.employees e where e.location_id = p_local and not exists (select 1 from public.per_ficha_empleados x where x.empleado_id = e.id)) q), '[]'::jsonb));
 end $$;
@@ -405,6 +421,7 @@ begin
   end if;
   if p_ficha is null then raise exception 'falta el id de la ficha' using errcode = '22023'; end if;
   if exists (select 1 from public.per_fichas where id = p_ficha and por = auth.uid()) then return public.per_ficha(p_ficha, p_local); end if;   -- reenvío
+  perform public._per_sobre_si('abrir', null, p_empleado);
   if exists (select 1 from public.per_fichas where id = p_ficha) then raise exception 'cerrá y volvé a empezar el alta' using errcode = '22023'; end if;
   n.telefono := v_tel; n.documento := v_doc; perform public._per_revisar(n);
   if p_ingreso is null or p_ingreso not between date '1990-01-01' and public._per_hoy() + 90 then raise exception 'revisá desde cuándo trabaja' using errcode = '22023'; end if;
@@ -415,10 +432,6 @@ begin
     raise exception 'esa persona no está activa en este local' using errcode = '22023';
   elsif exists (select 1 from public.per_ficha_empleados where empleado_id = v_emp) then
     raise exception 'esa persona ya tiene ficha' using errcode = 'P0001', detail = 'ya_tiene';
-  end if;
-  -- con una ficha propia ya hecha no se abre otra para uno mismo: sería volver a trabajar sin que lo haga otra persona
-  if p_empleado is not null and public._per_fila_es_mia(p_empleado) and exists (select 1 from public.per_ficha_empleados x join public.employees e on e.id = x.empleado_id where e.profile_id = auth.uid()) then
-    raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501';
   end if;
   v_misma := public._per_misma(p_local, null, v_doc, v_tel);
   if v_misma is not null and (v_misma->>'por' = 'documento' or p_otra_persona is not true) then return jsonb_build_object('misma', v_misma); end if;
@@ -585,7 +598,7 @@ end $$;
 
 -- ── 10. Baja y vuelta: la ficha no se borra. La cuenta para entrar a la app se corta aparte (Admin → Usuarios) ──
 -- La baja la confirma el dueño o el contador: directo, o sobre un pedido del encargado. Hasta el último día INCLUSIVE la persona sigue activa en
--- todo. Pasado ese día la cierra cualquiera de los tres con un toque: is_active lo leen propinas, horarios y conteo, y no se cambia solo ni con cron.
+-- todo. Pasado ese día la cierra cualquiera de los tres (menos el interesado) con un toque: is_active lo leen propinas, horarios y conteo, y no se cambia solo ni con cron.
 create function public._per_baja_revisar(p_ficha uuid, p_local text, p_salida date, p_motivo text) returns void
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare v_ingreso date;
@@ -628,17 +641,12 @@ begin
   end if;
 end $$;
 
--- Nadie resuelve lo suyo: ni reactivarse, ni frenar una baja que pidió otro. Un solo texto para todo: no dice si hay una baja ni en qué estado está
-create function public._per_no_propia(p_ficha uuid) returns void language plpgsql stable security definer set search_path = public, pg_temp as $$
-begin
-  if public._per_es_mia(p_ficha) then raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501'; end if;
-end $$;
-
 create function public.per_baja(p_ficha uuid, p_local text, p_salida date, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare v uuid;
 begin
   perform public._per_porton(p_local, p_ficha, true);
+  perform public._per_sobre_si('dar', p_ficha);
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
   perform public._per_baja_hay(p_ficha, p_local);
   insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, motivo_por, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid(), auth.uid()) returning id into v;
@@ -649,9 +657,11 @@ end $$;
 
 create function public.per_baja_pedir(p_ficha uuid, p_local text, p_salida date, p_motivo text)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare v_todo boolean;
 begin
-  if public._per_porton(p_local, p_ficha, false) = 'todo' then raise exception 'vos podés darla directo: no hace falta pedirla' using errcode = '22023'; end if;
-  perform public._per_no_propia(p_ficha);
+  v_todo := public._per_porton(p_local, p_ficha, false) = 'todo';
+  perform public._per_sobre_si('pedir', p_ficha);
+  if v_todo and not public._per_es_mia(p_ficha) then raise exception 'vos podés darla directo: no hace falta pedirla' using errcode = '22023'; end if;
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
   perform public._per_baja_hay(p_ficha, p_local);
   insert into public.per_bajas_pedidas (ficha_id, location_id, salida, motivo, motivo_por, por) values (p_ficha, p_local, p_salida, btrim(p_motivo), auth.uid(), auth.uid());
@@ -668,11 +678,10 @@ declare b public.per_bajas_pedidas; v_todo boolean; v_resp text := nullif(btrim(
 begin
   if p_que is null or p_que not in ('confirmar', 'rechazar', 'retirar', 'cerrar') then raise exception 'falta decir qué se hace con la baja' using errcode = '22023'; end if;
   v_todo := public._per_porton(p_local, p_ficha, p_que in ('confirmar', 'rechazar')) = 'todo';
-  if v_todo is not true then perform public._per_no_propia(p_ficha); end if;   -- el encargado, antes de mirar si hay una
+  perform public._per_sobre_si(p_que, p_ficha, null, p_pedido);
   select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local
      and (estado = 'pedida' and p_que <> 'cerrar' or estado = 'programada' and p_que in ('retirar', 'cerrar')) for update;
   if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
-  if p_que in ('retirar', 'rechazar') and b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;   -- para cualquier rol
   if p_que = 'confirmar' then perform public._per_confirmar_baja(b.id);
   elsif p_que = 'cerrar' then
     if public._per_hoy() < b.salida + (case when v_todo then 0 else 1 end) then raise exception 'todavía no pasó el último día' using errcode = '22023'; end if;
@@ -695,10 +704,9 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare b public.per_bajas_pedidas; v_todo boolean; v uuid;
 begin
   v_todo := public._per_porton(p_local, p_ficha, false) = 'todo';
-  if v_todo is not true then perform public._per_no_propia(p_ficha); end if;   -- el encargado, antes de mirar si hay una
+  perform public._per_sobre_si('corregir', p_ficha);
   select * into b from public.per_bajas_pedidas where id = p_pedido and ficha_id = p_ficha and location_id = p_local and estado in ('pedida', 'programada') for update;
   if not found then raise exception 'esa baja cambió: volvé a abrir la ficha' using errcode = 'P0001', detail = 'cambio'; end if;
-  if b.por is distinct from auth.uid() then perform public._per_no_propia(p_ficha); end if;   -- para cualquier rol
   if v_todo is not true and b.estado = 'programada' then raise exception 'ya está confirmada: la corrige el dueño o el contador' using errcode = '42501'; end if;
   if v_todo is not true and b.por is distinct from auth.uid() then raise exception 'el pedido lo corrige quien lo hizo' using errcode = '42501'; end if;
   perform public._per_baja_revisar(p_ficha, p_local, p_salida, btrim(p_motivo));
@@ -716,7 +724,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare v_emp uuid;
 begin
   perform public._per_porton(p_local, p_ficha, false);
-  perform public._per_no_propia(p_ficha);   -- para cualquier rol, y antes de mirar si está de baja
+  perform public._per_sobre_si('volver', p_ficha);
   if exists (select 1 from public.per_contratos where ficha_id = p_ficha and location_id = p_local and salida is null) then raise exception 'esta persona ya está activa' using errcode = 'P0001', detail = 'activa'; end if;
   if p_ingreso is null or p_ingreso > public._per_hoy() + 90 or p_ingreso <= (select max(salida) from public.per_contratos where ficha_id = p_ficha and location_id = p_local) then
     raise exception 'revisá desde cuándo vuelve: tiene que ser después de la salida' using errcode = '22023';
@@ -738,8 +746,7 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare v_otra uuid; v_loc text; o public.per_fichas;
 begin
   perform public._per_porton(p_local, p_ficha, true);
-  -- juntarse a una ficha que trabaja es reactivarse. Con cualquier rol, del lado que sea, y antes de mirar nada
-  if public._per_es_mia(p_ficha) or public._per_fila_es_mia(p_empleado) then raise exception 'en tu propia ficha esto lo hace otra persona' using errcode = '42501'; end if;
+  perform public._per_sobre_si('juntar', p_ficha, p_empleado);   -- de los dos lados: juntarse a una ficha que trabaja es reactivarse
   select location_id into v_loc from public.employees where id = p_empleado;
   if v_loc is null or public._per_acceso(v_loc) is distinct from 'todo' then raise exception 'esa persona no es de un local que veas' using errcode = '22023'; end if;
   select ficha_id into v_otra from public.per_ficha_empleados where empleado_id = p_empleado;

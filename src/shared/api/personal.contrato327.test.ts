@@ -29,6 +29,13 @@ describe('contrato 327 — personal', () => {
       expect(cuerpo(fn), fn).toMatch(abiertas.includes(fn) ? /public\._per_porton\(p_local, (null|p_ficha), false\)/ : /public\._per_porton\(p_local, (null|p_ficha), true\)/)
     }
   })
+  it('la regla sobre uno mismo vive en un solo lugar, y toda función que toca una baja o un estado activo la llama apenas pasa el portón', () => {
+    const REGLA = { per_alta: 'abrir', per_baja: 'dar', per_baja_pedir: 'pedir', per_baja_resolver: 'p_que', per_baja_corregir: 'corregir', per_volver: 'volver', per_unir: 'juntar' } as Record<string, string>
+    const tocan = enSql.map(x => x.fn).filter(fn => /insert into public\.(per_contratos|per_bajas_pedidas|per_ficha_empleados)|update public\.(per_bajas_pedidas|per_ficha_empleados|employees)|set salida|_per_(confirmar|cerrar)_baja/.test(cuerpo(fn)))
+    expect(tocan.sort()).toEqual(Object.keys(REGLA).sort())
+    for (const fn of tocan) expect(cuerpo(fn), fn).toContain(`public._per_sobre_si(${REGLA[fn] === 'p_que' ? 'p_que' : `'${REGLA[fn]}'`},`)
+    expect(sql.match(/en tu propia ficha esto lo hace otra persona/g)).toHaveLength(1)
+  })
   it('cada cosa que puede faltar y cada detalle tienen palabras', () => {
     const faltan = [...cuerpo('_per_faltan').matchAll(/\(-?\d+, '(\w+)'/g)].map(x => x[1])
     expect([...faltan, 'ficha'].sort()).toEqual(Object.keys(FALTA).sort())

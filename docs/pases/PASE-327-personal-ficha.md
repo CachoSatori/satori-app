@@ -17,11 +17,12 @@
   persona sigue activa. Después alguien la cierra con un toque: sin cron, y mientras no se cierre queda a la vista en «Empleados».
 - **Qué sabe el encargado de una baja:** la que pidió él, con su motivo; la de otro, solo la fecha; la suya, nada hasta que se cierre. **Para reconocer «la suya», su cuenta
   tiene que estar vinculada a su fila** en Admin → Empleados. Sin ese vínculo la ve como la de otro: solo la fecha, nunca el motivo.
-- **Nadie resuelve lo suyo:** en la propia ficha, con cualquier rol, no se reactiva, no se junta con otra, no se abre una segunda y no se frena una
-  baja que cargó otra persona. Un dueño sin ficha vinculada puede todo.
+- **La regla sobre uno mismo** (`_per_sobre_si`, un solo lugar, cualquier rol): en la propia ficha solo se pide la baja y se retira ese pedido mientras nadie más lo tocó.
+  Todo lo demás lo hace otra persona. Un dueño sin ficha vinculada puede todo. **Un único dueño con ficha y sin contador** no puede confirmar la suya: sigue activo, y si hace
+  falta se desvincula en Admin → Empleados y la resuelve.
 - **Cambia algo que ya se podía hacer:** una fila de `employees` con ficha no se puede **borrar** (23503); se desactiva, como hoy se hace.
 
-`sha256` de `supabase/migrations/327_personal_ficha.sql`: `acb28b501f32bb4ec704a75f1eba7517c63746b4869a6aee36e911e47ad9cf12`
+`sha256` de `supabase/migrations/327_personal_ficha.sql`: `f48fa1d451387aed66f455a90b9cce9c1a257453017d3b508bff4647f869f9c7`
 
 ## Responsables
 
@@ -61,33 +62,33 @@ commit;
 | `_per_fila_es_mia` | `…ac0510879f15` |
 | `_per_hoy` | `…fc220fa1dd65` |
 | `_per_misma` | `…baba7c27069a` |
-| `_per_no_propia` | `…491e9d71be1f` |
 | `_per_nombre` | `…26e412b69da1` |
 | `_per_porton` | `…9db01923f4cb` |
 | `_per_revisar` | `…57a8e6ea69ce` |
+| `_per_sobre_si` | `…665a871264e9` |
 | `_per_solo_inserta` | `…268a10ea5789` |
 | `_per_tarifa_en` | `…aae65c3b0ee0` |
-| `per_alta` | `…f7bb2778b414` |
-| `per_baja` | `…89b24738c62c` |
-| `per_baja_corregir` | `…b448d01c3762` |
-| `per_baja_pedir` | `…5c0bccd602b4` |
-| `per_baja_resolver` | `…723a32313603` |
+| `per_alta` | `…1b889e018fb1` |
+| `per_baja` | `…cc2320dcda9b` |
+| `per_baja_corregir` | `…63b096df505e` |
+| `per_baja_pedir` | `…01f497af6141` |
+| `per_baja_resolver` | `…dc0c02bb4c2c` |
 | `per_banco_confirmar` | `…484d123d4d7a` |
 | `per_banco_guardar` | `…36a09ebd73cf` |
 | `per_confirmar` | `…664a6b512d57` |
 | `per_contrato_guardar` | `…62f9e5b6949f` |
 | `per_datos_guardar` | `…4e2e2ec89400` |
 | `per_ficha` | `…41a20442716a` |
-| `per_lista` | `…39f7b0ca8f5d` |
+| `per_lista` | `…25ce8a124d28` |
 | `per_minimo_guardar` | `…b77cfd835888` |
 | `per_minimos` | `…d4f91d6db24a` |
 | `per_tarifa_guardar` | `…d63fc9e49ff9` |
-| `per_unir` | `…0e9818d661f8` |
-| `per_volver` | `…fa2451c05305` |
+| `per_unir` | `…c3818be034a9` |
+| `per_volver` | `…3c99f1a1c25f` |
 
 ## Pruebas (28-dic)
 
-- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 229 casos (80 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
+- **Postgres 16 local, base con la 324** (`python3 scripts/sql/327_pruebas.py | psql …`): «327-OK 240 casos (85 mutaciones caen)», con la vuelta atrás. Cada pedido va con el
   JWT de una cuenta del rol: salonero, cajero, cocina, encargado, encargado de otro local, encargado sin local, cuenta inactiva y `anon`.
 - **Dos conexiones** (`scripts/sql/327_concurrencia.sh`): el mismo documento o teléfono a la vez entra uno y el otro avisa; dos cuentas a la vez, queda una por confirmar; dos tarifas a la vez,
   entra una; dos bajas pedidas a la vez, queda una; uno confirma y otro rechaza, vale el primero.
@@ -96,8 +97,8 @@ commit;
 
 | Personas | Lista | Ficha | Alta | Aviso de la misma persona | Guardar datos |
 |---|---|---|---|---|---|
-| 30 (staging tiene 28 activas) | 5 ms | 6 ms | 8 ms | 2 ms | 5 ms |
-| 300 | 35 ms | 17 ms | 20 ms | 6 ms | 16 ms |
+| 30 (staging tiene 28 activas) | 6 ms | 11 ms | 14 ms | 2 ms | 11 ms |
+| 300 | 51 ms | 42 ms | 64 ms | 4 ms | 63 ms |
 
 - **No se corrió en staging.** La base local (`local_armar_base.sh`) deja afuera las migraciones que esperan huellas o datos de prod; la guarda de la 327 pasa y no las usa.
 

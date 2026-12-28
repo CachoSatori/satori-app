@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { cambioTxt, colones, compararMinimo, cuentaTxt, errorBaja, errorCuenta, errorDocumento, errorMontos, errorTelefono, faltaTxt, fechaTxt, leerMonto, parecida, partirLista, sumarDias, tarifaTxt, trabajoHasta } from './logica'
 import type { PersonaLista } from './tipos'
 
-const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], acceso_app: null, baja: null, ...x })
+const p = (nombre: string, x: Partial<PersonaLista> = {}): PersonaLista => ({ ficha: 'f', es_mia: false, empleado: nombre, nombre, rol: 'cocina', roles: ['cocina'], activa: true, ingreso: null, salida: null, faltan: [], acceso_app: null, baja: null, ...x })
 /** Un IBAN inventado con el control bien calculado. */
 const iban = (resto: string) => { let r = 0; for (const x of `${resto}CR00`) for (const d of String(parseInt(x, 36))) r = (r * 10 + Number(d)) % 97; return `CR${String(98 - r).padStart(2, '0')}${resto}` }
 

@@ -28,6 +28,8 @@ const api = vi.hoisted(() => ({
   verReasignar: vi.fn(), reasignarProducto: vi.fn(), deshacerReasignacion: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
+const L = vi.hoisted(() => ({ sincronizarLlegadas: vi.fn(async () => ({ ok: true, data: { cambios: 0 } })) }))
+vi.mock('../../shared/api/invLlegadas', () => L)
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 

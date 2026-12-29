@@ -53,6 +53,15 @@ export interface FilaConsumo {
   lugaresHasta: number
   comprasAConfirmar: number
   sinRegla: number
+  /** 336: compras que entraron con la hora de la foto, y las que van por la fecha de la factura. */
+  llegoPorFoto: number
+  llegoSinConfirmar: number
+  /** 336: cantidad que, por la hora de la foto, quedó de este lado de un conteo pero pudo estar ya contada (la foto es un tope). */
+  dudaDesde: number
+  dudaHasta: number
+  /** 336: la factura es de después de un conteo y la foto de antes: la compra pasó al período anterior. */
+  movioDesde: number
+  movioHasta: number
   otrasAreas: Area[]
   /** 304: en este período se contó en las dos áreas; no suma en el total del área. */
   compartido: boolean
@@ -119,6 +128,8 @@ export function parsearConsumo(d: unknown): Consumo {
         faltanDesde: faltas(p.faltan_desde), faltanHasta: faltas(p.faltan_hasta),
         lugaresDesde: num(p.lugares_desde) ?? 0, lugaresHasta: num(p.lugares_hasta) ?? 0,
         comprasAConfirmar: num(p.compras_a_confirmar) ?? 0, sinRegla: num(p.sin_regla) ?? 0,
+        llegoPorFoto: num(p.llego_por_foto) ?? 0, llegoSinConfirmar: num(p.llego_sin_confirmar) ?? 0, dudaDesde: num(p.duda_desde) ?? 0, dudaHasta: num(p.duda_hasta) ?? 0,
+        movioDesde: num(p.movio_desde) ?? 0, movioHasta: num(p.movio_hasta) ?? 0,
         otrasAreas: arr(p.otras_areas).filter((a): a is Area => a === 'barra' || a === 'cocina'), compartido: p.compartido === true,
       }
     }).filter(p => p.producto_id),
@@ -219,6 +230,24 @@ export function marcasFila(f: FilaConsumo): string[] {
   }
   for (const a of f.otrasAreas) m.push(f.compartido ? `compartido con ${NOMBRE_AREA[a]}: el número es de las dos y no suma en el total del área` : `también se cuenta en ${NOMBRE_AREA[a]}`)
   return m
+}
+
+/** 336: cómo se sabe cuándo llegó lo que entró. null = no entró nada, o la base todavía no lo dice. */
+export function textoLlegada(f: Pick<FilaConsumo, 'llegoPorFoto' | 'llegoSinConfirmar'>): string | null {
+  const [foto, sin] = [f.llegoPorFoto, f.llegoSinConfirmar]
+  if (foto + sin === 0) return null
+  if (sin === 0) return 'llegada por la foto'
+  if (foto === 0) return 'llegada sin confirmar'
+  return `llegada: ${foto} por la foto, ${sin} sin confirmar`
+}
+/** 336: lo que la foto cambió de período: pudo estar ya contado (el conteo cayó entre la factura y la foto), o llegó antes que su factura. */
+export function textosDuda(f: Pick<FilaConsumo, 'dudaDesde' | 'dudaHasta' | 'movioDesde' | 'movioHasta'>, numero: (n: number) => string, fechaTexto: (iso: string) => string, desde: string | null, hasta: string | null): string[] {
+  const t: string[] = []
+  if (f.dudaDesde > 0 && desde) t.push(`${numero(f.dudaDesde)} de lo que entró tiene la foto después del conteo del ${fechaTexto(desde)}: pudo estar ya contado ese día`)
+  if (f.dudaHasta > 0 && hasta) t.push(`no se sumó ${numero(f.dudaHasta)}: la foto es de después del conteo del ${fechaTexto(hasta)}; pudo estar ya contado ese día`)
+  if (f.movioHasta > 0 && hasta) t.push(`se sumó ${numero(f.movioHasta)} con factura del ${fechaTexto(hasta)} o después: la foto es de antes de contar`)
+  if (f.movioDesde > 0 && desde) t.push(`no se sumó ${numero(f.movioDesde)} con factura del ${fechaTexto(desde)} o después: la foto es de antes de contar, ya estaba`)
+  return t
 }
 
 /** «₡ 36 000» (sin decimales: es un total de gerencia; el detalle por unidad queda en el costo). null → «—». */

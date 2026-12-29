@@ -39,7 +39,7 @@ import {
   AREA_TEXTO, AREAS, CATEGORIA_TEXTO, CATEGORIAS, costoTexto, UNIDAD_TEXTO, type CostoProducto, type CuentaPl, type ProductoCat, type Unidad,
 } from '../../shared/fe/costos'
 import { aceptarEnFila, claveGrupo, type ItemAceptar, type RenglonFe } from '../../shared/fe/porFactura'
-import { filtrarProductos, lineaDeRegla, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
+import { filtrarProductos, lineaDeRegla, llegadaDe, textoConfirmacion, vistaCompra, type Asociacion, type Destino } from '../../shared/fe/productosAsociaciones'
 import { aConfirmarPorFactor, factorPara, propuestaCompleta, type Propuesta } from '../../shared/fe/sugerencias'
 import { Editor } from './InvPorFactura'
 import { dateCR } from '../../shared/utils'
@@ -167,10 +167,11 @@ function FichaProducto({ p, productos, cuentas, puedeCambiar, catalogo, reasigna
           <div className="vt-sl">Últimas compras</div>
           {det.compras.length === 0 ? <p style={{ opacity: 0.7 }}>Sin compras registradas.</p> : (
             <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Últimas compras del producto">
-              <thead><tr><th>Fecha</th><th>Proveedor</th><th className="r">Factura</th><th className="r">Cantidad</th><th className="r">Costo c/u</th><th>Estado</th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Llegó</th><th>Proveedor</th><th className="r">Factura</th><th className="r">Cantidad</th><th className="r">Costo c/u</th><th>Estado</th></tr></thead>
               <tbody>{det.compras.map(c => (
                 <tr key={c.id} data-compra={c.id} style={c.estado === 'reemplazado' ? { opacity: 0.5, textDecoration: vistaCompra(c).tachada ? 'line-through' : undefined } : undefined}>
                   <td>{c.fecha}</td>
+                  <td data-testid="compra-llegada" style={ENVUELVE}><small>{llegadaDe(c) ?? '—'}</small></td>
                   <td style={ENVUELVE}>{c.proveedor_nombre ?? c.proveedor}{c.origen === 'foto' ? ' · foto' : ''}
                     {vistaCompra(c).etiqueta && <> · <strong>{vistaCompra(c).etiqueta}</strong></>}
                     {vistaCompra(c).nota && <div data-anulada style={{ fontSize: '0.72rem' }}>{vistaCompra(c).nota}</div>}</td>

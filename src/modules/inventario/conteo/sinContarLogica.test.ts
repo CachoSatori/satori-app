@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { armarSinContar, desdeHace, porcentaje, textoSinContar, ultimoAprobado, type Compra, type DatosSinContar } from './sinContarLogica'
 
 const compra = (producto_id: string, cantidad: number, costo_crc: number | null, x: Partial<Compra> = {}): Compra =>
-  ({ producto_id, cantidad, costo_crc, estado: 'vigente', fecha: '2026-12-10', recibido_en: null, ...x })
+  ({ producto_id, cantidad, costo_crc, estado: 'vigente', fecha: '2026-12-10', ...x })
 const prod = (id: string, x = {}) => ({ id, nombre: `Producto ${id}`, unidad: 'kg', area: 'cocina', activo: true, inventariable: true, ...x })
 const datos = (x: Partial<DatosSinContar> = {}): DatosSinContar => ({
   compras: [compra('contado', 10, 100), compra('sin', 2, 50), compra('sin', 1, 50), compra('falta', 4, 100), compra('nuevo', 1, 10)],
@@ -28,9 +28,9 @@ describe('armarSinContar', () => {
     expect(armar({ lugares: [] }).filas.every(f => f.estado === 'sin_lugar')).toBe(true)
     expect(armar({ lugares: [] }).filas.map(f => f.id)).toContain('contado')
   })
-  it('el día es el de Costa Rica: lo recibido a las 23:30 del último día entra; lo del día antes de empezar, no', () => {
-    const r = armarSinContar(datos({ compras: [compra('sin', 1, 5, { recibido_en: '2026-12-23T05:30:00Z' }), compra('falta', 1, 5, { recibido_en: '2026-11-23T05:30:00Z' })] }), '2026-11-23', '2026-12-22')
-    expect(r.filas.map(f => f.id)).toEqual(['sin'])
+  it('es plata: va por la fecha de la factura (el primer y el último día entran), no por cuándo llegó (336)', () => {
+    const r = armarSinContar(datos({ compras: [compra('sin', 1, 5, { fecha: '2026-12-22' }), compra('nuevo', 1, 4, { fecha: '2026-11-23' }), compra('falta', 1, 5, { fecha: '2026-11-22' })] }), '2026-11-23', '2026-12-22')
+    expect(r.filas.map(f => f.id)).toEqual(['sin', 'nuevo'])
   })
   it('a confirmar no suma y se cuenta; sin costo es null, va al final y se cuenta', () => {
     const r = armar({ compras: [compra('sin', 1, null), compra('falta', 1, 5), compra('nuevo', 9, 9, { estado: 'a_confirmar' })] })

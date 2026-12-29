@@ -17,7 +17,6 @@
 //   · Nunca un cero inventado: sin vez pasada, sin número, con un movimiento de un tipo que no se sabe sumar, o con el
 //     producto en más de un lugar del área o en las dos áreas (304; la compra no se reparte), el consumo es «—». «Esperado»
 //     es «—» hasta que haya recetas.
-import { dateCR } from '../../../shared/utils'
 import { numeroTexto, type Area } from './conteoLogica'
 
 const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
@@ -301,18 +300,26 @@ export interface LineaConteo {
   gramos_confirmado: boolean
   fuera_banda: boolean
   fuera_confirmado: boolean
+  /** A qué hora se contó (267). null = no quedó: vale el principio del día. */
+  contado_en: string | null
 }
 export function parsearLineas(d: unknown): LineaConteo[] {
   return arr(d).map(x => {
     const o = obj(x)
     return { producto_id: txt(o.producto_id), cantidad: num(o.cantidad) ?? NaN, gramos_confirmado: o.gramos_confirmado === true,
-      fuera_banda: o.fuera_banda === true, fuera_confirmado: o.fuera_confirmado === true }
+      fuera_banda: o.fuera_banda === true, fuera_confirmado: o.fuera_confirmado === true, contado_en: txtN(o.contado_en) }
   }).filter(l => l.producto_id && Number.isFinite(l.cantidad))
 }
 
 export interface MovimientoFlujo { producto_id: string; cantidad: number; tipo: string; estado: string; fecha: string | null; recibido_en: string | null }
-/** Día CR del movimiento, como inv_stock: el de `recibido_en` si existe; si no, `fecha` de emisión. */
-export const diaMovimiento = (m: Pick<MovimientoFlujo, 'fecha' | 'recibido_en'>): string => (m.recibido_en ? dateCR(m.recibido_en) : (m.fecha ?? ''))
+const inicioDia = (fecha: string, dias = 0): number => Date.parse(`${fecha}T06:00:00Z`) + dias * 86_400_000   // 00:00 de Costa Rica
+/** 336: ¿llegó después de este conteo? La misma regla que inv_stock e inv_consumo_real: con hora de llegada manda la hora en que se
+ *  contó el producto (sin hora, el principio del día; tope, el fin del día siguiente); sin hora de llegada, la fecha de la factura. */
+export function llegoDespues(m: Pick<MovimientoFlujo, 'fecha' | 'recibido_en'>, fecha: string, contadoEn: string | null): boolean {
+  if (!m.recibido_en) return (m.fecha ?? '') >= fecha
+  const momento = Math.max(inicioDia(fecha), Math.min(contadoEn ? Date.parse(contadoEn) : inicioDia(fecha), inicioDia(fecha, 2)))
+  return Date.parse(m.recibido_en) >= momento
+}
 const TIPOS_SUMAN = new Set(['compra', 'nc'])
 
 export interface ProductoRef { id: string; nombre: string; unidad: string }
@@ -367,8 +374,8 @@ export function armarDetalle(a: {
       compras = 0
       for (const m of a.movimientos) {
         if (m.producto_id !== id) continue
-        const dia = diaMovimiento(m)
-        if (!dia || dia < a.fechaPrevia || dia >= a.fecha) continue
+        if (!m.fecha && !m.recibido_en) continue
+        if (!llegoDespues(m, a.fechaPrevia, prev.get(id)?.contado_en ?? null) || llegoDespues(m, a.fecha, l?.contado_en ?? null)) continue
         if (m.estado === 'a_confirmar') { aConfirmar++; continue }
         if (m.estado !== 'vigente') continue
         if (TIPOS_SUMAN.has(m.tipo)) compras += m.cantidad

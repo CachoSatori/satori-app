@@ -68,9 +68,9 @@ export default function RecetarioModule() {
         {tab('alergenos', '🥜 Alérgenos')}
         {esJefe && tab('revisar', '✍️ Por revisar')}
       </div>
-      {role && vista === 'fichas' && <FichasVista rol={role} />}
+      {role && vista === 'fichas' && <FichasVista rol={role} abrir={params.get('ficha')} />}
       {role && vista === 'enviadas' && <EnviadasGerencia perfil={profile?.id ?? null} rol={role} />}
-      {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} />}
+      {role && vista === 'publicar' && <ParaPublicarVista onCantidad={setCuantas} onVerFicha={id => setParams({ ficha: id }, { replace: true })} />}
       {role && profile && vista === 'ingredientes' && <IngredientesVista rol={role} usuario={profile.id} localInicial={params.get('local')} onVolver={local => ir('salud', local)} />}
       {role && profile && (vista === 'salud' || vista === 'venta') && <SaludRecetario vista={vista} rol={role} usuario={profile.id} localInicial={params.get('local')} vistas={DESDE_SALUD} onIr={(v, local) => ir(v as Vista, local)} />}
       {role && vista === 'costos' && <CostosVista />}

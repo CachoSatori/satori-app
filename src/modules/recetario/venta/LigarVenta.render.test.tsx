@@ -15,6 +15,7 @@ const B = vi.hoisted(() => ({
   /** Vínculos con fecha futura: código → desde. */
   futuros: new Map<string, string>(),
   fichas: [] as { id: string; nombre: string; area: string; tipo: string }[],
+  preparaciones: [] as { id: string; nombre: string; area: string; tipo: string }[],
   /** Si está, la lectura de Salud espera a que se resuelva. */
   esperas: [] as Promise<void>[],
   falla: false,
@@ -48,7 +49,7 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
       lotes: [...B.lotes].map(([id, l]) => ({ id, tipo: 'venta', hecho_en: '2026-12-23T10:00:00Z', yo: l.yo, ligados: l.filas.length })),
     }) } },
     leerCandidatos: async () => ({ ok: true, dato: {
-      fichas: B.fichas,
+      fichas: B.fichas, preparaciones: B.preparaciones,
       productos: [{ id: 'px', nombre: 'Gaseosa Ficticia 330 ml', unidad: 'botella', area: 'barra', base: 'ml', contenido: 330 }],
     } }),
     ligarVenta: async (lote: string, _l: string, filas: FilaMandada[]) => {
@@ -124,7 +125,7 @@ beforeEach(() => {
     { codigo: '1', nombre: 'PLATO A', pct: 0.4, vendidos: 10 }, { codigo: '2', nombre: 'PLATO BONITO GRANDE', pct: 0.3, vendidos: 5 },
     { codigo: '3', nombre: 'GASEOSA FICTICIA', pct: 0.2, vendidos: 9 }, { codigo: '4', nombre: 'PERSONAS', pct: 0, vendidos: 99 }, { codigo: '5', nombre: 'ALGO NUEVO', pct: 0.1, vendidos: 1 },
   ]
-  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.antesDeLeer = null; B.tarda = null; olvidarBorradores()
+  B.vinculos.clear(); B.lotes.clear(); B.rechazar.clear(); B.futuros.clear(); B.mandados = []; B.corte = null; B.esperas = []; B.falla = false; B.antesDeLeer = null; B.tarda = null; B.preparaciones = []; olvidarBorradores()
   B.fichas = [{ id: 'fa', nombre: 'Plato A', area: 'cocina', tipo: 'plato' }, { id: 'fb', nombre: 'Plato Bonito', area: 'cocina', tipo: 'plato' }]; B.n = 0; B.deshacer.mockReset()
 })
 afterEach(cleanup)
@@ -773,4 +774,36 @@ it('250 filas: se dibujan y marcar una responde', async () => {
   expect(screen.getAllByTestId(/^fila-/).length).toBe(250)
   fireEvent.click(marca('c249'))
   expect(boton().textContent).toContain('Ligar el marcado')
+})
+
+describe('la ficha existe, pero como preparación', () => {
+  const NO_TIENE = /No tiene ficha: pedirla/
+  beforeEach(() => { B.preparaciones = [{ id: 'fp', nombre: 'Algo Nuevo', area: 'cocina', tipo: 'preparacion' }, { id: 'fq', nombre: 'Salsa Ficticia', area: 'cocina', tipo: 'preparacion' }] })
+  it('lo dice en la fila, en el menú y al buscar, y no ofrece pedir una ficha nueva', async () => {
+    await abrir()
+    expect(screen.getByTestId('fila-5').textContent).toContain('la ficha «Algo Nuevo» está cargada como preparación')
+    expect(marca('5').disabled).toBe(true)   // a una preparación no se liga
+    fireEvent.click(screen.getByRole('button', { name: /: ALGO NUEVO$/ }))
+    expect(screen.getByTestId('es-preparacion').textContent).toBe('Hay una ficha «Algo Nuevo», pero está cargada como preparación: avisá al coordinador para que la pase a plato.')
+    expect(screen.queryByText(NO_TIENE)).toBeNull()
+    fireEvent.click(screen.getByText('Buscar otra ficha…'))
+    fireEvent.change(screen.getByLabelText('Buscar ficha'), { target: { value: 'algo nuevo' } })
+    expect(screen.getByTestId('es-preparacion')).toBeTruthy()
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/pedila/)
+  })
+  it('con otra ficha parecida propuesta también lo dice: la propuesta no es la que tiene ese nombre', async () => {
+    B.preparaciones = [{ id: 'fp', nombre: 'Plato Bonito Grande', area: 'cocina', tipo: 'preparacion' }]
+    await abrir()
+    expect(screen.getByTestId('fila-2').textContent).toMatch(/→ Plato Bonito .*la ficha «Plato Bonito Grande» está cargada como preparación/)
+  })
+  it('otro código: al buscar una preparación dice que está; si no hay nada parecido, sigue ofreciendo pedirla', async () => {
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: 'Otra: PLATO A' }))
+    expect(screen.getByText(NO_TIENE)).toBeTruthy()
+    fireEvent.click(screen.getByText('Buscar otra ficha…'))
+    fireEvent.change(screen.getByLabelText('Buscar ficha'), { target: { value: 'salsa' } })
+    expect(screen.getByRole('dialog').textContent).toContain('Hay una preparación «Salsa Ficticia»: si es esa, avisá al coordinador')
+    fireEvent.change(screen.getByLabelText('Buscar ficha'), { target: { value: 'nada de esto' } })
+    expect(screen.getByRole('dialog').textContent).toContain('Si no existe, volvé y pedila.')
+  })
 })

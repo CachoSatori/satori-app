@@ -21,14 +21,14 @@ import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
 import type { Salud } from '../salud/saludLogica'
 import HojaDecidir from './HojaDecidir'
 import { codigosDe, fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, vistoDe, type Borrador, type Pendiente } from './borrador'
-import { SECCIONES, type Ficha, type Porque, type Producto, type Seccion, type Vendido } from './sugerencias'
+import { comoPreparacion, SECCIONES, type Ficha, type Porque, type Producto, type Seccion, type Vendido } from './sugerencias'
 import {
   AVISO_LOTE, armarFilas, cambiadosDespues, cantidad, decididos, decisionDe, decisionDeFila, decisionTexto, estaMarcada, filaParaLaBase, fraseDeshecho, fraseLigados, huellas, motivoTexto,
   pct, pisados, reconciliar, reubicar, seDanDeBaja, separarCambiados, vendidosSinDecidir, vinculoTexto,
   type Decision, type Eleccion, type Fila, type Lista, type ResultadoLote, type Vinculo, type Vinculos,
 } from './ventaLogica'
 
-interface Datos { salud: Salud; vinculos: Vinculos; filas: Fila[]; visto: ReadonlyMap<string, string>; completa: boolean; fichas: Ficha[]; productos: Producto[] }
+interface Datos { salud: Salud; vinculos: Vinculos; filas: Fila[]; visto: ReadonlyMap<string, string>; completa: boolean; fichas: Ficha[]; preparaciones: Ficha[]; productos: Producto[] }
 interface Aviso { tipo: 'ok' | 'error'; texto: string; deshacer?: string; detalles?: string[]; /** Ya se sabe que entró este lote y solo falta releer la lista. */ faltaReleer?: string }
 
 const TITULO: Record<Seccion, string> = {
@@ -229,6 +229,11 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const yaDecididos = useMemo(() => (datos ? decididos(datos.vinculos)
     .sort((a, b) => Number(b.vale.cambioDeNombre) - Number(a.vale.cambioDeNombre) || nombreDe(a.vale).localeCompare(nombreDe(b.vale), 'es')) : []), [datos])
 
+  const comoPrep = useMemo(() => new Map((datos?.filas ?? []).flatMap(f => {
+    const p = f.s.seccion === 'mismo_nombre' ? null : comoPreparacion(f.v, datos!.preparaciones)
+    return p ? [[f.v.codigo, p.nombre] as const] : []
+  })), [datos])
+
   const elegir = useCallback((codigo: string, e: Eleccion | null) => cambiar(lista, m => { if (e) m.set(codigo, e); else m.delete(codigo) }), [cambiar, lista])
   const abrir = useCallback((codigo: string, paso: 'menu' | 'tal_cual') => setHoja({ codigo, paso }), [])
 
@@ -387,7 +392,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
                   )}
                 </div>
                 <ul className="sal-lista">
-                  {fs.map(f => <FilaVenta key={f.v.codigo} f={f} e={elec.get(f.v.codigo)} bloqueada={ocupado !== null || fijas.has(f.v.codigo)} enDuda={fijas.has(f.v.codigo)} onElegir={elegir} onAbrir={abrir} />)}
+                  {fs.map(f => <FilaVenta key={f.v.codigo} f={f} prep={comoPrep.get(f.v.codigo) ?? null} e={elec.get(f.v.codigo)} bloqueada={ocupado !== null || fijas.has(f.v.codigo)} enDuda={fijas.has(f.v.codigo)} onElegir={elegir} onAbrir={abrir} />)}
                 </ul>
               </section>
             )
@@ -431,7 +436,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       )}
 
       {hoja && enHoja && (
-        <HojaDecidir key={hoja.codigo} v={enHoja} paso={hoja.paso} fichas={d.fichas} productos={d.productos} hoy={d.vinculos.hoy} conFecha={lista === 'decididos'} futuros={futurosDe(hoja.codigo)}
+        <HojaDecidir key={hoja.codigo} v={enHoja} paso={hoja.paso} fichas={d.fichas} preparaciones={d.preparaciones} productos={d.productos} hoy={d.vinculos.hoy} conFecha={lista === 'decididos'} futuros={futurosDe(hoja.codigo)}
           actual={lista === 'sinDecidir' ? decisionDe(filas.find(f => f.v.codigo === hoja.codigo)!, elec.get(hoja.codigo)) : elec.get(hoja.codigo)?.decision ?? null}
           onCerrar={() => setHoja(null)}
           onDecidir={dec => { elegir(hoja.codigo, { marca: true, decision: dec }); setHoja(null) }}
@@ -451,8 +456,8 @@ const nombrador = (d: Datos | null) => {
 type AlElegir = (codigo: string, e: Eleccion | null) => void
 type AlAbrir = (codigo: string, paso: 'menu' | 'tal_cual') => void
 
-const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, enDuda, onElegir, onAbrir }: {
-  f: Fila; e: Eleccion | undefined; bloqueada: boolean; enDuda: boolean; onElegir: AlElegir; onAbrir: AlAbrir
+const FilaVenta = memo(function FilaVenta({ f, prep, e, bloqueada, enDuda, onElegir, onAbrir }: {
+  f: Fila; /** La ficha con ese nombre que está cargada como preparación. */ prep: string | null; e: Eleccion | undefined; bloqueada: boolean; enDuda: boolean; onElegir: AlElegir; onAbrir: AlAbrir
 }) {
   const { v, s } = f
   const dec = decisionDe(f, e)
@@ -471,8 +476,9 @@ const FilaVenta = memo(function FilaVenta({ f, e, bloqueada, enDuda, onElegir, o
         <b>{v.nombre}</b> <span className="sal-gris">{v.codigo} · {cantidad(v.vendidos)} {v.vendidos === 1 ? 'vendido' : 'vendidos'} · {pct(v.pct)}</span>
       </div>
       <div className="lig-propuesta">
-        <span>→ {dec ? decisionTexto(dec) : s.producto ? `¿«${s.producto.nombre}»? Falta decir cuánto lleva` : 'sin ficha: pedila o elegí otra cosa'}
-          {porque && <span className="sal-gris"> ({porque})</span>}</span>
+        <span>→ {dec ? decisionTexto(dec) : s.producto ? `¿«${s.producto.nombre}»? Falta decir cuánto lleva` : prep ? `la ficha «${prep}» está cargada como preparación` : 'sin ficha: pedila o elegí otra cosa'}
+          {porque && <span className="sal-gris"> ({porque})</span>}
+          {prep && (dec || s.producto) && !marcada && <span className="sal-gris"> · la ficha «{prep}» está cargada como preparación</span>}</span>
         {dec && !marcada && <button type="button" className="sal-btn" disabled={bloqueada} aria-label={`Sí: ${v.nombre}`} onClick={aceptar}>Sí</button>}
         {!dec && s.producto && <button type="button" className="sal-btn" disabled={bloqueada} aria-label={`¿Cuánto lleva? ${v.nombre}`} onClick={() => onAbrir(v.codigo, 'tal_cual')}>¿Cuánto lleva?</button>}
         <button type="button" className="sal-btn" disabled={bloqueada} aria-label={`Otra: ${v.nombre}`} onClick={() => onAbrir(v.codigo, 'menu')}>{dec || s.producto ? 'Otra ▾' : 'Decidir ▾'}</button>

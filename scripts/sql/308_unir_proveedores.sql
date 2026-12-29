@@ -34,7 +34,8 @@ begin
   end if;
   -- [4] cinturón: ninguna factura sin resolver puede dejar de avisar. El estado es el del Cruce de compras (fe_conciliacion): la que
   -- quedó conciliada, o con recepción por revisar, dejó de avisar con razón. Tampoco cuenta la de 0 a 2 días de un emisor que no
-  -- conocíamos (A estaba de baja) si B no tiene marca: ya se sabe de quién es y avisa sola a los 3 días
+  -- conocíamos (A estaba de baja) si B no tiene marca: ya se sabe de quién es y avisa sola a los 3 días. La que queda como servicio
+  -- por confirmar cuenta SIEMPRE, también con 0 a 2 días: esa no vuelve a avisar
   v_claims := current_setting('request.jwt.claims', true);
   if auth.uid() is null then   -- el Cruce pide un usuario: se lee como un dueño activo, solo acá
     perform set_config('request.jwt.claims', (select json_build_object('sub', p.id, 'role', 'authenticated')::text from public.profiles p
@@ -51,11 +52,12 @@ begin
     into v_n, v_marca, v_serv
     from unnest(v_antes) z(id) left join c on c.id = z.id
    where not exists (select 1 from public._fe_sueltas_avisan() a2 where a2.comprobante_id = z.id)
-     and (c.id is null or (c.estado in ('espera_recepcion', 'fe_sin_recepcion', 'servicio_por_confirmar') and (c.dias >= 3 or c.marca)));
+     and (c.id is null or (c.estado in ('espera_recepcion', 'fe_sin_recepcion', 'servicio_por_confirmar') and
+                           ((c.dias >= 3 or c.marca) or c.estado = 'servicio_por_confirmar')));
   perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);
   if v_n > 0 then
     raise exception 'UNIR: no se hizo nada. Facturas sin resolver que hoy avisan en «Facturas sueltas» y dejarían de avisar: %. Motivo: %', v_n, concat_ws(' · ',
-      case when v_marca > 0 then v_marca || ' por la marca del que queda: resolverlas primero, o que el dueño le saque la marca o le baje el plazo en su ficha' end,
+      case when v_marca > 0 then v_marca || ' por la marca del que queda: resolverlas primero, o que el dueño le saque la marca o le baje el plazo en su ficha (después de unir la puede volver a poner)' end,
       case when v_serv > 0 then v_serv || ' quedarían como servicio por confirmar, que no avisa: decidir antes en el Cruce de compras si el emisor es de servicios' end,
       case when v_n > v_marca + v_serv then (v_n - v_marca - v_serv) || ' por otro motivo: revisarlas en el Cruce de compras antes de unir' end);
   end if;

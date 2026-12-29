@@ -405,14 +405,16 @@ select pg_temp.r('V4 script en orden: con un aviso frena el disparador; sin avis
 -- X1 → X2, con foto y pago del mismo monto: queda conciliada, une · X3 → X4, con dos fotos que calzan: por revisar, une. Los demás A ya
 -- estaban de baja (sus facturas avisan como «no conocemos al emisor»): X5 (10 días) → X6 (marca 45): aborta · X7 (dos de 10 días, una
 -- calza con foto y pago) → X8 (marca 45): aborta y cuenta 1, en orden e invertido · X9 (1 día) → X10: une · X11 (1 día) → X12 (marca
--- 45): aborta · X13 (3 días) → X14: une y sigue avisando · X15 (10 días, de servicio) → X16: aborta y dice que es por el servicio
-select pg_temp.prov('X' || n, 76 + n) from generate_series(1, 16) n;
-update public.suppliers set cedula = null where id in (select pg_temp.k('X' || n * 2) from generate_series(1, 8) n);
-update public.suppliers set is_active = false where id in (select pg_temp.k('X' || n) from unnest(array[5, 7, 9, 11, 13, 15]) n);
+-- 45): aborta · X13 (3 días) → X14: une y sigue avisando · X15 (10 días, de servicio) → X16: aborta y dice que es por el servicio ·
+-- X17 (1 día, de servicio) → X18: aborta igual (un servicio por confirmar no vuelve a avisar a los 3 días)
+select pg_temp.prov('X' || n, 76 + n) from generate_series(1, 18) n;
+update public.suppliers set cedula = null where id in (select pg_temp.k('X' || n * 2) from generate_series(1, 9) n);
+update public.suppliers set is_active = false where id in (select pg_temp.k('X' || n) from unnest(array[5, 7, 9, 11, 13, 15, 17]) n);
 select pg_temp.fe(k, 76 + e, d, t) from (values ('J1', 1, 10, 5001), ('J3', 3, 5, 5003), ('J5', 5, 10, 5005), ('J7', 7, 10, 5007), ('J7b', 7, 10, 7007),
-  ('J9', 9, 1, 5009), ('J11', 11, 1, 5011), ('J13', 13, 3, 5013), ('J15', 15, 10, 5015)) x(k, e, d, t);
+  ('J9', 9, 1, 5009), ('J11', 11, 1, 5011), ('J13', 13, 3, 5013), ('J15', 15, 10, 5015), ('J17', 17, 1, 5017)) x(k, e, d, t);
 insert into public.fe_lineas (comprobante_id, numero_linea, cabys, detalle, cantidad, unidad, precio_unitario, monto_total, subtotal, impuesto_neto, total_linea)
-values (pg_temp.k('J15'), 1, '8300000000000', 'Servicio de prueba 308', 1, 'Sp', 5015, 5015, 5015, 0, 5015);
+values (pg_temp.k('J15'), 1, '8300000000000', 'Servicio de prueba 308', 1, 'Sp', 5015, 5015, 5015, 0, 5015),
+       (pg_temp.k('J17'), 1, '8300000000000', 'Servicio de prueba 308 (1 día)', 1, 'Sp', 5017, 5017, 5017, 0, 5017);
 select pg_temp.marcar('OW', 'X' || n, true, 45) from unnest(array[6, 8, 12]) n;
 create function pg_temp.recepcion(n integer, prov text, dias integer, total numeric) returns void language plpgsql as $f$   -- pago a `prov` con su foto
 declare i uuid := ('00000000-0000-4000-8307-00000000e' || lpad(n::text, 3, '0'))::uuid;
@@ -429,13 +431,13 @@ create function pg_temp.avisan() returns text language sql as $f$   -- las J que
       where (x ->> 'id')::uuid in (pg_temp.k('J1'), pg_temp.k('J3')))) $f$;
 create function pg_temp.casos4() returns text language sql as $f$
   select concat_ws(' | ', pg_temp.avisan(), pg_temp.script('X1', 'X2'), pg_temp.script('X3', 'X4'), pg_temp.script('X5', 'X6'), pg_temp.script('X7', 'X8'), pg_temp.script('X7', 'X8', 'invertido'),
-    pg_temp.script('X9', 'X10'), pg_temp.script('X11', 'X12'), pg_temp.script('X13', 'X14'), pg_temp.script('X15', 'X16'), pg_temp.avisan()) $f$;
+    pg_temp.script('X9', 'X10'), pg_temp.script('X11', 'X12'), pg_temp.script('X13', 'X14'), pg_temp.script('X15', 'X16'), pg_temp.script('X17', 'X18'), pg_temp.avisan()) $f$;
 create function pg_temp.probar4() returns text language plpgsql as $f$
 begin
   begin raise exception '%', pg_temp.casos4(); exception when others then return sqlerrm; end;
 end $f$;
 create function pg_temp.esperado4() returns text language sql as $f$
-  select 'J1,J11,J13,J15,J3,J5,J7,J7b,J9 espera_recepcion,espera_recepcion | ->- | ->- | UNIR 1 igual | UNIR 1 igual | UNIR 1 igual | ->- | UNIR 1 igual | ->- | UNIR 1 igual | J11,J13,J15,J5,J7,J7b conciliada,para_revisar'::text $f$;
+  select 'J1,J11,J13,J15,J17,J3,J5,J7,J7b,J9 espera_recepcion,espera_recepcion | ->- | ->- | UNIR 1 igual | UNIR 1 igual | UNIR 1 igual | ->- | UNIR 1 igual | ->- | UNIR 1 igual | UNIR 1 igual | J11,J13,J15,J17,J5,J7,J7b conciliada,para_revisar'::text $f$;
 create function pg_temp.mutar_script(p_nombre text, p_de text, p_a text) returns void language plpgsql as $f$
 declare v text;
 begin
@@ -455,7 +457,8 @@ select pg_temp.mutar_script('m26 la de 1 día frena aunque no haya marca', '(c.d
 select pg_temp.mutar_script('m27 la de 1 día no frena aunque la calle la marca', '(c.dias >= 3 or c.marca)', 'c.dias >= 3');
 select pg_temp.mutar_script('m28 no mira el servicio por confirmar', ', ''servicio_por_confirmar'') and', ') and');
 select pg_temp.mutar_script('m29 sin el cinturón', 'if v_n > 0 then', 'if false then');
-select pg_temp.r('Y1 conciliada une · por revisar une · callada por la marca aborta · mezcla aborta y cuenta 1, en orden e invertida · de baja con 1 día une · con marca aborta · 3 días une y avisa · servicio aborta',
+select pg_temp.mutar_script('m30 el servicio de 1 día se pierde', ' or c.estado = ''servicio_por_confirmar''', '');
+select pg_temp.r('Y1 conciliada une · por revisar une · callada por la marca aborta · mezcla aborta y cuenta 1, en orden e invertida · de baja con 1 día une · con marca aborta · 3 días une y avisa · servicio aborta, también el de 1 día',
   a = pg_temp.esperado4() and b = a, b) from pg_temp.probar4() a, lateral (select pg_temp.casos4() b where a is not null) z;
 create function pg_temp.motivo(a text, b text) returns text language plpgsql as $f$   -- el motivo que da el script, tal cual
 begin

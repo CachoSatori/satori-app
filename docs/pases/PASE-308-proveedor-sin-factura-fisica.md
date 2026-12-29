@@ -63,7 +63,8 @@ la lista con avisos que nadie puede resolver con una foto.
     estaba en uno y la foto con el pago en el otro: es lo más común).
   - **Si el que se apaga ya estaba de baja**, sus facturas avisan como «No conocemos al emisor» desde el primer día. Al unir ya se sabe
     de quién son: las de 0 a 2 días se callan y vuelven a avisar a los 3, y eso no frena. Sí frena si el que queda tiene una marca, o si
-    la factura pasa a «servicio por confirmar», que no avisa. El mensaje dice cuál de las dos causas es y qué hacer.
+    la factura pasa a «servicio por confirmar», que no avisa (**también con 0 a 2 días**: esa no vuelve a avisar a los 3). El mensaje dice
+    cuál de las dos causas es y qué hacer; el de la marca aclara que después de unir se puede volver a poner.
   - **El disparador es más estricto que [4]:** con marca en el que queda, frena antes de mover la cédula y cuenta también las que al unir
     quedarían conciliadas. Es del lado seguro: nada cambia y se resuelve como dice el mensaje.
   - **Lo que este control no ve:** mover la cédula a mano a un proveedor marcado también apaga avisos, sin freno ni rastro de cuántos. Pasa
@@ -96,6 +97,8 @@ Función nueva, sin «antes»: `proveedor_sin_factura_fisica_marcar` `e45c5b6fb6
   **29 mutaciones**, vuelta atrás y reaplicación ok; lista 70 ms y resumen 67 ms con 300 facturas. Antes y después, iguales: ledger 307, funciones, disparadores, Caja y
   proveedores. También en Postgres 16 local, en una base sin movimientos de caja. «Sin dueño activo» se probó cambiando el rol que
   busca la función (la base no deja apagar al último dueño).
+- **Ensayo del pase (24-dic, Postgres 16 local, solo el script de unión):** caso nuevo X17 → X18 (proveedor de baja con una factura de servicio de 1 día): con el
+  script anterior se unía y la factura dejaba de avisar para siempre; ahora aborta. **OK, 51 casos**, caen las **30 mutaciones** (m30 nueva). Falta repetirla en staging.
 - **Renumeración:** los cuerpos de la 308 difieren de los probados en staging solo en el número dentro de comentarios y mensajes
   (307 → 308, cambio mecánico); por eso cambiaron las huellas de «después». La lógica es la misma.
 - **P2:** staging con 300 facturas de prueba: lista 70 ms, resumen 64 ms. Prod hoy, con los cuerpos de la 274 (base de comparación,

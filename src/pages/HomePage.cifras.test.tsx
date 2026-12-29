@@ -4,6 +4,7 @@
 // La base simulada FILTRA de verdad (eq, lt, in, orden y límite). Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Paso } from '../shared/fe/comprasInicio'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
 type Fila = Record<string, unknown>
@@ -46,8 +47,8 @@ vi.mock('../shared/api/club', () => ({
   getExcepcionesAbiertas: async () => { if (H.excepciones instanceof Error) throw H.excepciones; return H.excepciones },
   getAlertasInicio: async () => { if (H.alertas instanceof Error) throw H.alertas; return H.alertas },
 }))
-vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
-vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
+// 28-dic: la fila de compras tiene su propia prueba (ComprasInicio.render.test.tsx); acá se lee vacía.
+vi.mock('./leerCompras', async () => { const { hechoDePrueba } = await import('./comprasDePrueba'); return { leerPaso: async (paso: Paso, rol: string) => hechoDePrueba(paso, rol) } })
 vi.mock('./CambiosProveedoresInicio', async () => ({ CambiosProveedoresInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
 
 import HomePage from './HomePage'
@@ -89,7 +90,7 @@ describe('Inicio · los tres números con hoy vacío', () => {
     expect(cifra('venta')).toEqual(['Venta de ayer', fi(500_000), '8 PAX'])
     expect(cifra('propinasDia')).toEqual(['Propinas de ayer', fi(80_000), 'Turnos cerrados · 3 personas'])
     expect(cifra('cajaDia')).toEqual(['Caja de ayer', `+${fi(70_000)}`, 'Turno cerrado'])
-    expect(frase()).toBe('Todo en orden.')
+    expect(frase()).toBe('Nada tuyo pendiente. Lo de otros no se leyó acá.')
   })
   it('si ayer no hubo nada: «del dom 20»', async () => {
     delete H.ventas['2026-12-21']
@@ -168,7 +169,7 @@ describe('Inicio · una sola fila «Club»', () => {
     montar(); await leido()
     expect(club().firstElementChild!.textContent).toBe('Club251›')
     expect(within(lugar()).queryByText(/Club/)).toBeNull()
-    expect(frase()).toBe('Sin pendientes urgentes. Hay 1 tema para ver abajo.')
+    expect(frase()).toBe('Nada urgente hoy. Abajo: 251 avisos del Club.')
     fireEvent.click(club().firstElementChild!)
     expect(within(screen.getByRole('region', { name: 'Para revisar hoy' })).getAllByRole('button')).toHaveLength(1)
     fireEvent.click(within(screen.getByRole('region', { name: 'Excepciones abiertas' })).getByRole('button', { name: /250 excepciones/ }))

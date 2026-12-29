@@ -15,7 +15,8 @@ describe('contrato 307', () => {
   it('nombres y argumentos', async () => {
     await aparatoCierreVer('c', 'barra')
     await aparatoCierreCerrar('c', 'barra', { id: 'i', fecha: '2026-12-28', empleado: 'e', huella: 'h', aMedias: true, confirmar: [] })
-    await cierreEstado('l', 'barra', '2026-12-28'); await cierreReabrir('i', 'motivo'); await cierresPendientes()
+    await cierreEstado('l', 'barra', '2026-12-28'); await cierreReabrir('i', 'motivo')
+    H.rpc.mockResolvedValueOnce({ data: [], error: null }); await cierresPendientes()   // la única que devuelve una lista
     expect(H.rpc.mock.calls).toHaveLength(5)
     for (const [fn, args] of H.rpc.mock.calls) expect([fn, Object.keys(args).sort()]).toEqual([fn, firma(fn)])
   })

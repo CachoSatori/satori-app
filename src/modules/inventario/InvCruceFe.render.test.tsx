@@ -106,7 +106,7 @@ afterEach(() => vi.clearAllMocks())
 
 describe('InvCruceFe', () => {
   it('288: «Deshacer» en el Cruce dice si la factura volvió a «Facturas sueltas» y olvida el número del Inicio', async () => {
-    localStorage.setItem('satori-fe-sueltas-resumen:usuario-x', JSON.stringify({ en: Date.now(), datos: { total: 0 } }))
+    localStorage.setItem('satori-compras-inicio:usuario-x:owner', '{}')
     localStorage.setItem('otra-cosa', '1')
     render(<InvCruceFe rol="owner" />)
     const tarjeta = (await screen.findAllByText(/Proveedor de prueba 4 · fact 1\b/))[0].closest('[data-comprobante]') as HTMLElement
@@ -114,7 +114,7 @@ describe('InvCruceFe', () => {
     await waitFor(() => expect(api.deshacerCruce).toHaveBeenCalledWith('c1'))
     expect(await screen.findByText('Listo: volvió al cruce automático. Volvió a «🧾 Facturas sueltas» (Sin foto, 3 días o más).')).toBeTruthy()
     expect(sueltas.getEstadoSuelta).toHaveBeenCalledWith('c1')
-    expect(localStorage.getItem('satori-fe-sueltas-resumen:usuario-x')).toBeNull()
+    expect(localStorage.getItem('satori-compras-inicio:usuario-x:owner')).toBeNull()
     expect(localStorage.getItem('otra-cosa')).toBe('1')
   })
   it('288: si no queda suelta, o no se puede saber, el aviso de siempre (el deshacer no se pierde)', async () => {

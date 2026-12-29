@@ -268,7 +268,7 @@ export const aparatoRevocar = (id: string) => rpc('inv_aparato_revocar', { p_id:
 // ── Locales visibles (estrictos, D-G28-3: sin local asignado, ninguno) ───────────────────────────────────────────────
 export interface LocalVisible { id: string; nombre: string }
 export async function misLocales(): Promise<Resultado<LocalVisible[]>> {
-  const ids = await rpc('mis_locales_estricto', {}, 'No se pudieron leer tus locales.', d => a(d).map(s).filter(Boolean))
+  const ids = await rpc('mis_locales_estricto', {}, 'No se pudieron leer tus locales.', d => (d as unknown[]).map(s).filter(Boolean))   // sin lista no es «ninguno»: tira y se dice
   if (!ids.ok) return ids
   try {
     const { data } = await sb.from('locations').select('id, name, is_active')

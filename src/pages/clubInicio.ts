@@ -1,9 +1,9 @@
 /**
  * E5: la cuenta de excepciones abiertas del Club que usa el Inicio, guardada 5 minutos en el equipo, con el mismo patrón que
- * las facturas sueltas (`shared/fe/sueltas.ts`). La clave lleva usuario, rol y local. Solo números: los avisos de «Club · Para
+ * la fila de compras (`shared/fe/comprasInicio.ts`). La clave lleva usuario, rol y local. Solo números: los avisos de «Club · Para
  * revisar hoy» traen nombres de personas, así que no se guardan en el equipo y se leen siempre.
  */
-import { MEMORIA_MS } from '../shared/fe/sueltas'
+import { MEMORIA_MS } from '../shared/fe/comprasInicio'
 
 /** `canjes`: los que ya mostraba el bloque del Club al contar (no salen dos veces). `en`: cuándo se contó. */
 export interface CuentaClub { abiertas: number; canjes: number; en: number }

@@ -4,6 +4,7 @@
 // La base está simulada (solo lecturas); los datos son ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-library/react'
+import type { Paso } from '../shared/fe/comprasInicio'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
@@ -20,10 +21,8 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
   const real = await orig<typeof import('../shared/pantallasPausa')>()
   return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
 })
-// Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
-// E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
-vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
-vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))   // Recetario PR 5: su propia prueba
+// 28-dic: la fila de compras tiene su propia prueba (ComprasInicio.render.test.tsx); acá se lee vacía.
+vi.mock('./leerCompras', async () => { const { hechoDePrueba } = await import('./comprasDePrueba'); return { leerPaso: async (paso: Paso, rol: string) => hechoDePrueba(paso, rol) } })
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },
@@ -207,7 +206,7 @@ describe('Inicio · qué pedir hoy (310)', () => {
     role = 'contador'   // sin otras lecturas pesadas detrás en la fila: lo único que falta es esta
     montar()
     await waitFor(() => expect(PEDIR.pedidosDeHoy).toHaveBeenCalled()); await new Promise(r => setTimeout(r, 400))
-    expect(screen.queryByText('Todo en orden.')).toBeNull(); expect(screen.getByText('Revisando el día…')).toBeTruthy()
+    expect(screen.queryByText('Nada tuyo pendiente.')).toBeNull(); expect(screen.getByText('Revisando el día…')).toBeTruthy()
     falla()
     expect(await screen.findByText('No se pudo comprobar a quién toca pedirle hoy.')).toBeTruthy()
   })
@@ -220,8 +219,8 @@ describe('Inicio · qué pedir hoy (310)', () => {
 describe('Inicio (B4)', () => {
   it('owner sin pendientes: «Todo en orden.», Daruma y los 3 números', async () => {
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
-    expect(screen.getByText('Todo en orden')).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
+    expect(screen.getByText('Nada tuyo pendiente')).toBeTruthy()
     for (const t of ['Venta de hoy', 'Propinas del día', 'Caja de hoy']) expect(screen.getByText(t)).toBeTruthy()
     expect(screen.queryByRole('list')).toBeNull()
   })
@@ -236,7 +235,7 @@ describe('Inicio (B4)', () => {
       expect.stringContaining('1 turno abierto'),
       expect.stringContaining('3 por revisar'),
     ])
-    expect(screen.queryByText('Todo en orden')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente')).toBeNull()
   })
 
   it('contador: no carga la alerta de cierres (como en Caja) y ve igual sus pendientes', async () => {
@@ -292,8 +291,8 @@ describe('Inicio · etiqueta «provisorio» en los pendientes de stock (P4, 27-n
 describe('Inicio (B5) · si una lectura falla', () => {
   const FRASE = 'No se pudo comprobar todo — revisá Caja.'
   const sinOrden = () => {
-    expect(screen.queryByText('Todo en orden')).toBeNull()
-    expect(screen.queryByText('Todo en orden.')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente.')).toBeNull()
     expect(document.querySelector('.inicio-en-orden')).toBeNull()
   }
   const avisoACaja = () => {
@@ -373,7 +372,7 @@ describe('Inicio (307) · el jefe no cerró el conteo', () => {
     conteos.falla = true
     montar()
     await waitFor(() => expect(screen.getByText(/No se pudo comprobar todo/)).toBeTruthy())
-    expect(screen.queryByText('Todo en orden.')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente.')).toBeNull()
   })
 })
 
@@ -381,11 +380,11 @@ describe('Inicio (307) · el jefe no cerró el conteo', () => {
 describe('Inicio (B5) · alerta de días sin cierre una vez por sesión', () => {
   it('la segunda visita al Inicio reusa la alerta: no la vuelve a leer', async () => {
     const { unmount } = montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     expect(cierresLecturas).toBe(1)
     unmount()
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     expect(cierresLecturas).toBe(1)
   })
 
@@ -396,7 +395,7 @@ describe('Inicio (B5) · alerta de días sin cierre una vez por sesión', () => 
     unmount()
     cierresFalla = false
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     expect(cierresLecturas).toBe(2)
   })
 
@@ -419,9 +418,9 @@ describe('Inicio (B5) · alerta de días sin cierre una vez por sesión', () => 
     await waitFor(() => expect(screen.getByText('Venta de hoy')).toBeTruthy())
     await new Promise(r => setTimeout(r, 20))
     expect(screen.getByText('Revisando el día…')).toBeTruthy()
-    expect(screen.queryByText('Todo en orden')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente')).toBeNull()
     soltar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
   })
 })
 
@@ -431,24 +430,24 @@ describe('Inicio · Club (pase a producción)', () => {
     clubFalla = true
     montar()
     await waitFor(() => expect(screen.getByText('No se pudo comprobar todo — mirá los avisos de abajo.')).toBeTruthy())
-    expect(screen.queryByText('Todo en orden.')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente.')).toBeNull()
     expect(filaDe('Club').textContent).toContain('sin comprobarReintentar')
   })
   it('owner con 0 excepciones y todo bien: «Todo en orden.»', async () => {
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
   })
   it('owner con excepciones abiertas: sale «Revisar las excepciones del Club»', async () => {
     clubExcepciones = 2
     montar()
     await waitFor(() => expect(screen.getByText('Revisar las excepciones del Club')).toBeTruthy())
-    expect(screen.queryByText('Todo en orden.')).toBeNull()
+    expect(screen.queryByText('Nada tuyo pendiente.')).toBeNull()
   })
   it('contador: la lectura del Club no le afecta (no ve el Club)', async () => {
     role = 'contador'
     clubFalla = true
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
   })
 })
 
@@ -550,7 +549,7 @@ describe('Inicio · Club · Para revisar hoy · locales y duplicados (164)', () 
     clubAlertas = [canje(1, 'local-a')]
     montar()
     await waitFor(() => expect(screen.getByText('1 canje sin código sin resolver')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText('Sin pendientes urgentes. Hay 1 tema para ver abajo.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Abajo: 1 aviso del Club.')).toBeTruthy())
     expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
   })
   it('las demás excepciones siguen: 3 abiertas − 1 canje del bloque = «2 excepciones»', async () => {
@@ -629,12 +628,12 @@ describe('Inicio · «Contraseña» (llave)', () => {
 // Compras P1 (#428, ronda 2): con «📊 Stock» en pausa el Inicio no lee `ingredients`, no avisa stock y una falla de
 // esa tabla no da «no se pudo comprobar todo».
 describe('Inicio · Stock en pausa', () => {
-  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda «Todo en orden.» aunque esa tabla falle', async r => {
+  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda sin pendientes aunque esa tabla falle', async r => {
     pausa.stock = true
     role = r
     tablas.ingredients = { error: { message: 'falló' } }
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(r === 'manager' ? 'Sin pendientes de lo que ya llegó.' : 'Nada tuyo pendiente.')).toBeTruthy())
     expect(lecturas).not.toContain('ingredients')
     expect(screen.queryByText('No se pudo comprobar todo — revisá Caja.')).toBeNull()
     expect(screen.queryByText(/sin stock|stock bajo/)).toBeNull()
@@ -644,7 +643,7 @@ describe('Inicio · Stock en pausa', () => {
     pausa.stock = true
     tablas.ingredients = { data: [{ current_stock: 0, min_stock: 1 }] }
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     expect(screen.queryByText('Reponer lo que se quedó sin stock')).toBeNull()
   })
 })
@@ -658,7 +657,7 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
     antes: '["Alias Uno"]', despues: '["Alias Uno", "Alias Dos"]', por: 'u-cajero', rol: 'cajero', ...o,
   })
   const sinTarjeta = async () => {
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     await new Promise(res => setTimeout(res, 20))
     expect(region()).toBeNull()
   }
@@ -751,7 +750,7 @@ describe('Inicio · Cambios en proveedores (hallazgo 297)', () => {
     tablas.suppliers_bitacora = { data: [fila({})] }
     localStorage.setItem('satori-proveedores-visto-p1', '2026-11-17T15:00:00Z')
     const { rerender } = render(<MemoryRouter><HomePage /></MemoryRouter>)
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Nada tuyo pendiente.')).toBeTruthy())
     await new Promise(res => setTimeout(res, 20))
     expect(region()).toBeNull()
     perfilId = 'p2'

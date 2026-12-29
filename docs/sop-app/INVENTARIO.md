@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **Inicio, una sola fila «Compras, stock y recetas»** (28-dic, sin migración, PR en borrador; manda sobre lo que las líneas de abajo dicen de la tarjeta «🧾 Facturas sueltas» y del renglón «📋 Recetas para publicar» del Inicio): los reemplaza, cuenta cosas y lleva a «Pendientes» (6.1, 6.2 y 6.17). Verificada contra la rama `claude/inicio-una-fila` sobre `claude/compras-pendientes`; `verificado_en_commit` = `c6abfc59` + ese PR.
 > **«Qué pedir hoy», lo primero de Proveedores** (28-dic, sin migración, PR en borrador; manda sobre la línea de abajo): renglón en «Para hacer hoy» del Inicio, activar desde la lista y enlace en «🗂 Ver conteos» (6.15, 6.16 y 6.1). Verificada contra la rama `claude/que-pedir-en-proveedores` sobre la unión de #634, #651 y #663; `verificado_en_commit` = `ddc76460` + ese PR.
 > **«Qué pedir»** (mig 310, PR en borrador con firma): en «🗂 Ver conteos», al lado (6.16, Tarea 7 quater), y «Pedidos» en la ficha del proveedor (6.15, Tarea 3 bis). Verificada contra la rama `claude/que-pedir-pr1` (23/12/2026); `verificado_en_commit` = `5e7fb3c8`.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.

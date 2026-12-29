@@ -1,11 +1,11 @@
 /**
  * E5 (22-dic): las lecturas del Inicio van en orden y las pesadas de a una. Salían todas juntas (la Caja entera, las
- * excepciones del Club y las facturas sueltas) y 1 de cada 4 veces alguna se cortaba por tiempo: el procesador de la base
+ * excepciones del Club y las facturas de compra) y 1 de cada 4 veces alguna se cortaba por tiempo: el procesador de la base
  * tiene pocos núcleos.
  * Lo del día sale siempre en el acto. Las pesadas esperan a que termine y a la anterior, también a la que quedó en vuelo de
  * una visita abandonada (salir de la pantalla no la corta en la base). Lo que no salió de una visita cerrada no se pide.
  */
-export const ORDEN = { pedidos: 0, cierres: 1, club: 2, alertasClub: 3, sueltas: 4, cumples: 5 } as const
+export const ORDEN = { pedidos: 0, cierres: 1, club: 2, alertasClub: 3, vencidas: 4, cumples: 5, compras: 6 } as const
 
 /** Pasado este tiempo la lectura se da por fallada («sin comprobar») y sigue la próxima. La base corta cada consulta a los 8 s. */
 export const TOPE_MS = 45_000
@@ -53,4 +53,15 @@ export function pedirTurno<T>(orden: number, leer: () => Promise<T>): { lectura:
   })
   void correr()
   return { lectura, soltar: () => { espera = espera.filter(t => t !== turno) } }
+}
+
+let livianas: Promise<unknown> = Promise.resolve()
+/** Las que a la base le cuestan casi nada (milisegundos y sin `fe_conciliacion`; se va todo en el viaje): por su propio carril, también de a una, sin esperar a las
+ *  pesadas ni hacerlas esperar. Una pesada nunca va acá. */
+export function pedirLiviana<T>(leer: () => Promise<T>): { lectura: Promise<T>; soltar: () => void } {
+  let suelta = false
+  const lectura = new Promise<T>((ok, ko) => {
+    livianas = livianas.then(() => (suelta ? undefined : conTope(leer).then(ok, ko)))
+  })
+  return { lectura, soltar: () => { suelta = true } }
 }

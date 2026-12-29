@@ -12,8 +12,9 @@ export type { DiaIngesta, ResumenIngesta } from '../fe/resumenIngesta'
 
 const sb = supabase as unknown as SupabaseClient
 
-export async function getResumenIngesta(dias = 14): Promise<{ ok: true; resumen: ResumenIngesta } | { ok: false; error: string }> {
+export async function getResumenIngesta(dias = 14, exige = false): Promise<{ ok: true; resumen: ResumenIngesta } | { ok: false; error: string }> {
   const { data, error } = await sb.rpc('fe_ingesta_resumen', { p_dias: dias })
   if (error) return { ok: false, error: error.code === '42501' ? 'Solo el owner y el contador ven esta pantalla.' : 'No se pudo leer la ingesta.' }
+  if (exige && !Array.isArray((data as { latidos?: unknown } | null)?.latidos)) return { ok: false, error: 'No se pudo leer la ingesta.' }
   return { ok: true, resumen: parsearResumenIngesta(data) }
 }

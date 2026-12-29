@@ -5,6 +5,7 @@
 // Los errores se devuelven con un texto para la pantalla; nunca se inventa un estado.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { conForma } from '../fe/formaLectura'
 import { supabase } from './supabase'
 import { dateCR } from '../utils'
 import { parsearConciliacion, parsearGemelas, parsearPagoExactas, parsearUnionesApp, proveedorDelPagoManda, type ClaseComprobante, type Conciliacion, type CruceAlDia,
@@ -93,6 +94,13 @@ export async function getCruceAlDia(local: string | null = null): Promise<Result
   if (c) return { ok: true, data: c }
   const r = await getConciliacion(local, 120)
   return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map(), errorUnir } } : r
+}
+
+/** El cruce para CONTAR (la fila del Inicio): una sola lectura (264), sin unir ni soltar nada. Sin respuesta de esa función
+ *  no hay cruce a medias: sin los pagos no se puede decir qué factura está sin pagar. */
+export async function getCruceSoloLectura(): Promise<Resultado<Conciliacion>> {
+  return rpc('fe_pago_exactas', { p_local: null, p_con_cruce: true }, 'No se pudo leer el cruce de facturas.', d =>
+    conForma(true, { hoy: 'texto', comprobantes: 'lista', recepciones: 'lista', avisos_locales: 'lista' }, parsearConciliacion)(resultadoDe(d).cruce))
 }
 
 /** Monto de cada pago y las facturas que cubre (vínculos vigentes), para decir si no coinciden. Solo lectura, por RLS (owner,

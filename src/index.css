@@ -581,6 +581,8 @@ html, body, #root {
   color: var(--c-tinta);
   margin: 0;
 }
+/* Lo de abajo, en su renglón: lugar reservado desde el arranque (dos líneas en el teléfono). */
+.inicio-frase-abajo { display: block; min-height: 1.4em; margin-top: 0.3rem; font-family: var(--font-sans); font-weight: 400; font-size: 0.95rem; line-height: 1.4; color: var(--c-gris); }
 
 .inicio-cifras {
   display: grid;
@@ -708,11 +710,13 @@ html, body, #root {
   white-space: nowrap;
   color: var(--c-tinta);
 }
+.inicio-fila-doble { height: 60px; }
+.inicio-fila-sub { display: block; font-size: 0.8rem; line-height: 1.35; color: var(--c-gris); overflow: hidden; text-overflow: ellipsis; }
+.inicio-fila-sub[data-mal] { color: var(--c-laca); }
 button.inicio-fila-linea { cursor: pointer; }
 button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outline-offset: 2px; }
 .inicio-fila-titulo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inicio-fila-dato { font-weight: 600; font-variant-numeric: tabular-nums; }
-.inicio-fila[hidden] { display: none; }
 .inicio-fila-vacia { font-size: 0.85rem; color: var(--c-gris); }
 .inicio-fila-reintentar { font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; }
 .inicio-fila-linea[aria-expanded="true"] .inicio-pendiente-ir { transform: rotate(90deg); }
@@ -759,6 +763,7 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
   .home-main { padding: 1.5rem 1rem; }
   .inicio { gap: 1.5rem; }
   .inicio-frase { font-size: 1.6rem; min-height: 2.4em; }
+  .inicio-frase-abajo { min-height: 2.8em; }
   .inicio-lugar-hoy { height: calc(1.9rem + var(--renglones, 2) * 3.95rem); }
   .inicio-cifras { grid-template-columns: 1fr; }
   /* `start` y no `baseline`: con baseline, Safari deja la columna del monto en el ancho del «…» de la carga y lo corta (23-dic). */

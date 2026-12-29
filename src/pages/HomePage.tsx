@@ -12,7 +12,7 @@ import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
 import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
-import { calcularPendientes, fraseInicio, rutaClubExcepciones, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
+import { calcularPendientes, partesFrase, rutaClubExcepciones, SOLO_LO_SUYO, tituloEnOrden, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
@@ -26,8 +26,8 @@ import { guardarCuentaClub, leerCuentaClub } from './clubInicio'
 import { FilaInicio, type AvisarTarjeta, type ResumenTarjeta } from './FilaInicio'
 import { LugarInicio } from './LugarInicio'
 import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
-import { veSueltas } from '../shared/fe/sueltas'
-import { vePublicar } from './recetasParaPublicar'
+import { veCompras } from '../shared/fe/comprasInicio'
+import { detalleTarjeta } from '../shared/fe/sueltas'
 import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../shared/api/invQuePedir'
 import { leerCopiado, vePedidos } from '../modules/inventario/conteo/quePedirLogica'
 import { ConfirmarMandado } from '../modules/inventario/conteo/ConfirmarMandado'
@@ -38,8 +38,8 @@ import type { AlertaInicio } from '../shared/api/club'
 import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
 import { CambiosProveedoresInicio } from './CambiosProveedoresInicio'
-import { FacturasSueltasInicio } from './FacturasSueltasInicio'
-import { RecetasParaPublicarInicio } from './RecetasParaPublicarInicio'
+import { ComprasInicio, RUTA_DE_OTROS } from './ComprasInicio'
+import { useComprasInicio } from './useComprasInicio'
 
 // La lista de módulos vive en `shared/layout/modulos.ts`: es la misma fuente del menú global (B3).
 
@@ -249,7 +249,7 @@ const ROLE_LANDING: Partial<Record<UserRole, string>> = {
 
 // ── Main component ─────────────────────────────────────────────
 /** Las tarjetas de abajo de «Para hacer hoy», con quién ve cada una. */
-type Tarjeta = 'proveedores' | 'sueltas' | 'recetas' | 'club' | 'cumples'
+type Tarjeta = 'compras' | 'proveedores' | 'club' | 'cumples'
 /** Los números de hoy que todavía no tienen datos (y se leyeron bien): esos muestran el último día que los tiene. */
 function sinDatosHoy(s: HomeStatus): Cifra[] {
   const vacia: Record<Cifra, boolean> = { venta: !(s.ventaNeta > 0 || s.ventaPax > 0), propinasDia: !hayPropinas(s.propinas), cajaDia: !hayCaja(s.caja) }
@@ -404,9 +404,8 @@ function Inicio() {
   // Lo que dice cada tarjeta. La que todavía no avisó cuenta como «cargando»: nunca se la da por buena.
   const [avisaron, setAvisaron] = useState<Partial<Record<Tarjeta, ResumenTarjeta>>>({})
   const avisar = useMemo(() => {
-    const de = (t: Tarjeta): AvisarTarjeta => (estado, texto, rojas, detalle, rojasSinPago) =>
-      setAvisaron(a => ({ ...a, [t]: { estado, texto, rojas, detalle, rojasSinPago } }))
-    return { proveedores: de('proveedores'), sueltas: de('sueltas'), recetas: de('recetas'), cumples: de('cumples') }
+    const de = (t: Tarjeta): AvisarTarjeta => (estado, texto) => setAvisaron(a => ({ ...a, [t]: { estado, texto } }))
+    return { proveedores: de('proveedores'), cumples: de('cumples') }
   }, [])
   const horaClub = cuentaClub && cuentaClub !== 'fallo' && cuentaClub.en !== null ? horaCR(cuentaClub.en) : null
   // Una sola fila «Club»: los avisos de hoy más las excepciones abiertas (sin contar dos veces los canjes).
@@ -417,36 +416,46 @@ function Inicio() {
     if (total > 0) return { estado: 'hay', texto: String(total), incompleta }
     return incompleta ? { estado: 'fallo' } : { estado: 'nada', nota: horaClub ? `cuenta de las ${horaClub}` : undefined }
   }
-  const resumenDe = (t: Tarjeta): ResumenTarjeta => (t === 'club' ? resumenClub() : avisaron[t] ?? { estado: 'cargando' })
+  // Compras, stock y recetas (28-dic): una sola fila. Se lee al final, de a una, y lo demás no la espera.
+  const { compras, reintentar: releerCompras } = useComprasInicio(role, usuario, !mustLand, regreso)
+  const resumenCompras: ResumenTarjeta = { estado: compras.estado, texto: compras.texto, sub: compras.sub, subMal: compras.subMal, abrible: true, incompleta: compras.incompleta }
+  const resumenDe = (t: Tarjeta): ResumenTarjeta => (t === 'compras' ? resumenCompras : t === 'club' ? resumenClub() : avisaron[t] ?? { estado: 'cargando' })
   // «Reintentar»: la tarjeta se monta de nuevo y vuelve a leer (con su turno).
   const [vueltas, setVueltas] = useState<Partial<Record<Tarjeta, number>>>({})
   const reintentar = (t: Tarjeta) => () => {
+    if (t === 'compras') { releerCompras(); return }
     if (t === 'club') { setClubAlertas(null); setCuentaClub(null); setVueltaClub(v => v + 1); return }
     setAvisaron(a => ({ ...a, [t]: { estado: 'cargando' } }))
     setVueltas(v => ({ ...v, [t]: (v[t] ?? 0) + 1 }))
   }
   const tarjetas: Tarjeta[] = [
-    ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(veSueltas(role) ? ['sueltas' as const] : []),
-    ...(vePublicar(role) ? ['recetas' as const] : []), ...(gestionaClub ? ['club' as const, 'cumples' as const] : []),
+    ...(veCompras(role) ? ['compras' as const] : []), ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(gestionaClub ? ['club' as const, 'cumples' as const] : []),
   ]
-  const falta = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || (vePedir && pedidos === null) || tarjetas.some(t => resumenDe(t).estado === 'cargando')
+  const faltaLoDemas = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || (vePedir && pedidos === null) || compras.faltanVencidas || tarjetas.some(t => t !== 'compras' && resumenDe(t).estado === 'cargando')
+  const falta = faltaLoDemas || (veCompras(role) && compras.estado === 'cargando')
   // El Inicio terminó de leerse por primera vez: ahí se ajusta todo junto, una sola vez.
   const [listo, setListo] = useState(false)
-  if (!falta && !listo) setListo(true)
-  // Lo rojo de «Facturas sueltas» va en «Para hacer hoy»: la fila no lo repite. Hasta terminar de leer conserva su lugar.
-  const sueltas = avisaron.sueltas
-  const sueltasEnRojo = sueltas?.estado === 'hay' && !!sueltas.rojas
-  const deAbajo = tarjetas.filter(t => !(t === 'sueltas' && sueltasEnRojo)).map(resumenDe)
-  const filas: FilasInicio = { temas: deAbajo.filter(r => r.estado === 'hay').length,
-                               fallo: deAbajo.some(r => r.estado === 'fallo' || r.incompleta) }
+  if (!faltaLoDemas && !listo) setListo(true)
+  // La frase cuenta cosas, no filas: cada una dice cuántas tiene.
+  const enFrase = (t: Tarjeta): string[] => {
+    const r = resumenDe(t)
+    if (r.estado !== 'hay') return []
+    const con = (uno: string, varios: string) => [`${r.texto} ${r.texto === '1' ? uno : varios}`]
+    return t === 'compras' ? compras.frase : t === 'proveedores' ? con('cambio en proveedores', 'cambios en proveedores')
+      : t === 'club' ? con('aviso del Club', 'avisos del Club') : ['cumpleaños de socios']
+  }
+  const deAbajo = tarjetas.map(resumenDe)
+  const filas: FilasInicio = { abajo: falta ? [] : tarjetas.flatMap(enFrase), fallo: deAbajo.some(r => r.estado === 'fallo' || (r.estado === 'hay' && r.incompleta)),
+                               faltaCompras: !faltaLoDemas && falta, soloLoQueLlego: compras.ingesta === 'no-la-ve' && veCompras(role), soloLoSuyo: veCompras(role), vencidas: compras.vencida }
 
   const pendientes = useMemo<Pendiente[] | null>(() => {
     if (!isManager) return null
     const visibles = new Set(modulosPara(role).map(m => m.id))
     // Falló todo `fetchHomeStatus`: no hay señales; solo el aviso «sin comprobar».
     const esLunes = new Date(todayCR() + 'T12:00:00').getDay() === 1
-    const viejas = sueltas?.estado === 'hay' && sueltas.rojas ? sueltas.rojas : 0
-    const sueltasViejas = viejas > 0 ? { viejas, sinPago: sueltas?.rojasSinPago ?? 0, total: sueltas?.texto ?? '', detalle: sueltas?.detalle ?? '' } : null
+    // Lo que nadie resolvió: al dueño le sale en rojo acá, sin abrir nada.
+    const x = compras.sueltas
+    const sueltasViejas = x && x.viejas > 0 ? { viejas: x.viejas, sinPago: x.viejas_sin_pago, total: String(x.total), detalle: [detalleTarjeta(x), compras.sueltasDe && `leído ${compras.sueltasDe}, no se pudo releer`].filter(Boolean).join(' · ') } : null
     if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas, pedidos: pedir }, visibles)
     if (!status) return null
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
@@ -470,7 +479,7 @@ function Inicio() {
       sueltasViejas,
       pedidos:       pedir,
     }, visibles)
-  }, [status, statusFallo, alerta, isManager, role, pasado, sueltas, pedir])
+  }, [status, statusFallo, alerta, isManager, role, pasado, compras.sueltas, compras.sueltasDe, pedir])
 
   // «Para hacer hoy» reserva los renglones de la última vez en este aparato.
   const [reserva] = useState(() => leerRenglones(usuario))
@@ -511,7 +520,7 @@ function Inicio() {
               status={status}
               statusFallo={statusFallo}
               alertaCargando={alertaCargando}
-              falta={falta}
+              falta={faltaLoDemas}
               filas={filas}
               pasado={pasado}
               reserva={reserva}
@@ -524,23 +533,25 @@ function Inicio() {
 
           {/* E5: una fila pareja por tarjeta, desde el arranque (FilaInicio): al llegar el dato no se corre nada. */}
           {tarjetas.length > 0 && <div className="inicio-filas">
+            {/* 28-dic: facturas, precios y recetas por resolver, en una sola fila que lleva a «Pendientes» (owner, contador y manager) */}
+            {veCompras(role) && (
+              <FilaInicio id="compras" titulo="Compras, stock y recetas" resumen={resumenCompras} onReintentar={releerCompras}>
+                <ComprasInicio compras={compras} onIr={path => navigate(path)} onReintentar={releerCompras} />
+              </FilaInicio>
+            )}
+            {veCompras(role) && (
+              <div className="inicio-fila" data-otros>
+                <button type="button" className="inicio-fila-linea" onClick={() => navigate(RUTA_DE_OTROS)}>
+                  <span className="inicio-fila-titulo">A cargo de otros</span>
+                  <span className="inicio-fila-vacia">ver en «Pendientes»</span>
+                  <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
+                </button>
+              </div>
+            )}
             {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador) */}
             {veCambiosProveedores(role) && (
               <FilaInicio id="proveedores" titulo="Cambios en proveedores" resumen={resumenDe('proveedores')} onReintentar={reintentar('proveedores')}>
                 <CambiosProveedoresInicio key={vueltas.proveedores} rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={avisar.proveedores} />
-              </FilaInicio>
-            )}
-            {/* Mig 274: facturas electrónicas sueltas (owner, contador y manager de su local) */}
-            {veSueltas(role) && (
-              <FilaInicio id="sueltas" titulo="Facturas sueltas" oculta={listo && sueltasEnRojo}
-                resumen={sueltasEnRojo ? { estado: 'cargando' } : resumenDe('sueltas')} onReintentar={reintentar('sueltas')}>
-                <FacturasSueltasInicio key={vueltas.sueltas} rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={avisar.sueltas} />
-              </FilaInicio>
-            )}
-            {/* Recetario PR 5 (mig 292): recetas que mandaron los jefes, para publicar (owner y contador) */}
-            {vePublicar(role) && (
-              <FilaInicio id="recetas" titulo="Recetas para publicar" resumen={resumenDe('recetas')} onReintentar={reintentar('recetas')}>
-                <RecetasParaPublicarInicio key={vueltas.recetas} rol={role} usuario={usuario} onIr={path => navigate(path)} onEstado={avisar.recetas} />
               </FilaInicio>
             )}
             {/* 164: avisos del Club con umbral y excepciones abiertas, juntos y separados adentro (owner y manager) */}
@@ -595,7 +606,7 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
   statusFallo:    boolean
   /** La alerta de días sin cierre todavía no llegó: no se puede decir «Todo en orden». */
   alertaCargando: boolean
-  /** Falta leer algo del Inicio (también una tarjeta de abajo): tampoco. */
+  /** Falta leer algo del Inicio (también una tarjeta de abajo; la de compras, en `filas.faltaCompras`): tampoco. */
   falta:          boolean
   /** Las filas de abajo: con contenido o «sin comprobar», tampoco. */
   filas:          FilasInicio
@@ -611,8 +622,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
 }) {
   const cargando = !pendientes
   const falta = (l: Lectura) => statusFallo || !!status?.fallas.includes(l) || (l !== 'meta' && pasado?.[l as Cifra] === 'fallo')
-  const frase = statusFallo ? 'No se pudo cargar el día.'
-    : cargando || (faltaLeer && pendientes.length === 0) ? 'Revisando el día…' : fraseInicio(pendientes, filas)
+  const frase = statusFallo ? { hoy: 'No se pudo cargar el día.', abajo: '' }
+    : cargando || (faltaLeer && pendientes.length === 0) ? { hoy: 'Revisando el día…', abajo: '' } : partesFrase(pendientes, filas)
   // Los tres números. Orden: «sin comprobar» si algo de eso no se leyó (nunca el dato viejo como si fuera de hoy); hoy, si hoy
   // ya tiene datos; el último día con datos, rotulado; y si no hay ninguno, «—».
   const hoy = todayCR()
@@ -641,7 +652,9 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
   return (
     <>
       <p className="inicio-frase" aria-live="polite">
-        {frase}
+        {frase.hoy}
+        {/* Su renglón está desde el arranque: al llegar el dato no se corre nada. */}
+        <span className="inicio-frase-abajo">{frase.abajo && ` ${frase.abajo}`}</span>
       </p>
 
       <dl className="inicio-cifras">
@@ -669,7 +682,7 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
           <p className="inicio-vacio">Cargando…</p>
         ) : pendientes.length === 0 && filas.fallo ? (
           <p className="inicio-vacio"><span className="pildora pildora-pendiente">sin comprobar</span> Falta comprobar un aviso de abajo.</p>
-        ) : pendientes.length === 0 && filas.temas > 0 && !statusFallo ? (
+        ) : pendientes.length === 0 && (filas.abajo.length > 0 || filas.faltaCompras) && !statusFallo ? (
           <div className="inicio-en-orden">
             <p className="inicio-vacio">Nada en esta lista. Mirá las filas de abajo.</p>
           </div>
@@ -677,8 +690,8 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
           <div className="inicio-en-orden">
             <img src={`${import.meta.env.BASE_URL}marca/daruma.png`} alt="" width={44} height={48} />
             <div>
-              <p className="inicio-en-orden-titulo">Todo en orden</p>
-              <p className="inicio-vacio">No hay nada pendiente en tus módulos.</p>
+              <p className="inicio-en-orden-titulo">{tituloEnOrden(filas)}</p>
+              <p className="inicio-vacio">{filas.soloLoSuyo ? SOLO_LO_SUYO : 'No hay nada pendiente en tus módulos.'}</p>
             </div>
           </div>
         ) : (

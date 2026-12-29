@@ -18,25 +18,37 @@ const ids = (s: Partial<SenalesInicio>, role = 'owner') =>
 describe('B4 · Para hacer hoy', () => {
   it('la frase dice cuántas cosas hay para resolver: el mismo número de la lista, sin contar rojos aparte', () => {
     const de = (x: Partial<SenalesInicio>) => calcularPendientes({ ...TRANQUILO, ...x }, visibles('owner'))
-    const nada = { temas: 0, fallo: false }, tres = de({ pendingCount: 1, diasSinCierre: 2, turnosViejos: 1 })
+    const nada = { abajo: [], fallo: false }, tres = de({ pendingCount: 1, diasSinCierre: 2, turnosViejos: 1 })
     expect(tres).toHaveLength(3)
     expect(fraseInicio(tres, nada)).toBe('Hay 3 cosas para resolver hoy.')
-    expect(fraseInicio(tres, { temas: 4, fallo: false })).toBe('Hay 3 cosas para resolver hoy.')
+    expect(fraseInicio(tres, { abajo: ['8 cosas en compras, stock y recetas'], fallo: false })).toBe('Hay 3 cosas para resolver hoy. Abajo: 8 cosas en compras, stock y recetas.')
     expect(fraseInicio(de({ pendingCount: 1 }), nada)).toBe('Hay una cosa para resolver hoy.')
     expect(fraseInicio([], nada)).toBe('Todo en orden.')
-    expect(fraseInicio([], { temas: 2, fallo: false })).toBe('Sin pendientes urgentes. Hay 2 temas para ver abajo.')
+    expect(fraseInicio([], { abajo: ['17 cosas en compras, stock y recetas', '2 cambios en proveedores'], fallo: false })).toBe('Nada urgente hoy. Abajo: 17 cosas en compras, stock y recetas y 2 cambios en proveedores.')
+    expect(fraseInicio([], { abajo: ['a', 'b', 'c'], fallo: false })).toBe('Nada urgente hoy. Abajo: a, b y c.')
+  })
+  it('sin leer compras, o si el rol no puede saber si las facturas entran, nunca «Todo en orden.»', () => {
+    expect(fraseInicio([], { abajo: [], fallo: false, faltaCompras: true })).toBe('Nada urgente hoy. Falta leer compras, stock y recetas.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoQueLlego: true })).toBe('Sin pendientes de lo que ya llegó.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true })).toBe('Nada tuyo pendiente. Lo de otros no se leyó acá.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true, vencidas: null, faltaCompras: true })).toBe('Revisando el día… Falta leer compras, stock y recetas.')
+  })
+  it('con facturas vencidas nunca «Nada urgente hoy», aunque además falte algo', () => {
+    const v = { abajo: ['20 facturas en plazo, la más vieja de 25 días'], vencidas: true }
+    expect(fraseInicio([], { ...v, fallo: false })).toBe('Hay facturas sin foto ni pago hace más de 7 días. Abajo: 20 facturas en plazo, la más vieja de 25 días.')
+    expect(fraseInicio([], { ...v, abajo: [], fallo: true })).toBe('Hay facturas sin foto ni pago hace más de 7 días, y algo sin comprobar.')
   })
   it('algo sin leer se dice siempre, también con pendientes', () => {
     const de = (x: Partial<SenalesInicio>) => calcularPendientes({ ...TRANQUILO, ...x }, visibles('owner'))
-    const fallo = { temas: 0, fallo: true }
+    const fallo = { abajo: [], fallo: true }
     expect(fraseInicio([], fallo)).toBe('No se pudo comprobar todo — mirá los avisos de abajo.')
     expect(fraseInicio(de({ pendingCount: 1, diasSinCierre: 1 }), fallo)).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
     const p = de({ pendingCount: 1, sinComprobar: ['caja'] })
     expect(p).toHaveLength(2)
-    for (const f of [fallo, { temas: 0, fallo: false }]) expect(fraseInicio(p, f)).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
+    for (const f of [fallo, { abajo: [], fallo: false }]) expect(fraseInicio(p, f)).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
   })
-  it('facturas sueltas de más de 7 días: en rojo en la lista, con su total, para quien las ve', () => {
-    const p = calcularPendientes({ ...TRANQUILO, pendingCount: 1, sueltasViejas: { viejas: 12, total: '19', detalle: '19 sin foto' } }, visibles('contador'))
+  it('facturas sueltas de más de 7 días: en rojo en la lista, con su total, para el dueño', () => {
+    const p = calcularPendientes({ ...TRANQUILO, pendingCount: 1, sueltasViejas: { viejas: 12, total: '19', detalle: '19 sin foto' } }, visibles('owner'))
     expect(p.map(x => [x.id, x.tono, x.estado, x.path])).toEqual([
       ['sueltas-viejas', 'malo', '12 de más de 7 días', '/facturas-sueltas'], ['movimientos', 'pendiente', '1 por revisar', '/caja?vista=pendientes']])
     expect(p[0].detalle).toBe('19 en total: 19 sin foto')
@@ -73,8 +85,8 @@ describe('B4 · Para hacer hoy', () => {
       ['Pedido de Nueve: copiado a las 10:15 · ¿lo mandaste?', 'sin confirmar', '/proveedores?local=l-1&pedir=s9', { local: 'l-1', proveedor: 's9' }]])
     const f = calcularPendientes({ ...TRANQUILO, pedidos: 'fallo' }, visibles('contador'))
     expect(f.map(x => [x.estado, x.path])).toEqual([['sin comprobar', '/proveedores']])
-    expect(fraseInicio(f, { temas: 0, fallo: false })).toBe('No se pudo comprobar a quién toca pedirle hoy.')
-    expect(fraseInicio(calcularPendientes({ ...TRANQUILO, pendingCount: 1, pedidos: 'fallo' }, visibles('owner')), { temas: 0, fallo: true })).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
+    expect(fraseInicio(f, { abajo: [], fallo: false })).toBe('No se pudo comprobar a quién toca pedirle hoy.')
+    expect(fraseInicio(calcularPendientes({ ...TRANQUILO, pendingCount: 1, pedidos: 'fallo' }, visibles('owner')), { abajo: [], fallo: true })).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
     expect(ids({ pedidos: [l] }, 'cajero')).toEqual([])
   })
   it('sin señales no hay pendientes y la frase es «Todo en orden.»', () => {

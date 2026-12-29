@@ -1,10 +1,8 @@
-// Mig 274 — lógica pura del aviso de facturas sueltas: lectura sin inventar, textos, grupos, «Otro» con nota y la memoria
-// de 5 minutos de la tarjeta. Datos ficticios.
-// @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest'
-import { agrupar, claveMemoria, detalleTarjeta, filaRoja, grupoDe, leerSuelta, textoSinPapel, TITULO_GRUPO, errorDescarte, guardarMemoria, leerLista, leerMemoria, leerResumen, MEMORIA_MS,
-  leerEstadoSuelta, olvidarMemoria, olvidarMemoriaSueltas, tarjetaRoja, tarjetaVisible, TEXTO_DESHACER_CRUCE, textoDeshacerCruce, textoHace,
-  textoMasTarde, textoPospuesta, textoTotal, TITULO_CASO, veSueltas, type Suelta } from './sueltas'
+// Mig 274 — lógica pura del aviso de facturas sueltas: lectura sin inventar, textos, grupos y «Otro» con nota. Datos ficticios.
+import { describe, expect, it } from 'vitest'
+import { agrupar, detalleTarjeta, filaRoja, grupoDe, leerSuelta, textoSinPapel, TITULO_GRUPO, errorDescarte, leerLista, leerResumen,
+  leerEstadoSuelta, TEXTO_DESHACER_CRUCE, textoDeshacerCruce, textoHace,
+  textoMasTarde, textoPospuesta, textoTotal, TITULO_CASO, type Suelta } from './sueltas'
 
 const s = (id: string, caso: Suelta['caso'], dias: number): Suelta => ({
   id, caso, emisor_nombre: 'Emisor ficticio', emisor_cedula: '3101000999', consecutivo: '0001', clave_fin: '0000000001',
@@ -12,8 +10,6 @@ const s = (id: string, caso: Suelta['caso'], dias: number): Suelta => ({
   sin_papel: false, dias_aviso: null,
 })
 const sp = (id: string, dias: number, aviso: number): Suelta => ({ ...s(id, 'sin_foto', dias), sin_papel: true, dias_aviso: aviso })
-
-afterEach(() => localStorage.clear())
 
 describe('274 · lectura', () => {
   it('lee la lista y descarta filas sin id o con un caso desconocido; lo que no es número no se inventa', () => {
@@ -33,21 +29,6 @@ describe('274 · lectura', () => {
     expect(leerResumen({ total: 3, sin_foto: 2, emisor: 1, viejas: 1, locales: [{ location_id: 'local-a', total: 3 }, { total: 9 }] }))
       .toEqual({ total: 3, sin_foto: 2, sin_pago: 0, emisor: 1, viejas: 1, viejas_sin_pago: 0, locales: [{ location_id: 'local-a', total: 3, sin_foto: 0, sin_pago: 0, emisor: 0, viejas: 0 }] })
     expect(leerResumen(undefined).total).toBe(0)
-  })
-})
-
-describe('274 · tarjeta', () => {
-  it('con 0 no se dibuja; con más de 7 días va en rojo; el detalle no dice lo que da 0', () => {
-    expect(tarjetaVisible(leerResumen({ total: 0 }))).toBe(false)
-    expect(tarjetaVisible(null)).toBe(false)
-    expect(tarjetaVisible(leerResumen({ total: 1, sin_foto: 1 }))).toBe(true)
-    expect(tarjetaRoja(leerResumen({ total: 2, viejas: 1 }))).toBe(true)
-    expect(tarjetaRoja(leerResumen({ total: 2, viejas: 0 }))).toBe(false)
-    expect(detalleTarjeta({ sin_foto: 2, emisor: 1 })).toBe('2 sin foto · 1 de un emisor que no conocemos')
-    expect(detalleTarjeta({ sin_foto: 0, emisor: 3 })).toBe('3 de un emisor que no conocemos')
-  })
-  it('la ven owner, contador y manager; el cajero no', () => {
-    expect(['owner', 'contador', 'manager', 'cajero', 'salonero'].filter(veSueltas)).toEqual(['owner', 'contador', 'manager'])
   })
 })
 
@@ -80,25 +61,6 @@ describe('274 · filas y textos', () => {
   })
 })
 
-describe('274 · memoria de 5 minutos', () => {
-  const datos = leerResumen({ total: 2, sin_foto: 2 })
-  it('vale menos de 5 minutos, por usuario', () => {
-    guardarMemoria('u1', 1_000_000, datos)
-    expect(leerMemoria('u1', 1_000_000 + MEMORIA_MS - 1)?.total).toBe(2)
-    expect(leerMemoria('u1', 1_000_000 + MEMORIA_MS)).toBeNull()
-    expect(leerMemoria('u2', 1_000_001)).toBeNull()
-  })
-  it('un reloj que vuelve atrás o una memoria rota no valen; olvidar la borra', () => {
-    guardarMemoria('u1', 1_000_000, datos)
-    expect(leerMemoria('u1', 999_000)).toBeNull()
-    localStorage.setItem(claveMemoria('u1'), '{roto')
-    expect(leerMemoria('u1', 1_000_000)).toBeNull()
-    guardarMemoria('u1', 1_000_000, datos)
-    olvidarMemoria('u1')
-    expect(leerMemoria('u1', 1_000_001)).toBeNull()
-  })
-})
-
 describe('288 · fase 2', () => {
   it('el grupo «sin foto» dice «3 días o más» (decisión del dueño 19-dic, la regla es ≥ 3) (no «hace 3 días», que se leía como la fecha exacta)', () => {
     expect(TITULO_CASO.sin_foto).toBe('Sin foto, 3 días o más')
@@ -117,15 +79,6 @@ describe('288 · fase 2', () => {
       .toBe('Listo: volvió al cruce automático. En «🧾 Facturas sueltas» está con «Más tarde» hasta el 22 Dic 2026.')
     expect(textoDeshacerCruce({ suelta: false, caso: null, pospuesta_hasta: null })).toBe(TEXTO_DESHACER_CRUCE)
     expect(textoDeshacerCruce(null)).toBe(TEXTO_DESHACER_CRUCE)
-  })
-  it('olvidar desde el Cruce borra el número guardado de cualquier usuario del equipo, y nada más', () => {
-    guardarMemoria('u1', 1_000_000, leerResumen({ total: 1 }))
-    guardarMemoria('u2', 1_000_000, leerResumen({ total: 2 }))
-    localStorage.setItem('otra-clave', 'x')
-    olvidarMemoriaSueltas()
-    expect(leerMemoria('u1', 1_000_001)).toBeNull()
-    expect(leerMemoria('u2', 1_000_001)).toBeNull()
-    expect(localStorage.getItem('otra-clave')).toBe('x')
   })
 })
 
@@ -149,7 +102,7 @@ describe('308 · proveedor «sin factura física»', () => {
     expect(filaRoja(sp('f', 37, 30))).toBe(false)
     expect(filaRoja(sp('f', 38, 30))).toBe(true)
   })
-  it('textos: la línea de la fila y la tarjeta del Inicio con «sin pago»', () => {
+  it('textos: la línea de la fila y el resumen con «sin pago»', () => {
     expect(textoSinPapel({ dias_aviso: 30 })).toBe('Se paga sin factura física: avisa a los 30 días sin pago unido')
     expect(detalleTarjeta({ sin_foto: 1, sin_pago: 2, emisor: 1 })).toBe('1 sin foto · 2 sin pago · 1 de un emisor que no conocemos')
     expect(detalleTarjeta({ sin_foto: 0, sin_pago: 2, emisor: 0 })).toBe('2 sin pago')

@@ -16,6 +16,7 @@
  */
 import { useState, useEffect, useCallback, Suspense, lazy } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { olvidarComprasInicio } from '../../shared/fe/comprasInicio'
 import { rutaPedir } from '../../shared/layout/pendientes'
 import { useAuth } from '../../shared/hooks/useAuth'
 import { getIngredients, getMovements } from '../../shared/api/inventario'
@@ -84,6 +85,7 @@ export default function InventarioModule() {
   const { profile } = useAuth()
   const navigate    = useNavigate()
   const role        = profile?.role ?? ''
+  useEffect(() => olvidarComprasInicio, [])   // al salir (acá se resuelven), la fila de compras del Inicio vuelve a contar
 
   // Compras P1 (SPEC-bandeja-compras-ia §2.2, D1): las pestañas en pausa salen de la barra para todos. El owner las ve
   // si prendió «Ver pantallas en pausa» para el local con el que trabaja (Admin → Locales). Hasta saber el local, y si

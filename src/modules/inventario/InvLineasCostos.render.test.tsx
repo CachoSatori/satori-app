@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
   registrarAsociarIgual: vi.fn(async () => ({ registrado: false })),
   reintentarAsociarIgual: vi.fn(),
 }))
+vi.mock('../../shared/api/invFrecuencia', () => ({ frecuenciasLeer: vi.fn(async () => ({ ok: true, data: null })), frecuenciaFijar: vi.fn() }))   // 332
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))

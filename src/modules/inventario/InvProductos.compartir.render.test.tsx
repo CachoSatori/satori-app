@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { CostoProducto } from '../../shared/fe/costos'
 
 const K = vi.hoisted(() => ({ compartidosLeer: vi.fn(), compartirProducto: vi.fn() }))
+vi.mock('../../shared/api/invFrecuencia', () => ({ frecuenciasLeer: vi.fn(async () => ({ ok: true, data: null })), frecuenciaFijar: vi.fn() }))   // 332
 vi.mock('../../shared/api/invCompartidos', () => K)
 vi.mock('../../shared/api/invCompras', () => ({
   getDetalleProducto: vi.fn(async () => ({ ok: true, data: { asociaciones: [], compras: [], comprasPorRegla: new Map(), nombreProveedor: new Map() } })),

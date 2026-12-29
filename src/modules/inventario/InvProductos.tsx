@@ -23,6 +23,7 @@
  *  · Contenido por unidad, pieza 4 (mig 222): filtro «Solo sin contenido» y, en la ficha, el contenido del artículo
  *    («1 botella = 750 ml»). Owner y contador lo cambian, lo quitan o marcan «No va en recetas» (D6-bis); el manager lo ve
  *    de solo lectura (completa desde «Completar contenido»). La base vuelve a validar todo.
+ *  · Mig 332: columna «Se cuenta» (semanal, mensual o no se cuenta), con filtro y cambio en lote (conteo/SeCuenta).
  *  · Mig 304: «Se cuenta en Barra y en Cocina» (solo owner): interruptor en la ficha; apagado con el motivo si no se puede.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -51,9 +52,13 @@ import { puedeCorregir, textoUnaUnidad, type Guardar } from '../../shared/fe/com
 import { EditorOtro } from './InvCompletarContenido'
 import { compartidosLeer, compartirProducto } from '../../shared/api/invCompartidos'
 import { TEXTO_COMPARTIR, frenoCompartir, type Compartido } from './conteo/compartidosLogica'
+import { BarraSeCuenta, CasillaSeCuenta, CeldaSeCuenta, FiltroSeCuenta } from './conteo/SeCuenta'
+import { useSeCuenta } from './conteo/useSeCuenta'
 
 const ROLES_CAMBIAR = ['owner', 'contador', 'manager']
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
+/** Con «Se cuenta» la tabla es más ancha: en el celular se corre de lado, sin partir los nombres. */
+const PALABRA_ENTERA = { overflowWrap: 'break-word' as const }
 const nUnidad = (u: string | null | undefined) => (u && u in UNIDAD_TEXTO ? UNIDAD_TEXTO[u as Unidad] : (u ?? ''))
 const ESTADO_TEXTO: Record<string, string> = { vigente: 'cuenta', a_confirmar: 'a confirmar', reemplazado: 'reemplazada', sin_documento: 'sin foto' }
 const fx = (v: number) => String(v).replace('.', ',')
@@ -79,8 +84,10 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
   const [q, setQ] = useState('')
   const [abierto, setAbierto] = useState<string | null>(abrir)
   const [soloSin, setSoloSin] = useState(false)
+  const sc = useSeCuenta(costos)   // 332
+  const { pasa } = sc
   const lista = useMemo(() => filtrarProductos([...costos].sort((a, b) => a.nombre.localeCompare(b.nombre) || a.id.localeCompare(b.id))
-    .filter(p => !soloSin || !!sinContenido?.has(p.id)), q), [costos, q, soloSin, sinContenido])
+    .filter(p => (!soloSin || !!sinContenido?.has(p.id)) && pasa(p)), q), [costos, q, soloSin, sinContenido, pasa])
   const actual = abierto ? costos.find(p => p.id === abierto) ?? null : null
 
   if (actual) {
@@ -99,13 +106,17 @@ export default function InvProductos({ costos, productos, cuentas, rol, local, o
           <input type="checkbox" checked={soloSin} onChange={e => setSoloSin(e.target.checked)} /> Solo sin contenido ({sinContenido.size})
         </label>
       )}
+      <FiltroSeCuenta sc={sc} />
+      <BarraSeCuenta sc={sc} lista={lista} todos={costos} />
       {costos.length === 0 ? <p style={{ opacity: 0.7 }}>Todavía no hay productos en el catálogo.</p>
-        : lista.length === 0 ? <p style={{ opacity: 0.7 }}>Ningún producto con «{q}».</p> : (
+        : lista.length === 0 ? <p style={{ opacity: 0.7 }}>{q.trim() ? `Ningún producto con «${q}».` : 'Ningún producto para mostrar.'}</p> : (
           <div className="vt-tbl-wrap"><table className="vt-tbl" aria-label="Productos del catálogo">
-            <thead><tr><th>Producto</th><th>Unidad</th><th>Categoría</th><th className="r">Costo vigente</th><th className="r">Último</th><th></th></tr></thead>
+            <thead><tr>{sc.puede && <th aria-label="Elegir"></th>}<th>Producto</th>{sc.activa && <th>Se cuenta</th>}<th>Unidad</th><th>Categoría</th><th className="r">Costo vigente</th><th className="r">Último</th><th></th></tr></thead>
             <tbody>{lista.map(p => (
               <tr key={p.id} data-fila-producto={p.id} style={p.activo ? undefined : { opacity: 0.5 }}>
-                <td style={ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
+                {sc.puede && <td><CasillaSeCuenta sc={sc} p={p} /></td>}
+                <td style={sc.activa ? PALABRA_ENTERA : ENVUELVE}>{p.nombre}{local(p.location_id)}{p.activo ? '' : ' (inactivo)'}</td>
+                {sc.activa && <td><CeldaSeCuenta sc={sc} p={p} /></td>}
                 <td>{nUnidad(p.unidad)}</td>
                 <td>{CATEGORIA_TEXTO[p.categoria as keyof typeof CATEGORIA_TEXTO] ?? p.categoria}</td>
                 <td className="r">{p.sin_precio ? <span style={{ color: 'var(--c-laca)' }}>sin precio</span> : costoTexto(p.referencia)}</td>

@@ -8,7 +8,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const H = vi.hoisted(() => ({
-  misLocales: vi.fn(), conteoMisAreas: vi.fn(), conteoCatalogo: vi.fn(), conteoEnviar: vi.fn(), conteoVezPasada: vi.fn(),
+  misLocales: vi.fn(), conteoCatalogo: vi.fn(), conteoEnviar: vi.fn(),
   conteoAprobar: vi.fn(), conteoConfirmarFuera: vi.fn(), conteoPedirReconteo: vi.fn(), conteoRevision: vi.fn(),
   envioAprobadoPrevio: vi.fn(), fechasConEnvios: vi.fn(), lineasDeEnvio: vi.fn(), lugaresLeer: vi.fn(), misEmpleados: vi.fn(),
   movimientosFlujo: vi.fn(), productosPorId: vi.fn(), stockLeer: vi.fn(), ubicarPendientes: vi.fn(),
@@ -44,6 +44,7 @@ beforeEach(() => {
   H.envioAprobadoPrevio.mockResolvedValue(ok(null))
   H.movimientosFlujo.mockResolvedValue(ok([]))
   H.productosPorId.mockResolvedValue(ok([]))
+  H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'no se usa' })
 })
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
@@ -54,10 +55,10 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     render(<InvConteos rol={rol} usuario="u-otro" soloRevision stockAnterior={stockAnterior} />)
     expect(await screen.findByTestId('inv-revision-conteos')).toBeTruthy()
     expect(await screen.findByText('Descargar para el contador')).toBeTruthy()
+    expect(screen.queryByTestId('cola-sesion')).toBeNull()   // sin nada pendiente, igual que siempre
     expect(screen.getByRole('button', { name: 'Descargar Excel (.xlsx)' })).toBeTruthy()
     for (const o of OTRAS) expect(screen.queryByRole('button', { name: o })).toBeNull()
     expect(screen.queryByTestId('stock-anterior')).toBeNull()
-    expect(H.conteoMisAreas).not.toHaveBeenCalled()   // no se arma «Contar»
   })
 
   it('el CONTADOR: en el detalle no hay «Aprobar»; sí «Pedir reconteo» (307)', async () => {
@@ -85,19 +86,30 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
     expect(H.conteoRevision).not.toHaveBeenCalled()
   })
 
-  it('sin soloRevision (la pestaña en pausa) todo sigue como antes: Contar, Lugares y Stock anterior', async () => {
-    H.conteoMisAreas.mockResolvedValue(ok(['barra', 'cocina']))
+  it('sin soloRevision (la pestaña en pausa) Lugares, Aparatos, Áreas, Ver conteos y Stock anterior; «Contar» no (28-dic: se cuenta en la tablet)', async () => {
     render(<InvConteos rol="owner" usuario="u-otro" stockAnterior={stockAnterior} />)
-    expect(await screen.findByRole('button', { name: 'Contar' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Lugares' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Lugares' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Contar' })).toBeNull()
+    for (const o of ['Aparatos', 'Áreas']) expect(screen.getByRole('button', { name: o })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Ver conteos' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Stock anterior' })).toBeTruthy()
+  })
+
+  it.each([true, false])('un envío viejo con sesión sin mandar se avisa y sale también acá (soloRevision=%s)', async solo => {
+    const clave = 'inv.conteo.cola.sesion.v1:u-otro'
+    localStorage.setItem(clave, JSON.stringify([{ id: 'x1', modo: 'sesion', local: 'local-ficticio', area: 'barra', fecha_catalogo: '2026-12-28', creado_en: 'x', intentos: 0,
+      estado: 'pendiente', envio: { id: 'x1', lugar_id: 'L1', empleado_id: 'e', tipo: 'parcial', enviado_en: 'x', lineas: [] } }]))
+    H.conteoEnviar.mockResolvedValue({ tipo: 'ok', repetido: false, tipo_guardado: 'parcial' })
+    render(<InvConteos rol="owner" usuario="u-otro" soloRevision={solo} />)
+    expect(await screen.findByTestId('cola-sesion')).toBeTruthy()
+    expect(H.conteoEnviar).toHaveBeenCalledOnce()
+    localStorage.removeItem(clave)
   })
 
   // «Se compra y no se cuenta» va en «Consumo» y manda a donde esa persona puede arreglarlo
   it.each([['owner', false, true, true], ['manager', false, true, false], ['contador', false, false, true], ['owner', true, false, true], ['manager', true, false, false]] as const)(
     '%s (soloRevision=%s): ubicar=%s, líneas y costos=%s', async (rol, solo, ubicar, costos) => {
-      H_CONSUMO.mockResolvedValue({ ok: false, error: 'x' }); H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'x' }); H.conteoMisAreas.mockResolvedValue(ok([]))
+      H_CONSUMO.mockResolvedValue({ ok: false, error: 'x' }); H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'x' });
       H_SIN.mockResolvedValue(ok({ compras: [{ producto_id: 'p1', cantidad: 1, costo_crc: 5, estado: 'vigente', fecha: null, recibido_en: new Date().toISOString() }],
         productos: [{ id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', area: 'barra', activo: true, inventariable: true }], lugares: [], ubicaciones: [], ultimo: { barra: null, cocina: null }, contados: [] }))
       const u = userEvent.setup(); const irACostos = vi.fn()

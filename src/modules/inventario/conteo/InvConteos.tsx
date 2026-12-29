@@ -1,14 +1,14 @@
-// Inventario C2 · «Stock y conteos»: contar con sesión, «Lugares», «Aparatos» y «Áreas».
+// Inventario C2 · «Stock y conteos»: «Lugares», «Aparatos», «Áreas» y «Ver conteos». Contar es en la tablet (ConteoAparato):
+// con sesión ya no se cuenta (decisión del dueño, 28-dic).
 // Multi-local: el local se elige entre los que la base dice que son tuyos (estrictos, D-G28-3). Ningún local por
 // defecto: si tenés uno solo, es ese; si tenés más, lo elegís. «Ver conteos» (C3): revisión, aprobación y stock.
 // `soloRevision` (decisión del dueño, 14-dic): Inventario → «🗂 Ver conteos», fuera de pausa: solo esa subpestaña (para
-// los roles que ya la tenían: owner, manager y contador); Contar, Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+// los roles que ya la tenían: owner, manager y contador); Lugares, Aparatos, Áreas y Stock anterior siguen en pausa.
+import { useEffect, useState, type ReactNode } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
-import { conteoCatalogo, conteoEnviar, conteoMisAreas, conteoVezPasada, misLocales, type LocalVisible } from '../../../shared/api/invConteo'
-import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
-import { almacenLocal } from './colaConteo'
-import { AREAS, SUBS_CONTEO, subsDeRol, type Area, type SubConteo } from './conteoLogica'
+import { misLocales, type LocalVisible } from '../../../shared/api/invConteo'
+import { ColaSesion } from './ColaSesion'
+import { SUBS_CONTEO, subsDeRol, type SubConteo } from './conteoLogica'
 import { puedeEditar } from '../../../shared/fe/catalogo'
 import { InvLugares } from './InvLugares'
 import { InvAparatos, InvAreasConteo } from './InvAparatos'
@@ -18,12 +18,9 @@ import './conteo.css'
 type Sub = SubConteo
 const SUBS = SUBS_CONTEO
 
-/** Cola del conteo con sesión: aparte de la del aparato sin sesión, por usuario. */
-const claveColaSesion = (usuario: string) => `inv.conteo.cola.sesion.v1:${usuario}`
-
 export default function InvConteos({ rol, usuario, stockAnterior, soloRevision = false, irACostos }: {
   rol: string; usuario: string
-  /** Solo «Ver conteos» (la pestaña fuera de pausa): sin barra de subpestañas, así no hay Contar, Lugares, Aparatos,
+  /** Solo «Ver conteos» (la pestaña fuera de pausa): sin barra de subpestañas, así no hay Lugares, Aparatos,
    *  Áreas ni «Stock anterior». */
   soloRevision?: boolean
   /** Inventario → «Stock y conteos»: la pantalla de stock vieja (ingredientes), como subpestaña «Stock anterior». */
@@ -35,19 +32,7 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
   const [error, setError] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const subs = soloRevision ? subsDeRol(rol).filter(x => x === 'revision') : subsDeRol(rol)
-  const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')   // 254: el contador no tiene «Contar»
-
-  // 256: solo las áreas que la sesión cuenta en ese local (la base igual frena las otras). Si no se puede leer (sin
-  // señal, o la base todavía sin la 256), se muestran las dos como antes: el servidor sigue siendo la llave.
-  const [areas, setAreas] = useState<{ local: string; areas: Area[] } | null>(null)
-  const cuenta = subs.includes('contar')
-  useEffect(() => {
-    if (!local || !cuenta) return
-    let vivo = true
-    void conteoMisAreas(local).then(r => { if (vivo) setAreas({ local, areas: r.ok ? r.data : [...AREAS] }) })
-    return () => { vivo = false }
-  }, [local, cuenta])
-  const misAreas = areas && areas.local === local ? areas.areas : null
+  const [sub, setSub] = useState<Sub | 'anterior'>(() => subs[0] ?? 'lugares')
 
   useEffect(() => {
     let vivo = true
@@ -60,13 +45,6 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
     return () => { vivo = false }
   }, [])
 
-  const fuente = useMemo<FuenteConteo | null>(() => local ? ({
-    modo: 'sesion', local, areas: misAreas ?? [...AREAS], almacen: almacenLocal(claveColaSesion(usuario)),
-    catalogo: (area, l) => conteoCatalogo(l ?? local, area),
-    vezPasada: (lugar, producto, valor) => conteoVezPasada(local, lugar, producto, valor),
-    enviar: item => conteoEnviar(item.local, item.envio),
-  }) : null, [local, usuario, misAreas])
-
   if (subs.length === 0) {
     return <div className="cnt est" style={{ padding: '1rem' }}><Aviso tipo="info" titulo="«Ver conteos» es para owner, manager y contador." /></div>
   }
@@ -76,6 +54,7 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
   }
   return (
     <div className="cnt-modulo" data-testid="inv-conteos">
+      <ColaSesion key={usuario} usuario={usuario} rol={rol} />
       <div className="cnt-cabecera">
         {locales.length > 1 && (
           <label className="cnt-local">Local{' '}
@@ -99,13 +78,8 @@ export default function InvConteos({ rol, usuario, stockAnterior, soloRevision =
           )}
         </nav>}
       </div>
-      {sub === 'anterior' && stockAnterior ? stockAnterior() : !local || !fuente ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
+      {sub === 'anterior' && stockAnterior ? stockAnterior() : !local ? <p className="cnt-nota" style={{ padding: '1rem' }}>Elegí el local para seguir.</p> : (
         <div key={local}>
-          {sub === 'contar' && cuenta && (misAreas === null
-            ? <p className="cnt-nota" style={{ padding: '1rem' }}>Cargando…</p>
-            : misAreas.length === 0
-              ? <div className="cnt est" style={{ padding: '1rem' }}><Aviso tipo="atencion" titulo="No contás ninguna área en este local.">Cuentan los de Barra o Cocina, su jefe y la gerencia. Si te toca contar, avisá al gerente.</Aviso></div>
-              : <ConteoFlujo key={misAreas.join(',')} fuente={fuente} />)}
           {sub === 'lugares' && <InvLugares local={local} rol={rol} />}
           {sub === 'aparatos' && subs.includes('aparatos') && <InvAparatos local={local} />}
           {sub === 'areas' && subs.includes('areas') && <InvAreasConteo local={local} />}

@@ -12,7 +12,7 @@ import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
 import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
-import { calcularPendientes, partesFrase, rutaClubExcepciones, SIN_PENDIENTES_LLEGADO, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
+import { calcularPendientes, partesFrase, rutaClubExcepciones, SIN_PENDIENTES_LLEGADO, SOLO_LO_SUYO, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
@@ -27,6 +27,7 @@ import { FilaInicio, type AvisarTarjeta, type ResumenTarjeta } from './FilaInici
 import { LugarInicio } from './LugarInicio'
 import { veCambiosProveedores } from '../shared/utils/cambiosProveedores'
 import { veCompras } from '../shared/fe/comprasInicio'
+import { detalleTarjeta } from '../shared/fe/sueltas'
 import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../shared/api/invQuePedir'
 import { leerCopiado, vePedidos } from '../modules/inventario/conteo/quePedirLogica'
 import { ConfirmarMandado } from '../modules/inventario/conteo/ConfirmarMandado'
@@ -417,7 +418,7 @@ function Inicio() {
   }
   // Compras, stock y recetas (28-dic): una sola fila. Se lee al final, de a una, y lo demás no la espera.
   const { compras, reintentar: releerCompras } = useComprasInicio(role, usuario, !mustLand, regreso)
-  const resumenCompras: ResumenTarjeta = { estado: compras.estado, texto: compras.texto, sub: compras.sub, subMal: compras.subMal, incompleta: compras.incompleta }
+  const resumenCompras: ResumenTarjeta = { estado: compras.estado, texto: compras.texto, sub: compras.sub, subMal: compras.subMal, abrible: true, incompleta: compras.incompleta }
   const resumenDe = (t: Tarjeta): ResumenTarjeta => (t === 'compras' ? resumenCompras : t === 'club' ? resumenClub() : avisaron[t] ?? { estado: 'cargando' })
   // «Reintentar»: la tarjeta se monta de nuevo y vuelve a leer (con su turno).
   const [vueltas, setVueltas] = useState<Partial<Record<Tarjeta, number>>>({})
@@ -430,7 +431,7 @@ function Inicio() {
   const tarjetas: Tarjeta[] = [
     ...(veCompras(role) ? ['compras' as const] : []), ...(veCambiosProveedores(role) ? ['proveedores' as const] : []), ...(gestionaClub ? ['club' as const, 'cumples' as const] : []),
   ]
-  const faltaLoDemas = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || (vePedir && pedidos === null) || tarjetas.some(t => t !== 'compras' && resumenDe(t).estado === 'cargando')
+  const faltaLoDemas = (!status && !statusFallo) || (isManager && !!status && !pasado) || alertaCargando || (vePedir && pedidos === null) || compras.faltanVencidas || tarjetas.some(t => t !== 'compras' && resumenDe(t).estado === 'cargando')
   const falta = faltaLoDemas || (veCompras(role) && compras.estado === 'cargando')
   // El Inicio terminó de leerse por primera vez: ahí se ajusta todo junto, una sola vez.
   const [listo, setListo] = useState(false)
@@ -445,14 +446,17 @@ function Inicio() {
   }
   const deAbajo = tarjetas.map(resumenDe)
   const filas: FilasInicio = { abajo: falta ? [] : tarjetas.flatMap(enFrase), fallo: deAbajo.some(r => r.estado === 'fallo' || (r.estado === 'hay' && r.incompleta)),
-                               faltaCompras: !faltaLoDemas && falta, soloLoQueLlego: compras.ingesta === 'no-la-ve' && veCompras(role) }
+                               faltaCompras: !faltaLoDemas && falta, soloLoQueLlego: compras.ingesta === 'no-la-ve' && veCompras(role), soloLoSuyo: veCompras(role) }
 
   const pendientes = useMemo<Pendiente[] | null>(() => {
     if (!isManager) return null
     const visibles = new Set(modulosPara(role).map(m => m.id))
     // Falló todo `fetchHomeStatus`: no hay señales; solo el aviso «sin comprobar».
     const esLunes = new Date(todayCR() + 'T12:00:00').getDay() === 1
-    if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, pedidos: pedir }, visibles)
+    // Lo que nadie resolvió: al dueño le sale en rojo acá, sin abrir nada.
+    const x = compras.sueltas
+    const sueltasViejas = x && x.viejas > 0 ? { viejas: x.viejas, sinPago: x.viejas_sin_pago, total: String(x.total), detalle: detalleTarjeta(x) } : null
+    if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas, pedidos: pedir }, visibles)
     if (!status) return null
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
     const sinComprobar = [...status.fallas]
@@ -472,9 +476,10 @@ function Inicio() {
       turnosViejos:  alertaOk ? alertaOk.turnos.length : null,
       sinComprobar,
       conteos:       status.conteos.map(c => ({ clave: `${c.local}-${c.area}-${c.fecha}`, area: NOMBRE_AREA[c.area] ?? c.area, local: c.localNombre, fecha: fechaLarga(c.fecha), que: c.que, reabierto: c.reabierto })),
+      sueltasViejas,
       pedidos:       pedir,
     }, visibles)
-  }, [status, statusFallo, alerta, isManager, role, pasado, pedir])
+  }, [status, statusFallo, alerta, isManager, role, pasado, compras.sueltas, pedir])
 
   // «Para hacer hoy» reserva los renglones de la última vez en este aparato.
   const [reserva] = useState(() => leerRenglones(usuario))
@@ -531,7 +536,7 @@ function Inicio() {
             {/* 28-dic: facturas, precios y recetas por resolver, en una sola fila que lleva a «Pendientes» (owner, contador y manager) */}
             {veCompras(role) && (
               <FilaInicio id="compras" titulo="Compras, stock y recetas" resumen={resumenCompras} onReintentar={releerCompras}>
-                <ComprasInicio rol={role} compras={compras} onIr={path => navigate(path)} onReintentar={releerCompras} />
+                <ComprasInicio compras={compras} onIr={path => navigate(path)} onReintentar={releerCompras} />
               </FilaInicio>
             )}
             {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador) */}
@@ -677,7 +682,7 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
             <img src={`${import.meta.env.BASE_URL}marca/daruma.png`} alt="" width={44} height={48} />
             <div>
               <p className="inicio-en-orden-titulo">{filas.soloLoQueLlego ? SIN_PENDIENTES_LLEGADO : 'Todo en orden'}</p>
-              <p className="inicio-vacio">No hay nada pendiente en tus módulos.</p>
+              <p className="inicio-vacio">{filas.soloLoSuyo ? SOLO_LO_SUYO : 'No hay nada pendiente en tus módulos.'}</p>
             </div>
           </div>
         ) : (

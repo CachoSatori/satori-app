@@ -4,7 +4,7 @@
 //  · Adentro de cada renglón está el bloque de la pantalla vieja, no una copia: `LineasVista` y `CruceVista`, con las mismas lecturas.
 //  · Lo que no se pudo leer dice «sin comprobar» y tiene «Reintentar» (reglas en shared/fe/pendientesCompras.ts).
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { cierresPendientes, type CierrePendiente } from '../../shared/api/invCierre'
 import { pedidosDeHoy, pedidosDeHoyGuardados, type PedidosDeHoy } from '../../shared/api/invQuePedir'
 import { getResumenIngesta } from '../../shared/api/feIngesta'
@@ -39,7 +39,8 @@ export default function Pendientes({ rol, usuario, verNuevo226 = false }: { rol:
   const [abierta, setAbierta] = useState<IdRenglon | null>(null)
   // lo que se abrió desde la lista de arriba se queda ahí aunque llegue a cero: el «Listo» y el «Deshacer» no se van con el último toque
   const [quietas, setQuietas] = useState<ReadonlySet<IdRenglon>>(new Set())
-  const [verOtros, setVerOtros] = useState(false)
+  const [params] = useSearchParams()
+  const [verOtros, setVerOtros] = useState(params.get('otros') === '1')   // «A cargo de otros» del Inicio llega con lo de otros abierto
   const [verHechos, setVerHechos] = useState(false)
   const [releyendo, setReleyendo] = useState<string | null>(null)
 

@@ -30,6 +30,7 @@ describe('B4 · Para hacer hoy', () => {
   it('sin leer compras, o si el rol no puede saber si las facturas entran, nunca «Todo en orden.»', () => {
     expect(fraseInicio([], { abajo: [], fallo: false, faltaCompras: true })).toBe('Nada urgente hoy. Falta leer compras, stock y recetas.')
     expect(fraseInicio([], { abajo: [], fallo: false, soloLoQueLlego: true })).toBe('Sin pendientes de lo que ya llegó.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true })).toBe('Todo en orden. De lo que está a tu cargo. Lo de otros no se leyó acá.')
   })
   it('algo sin leer se dice siempre, también con pendientes', () => {
     const de = (x: Partial<SenalesInicio>) => calcularPendientes({ ...TRANQUILO, ...x }, visibles('owner'))
@@ -39,6 +40,22 @@ describe('B4 · Para hacer hoy', () => {
     const p = de({ pendingCount: 1, sinComprobar: ['caja'] })
     expect(p).toHaveLength(2)
     for (const f of [fallo, { abajo: [], fallo: false }]) expect(fraseInicio(p, f)).toBe('Hay 2 cosas para resolver hoy y algo sin comprobar.')
+  })
+  it('facturas sueltas de más de 7 días: en rojo en la lista, con su total, para el dueño', () => {
+    const p = calcularPendientes({ ...TRANQUILO, pendingCount: 1, sueltasViejas: { viejas: 12, total: '19', detalle: '19 sin foto' } }, visibles('owner'))
+    expect(p.map(x => [x.id, x.tono, x.estado, x.path])).toEqual([
+      ['sueltas-viejas', 'malo', '12 de más de 7 días', '/facturas-sueltas'], ['movimientos', 'pendiente', '1 por revisar', '/caja?vista=pendientes']])
+    expect(p[0].detalle).toBe('19 en total: 19 sin foto')
+    expect(ids({ sueltasViejas: null })).toEqual([])
+  })
+  it('308: las de un proveedor sin factura física no dicen «de más de 7 días» (su plazo es otro)', () => {
+    const de = (viejas: number, sinPago: number) => {
+      const p = calcularPendientes({ ...TRANQUILO, sueltasViejas: { viejas, sinPago, total: '9', detalle: 'x' } }, visibles('owner'))[0]
+      return [p.estado, p.detalle]
+    }
+    expect(de(2, 0)).toEqual(['2 de más de 7 días', '9 en total: x'])
+    expect(de(1, 1)).toEqual(['1 atrasada', '9 en total: x. En rojo: 1 sin pago con su espera vencida hace más de 7 días'])
+    expect(de(3, 1)).toEqual(['3 atrasadas', '9 en total: x. En rojo: 2 de más de 7 días y 1 sin pago con su espera vencida hace más de 7 días'])
   })
   it('307: conteo sin cerrar y correo que no salió, en rojo, para la gerencia; sin leer, «sin comprobar»', () => {
     const c = { clave: 'l-cocina', area: 'Cocina', local: 'Local Ficticio', fecha: 'lunes 28 de diciembre', que: 'sin_cerrar' as const, reabierto: false }

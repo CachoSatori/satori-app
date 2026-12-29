@@ -159,6 +159,14 @@ export const textoSinPapel = (s: Pick<Suelta, 'dias_aviso'>): string =>
   `Se paga sin factura física: avisa a los ${s.dias_aviso} días sin pago unido`
 
 // ── Textos ───────────────────────────────────────────────────────────────────────────────────────────────────────
+/** «a sin foto · c sin pago · b de un emisor que no conocemos» (sin la parte que da 0; «sin pago» es de la 308). */
+export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'> & { sin_pago?: number }): string {
+  const sinPago = r.sin_pago ?? 0
+  return [r.sin_foto > 0 ? `${r.sin_foto} sin foto` : '', sinPago > 0 ? `${sinPago} sin pago` : '',
+          r.emisor > 0 ? `${r.emisor} de un emisor que no conocemos` : '']
+    .filter(Boolean).join(' · ')
+}
+
 export function textoTotal(total: number | null, moneda: string | null): string {
   if (total == null) return '—'
   return moneda === 'USD' ? fd(total) : moneda && moneda !== 'CRC' ? `${moneda} ${total.toLocaleString('es-CR')}` : fi(total)

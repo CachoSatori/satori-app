@@ -15,6 +15,8 @@ export interface ResumenTarjeta {
   sub?: string
   /** Esa línea avisa algo que no anda: va en rojo (y ahí se dice «sin comprobar», sin la píldora, que en el teléfono no entra). */
   subMal?: boolean
+  /** Con «nada» también se puede abrir: adentro hay caminos que sirven igual. */
+  abrible?: boolean
   /** Una parte se leyó y otra no: se muestra lo leído y se dice «sin comprobar». */
   incompleta?: boolean
 }
@@ -26,17 +28,18 @@ export function FilaInicio({ id, titulo, resumen, onReintentar, children }: {
 }) {
   const panel = useId()
   const [tocada, setTocada] = useState(false)
-  const { estado, texto, nota, sub, subMal, incompleta } = resumen
-  const abierta = tocada && estado === 'hay'
+  const { estado, texto, nota, sub, subMal, abrible, incompleta } = resumen
+  const abre = estado === 'hay' || (estado === 'nada' && !!abrible)
+  const abierta = tocada && abre
   const nombre = <span className="inicio-fila-titulo">{titulo}{sub !== undefined && <small className="inicio-fila-sub" data-mal={subMal || undefined}>{sub || '\u00a0'}</small>}</span>
   const linea = sub === undefined ? 'inicio-fila-linea' : 'inicio-fila-linea inicio-fila-doble'
   return (
     <div className="inicio-fila" data-fila={id} data-estado={estado}>
-      {estado === 'hay' ? (
+      {abre ? (
         <button type="button" className={linea} aria-expanded={abierta} aria-controls={panel} onClick={() => setTocada(!abierta)}>
           {nombre}
           {incompleta && sub === undefined && <span className="pildora pildora-pendiente">sin comprobar</span>}
-          <span className="inicio-fila-dato">{texto}</span>
+          {estado === 'hay' ? <span className="inicio-fila-dato">{texto}</span> : <span className="inicio-fila-vacia">nada</span>}
           <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
         </button>
       ) : estado === 'fallo' ? (

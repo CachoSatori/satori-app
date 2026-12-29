@@ -90,7 +90,7 @@ describe('Inicio · los tres números con hoy vacío', () => {
     expect(cifra('venta')).toEqual(['Venta de ayer', fi(500_000), '8 PAX'])
     expect(cifra('propinasDia')).toEqual(['Propinas de ayer', fi(80_000), 'Turnos cerrados · 3 personas'])
     expect(cifra('cajaDia')).toEqual(['Caja de ayer', `+${fi(70_000)}`, 'Turno cerrado'])
-    expect(frase()).toBe('Todo en orden.')
+    expect(frase()).toBe('Todo en orden. De lo que está a tu cargo. Lo de otros no se leyó acá.')
   })
   it('si ayer no hubo nada: «del dom 20»', async () => {
     delete H.ventas['2026-12-21']

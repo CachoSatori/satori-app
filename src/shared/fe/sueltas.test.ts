@@ -1,6 +1,6 @@
 // Mig 274 — lógica pura del aviso de facturas sueltas: lectura sin inventar, textos, grupos y «Otro» con nota. Datos ficticios.
 import { describe, expect, it } from 'vitest'
-import { agrupar, filaRoja, grupoDe, leerSuelta, textoSinPapel, TITULO_GRUPO, errorDescarte, leerLista, leerResumen,
+import { agrupar, detalleTarjeta, filaRoja, grupoDe, leerSuelta, textoSinPapel, TITULO_GRUPO, errorDescarte, leerLista, leerResumen,
   leerEstadoSuelta, TEXTO_DESHACER_CRUCE, textoDeshacerCruce, textoHace,
   textoMasTarde, textoPospuesta, textoTotal, TITULO_CASO, type Suelta } from './sueltas'
 
@@ -104,6 +104,8 @@ describe('308 · proveedor «sin factura física»', () => {
   })
   it('textos: la línea de la fila y el resumen con «sin pago»', () => {
     expect(textoSinPapel({ dias_aviso: 30 })).toBe('Se paga sin factura física: avisa a los 30 días sin pago unido')
+    expect(detalleTarjeta({ sin_foto: 1, sin_pago: 2, emisor: 1 })).toBe('1 sin foto · 2 sin pago · 1 de un emisor que no conocemos')
+    expect(detalleTarjeta({ sin_foto: 0, sin_pago: 2, emisor: 0 })).toBe('2 sin pago')
     expect(leerResumen({ total: 3, sin_foto: 1, sin_pago: 2, locales: [{ location_id: 'l', total: 3, sin_pago: 2 }] }))
       .toMatchObject({ sin_pago: 2, locales: [{ sin_pago: 2 }] })
     expect(leerResumen({ total: 1, sin_foto: 1 }).sin_pago).toBe(0)   // sin la 308

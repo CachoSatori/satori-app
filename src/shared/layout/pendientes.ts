@@ -7,6 +7,7 @@
 // 15-nov (validación del dueño): donde el módulo tiene una vista concreta para lo que se avisa, el link abre esa
 // vista directo (`?vista=…`). El parámetro nunca da permisos: cada módulo lo ignora si el rol no ve esa pestaña.
 
+import { RUTA_SUELTAS } from '../fe/sueltas'
 import { STOCK_EN_PAUSA } from '../pantallasPausa'
 
 export type Tono = 'malo' | 'pendiente'
@@ -87,6 +88,9 @@ export interface SenalesInicio {
   pedidos?:       readonly PedidosPendientes[] | 'fallo' | null
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
+  /** Facturas electrónicas sueltas en rojo. «sinPago» (mig 308): las de proveedores que se pagan sin factura física, que no
+   *  se cuentan desde la emisión sino desde que venció su espera. Solo viene si el rol las ve. */
+  sueltasViejas?: { viejas: number; sinPago?: number; total: string; detalle: string } | null
 }
 
 /** Caja → pestaña «Pendientes» (movimientos con estado `pendiente`, los mismos que cuenta el Inicio). */
@@ -103,6 +107,17 @@ export function rutaClubExcepciones(local?: string | null): string {
 export const HORAS_TURNO_LARGO = 20
 
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
+
+/** El renglón de las facturas sueltas en rojo. «De más de 7 días» solo vale para las que se cuentan desde la emisión; con
+ *  alguna de un proveedor que se paga sin factura física (su plazo es la espera elegida + 7), se dice cuántas y por qué. */
+export function textoSueltasViejas(v: { viejas: number; sinPago?: number; total: string; detalle: string }): { detalle: string; estado: string } {
+  const detalle = `${v.total} en total: ${v.detalle}`
+  const sinPago = v.sinPago ?? 0
+  if (sinPago <= 0) return { detalle, estado: `${v.viejas} de más de 7 días` }
+  const normales = v.viejas - sinPago
+  const partes = [normales > 0 ? `${normales} de más de 7 días` : '', `${sinPago} sin pago con su espera vencida hace más de 7 días`]
+  return { detalle: `${detalle}. En rojo: ${partes.filter(Boolean).join(' y ')}`, estado: v.viejas === 1 ? '1 atrasada' : `${v.viejas} atrasadas` }
+}
 
 export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySet<string>): Pendiente[] {
   const out: Pendiente[] = []
@@ -157,6 +172,13 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
     add({ id: 'stock-bajo', modulo: 'inventario', path: '/inventario', tono: 'pendiente',
       texto: 'Pedir lo que tiene stock bajo',
       estado: `${s.invLowStock} stock bajo` })
+  }
+
+  // ── Facturas sueltas viejas: lo que nadie resolvió (28-dic) ──
+  // Solo al dueño: resolverlas está a cargo de otro. Quién lo lee lo decide comprasInicio.ts, no la grilla: por eso no pasa por `add`.
+  if (s.sueltasViejas) {
+    out.push({ id: 'sueltas-viejas', modulo: 'inventario', path: RUTA_SUELTAS, tono: 'malo',
+      texto: 'Revisar las facturas sueltas', ...textoSueltasViejas(s.sueltasViejas) })
   }
 
   // ── Conteo: el jefe del área no cerró, o cerró y el correo al contador no salió (mig 307) ──
@@ -221,8 +243,11 @@ export interface FilasInicio {
   faltaCompras?: boolean
   /** El rol no puede leer si las facturas están entrando (el encargado, 199): no se le afirma que está todo. */
   soloLoQueLlego?: boolean
+  /** El Inicio leyó solo lo que está a cargo de la persona: «Todo en orden» lo dice. */
+  soloLoSuyo?: boolean
 }
 const enLista = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs.join(''))
+export const SOLO_LO_SUYO = 'De lo que está a tu cargo. Lo de otros no se leyó acá.'
 export const SIN_PENDIENTES_LLEGADO = 'Sin pendientes de lo que ya llegó'
 
 /** E5: la frase del Inicio entero, en dos partes: lo de hoy y, aparte, lo de abajo (llega después y tiene su propio renglón).
@@ -236,6 +261,7 @@ export function partesFrase(pendientes: readonly Pendiente[], f: FilasInicio): {
   if (f.fallo) return { hoy: 'No se pudo comprobar todo — mirá los avisos de abajo.', abajo: '' }
   if (f.faltaCompras) return { hoy: 'Nada urgente hoy.', abajo: 'Falta leer compras, stock y recetas.' }
   if (abajo) return { hoy: 'Nada urgente hoy.', abajo }
-  return { hoy: f.soloLoQueLlego ? `${SIN_PENDIENTES_LLEGADO}.` : fraseEstado(pendientes), abajo }
+  // Un «todo bien» habla de lo suyo: lo de otros no se leyó.
+  return { hoy: f.soloLoQueLlego ? `${SIN_PENDIENTES_LLEGADO}.` : fraseEstado(pendientes), abajo: f.soloLoSuyo ? SOLO_LO_SUYO : '' }
 }
 export const fraseInicio = (pendientes: readonly Pendiente[], f: FilasInicio): string => Object.values(partesFrase(pendientes, f)).filter(Boolean).join(' ')

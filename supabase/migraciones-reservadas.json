@@ -1290,7 +1290,7 @@
       "nombre": "conteo_frecuencia_calculos",
       "bloque": "operacion4",
       "rama": "claude/conteo-frecuencia-calculos",
-      "destino": "Qué se cuenta y cada cuánto, parte 2: stock y consumo usan la regla. Reemplaza con guarda md5 inv_stock e inv_consumo_real (336) y las internas _inv_frecuencia e _inv_toca (332); internas nuevas _inv_frecuencia_rige, _inv_frecuencia_toca y _inv_frecuencia_tramos. Sin filas de frecuencia, contestan exactamente lo mismo. No escribe datos; sin cash_movements (I5) ni sagrados; sin pg_net ni cron. Va después de la 332 y la 336. PR en borrador con firma."
+      "destino": "Qué se cuenta y cada cuánto, parte 2: stock y consumo usan la regla. Reemplaza con guarda md5 inv_stock e inv_consumo_real (336) y, de la 332, _inv_frecuencia, _inv_toca e inv_conteo_frecuencias; internas nuevas _inv_frecuencia_rige, _inv_frecuencia_toca y _inv_frecuencia_tramos. Sin filas de frecuencia, contestan exactamente lo mismo. No escribe datos; sin cash_movements (I5) ni sagrados; sin pg_net ni cron. Va después de la 332 y la 336. PR en borrador con firma."
     },
     "338": {
       "nombre": "conteo_frecuencia_cierre",

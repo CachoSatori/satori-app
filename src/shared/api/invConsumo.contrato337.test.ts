@@ -12,11 +12,16 @@ const nombres = (s: string, re: RegExp) => [...s.matchAll(re)].map(m => m[1]).so
 const cuerpo = (fuente: string, fn: string) => { const i = fuente.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}(`); return fuente.slice(i, fuente.indexOf('$function$;', i)) }
 
 describe('contrato 337 — stock y consumo usan la regla', () => {
-  it('reemplaza solo stock, consumo y las dos internas de la 332; no escribe ningún dato', () => {
-    expect(nombres(codigo, /create or replace function public\.(\w+)/gi)).toEqual(['_inv_frecuencia', '_inv_toca', 'inv_consumo_real', 'inv_stock'])
+  it('reemplaza solo stock, consumo y, de la 332, las dos internas y lo que lee la app; no escribe ningún dato', () => {
+    expect(nombres(codigo, /create or replace function public\.(\w+)/gi)).toEqual(['_inv_frecuencia', '_inv_toca', 'inv_consumo_real', 'inv_conteo_frecuencias', 'inv_stock'])
     expect(nombres(codigo, /create function public\.(\w+)/g)).toEqual(['_inv_frecuencia_rige', '_inv_frecuencia_toca', '_inv_frecuencia_tramos'])
     expect(codigo).not.toMatch(/\b(insert\s+into|update\s+public|delete\s+from|create\s+table|cash_movements|net\.http|cron\.)/i)
     expect(codigo).not.toMatch(/\bgrant\b/i)
+  })
+  it('una sola función decide qué decisión vale cada día: nadie más lee la tabla', () => {
+    expect(codigo.match(/from public\.inv_conteo_frecuencia\b/g)).toHaveLength(2)   // las dos ramas de _inv_frecuencia_tramos
+    const lee = codigo.slice(codigo.indexOf('function public.inv_conteo_frecuencias('))
+    expect(lee).toContain('_inv_frecuencia_tramos(p_local)')
   })
   it('el rollback devuelve los cuerpos de la 336 y la 332, y saca lo nuevo', () => {
     const m336 = leer('supabase/migrations/336_compras_hora_llegada.sql').replace(/--[^\n]*/g, '')

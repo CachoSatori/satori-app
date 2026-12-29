@@ -155,9 +155,9 @@ select pg_temp.r('A01 las 48 lecturas de antes contestan (sin error); las de vol
   and (select bool_and(jsonb_array_length(j->'productos') > 150) from _antes where ms is not null), (select string_agg(q || ' ' || left(j::text, 90), '; ') from _antes where j ? 'error'));
 select pg_temp.r('A02 SIN filas: stock y consumo contestan exactamente lo mismo, clave por clave', (select count(*) from _antes a join _desp d using (q) where a.j = d.j) = 48 and not exists (select 1 from public.inv_conteo_frecuencia where location_id like 'p337%'),
   (select string_agg(q, ', ') from _antes a join _desp d using (q) where a.j is distinct from d.j));
-select pg_temp.r('A03 cambian solo cuatro funciones y suman tres internas, sin permiso para la app', (select array_agg(cosa order by cosa) from (select cosa from _cat0 a full join pg_temp.catalogo() b using (cosa) where a.huella is distinct from b.huella) x)
-  = array['_inv_frecuencia(text,uuid,date)', '_inv_frecuencia_rige(text,uuid,date,timestamp with time zone)', '_inv_frecuencia_toca(text,date)', '_inv_frecuencia_tramos(text)', '_inv_toca(text,uuid,date)', 'inv_consumo_real(text,text,date,date)', 'inv_stock(text,text,date)']
-  and not exists (select 1 from unnest(array['anon', 'authenticated']) r, unnest(array['public._inv_frecuencia(text,uuid,date)', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', 'public._inv_frecuencia_tramos(text)', 'public._inv_frecuencia_toca(text,date)', 'public._inv_toca(text,uuid,date)']) f where has_function_privilege(r, f, 'execute')));
+select pg_temp.r('A03 cambian solo cinco funciones y suman tres internas, sin permiso para la app', (select array_agg(cosa order by cosa) from (select cosa from _cat0 a full join pg_temp.catalogo() b using (cosa) where a.huella is distinct from b.huella) x)
+  = array['_inv_frecuencia(text,uuid,date)', '_inv_frecuencia_rige(text,uuid,date,timestamp with time zone)', '_inv_frecuencia_toca(text,date)', '_inv_frecuencia_tramos(text,uuid)', '_inv_toca(text,uuid,date)', 'inv_consumo_real(text,text,date,date)', 'inv_conteo_frecuencias(text,text)', 'inv_stock(text,text,date)']
+  and not exists (select 1 from unnest(array['anon', 'authenticated']) r, unnest(array['public._inv_frecuencia(text,uuid,date)', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', 'public._inv_frecuencia_tramos(text,uuid)', 'public._inv_frecuencia_toca(text,date)', 'public._inv_toca(text,uuid,date)']) f where has_function_privilege(r, f, 'execute')));
 do $g$ begin
   begin
     execute $guarda$
@@ -269,6 +269,42 @@ select pg_temp.r('G07 al revés: volvía a contarse, pero la tablet ya había co
   and pg_temp.fila(pg_temp.stk('cocina', '2026-12-08', 'p337b'), 'G6') @> '{"stock": null, "no_se_cuenta": true}');
 select pg_temp.r('G08 los tramos dicen lo mismo que _inv_frecuencia', not exists (select 1 from unnest(array['G1', 'G2', 'G4', 'G5', 'G6']) k, generate_series(date '2026-11-28', date '2027-01-05', interval '1 day') d
   where pg_temp.fr(k, d::date) is distinct from coalesce((select t.frecuencia from public._inv_frecuencia_tramos('p337b') t where t.producto_id = pg_temp.k(k) and d::date >= t.desde and d::date < t.hasta), 'semanal')));
+-- P: mensual desde antes. A: «no se cuenta», pedida para el 7 ese mismo día y corrida al 14. B: semanal, cargada otro día con fecha 7 (no se corre): manda B
+select pg_temp.prod('G7', 'p337b', 'cocina', array['LG']);
+select pg_temp.frec('G7', 'mensual', '2026-11-30', '2026-11-25 09:00-06'), pg_temp.frec('G7', 'nunca', '2026-12-07', '2026-12-07 20:00-06'), pg_temp.frec('G7', 'semanal', '2026-12-07', '2026-12-09 09:00-06', 2);
+select pg_temp.mov('G7', 5, 100, '2026-12-08');
+select pg_temp.r('G11 una decisión corrida seguida de otra que no: un solo tramo por día, y manda la última', (select array_agg(t.frecuencia || ' ' || t.desde order by t.desde) from public._inv_frecuencia_tramos('p337b') t where t.producto_id = pg_temp.k('G7'))
+  = '{"mensual 2026-11-30","semanal 2026-12-07"}' and pg_temp.fr('G7', '2026-12-08') = 'semanal', (select string_agg(t::text, ' ') from public._inv_frecuencia_tramos('p337b') t where t.producto_id = pg_temp.k('G7')));
+select pg_temp.r('G12 y sale una sola vez en stock y en un solo grupo del consumo', (select count(*) from jsonb_array_elements(pg_temp.stk('cocina', '2026-12-08', 'p337b')->'productos') e where e->>'producto_id' = pg_temp.k('G7')::text) = 1
+  and (select count(*) from (select jsonb_array_elements(j->'productos') e from (select pg_temp.con('cocina', '2026-12-07', '2026-12-10', 'p337b') j) x union all select jsonb_array_elements(j->'se_gasta_al_comprar'->'detalle') from (select pg_temp.con('cocina', '2026-12-07', '2026-12-10', 'p337b') j) x
+        union all select jsonb_array_elements(j->'no_tocaba'->'detalle') from (select pg_temp.con('cocina', '2026-12-07', '2026-12-10', 'p337b') j) x) z where e->>'producto_id' = pg_temp.k('G7')::text) = 1);
+-- lo que lee la app: la fecha en que empieza de verdad (fecha fija: «hoy» es el martes 8 solo adentro, y se deshace)
+create function pg_temp.ve(p_prod text) returns jsonb language plpgsql as $f$ begin
+  begin
+    create or replace function public._inv_hoy_cr() returns date language sql stable set search_path = public, pg_temp as $h$ select date '2026-12-08' $h$;
+    raise exception using errcode = 'ZZ337', message = coalesce((select e from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'), 'public.inv_conteo_frecuencias(''p337b'')')->'productos') e where e->>'producto_id' = pg_temp.k(p_prod)::text)::text, 'null');
+  exception when sqlstate 'ZZ337' then return sqlerrm::jsonb; end; end $f$;
+select pg_temp.r('G13 «Productos» y «Se compra y no se cuenta» dicen lo mismo que el stock: el 8 todavía no rige, empieza el 14', pg_temp.ve('G1') @> '{"ahora": null, "proxima": {"frecuencia": "nunca", "desde": "2026-12-14"}}'
+  and pg_temp.ve('G6') @> '{"ahora": {"frecuencia": "nunca", "desde": "2026-11-30"}, "proxima": {"frecuencia": "semanal", "desde": "2026-12-14"}}' and pg_temp.ve('G5') @> '{"ahora": {"frecuencia": "nunca", "desde": "2026-12-07"}, "proxima": null}', pg_temp.ve('G1')::text);
+-- al azar: 60 productos con 1 a 6 decisiones en cinco fechas, guardadas antes, el mismo día (a la mañana o de noche) o después, con el lugar contado algunas fechas
+select setseed(0.337);
+select pg_temp.lugar('LZ', 'p337b', 'cocina');
+select pg_temp.prod('Z' || i, 'p337b', 'cocina', array['LZ']) from generate_series(1, 60) i;
+select pg_temp.conteo('LZ', f, 'Z1:1', 'completo', '12:00') from unnest(array[date '2026-10-05', '2026-11-01', '2026-11-09', '2026-12-07']) f;
+insert into public.inv_conteo_frecuencia (location_id, producto_id, frecuencia, desde, n, motivo, lote, por, en)
+select 'p337b', pg_temp.k('Z' || i), (array['semanal', 'mensual', 'nunca'])[1 + floor(random() * 3)::int], d, row_number() over (partition by i, d), 'al azar', gen_random_uuid(), pg_temp.k('OW'), (d + e) at time zone 'America/Costa_Rica'
+  from (select i, (array[date '2026-10-05', '2026-10-12', '2026-11-01', '2026-11-02', '2026-11-09'])[1 + floor(random() * 5)::int] as d, (array[interval '-3 days', '8 hours', '20 hours', '23 hours 30 minutes', '2 days'])[1 + floor(random() * 5)::int] as e
+          from generate_series(1, 60) i, generate_series(1, 6) q where random() < 0.75) x;
+-- la regla escrita aparte: la última (fecha pedida, n) que ya empezó
+create function pg_temp.azar() returns boolean language sql as $f$
+  with tz as materialized (select * from public._inv_frecuencia_tramos('p337b'))
+  select not exists (select 1 from generate_series(1, 60) i, generate_series(date '2026-09-28', date '2026-11-20', interval '1 day') d,
+    lateral (select coalesce((select f.frecuencia from public.inv_conteo_frecuencia f where f.producto_id = pg_temp.k('Z' || i) and public._inv_frecuencia_rige('p337b', f.producto_id, f.desde, f.en) <= d::date order by f.desde desc, f.n desc limit 1), 'semanal') as vale) v,
+    lateral (select count(*) as n, coalesce(max(t.frecuencia), 'semanal') as fr from tz t where t.producto_id = pg_temp.k('Z' || i) and d::date >= t.desde and d::date < t.hasta) t
+   where t.n > 1 or t.fr <> v.vale or pg_temp.fr('Z' || i, d::date) <> v.vale) $f$;
+select pg_temp.r('G14 al azar, 60 productos por 54 días: nunca dos tramos el mismo día, sin huecos, y tramos = _inv_frecuencia = la regla escrita aparte', pg_temp.azar());
+select pg_temp.r('G15 el azar probó lo que tenía que probar: hay decisiones corridas con otra detrás que no se corrió', (select count(*) from public.inv_conteo_frecuencia a join public.inv_conteo_frecuencia b using (producto_id) where a.location_id = 'p337b' and a.motivo = 'al azar' and (b.desde, b.n) > (a.desde, a.n)
+  and public._inv_frecuencia_rige('p337b', a.producto_id, a.desde, a.en) > public._inv_frecuencia_rige('p337b', b.producto_id, b.desde, b.en)) >= 5);
 select pg_temp.r('G09 un lunes 28-dic, la fecha siguiente es el viernes 1 y no el lunes 4', public._inv_frecuencia_rige('p337v', null, '2026-12-28', '2026-12-28 09:00-06') = '2026-12-28'
   and (select least(public._inv_conteo_fecha(date '2026-12-28' + 7), (date_trunc('month', date '2026-12-28') + interval '1 month')::date)) = '2027-01-01');
 -- y de punta a punta: la base recibe el envío de una tablet que esperó sin señal (lunes «hoy», de noche)
@@ -358,18 +394,24 @@ select pg_temp.mc('M20 el general sin lugar suma en las dos áreas', 'sinl.de_la
 select pg_temp.mc('M21 lo compartido suma en el total del área', $$'comprado_crc', round(coalesce(sum(comprado_crc) filter (where not compartido), 0), 2),
                        'cambio_crc'$$, $$'comprado_crc', round(coalesce(sum(comprado_crc), 0), 2),
                        'cambio_crc'$$, $$pg_temp.p('P1')->'se_gasta_al_comprar'->>'comprado_crc' = '4000.00'$$);
-select pg_temp.mc('M22 sin filas aparece algo nuevo en la respuesta', 'case when exists (select 1 from gas) then', 'case when true then', $$not pg_temp.con('cocina', '2026-11-02', '2026-11-09', 'p337b') ? 'se_gasta_al_comprar'$$);
+select pg_temp.mc('M22 sin filas aparece algo nuevo en la respuesta', 'case when exists (select 1 from gas) then', 'case when true then', $$not pg_temp.con('barra', '2026-11-02', '2026-11-09', 'p337b') ? 'se_gasta_al_comprar'$$);
 select pg_temp.mc('M23 un compartido que no tocaba pierde lo que había', $$b.estado not in ('no_esta', 'no_tocaba', 'no_se_cuenta')$$, $$b.estado not in ('no_esta')$$, $$pg_temp.noto(pg_temp.con('barra', '2026-11-01', '2026-11-09'), 'CJ') @> '{"habia": 3}'$$);
 create function pg_temp.mf(p_n text, p_fn text, p_de text, p_a text, p_ch text) returns void language sql as $f$ select pg_temp.mutar(p_n, p_fn, p_de, p_a, p_ch) $f$;
 select pg_temp.mf('M24 la regla nueva rige sobre lo contado sin señal', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', 'coalesce(l.contado_en, e.enviado_en) < p_en', 'false', $$pg_temp.fr('G1', '2026-12-07') = 'semanal'$$);
 select pg_temp.mf('M25 corre la regla aunque el lugar se haya contado después', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', 'coalesce(l.contado_en, e.enviado_en) < p_en', 'true', $$pg_temp.fr('G4', '2026-12-07') = 'nunca'$$);
 select pg_temp.mf('M26 el día en que se fijó, en UTC', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', $$(p_en at time zone 'America/Costa_Rica')::date$$, $$(p_en at time zone 'UTC')::date$$, $$pg_temp.fr('G1', '2026-12-07') = 'semanal'$$);
-select pg_temp.mf('M27 el día en que se fijó, en UTC (tramos)', 'public._inv_frecuencia_tramos(text)', $$(f.en at time zone 'America/Costa_Rica')::date$$, $$(f.en at time zone 'UTC')::date$$, $$pg_temp.fila(pg_temp.stk('cocina', '2026-12-08', 'p337b'), 'G1') @> '{"stock": 5}'$$);
+select pg_temp.mf('M27 el día en que se fijó, en UTC (tramos)', 'public._inv_frecuencia_tramos(text,uuid)', $$(f.en at time zone 'America/Costa_Rica')::date$$, $$(f.en at time zone 'UTC')::date$$, $$pg_temp.fila(pg_temp.stk('cocina', '2026-12-08', 'p337b'), 'G1') @> '{"stock": 5}'$$);
 select pg_temp.mf('M28 frena por cualquier lugar del local', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', 'pl.lugar_id = e.lugar_id and ', '', $$pg_temp.fr('G4', '2026-12-07') = 'nunca'$$);
-select pg_temp.mf('M29 la regla de un local vale en el otro', 'public._inv_frecuencia_tramos(text)', 'where f.location_id = p_local', '', $$(select count(*) from public._inv_frecuencia_tramos('p337b')) = 6$$);
+select pg_temp.mf('M29 la regla de un local vale en el otro', 'public._inv_frecuencia_tramos(text,uuid)', 'and a.location_id = p_local', '', $$not exists (select 1 from public._inv_frecuencia_tramos('p337b') t join public.inv_productos p on p.id = t.producto_id where p.location_id <> 'p337b')$$);
 select pg_temp.mf('M30 la carga firmada con fecha pasada no deja sin efecto el 0', 'public._inv_frecuencia_rige(text,uuid,date,timestamptz)', $$p_desde = (p_en at time zone 'America/Costa_Rica')::date and exists$$, 'exists', $$public._inv_frecuencia_rige('p337b', pg_temp.k('G5'), '2026-12-07', '2026-12-09 09:00-06') = '2026-12-07'$$);
 
 select pg_temp.mf('M31 lo mensual toca todos los lunes', 'public._inv_frecuencia_toca(text,date)', 'extract(day from p_fecha) = 1', 'true', $$pg_temp.noto(pg_temp.p('P1'), 'M') is not null$$);
+
+select pg_temp.mf('M32 cada decisión corta solo a la anterior (P y B a la vez)', 'public._inv_frecuencia_tramos(text,uuid)', 'rows between 1 following and unbounded following', 'rows between 1 following and 1 following', $$pg_temp.fila(pg_temp.stk('cocina', '2026-12-08', 'p337b'), 'G7') is not null and (select count(*) from public._inv_frecuencia_tramos('p337b') t where t.producto_id = pg_temp.k('G7') and '2026-12-08' >= t.desde and '2026-12-08' < t.hasta) = 1$$);
+select pg_temp.mf('M33 el mismo error, visto por el azar', 'public._inv_frecuencia_tramos(text,uuid)', 'rows between 1 following and unbounded following', 'rows between 1 following and 1 following', 'pg_temp.azar()');
+select pg_temp.mf('M34 el orden de las decisiones no mira n', 'public._inv_frecuencia_tramos(text,uuid)', 'order by r.pedida, r.n rows', 'order by r.pedida, r.n desc rows', 'pg_temp.azar()');
+select pg_temp.mf('M35 _inv_frecuencia con otro corte que los tramos', 'public._inv_frecuencia(text,uuid,date)', 'p_fecha >= t.desde', 'p_fecha > t.desde', 'pg_temp.azar()');
+select pg_temp.mf('M36 la app ve la fecha pedida y no la que rige', 'public.inv_conteo_frecuencias(text,text)', 't.producto_id = p.id and t.desde > v_hoy', 't.producto_id = p.id and f.desde > v_hoy', $$pg_temp.ve('G1') @> '{"proxima": {"desde": "2026-12-14"}}'$$);
 
 -- ── T · tiempos con volumen ──
 create temp table _t337 on commit drop as select 'antes' as v, split_part(q, ' ', 1) as q, ms from _antes where ms is not null union all select 'sin filas', split_part(q, ' ', 1), ms from _desp where ms is not null

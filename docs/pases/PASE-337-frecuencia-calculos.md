@@ -33,7 +33,9 @@ Con números en las puntas, un período largo da lo mismo que la suma de sus par
 
 La app deja que una decisión rija el mismo día si el área no mandó nada. Si una tablet ya había contado ese lugar sin señal y lo manda después, **ese
 conteo vale con la regla de antes** y la nueva empieza en la fecha siguiente. Se decide con la hora en que se contó (`contado_en`, hora del
-servidor) contra la hora de la decisión. Vive en `_inv_frecuencia`, así que las partes 3 y 5 lo heredan. En ese caso «Productos» sigue mostrando la fecha pedida.
+servidor) contra la hora de la decisión. 
+**Una sola regla** (`_inv_frecuencia_tramos`) dice qué decisión vale cada día: la última que ya empezó. De ahí leen `_inv_frecuencia`, stock, consumo, «Productos» y «Se compra y no
+se cuenta» (`inv_conteo_frecuencias`), y lo heredan las partes 3 y 5. «Productos» muestra la fecha en que empieza de verdad.
 
 **Para el script de la carga:** con fecha 28-dic y corrido otro día, deja sin efecto los ceros. Si alguna vez se corre **el mismo día** que su `desde`,
 los lugares ya contados siguen con la regla de antes.
@@ -42,25 +44,34 @@ los lugares ya contados siguen con la regla de antes.
 
 | Archivo | sha256 |
 |---|---|
-| `supabase/migrations/337_conteo_frecuencia_calculos.sql` | `a20a9be4e7f4c8db51fe68fa3ebe3dc47335313b5dfe419893bf35853398343b` |
-| `scripts/sql/337_rollback.sql` | `f940bad7832d2987da9966f3b2b623b541b954504cc121d81b193751501be050` |
+| `supabase/migrations/337_conteo_frecuencia_calculos.sql` | `63bf28376eb618f4af3cbd6152d2556dd15b4f30ed38a4e8c2ffeee1d38c6d62` |
+| `scripts/sql/337_rollback.sql` | `ccc09d68732619c9349a7562b2fea4508f1c58d562da46e214b3a91d5a1829b4` |
 
 | Función (md5 de prosrc sin espacios) | antes | después |
 |---|---|---|
 | `inv_stock` | `c780a5dc26f6bf50c242d3071dfb2833` (336) | `15fbd6ef681f954259c1ca94a0ec5825` |
 | `inv_consumo_real` | `d629a42ea016dbf6e7f2c48e52d8c98f` (336) | `97170ecc4d1a20ccf560ec424b6216d7` |
-| `_inv_frecuencia` | `cec2cb730722d6b2edadfe389228c131` (332) | `54a7fb9073f3f6dd6666231dcd82a5cb` |
+| `_inv_frecuencia` | `cec2cb730722d6b2edadfe389228c131` (332) | `85bb7b702625b18914798e7973b513a5` |
 | `_inv_toca` | `29bdfeb421de2133986c72d2946a5ab8` (332) | `8b13c7cf6d6f039de86024036706ac21` |
-| `_inv_frecuencia_rige` · `_toca` · `_tramos` | no existen | `1cd46ad4d264b7457b83dd006ab97a9a` · `ddea82b44f5ea6f4ad8ce7fcab358570` · `8a769fdcd1480462e57c11cd8ee0880f` |
+| `_inv_frecuencia_rige` · `_toca` · `_tramos` | no existen | `1cd46ad4d264b7457b83dd006ab97a9a` · `ddea82b44f5ea6f4ad8ce7fcab358570` · `ad7c36e9224a0573b8d9cd280d8830e3` |
+| `inv_conteo_frecuencias` | `41bbfaedb73ceb0150ee1c7c33a80ef2` (332) | `206e4521337d9163d75fa9e4f57393b3` |
 
 ## Pruebas (29-dic)
 
-- **Local, Postgres 16**, `python3 scripts/sql/337_pruebas.py | psql …`: **337-OK, 91 casos, caen las 31 mutaciones**, con rollback, en dos bases distintas (una con las
+- **Local, Postgres 16**, `python3 scripts/sql/337_pruebas.py | psql …`: **337-OK, 101 casos, caen las 36 mutaciones**, con rollback, en dos bases distintas (una con las
   tablas y cuerpos leídos de prod; otra armada desde las migraciones). 48 lecturas idénticas sin filas; las de volumen imitan el de prod (480 productos, 17 lugares, 26 semanas, 12 000 movimientos), con datos inventados.
-- **P2, local, lo más lento de 12 lecturas (meta 3 s):** entre corridas, stock 35 a 89 ms antes y 38 a 119 ms con reglas; consumo 57 a 145 ms antes y 74 a 202 ms con reglas (los más altos, con la máquina ocupada).
+- **P2, local, lo más lento de 12 lecturas (meta 3 s):** entre corridas, stock 34 a 89 ms antes y 38 a 119 ms con reglas; consumo 46 a 145 ms antes y 74 a 202 ms con reglas (los más altos, con la máquina ocupada).
+- Con 36 decisiones por producto en 480 productos (local): leer «Productos» 0,11 s, fijar los 480 juntos 0,27 s.
 - **Staging (Postgres 17.6, ledger 307), transacción descartada:** 16 lecturas, 0 distintas sin filas (sacando las seis claves que suma la 336); con 91 reglas, 53 productos marcados y ninguno con número.
   Tiene pocos datos (157 movimientos): 4 y 17 ms, no sirve como medida de volumen. Se comprobó después que no quedó nada.
+- **Ronda 2:** varias decisiones del mismo producto, unas corridas por la tablet y otras no: 60 productos al azar por 54 días, tramos contra `_inv_frecuencia` y contra la regla escrita aparte (G11 a G15).
+  Lo de staging y la 322 se corrió con la versión anterior de las internas; `inv_stock` e `inv_consumo_real` no cambiaron desde entonces.
 - **322 sobre la 337** (309, 312 y 321 antes; sin filas): 322-OK, 109 de 109.
+
+## Para la parte 4
+
+En el detalle de un lugar («Ver conteos»), un «Contado 0» de un producto que no se cuenta sale sin marca, y su columna «Consumo» usa ese 0. Ninguna de las lecturas
+de esa pantalla trae la frecuencia: hace falta sumar una.
 
 ## Qué ajustar cuando se junte con la 322 (#688)
 
@@ -80,7 +91,7 @@ La 322 llama a `inv_consumo_real` y no la reemplaza: las dos entran en cualquier
 begin read only;
 select max(version) from supabase_migrations.schema_migrations;
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where pronamespace = 'public'::regnamespace
-   and proname in ('inv_stock', 'inv_consumo_real', '_inv_frecuencia', '_inv_toca', '_inv_frecuencia_rige', '_inv_frecuencia_toca', '_inv_frecuencia_tramos') order by 1;
+   and proname in ('inv_stock', 'inv_consumo_real', '_inv_frecuencia', '_inv_toca', '_inv_frecuencia_rige', '_inv_frecuencia_toca', '_inv_frecuencia_tramos', 'inv_conteo_frecuencias') order by 1;
 select count(*) from public.inv_conteo_frecuencia;   -- si es 0, «Stock» y «Consumo» tienen que verse igual que antes
 rollback;
 ```

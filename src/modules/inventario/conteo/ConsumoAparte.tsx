@@ -27,7 +27,11 @@ export function ConsumoAparte({ consumo, verPeriodo }: { consumo: Consumo; verPe
               Aparte, <strong>{conSigno(g.cambioCrc)}</strong> de productos que cambiaron en este período: lo que había cuando se dejaron de contar, menos lo que quedó contado en los que empezaron.
             </p>
           )}
-          {g.cambioSinDato > 0 && <p className="cnt-nota">{g.cambioSinDato === 1 ? 'En 1 que cambió' : `En ${g.cambioSinDato} que cambiaron`} no se sabe cuánta plata era lo que había.</p>}
+          {g.cambioSinDato > 0 && (
+            <p className="cnt-nota" data-testid="consumo-cambio-sin-dato">
+              {g.cambioSinDato === 1 ? '1 producto cambió de regla en este período y no tiene' : `${g.cambioSinDato} productos cambiaron de regla en este período y no tienen`} número o costo para saber cuánta plata era lo que había. No es un error: pasa solo en el período del cambio; el siguiente ya no lo trae.
+            </p>
+          )}
           {g.compartidos.productos > 0 && (
             <p className="cnt-nota" data-testid="consumo-se-gasta-compartidos">
               De Barra y Cocina: {colonesTexto(g.compartidos.compradoCrc)} en {productos(g.compartidos.productos)}, fuera de este total. Es la misma línea en las dos áreas: se suma una sola vez.

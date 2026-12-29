@@ -15,7 +15,7 @@
 --     se suma lo que había cuando dejó de contarse, y se resta lo que quedó contado cuando empezó. Así un período largo da lo mismo que sus partes.
 --     Un mensual se mide de día 1 a día 1; en un período que no empieza y termina un día 1 va en `no_tocaba`. Si lo contaron igual, vale.
 --   · Un conteo hecho ANTES de fijar la regla y que llega después (tablet sin señal): vale con la regla de antes, y la nueva empieza en la
---     fecha siguiente. Lo resuelve _inv_frecuencia, así que vale para todo lo que la lea. La carga firmada con fecha pasada no pasa por acá.
+--     fecha siguiente. Lo resuelve _inv_frecuencia_tramos, de donde leen todos (también inv_conteo_frecuencias, lo que ve la app). La carga firmada con fecha pasada no pasa por acá.
 --
 -- Qué NO cambia: guardar, anclas, cierre, correo, dudas y la tablet (partes 3 a 5). No escribe ningún dato. Sin caja (I5), pagos ni
 -- sagrados. Sin pg_net ni cron. Vuelta atrás: scripts/sql/337_rollback.sql. Pruebas: scripts/sql/337_pruebas.py. PASE: docs/pases/PASE-337-frecuencia-calculos.md.
@@ -31,13 +31,14 @@ begin
       ('public.inv_stock(text,text,date)', 'c780a5dc26f6bf50c242d3071dfb2833'),             -- 336
       ('public.inv_consumo_real(text,text,date,date)', 'd629a42ea016dbf6e7f2c48e52d8c98f'),   -- 336
       ('public._inv_frecuencia(text,uuid,date)', 'cec2cb730722d6b2edadfe389228c131'),         -- 332
-      ('public._inv_toca(text,uuid,date)', '29bdfeb421de2133986c72d2946a5ab8')) f(sig, huella)   -- 332
+      ('public._inv_toca(text,uuid,date)', '29bdfeb421de2133986c72d2946a5ab8'),              -- 332
+      ('public.inv_conteo_frecuencias(text,text)', '41bbfaedb73ceb0150ee1c7c33a80ef2')) f(sig, huella)   -- 332
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
   if v is not null then
     raise exception '337: no son las esperadas (falta la 332 o la 336, o alguien las cambió): %. Se para sin tocar nada', v;
   end if;
-  if to_regprocedure('public._inv_frecuencia_tramos(text)') is not null or to_regprocedure('public._inv_frecuencia_rige(text,uuid,date,timestamptz)') is not null
+  if to_regprocedure('public._inv_frecuencia_tramos(text,uuid)') is not null or to_regprocedure('public._inv_frecuencia_rige(text,uuid,date,timestamptz)') is not null
      or to_regprocedure('public._inv_frecuencia_toca(text,date)') is not null then
     raise exception '337: lo de la 337 ya existe: se para sin tocar nada';
   end if;
@@ -60,15 +61,6 @@ returns date language sql stable security definer set search_path = public, pg_t
          else p_desde end
 $$;
 
-create or replace function public._inv_frecuencia(p_local text, p_producto uuid, p_fecha date)
-returns text language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce((select f.frecuencia from public.inv_conteo_frecuencia f
-                    where f.location_id = p_local and f.producto_id = p_producto and f.desde <= p_fecha
-                      and case when f.desde = (f.en at time zone 'America/Costa_Rica')::date
-                               then public._inv_frecuencia_rige(p_local, p_producto, f.desde, f.en) <= p_fecha else true end   -- 337
-                    order by f.desde desc, f.n desc limit 1), 'semanal')
-$$;
-
 -- La única que dice si una frecuencia toca en una fecha de conteo; _inv_toca (332) y los cálculos la usan
 create function public._inv_frecuencia_toca(p_frecuencia text, p_fecha date)
 returns boolean language sql immutable set search_path = public, pg_temp as $$
@@ -79,19 +71,59 @@ returns boolean language sql stable security definer set search_path = public, p
   select public._inv_frecuencia_toca(public._inv_frecuencia(p_local, p_producto, p_fecha), p_fecha)
 $$;
 
--- ── 2. La misma regla, de todo el local y por tramos [desde, hasta): una sola lectura para los cálculos ──
-create function public._inv_frecuencia_tramos(p_local text)
-returns table (producto_id uuid, frecuencia text, desde date, hasta date)
+-- ── 2. La regla, por tramos [desde, hasta): la ÚNICA que dice qué decisión vale cada día ──
+-- Vale la última decisión (fecha pedida, n) que ya empezó. Cada una corta a las anteriores desde que ELLA empieza de verdad: por eso termina en el
+-- menor comienzo de las que le siguen, y no en el de la siguiente. Así los tramos de un producto no se pisan ni dejan huecos, en cualquier orden.
+-- Con p_producto lee solo ese (por índice). Un día sin tramo es semanal.
+create function public._inv_frecuencia_tramos(p_local text, p_producto uuid default null)
+returns table (producto_id uuid, frecuencia text, desde date, hasta date, id uuid)
 language sql stable security definer rows 200 set search_path = public, pg_temp as $$
-  select t.producto_id, t.frecuencia, t.desde, t.hasta
-    from (select r.producto_id, r.frecuencia, r.desde, lead(r.desde, 1, 'infinity'::date) over (partition by r.producto_id order by r.pedida, r.n) as hasta
-            from (select f.producto_id, f.frecuencia, f.desde as pedida, f.n,
+  select t.producto_id, t.frecuencia, t.desde, t.hasta, t.id
+    from (select r.*, coalesce(min(r.desde) over (partition by r.producto_id order by r.pedida, r.n rows between 1 following and unbounded following), 'infinity') as hasta
+            from (select f.id, f.producto_id, f.frecuencia, f.desde as pedida, f.n,
                          case when f.desde = (f.en at time zone 'America/Costa_Rica')::date
                               then public._inv_frecuencia_rige(p_local, f.producto_id, f.desde, f.en) else f.desde end as desde
-                    from public.inv_conteo_frecuencia f where f.location_id = p_local) r) t
+                    from (select a.* from public.inv_conteo_frecuencia a where p_producto is null and a.location_id = p_local
+                          union all
+                          select b.* from public.inv_conteo_frecuencia b where b.location_id = p_local and b.producto_id = p_producto) f) r) t
    where t.desde < t.hasta
 $$;
-revoke all on function public._inv_frecuencia_toca(text, date), public._inv_frecuencia_rige(text, uuid, date, timestamptz), public._inv_frecuencia_tramos(text) from public, anon, authenticated;
+create or replace function public._inv_frecuencia(p_local text, p_producto uuid, p_fecha date)
+returns text language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select t.frecuencia from public._inv_frecuencia_tramos(p_local, p_producto) t
+                    where p_producto is not null and p_fecha >= t.desde and p_fecha < t.hasta), 'semanal')
+$$;
+revoke all on function public._inv_frecuencia_toca(text, date), public._inv_frecuencia_rige(text, uuid, date, timestamptz), public._inv_frecuencia_tramos(text, uuid) from public, anon, authenticated;
+
+-- Lo que lee la app («Productos» y «Se compra y no se cuenta»): la misma regla, con la fecha en que empieza de verdad
+create or replace function public.inv_conteo_frecuencias(p_local text, p_area text default null)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_hoy date := public._inv_hoy_cr();
+begin
+  if p_area is not null and p_area not in ('barra', 'cocina') then raise exception 'área desconocida' using errcode = '22023'; end if;
+  if (public._inv_conteo_gerencia(p_local) or (p_area is not null and public._inv_puede_configurar(p_local, p_area))) is not true then
+    raise exception 'sin acceso a cada cuánto se cuenta en este local' using errcode = '42501';
+  end if;
+  return jsonb_build_object('hoy', v_hoy,
+    'puede_cambiar', coalesce((select public.get_my_role())::text in ('owner', 'contador'), false),
+    'productos', coalesce((
+      with tr as materialized (   -- 337: por producto, el tramo que rige hoy y el último que viene
+        select distinct on (t.producto_id, t.desde <= v_hoy) t.* from public._inv_frecuencia_tramos(p_local) t order by t.producto_id, t.desde <= v_hoy, t.desde desc)
+      select jsonb_agg(jsonb_build_object('producto_id', p.id, 'ahora', a.j, 'proxima', x.j) order by lower(p.nombre), p.id)
+        from public.inv_productos p
+        left join lateral (
+          select jsonb_build_object('frecuencia', t.frecuencia, 'desde', t.desde, 'motivo', f.motivo, 'en', f.en,
+                                    'por', (select q.full_name from public.profiles q where q.id = f.por)) as j
+            from tr t join public.inv_conteo_frecuencia f on f.id = t.id where t.producto_id = p.id and t.desde <= v_hoy
+           order by t.desde desc limit 1) a on true
+        left join lateral (
+          select jsonb_build_object('frecuencia', t.frecuencia, 'desde', t.desde, 'motivo', f.motivo, 'en', f.en,
+                                    'por', (select q.full_name from public.profiles q where q.id = f.por)) as j
+            from tr t join public.inv_conteo_frecuencia f on f.id = t.id where t.producto_id = p.id and t.desde > v_hoy
+           order by t.desde desc limit 1) x on true
+       where p.location_id = p_local and (a.j is not null or x.j is not null)
+         and (p_area is null or public._inv_area_admite(p_area, p.area))), '[]'::jsonb));
+end $$;
 
 -- ── 3. Stock (336 → 337) ──
 CREATE OR REPLACE FUNCTION public.inv_stock(p_local text, p_area text, p_fecha date DEFAULT NULL::date)

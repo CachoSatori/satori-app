@@ -50,6 +50,10 @@ describe('Consumo con la regla', () => {
     expect(within(g).getByTestId('gasta-pe').textContent).toMatch(/dejó de contarse en este período: el 28-dic había 2/)
     expect(within(screen.getByRole('table')).queryByText(/Cebolla|Salsa/)).toBeNull()
   })
+  it('si no se sabe cuánta plata era lo que había, dice que pasa solo por el cambio de regla', async () => {
+    abrir({ se_gasta_al_comprar: { ...RESP.se_gasta_al_comprar, cambio_sin_dato: 54 } })
+    expect((await screen.findByTestId('consumo-cambio-sin-dato')).textContent).toMatch(/^54 productos cambiaron de regla en este período.*No es un error: pasa solo en el período del cambio/)
+  })
   it('nada de eso es PARCIAL ni «Sin contar», y la cobertura habla de lo que tocaba', async () => {
     abrir()
     expect((await screen.findByTestId('consumo-cobertura')).textContent).toBe('Conteo: 1 de 1 productos que tocaba contar, con los dos conteos')

@@ -1,4 +1,4 @@
--- 337 · Vuelta atrás: inv_stock e inv_consumo_real como los deja la 336 y _inv_frecuencia e _inv_toca como las deja la 332; saca las tres internas nuevas.
+-- 337 · Vuelta atrás: inv_stock e inv_consumo_real como los deja la 336 y _inv_frecuencia, _inv_toca e inv_conteo_frecuencias como las deja la 332; saca las tres internas nuevas.
 -- No hay datos que devolver: la 337 no escribe nada. Las frecuencias guardadas quedan (vuelven a no usarse) y los mensuales sin contar un lunes
 -- salen otra vez como «falta». Va ANTES que la vuelta atrás de la 336 y de la 332, y DESPUÉS de la de las partes 3 y 5 (338, 339). Con la 337 en
 -- el ledger de prod va como migración nueva (regla 10).
@@ -6,10 +6,10 @@ begin;
 do $guarda337r$
 declare v_dep text;
 begin
-  if to_regprocedure('public._inv_frecuencia_tramos(text)') is null then raise exception '337 rollback: la 337 no está: se para sin tocar nada'; end if;
+  if to_regprocedure('public._inv_frecuencia_tramos(text,uuid)') is null then raise exception '337 rollback: la 337 no está: se para sin tocar nada'; end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_dep from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.prosrc ~ '_inv_frecuencia_(tramos|rige|toca)'
-     and p.proname not in ('_inv_frecuencia', '_inv_toca', '_inv_frecuencia_tramos', 'inv_stock', 'inv_consumo_real');
+     and p.proname not in ('_inv_frecuencia', '_inv_toca', '_inv_frecuencia_tramos', 'inv_conteo_frecuencias', 'inv_stock', 'inv_consumo_real');
   if v_dep is not null then raise exception '337 rollback: todavía la usan %: primero la vuelta atrás de esa parte', v_dep; end if;
 end $guarda337r$;
 CREATE OR REPLACE FUNCTION public.inv_stock(p_local text, p_area text, p_fecha date DEFAULT NULL::date)
@@ -349,7 +349,34 @@ returns boolean language sql stable security definer set search_path = public, p
            when 'nunca' then false when 'mensual' then extract(day from p_fecha) = 1 else true end
 $$;
 
-drop function public._inv_frecuencia_tramos(text);
+create or replace function public.inv_conteo_frecuencias(p_local text, p_area text default null)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_hoy date := public._inv_hoy_cr();
+begin
+  if p_area is not null and p_area not in ('barra', 'cocina') then raise exception 'área desconocida' using errcode = '22023'; end if;
+  if (public._inv_conteo_gerencia(p_local) or (p_area is not null and public._inv_puede_configurar(p_local, p_area))) is not true then
+    raise exception 'sin acceso a cada cuánto se cuenta en este local' using errcode = '42501';
+  end if;
+  return jsonb_build_object('hoy', v_hoy,
+    'puede_cambiar', coalesce((select public.get_my_role())::text in ('owner', 'contador'), false),
+    'productos', coalesce((
+      select jsonb_agg(jsonb_build_object('producto_id', p.id, 'ahora', a.j, 'proxima', x.j) order by lower(p.nombre), p.id)
+        from public.inv_productos p
+        left join lateral (
+          select jsonb_build_object('frecuencia', f.frecuencia, 'desde', f.desde, 'motivo', f.motivo, 'en', f.en,
+                                    'por', (select q.full_name from public.profiles q where q.id = f.por)) as j
+            from public.inv_conteo_frecuencia f where f.location_id = p_local and f.producto_id = p.id and f.desde <= v_hoy
+           order by f.desde desc, f.n desc limit 1) a on true
+        left join lateral (
+          select jsonb_build_object('frecuencia', f.frecuencia, 'desde', f.desde, 'motivo', f.motivo, 'en', f.en,
+                                    'por', (select q.full_name from public.profiles q where q.id = f.por)) as j
+            from public.inv_conteo_frecuencia f where f.location_id = p_local and f.producto_id = p.id and f.desde > v_hoy
+           order by f.desde desc, f.n desc limit 1) x on true
+       where p.location_id = p_local and (a.j is not null or x.j is not null)
+         and (p_area is null or public._inv_area_admite(p_area, p.area))), '[]'::jsonb));
+end $$;
+
+drop function public._inv_frecuencia_tramos(text, uuid);
 drop function public._inv_frecuencia_toca(text, date);
 drop function public._inv_frecuencia_rige(text, uuid, date, timestamptz);
 commit;

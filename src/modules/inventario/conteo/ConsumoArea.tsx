@@ -15,6 +15,7 @@ import {
   type Consumo, type FechaConteo, type FilaConsumo,
 } from './consumoLogica'
 import { otraArea } from './compartidosLogica'
+import { ConsumoAparte } from './ConsumoAparte'
 
 export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const angosto = useAngosto()
@@ -76,6 +77,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const hayColones = consumo.productos.some(f => f.colones !== null && !f.negativo && !f.compartido)
   const k = consumo.compartidos
   const [negativos, sinCosto] = [c.negativos - k.negativos, c.sinCosto - k.sinCosto]
+  const conRegla = consumo.seGasta !== null || consumo.noTocaba !== null   // 337
   const duda = (f: FilaConsumo) => textosDuda(f, celda, fechaLarga, consumo.desde, consumo.hasta)
   const otrasFechas = mirarOtra && otra?.clave === `${local}:${area}` ? fechasDistintas(consumo, area, otra.fechas, fechaLarga) : null
   return (
@@ -101,7 +103,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
       </div>
 
       {faltaLlegada?.local === local && <p className="cnt-nota" role="note" data-testid="consumo-falta-llegada">{faltaLlegada.texto}</p>}
-      <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c, k.productos)}</p>
+      <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c, k.productos, conRegla)}</p>
       {c.parcial && (
         <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>
           Un producto entra cuando tiene número en todos sus lugares, aprobados, en las dos fechas. Cada fila dice qué le falta.
@@ -122,10 +124,11 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
         </p>
       )}
       <p className="cnt-nota" data-testid="consumo-totales">
-        <strong>Se gastó {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong> · debió gastarse — <small>(llega con las recetas)</small>
+        <strong>Se gastó{conRegla && ' (contado)'} {hayColones ? colonesTexto(consumo.seGastoCrc) : '—'}</strong> · debió gastarse — <small>(llega con las recetas)</small>
         {negativos > 0 && <> · {negativos} {negativos === 1 ? 'producto negativo queda' : 'productos negativos quedan'} fuera del total</>}
         {sinCosto > 0 && <> · {sinCosto} sin costo (no suman)</>}
       </p>
+      <ConsumoAparte consumo={consumo} verPeriodo={(d, h) => { setDesde(d); setHasta(h) }} />
       {k.productos > 0 && (
         <p className="cnt-nota" data-testid="consumo-compartidos">
           <strong>Compartidos (Barra y Cocina): se gastó {colonesTexto(k.seGastoCrc)}</strong> · fuera del total de {NOMBRE_AREA[area]} · {k.conConsumo} de {k.productos} con consumo

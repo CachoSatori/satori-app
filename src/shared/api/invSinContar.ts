@@ -3,6 +3,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { leerTodo } from './invCompras'
+import { frecuenciasLeer } from './invFrecuencia'
 import { AREAS, esArea, type Area } from '../../modules/inventario/conteo/conteoLogica'
 import { ultimoAprobado, type DatosSinContar } from '../../modules/inventario/conteo/sinContarLogica'
 
@@ -18,7 +19,7 @@ export type ResultadoSinContar = { ok: true; data: DatosSinContar } | { ok: fals
 /** `desde`: primer día (Costa Rica) de las compras que se leen. */
 export async function sinContarLeer(local: string, desde: string): Promise<ResultadoSinContar> {
   try {
-    const [compras, productos, lugares, ubicaciones, envios] = await Promise.all([
+    const [compras, productos, lugares, ubicaciones, envios, frec] = await Promise.all([
       leerTodo((a, b) => sb.from('inv_movimientos').select('producto_id, cantidad, costo_crc, estado, fecha')
         .eq('location_id', local).eq('tipo', 'compra').in('estado', ['vigente', 'a_confirmar'])
         .gte('fecha', desde).order('id').range(a, b)),
@@ -27,7 +28,9 @@ export async function sinContarLeer(local: string, desde: string): Promise<Resul
       leerTodo((a, b) => sb.from('inv_producto_lugar').select('producto_id, lugar_id, en, origen_id').eq('location_id', local).eq('activo', true).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('inv_conteo_envios').select('id, area, fecha_conteo, aprobado_en, origen').eq('location_id', local)
         .eq('estado', 'vigente').neq('tipo', 'prueba').order('id').range(a, b)),
+      frecuenciasLeer(local),   // 337: cuáles no se cuentan y cuáles son mensuales (null = una base sin la 332)
     ])
+    if (!frec.ok) return { ok: false, error: frec.red ? 'Sin señal: probá de nuevo en un rato.' : NO_SE_PUDO }
     if (!compras || !productos || !lugares || !ubicaciones || !envios) return { ok: false, error: NO_SE_PUDO }
     const conocidos = new Set(productos.map(p => s(p.id)))
     // una compra de un producto que no se puede leer: la lista saldría incompleta sin decirlo
@@ -49,6 +52,7 @@ export async function sinContarLeer(local: string, desde: string): Promise<Resul
       lugares: lugares.flatMap(l => { const area = s(l.area); return esArea(area) ? [{ id: s(l.id), nombre: s(l.nombre), area }] : [] }),
       ubicaciones: ubicaciones.map(u => ({ producto_id: s(u.producto_id), lugar_id: s(u.lugar_id), desde: u.origen_id ? null : sn(u.en) })),
       ultimo, contados: [...contados],
+      frecuencias: new Map([...(frec.data?.productos ?? [])].flatMap(([id, f]) => (f.ahora ? [[id, f.ahora.frecuencia] as const] : []))),
     } }
   } catch { return { ok: false, error: 'Sin señal: probá de nuevo en un rato.' } }
 }

@@ -82,13 +82,13 @@ describe('Productos · «Se cuenta»', () => {
   it.each([['contador', true], ['manager', false]])('%s, sin elegir nada: ya se lee que todavía hay que contar todo', async (rol, puede) => {
     K.frecuenciasLeer.mockImplementation(leido(puede))
     montar(lista, rol)
-    expect((await screen.findByRole('note')).textContent).toMatch(/^Todavía hay que contar todo: la tablet lo sigue pidiendo\..*solo queda anotado/)
+    expect((await screen.findByRole('note')).textContent).toMatch(/^Todavía hay que contar todo: la tablet lo sigue pidiendo\..*El stock y el consumo sí usan «Se cuenta»/)
   })
   it('al elegir, avisa del conteo sin señal que llega después; no promete que lo contado no cambia', async () => {
     montar()
     fireEvent.click(await screen.findByLabelText('Elegir Arroz ficticio'))
     const t = screen.getByRole('group', { name: 'Cada cuánto se cuentan los elegidos' }).textContent
-    expect(t).toMatch(/tablet sin señal ya contó ese día y lo\s+manda después, esa fecha queda con la frecuencia nueva/)
+    expect(t).toMatch(/tablet sin señal ya había contado ese\s+día y lo manda después, ese conteo vale con la frecuencia de antes y la nueva empieza en la fecha siguiente/)
     expect(t).not.toContain('lo ya contado no cambia')
   })
   it('el encargado la ve y no la cambia', async () => {

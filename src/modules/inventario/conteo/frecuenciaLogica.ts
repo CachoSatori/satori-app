@@ -57,9 +57,9 @@ export const diaCorto = (iso: string): string => {
   return `${d}-${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'][m - 1] ?? ''}`
 }
 
-/** Parte 1: nadie lee la regla todavía. Sale fijo y después de guardar, para que nadie le avise a cocina antes de tiempo. Se saca con la tablet nueva (parte 4). */
+/** El stock y el consumo ya leen la regla (337); la tablet, todavía no. Sale fijo y después de guardar, para que nadie le avise a cocina antes de tiempo. Se saca con la tablet nueva (parte 4). */
 export const AVISO_SIGUE_TODO = 'Todavía hay que contar todo: la tablet lo sigue pidiendo.'
-export const AVISO_ANOTADO = `${AVISO_SIGUE_TODO} «Se cuenta» por ahora solo queda anotado; el stock y el consumo tampoco cambian.`
+export const AVISO_ANOTADO = `${AVISO_SIGUE_TODO} El stock y el consumo sí usan «Se cuenta».`
 
 const cuantos = (n: number) => (n === 1 ? '1 producto' : `${n} productos`)
 

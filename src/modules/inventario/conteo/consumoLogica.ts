@@ -10,9 +10,12 @@
 //   · Un negativo sale marcado y no entra al total. Una compra «a confirmar» no suma y se avisa.
 //   · 304: un producto que se cuenta en Barra y en Cocina («compartido») trae UN número, el mismo en las dos listas. Sale del
 //     total del área y va una vez en «Compartidos». Lo que le falta puede ser un lugar de la otra área: se dice cuál y de cuál.
+//   · 337: lo que no se cuenta («Se gasta al comprar») y lo que no tocaba van en sus renglones (aparteLogica), fuera de `productos`, de la
+//     cobertura y de «parcial».
 //   · Los colones los ve solo gerencia (owner, contador y manager de su local): la base ya rechaza al resto (42501).
 import { AREAS, NOMBRE_AREA, type Area } from './conteoLogica'
 import { otraArea } from './compartidosLogica'
+import { parsearNoTocaba, parsearSeGasta, type NoTocaba, type SeGasta } from './aparteLogica'
 
 const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
 const txtN = (x: unknown): string | null => (typeof x === 'string' && x ? x : null)
@@ -90,6 +93,9 @@ export interface Consumo {
   compradoSinLugar: { productos: number; compradoCrc: number }
   fechas: FechaConteo[]
   productos: FilaConsumo[]
+  /** 337: null = ninguno (o una base sin la 337). */
+  seGasta: SeGasta | null
+  noTocaba: NoTocaba | null
 }
 
 const faltas = (x: unknown): LugarFalta[] =>
@@ -117,6 +123,7 @@ export function parsearConsumo(d: unknown): Consumo {
       const f = obj(x)
       return { fecha: txt(f.fecha), lugares: num(f.lugares) ?? 0, sirven: num(f.sirven) ?? 0 }
     }).filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f.fecha)),
+    seGasta: parsearSeGasta(o.se_gasta_al_comprar), noTocaba: parsearNoTocaba(o.no_tocaba),
     productos: arr(o.productos).map((x): FilaConsumo => {
       const p = obj(x)
       const motivo = txt(p.motivo) as Motivo
@@ -259,9 +266,9 @@ export function colonesTexto(n: number | null | undefined): string {
 }
 
 /** Línea de cobertura del conteo (RC-12: ningún total sin su cobertura). */
-export function textoCobertura(c: Cobertura, compartidos = 0): string {
+export function textoCobertura(c: Cobertura, compartidos = 0, conRegla = false): string {
   const x = compartidos === 0 ? '' : compartidos === 1 ? ' (incluye 1 compartido, que no suma en el total del área)' : ` (incluye ${compartidos} compartidos, que no suman en el total del área)`
-  return `Conteo: ${c.conConsumo} de ${c.productos} productos con los dos conteos${x}`
+  return `Conteo: ${c.conConsumo} de ${c.productos} productos ${conRegla ? 'que tocaba contar, ' : ''}con los dos conteos${x}`
 }
 
 /** Error de la base → texto para la pantalla (nunca el error crudo). */

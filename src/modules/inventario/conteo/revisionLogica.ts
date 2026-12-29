@@ -18,6 +18,8 @@
 //     producto en más de un lugar del área o en las dos áreas (304; la compra no se reparte), el consumo es «—». «Esperado»
 //     es «—» hasta que haya recetas.
 import { numeroTexto, type Area } from './conteoLogica'
+import { proximoDia1 } from './aparteLogica'
+import { diaCorto } from './frecuenciaLogica'
 
 const txt = (x: unknown): string => (typeof x === 'string' ? x : '')
 const txtN = (x: unknown): string | null => (typeof x === 'string' && x ? x : null)
@@ -420,6 +422,10 @@ export interface FilaStock {
   /** 304: se cuenta en las dos áreas: sin stock por área. `contado_aca` = lo que contó esta área en su último conteo. */
   compartido: boolean
   contado_aca: number | null
+  /** 337: no se cuenta: no tiene número de stock, nunca 0. */
+  no_se_cuenta: boolean
+  /** 337: se cuenta solo el día 1: el número es de esa fecha. */
+  mensual: boolean
 }
 export interface Stock { local: string; area: Area | string; fecha: string; ultima_ancla: string | null; productos: FilaStock[] }
 
@@ -434,18 +440,26 @@ export function parsearStock(d: unknown): Stock {
         conteo: num(p.conteo), flujos: num(p.flujos) ?? 0, stock: num(p.stock), negativo: p.negativo === true,
         sin_total: p.sin_total === true, sin_regla: num(p.sin_regla) ?? 0, compras_a_confirmar: num(p.compras_a_confirmar) ?? 0,
         compartido: p.compartido === true, contado_aca: num(p.contado_aca),
+        no_se_cuenta: p.no_se_cuenta === true, mensual: p.frecuencia === 'mensual',
       }
     }).filter(p => p.producto_id),
   }
 }
 
-export type EstadoStock = 'negativo' | 'anclado' | 'sin_total' | 'sin_regla' | 'compartido'
+export type EstadoStock = 'negativo' | 'anclado' | 'sin_total' | 'sin_regla' | 'compartido' | 'no_se_cuenta'
 export function estadoStock(f: FilaStock): EstadoStock {
+  if (f.no_se_cuenta) return 'no_se_cuenta'   // 337: antes que todo lo demás
   if (f.compartido) return 'compartido'
   if (f.sin_total) return 'sin_total'
   if (f.sin_regla > 0 || f.stock === null) return 'sin_regla'
   if (f.negativo) return 'negativo'
   return 'anclado'
+}
+
+/** 337: de cuándo es el número de un mensual, o cuándo le toca si nadie lo contó. null = no es mensual. */
+export function textoMensual(f: Pick<FilaStock, 'mensual' | 'ancla'>, fecha: string): string | null {
+  if (!f.mensual) return null
+  return f.ancla ? `una vez al mes: contado el ${diaCorto(f.ancla)}` : `una vez al mes: sin contar, toca el ${diaCorto(proximoDia1(fecha, false))}`
 }
 
 /**

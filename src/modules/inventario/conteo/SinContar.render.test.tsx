@@ -48,6 +48,11 @@ describe('SinContar', () => {
     cleanup(); responde({ contados: ['a', 'd'], compras: [c('a', 1), c('d', 1)] }); render(<SinContar local="l" />)
     expect(await screen.findByText(/Todo lo que se compró en esos días se contó/)).toBeTruthy()
   })
+  it('337: dice cuántos no se cuentan a propósito y dónde están', async () => {
+    responde({ frecuencias: new Map([['b', 'nunca'], ['d', 'mensual']]) }); render(<SinContar local="l" />)
+    expect(await screen.findByText('Todo lo que tocaba contar de lo que se compró en esos días se contó en el último conteo.')).toBeTruthy()
+    expect(screen.getByTestId('sin-contar-pie').textContent).toMatch(/1 no se cuenta a propósito: está abajo, en «Se gasta al comprar».*1 se cuenta solo el día 1 y no tocaba\./)
+  })
   it('ninguna compra con costo: «—», nunca ₡ 0', async () => {
     responde({ compras: [c('b', null)] }); render(<SinContar local="l" />)
     expect((await screen.findByTestId('sin-contar-total')).textContent).toBe('1 producto · —')
@@ -62,7 +67,7 @@ describe('SinContar', () => {
     cleanup(); render(<SinContar local="l" />)
     await u.click(await screen.findByRole('button', { name: 'Ver la lista' }))
     expect(screen.queryByRole('button', { name: 'Ubicar productos' })).toBeNull()
-    expect(screen.getByTestId('sin-contar-arreglo').textContent).toMatch(/en la tablet al contar.*owner o el contador/)
+    expect(screen.getByTestId('sin-contar-arreglo').textContent).toMatch(/en la tablet al contar.*owner o el contador lo pone en «No se cuenta»/)
   })
   it('cambiar el período vuelve a leer desde otra fecha', async () => {
     responde(); const u = userEvent.setup(); render(<SinContar local="l" />)

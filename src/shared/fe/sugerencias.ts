@@ -401,7 +401,7 @@ function palabrasDe(p: ProductoCat): Set<string> {
   return w
 }
 /** Igual que `similitud`, con las palabras ya calculadas. */
-function diceDe(A: Set<string>, B: Set<string>): number {
+export function diceDe(A: ReadonlySet<string>, B: ReadonlySet<string>): number {
   if (!A.size || !B.size) return 0
   let comunes = 0
   for (const w of A) if (B.has(w)) comunes += 1

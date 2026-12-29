@@ -26,9 +26,9 @@ export interface Salud {
 
 const FALTA: Record<string, string> = {
   producto_sin_contenido: 'falta cuánto trae',
-  producto_inactivo: 'el producto está inactivo: hay que ligar el ingrediente a otro',
+  producto_inactivo: 'el producto está inactivo: hay que confirmar el ingrediente con otro',
   falta_conversion: 'falta la conversión entre medidas',
-  cambio_de_medida: 'cambió la medida desde que se ligó: hay que ligarlo de nuevo',
+  cambio_de_medida: 'cambió la medida desde que se confirmó: hay que confirmarlo de nuevo',
   producto_sin_costo: 'nunca se compró: espera la factura o un costo a mano (Inventario → Líneas y costos)',
   preparacion_sin_rinde: 'la preparación no dice cuánto rinde: se corrige en su ficha',
 }

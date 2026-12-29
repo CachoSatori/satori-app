@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { misLocales } from '../../../shared/api/invConteo'
 import { guardarContenido } from '../../../shared/api/invCompras'
+import { contarSinProducto, type CuentaIngredientes } from '../../../shared/api/recetarioIngredientes'
 import { leerSalud } from '../../../shared/api/recetarioVinculos'
 import LigarVenta from '../venta/LigarVenta'
 import { leerNumero, pct } from '../venta/ventaLogica'
@@ -14,10 +15,11 @@ import './salud.css'
 
 interface Local { id: string; nombre: string }
 
-export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
-  vista: 'salud' | 'venta'; rol: string; usuario: string
+export default function SaludRecetario({ vista, rol, usuario, localInicial = null, vistas, onIr }: {
+  vista: 'salud' | 'venta'; rol: string; usuario: string; /** El que estaba elegido al volver de los ingredientes. */ localInicial?: string | null
   /** Las vistas de Recetario que existen hoy: un grupo cuya vista no está no muestra un enlace roto. */
-  vistas: readonly string[]; onIr: (vista: string) => void
+  vistas: readonly string[]; /** `local`: el elegido acá, para que la otra vista arranque en el mismo. */
+  onIr: (vista: string, local?: string) => void
 }) {
   const [locales, setLocales] = useState<Local[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -32,10 +34,10 @@ export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
       if (!vivo) return
       if (!r.ok) { setError(r.error); return }
       setError(null); setLocales(r.data)
-      setLocal(a => a ?? (r.data.find(l => l.id === 'santa-teresa') ?? r.data[0])?.id ?? null)
+      setLocal(a => a ?? (r.data.find(l => l.id === localInicial) ?? r.data.find(l => l.id === 'santa-teresa') ?? r.data[0])?.id ?? null)
     })
     return () => { vivo = false }
-  }, [intento])
+  }, [intento, localInicial])
 
   if (error && !locales) return <div className="sal"><Fallo texto={error} onReintentar={() => { setError(null); setIntento(i => i + 1) }} /></div>
   if (!locales) return <Cargando />
@@ -51,7 +53,7 @@ export default function SaludRecetario({ vista, rol, usuario, vistas, onIr }: {
       )}
       {vista === 'venta'
         ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
-        : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v) }} />}
+        : <SaludLocal key={local} local={local} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v, local) }} />}
     </div>
   )
 }
@@ -71,6 +73,13 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
   const [abierto, setAbierto] = useState<string | null>(null)
   const vivo = useRef(true)
   const pedido = useRef(0)   // gana la última lectura pedida
+  const conIngredientes = vistas.includes('ingredientes')
+  const [cuenta, setCuenta] = useState<CuentaIngredientes | null | 'leyendo'>('leyendo')
+  useEffect(() => {
+    let sigue = true
+    if (conIngredientes) void contarSinProducto(local).then(c => { if (sigue) setCuenta(c) })
+    return () => { sigue = false }
+  }, [local, conIngredientes])
 
   const cargar = useCallback(async () => {
     const n = ++pedido.current
@@ -86,7 +95,9 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
     return () => { vivo.current = false }
   }, [cargar])
 
-  if (!salud) return error ? <Fallo texto={error} onReintentar={() => { setError(null); void cargar() }} /> : <Cargando />
+  // La única entrada a esa pantalla: está siempre, aunque «Salud» no cargue o la base no traiga su grupo.
+  const ingredientes = (frena: number | null) => conIngredientes && <EntradaIngredientes key="ingredientes" cuenta={cuenta} frena={frena} onAbrir={() => onIr('ingredientes', 'ingredientes')} />
+  if (!salud) return error ? <><Fallo texto={error} onReintentar={() => { setError(null); void cargar() }} /><ul className="sal-lista">{ingredientes(null)}</ul></> : <Cargando />
   const s = salud.dato
   const puede = (g: Grupo) => g.vista !== null && vistas.includes(g.vista)
   const abrir = (g: Grupo) => { if (puede(g)) onIr(g.vista!, g.clave); else setAbierto(a => (a === g.clave ? null : g.clave)) }
@@ -110,7 +121,8 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
       {s.vendidos === 0 && <p className="sal-gris">No hay ventas del PoS en este local en los últimos {s.dias} días.</p>}
       {s.vendidos > 0 && s.grupos.length === 0 && <p>No falta nada: todo lo que se vende tiene su decisión y sus datos.</p>}
       <ul className="sal-lista" data-testid="grupos">
-        {s.grupos.map(g => (
+        {!s.grupos.some(g => g.clave === 'ingredientes') && ingredientes(null)}
+        {s.grupos.map(g => (conIngredientes && g.clave === 'ingredientes' ? ingredientes(g.frena) :
           <li key={g.clave} className="sal-grupo" data-testid={`grupo-${g.clave}`}>
             <div className="sal-grupo-cab">
               <div>
@@ -133,9 +145,29 @@ function SaludLocal({ local, vistas, onIr }: { local: string; vistas: readonly s
         ))}
       </ul>
       {s.conDecision < 1 && s.vendidos > 0 && (
-        <p className="sal-gris" style={{ marginTop: '0.75rem' }}>Los ingredientes y las fichas que faltan se conocen a medida que ligás lo que se vende: con poca venta decidida, esos grupos salen cortos.</p>
+        <p className="sal-gris" style={{ marginTop: '0.75rem' }}>Las fichas que faltan y cuánta venta frena cada ingrediente se conocen a medida que ligás lo que se vende: con poca venta decidida, salen cortos.</p>
       )}
     </div>
+  )
+}
+
+/** La cuenta sale de las fichas y de lo confirmado, no de `inv_recetas_salud`: esa solo ve los ingredientes de lo que ya se ligó del PoS. */
+function EntradaIngredientes({ cuenta, frena, onAbrir }: { cuenta: CuentaIngredientes | null | 'leyendo'; frena: number | null; onAbrir: () => void }) {
+  const titulo = 'Confirmar con qué producto se hace cada ingrediente'
+  return (
+    <li className="sal-grupo" data-testid="grupo-ingredientes">
+      <div className="sal-grupo-cab">
+        <div>
+          <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{titulo}</div>
+          <div className="sal-gris" data-testid="cuenta-ingredientes">
+            {cuenta === 'leyendo' ? 'Contando…' : cuenta === null ? 'Sin comprobar: no se pudo leer cuántos faltan'
+              : cuenta.total === 0 ? 'Las fichas todavía no tienen ingredientes' : cuenta.sinProducto === 0 ? 'Todos tienen su producto' : `${cuenta.sinProducto === 1 ? 'Falta 1' : `Faltan ${cuenta.sinProducto}`} de ${cuenta.total}`}
+            {frena !== null && frena > 0 && ` · ${cuenta !== null && cuenta !== 'leyendo' && cuenta.sinProducto === 1 ? 'frena' : 'frenan'} el ${pct(frena)} de la venta`}
+          </div>
+        </div>
+        <button type="button" className="sal-btn" aria-label={`Abrir: ${titulo}`} onClick={onAbrir}>Abrir</button>
+      </div>
+    </li>
   )
 }
 

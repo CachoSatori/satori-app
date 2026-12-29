@@ -1,0 +1,73 @@
+/* Recetario → Salud → «Confirmar con qué producto se hace cada ingrediente» y «Preguntas de gerencia» (PR 8).
+   · Sin `align-items: baseline` en grillas con columna `auto`: Safari no vuelve a medir la columna y corta el texto (#644).
+   · Nada cambia el alto de una línea mientras se guarda. Un solo botón fuerte por línea: el «Sí». Lo demás va sin borde (.quieto). */
+.ing { padding: 1rem 1.5rem 9rem; max-width: 1000px; overflow-anchor: none; }
+.ing h2 { font-size: 1.05rem; margin: 0.75rem 0 0.25rem; }
+.ing h3 { font-size: 0.95rem; margin: 0; display: inline; }
+.ing-resumen { margin: 0.75rem 0 0.5rem; font-size: 0.9rem; }
+.ing-nota { margin: 0.2rem 0 0.4rem; font-size: 0.78rem; color: var(--c-gris); }
+.ing-gris { color: var(--c-gris); font-size: 0.8rem; font-weight: 400; }
+.ing p.ing-gris { margin: 0; }
+.ing-aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.6rem 0.8rem; margin: 0 0 0.75rem; border-radius: 8px;
+  border: 1px solid var(--c-oro); font-size: 0.85rem; }
+.ing-aviso.error { border-color: var(--c-laca); }
+.ing-aviso > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.ing-aviso ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.ing-seccion { margin-top: 1.25rem; }
+.ing-seccion summary::-webkit-details-marker { display: none; }
+.ing-seccion summary::before { content: '▸'; margin-right: 0.4rem; color: var(--c-gris); }
+.ing-seccion[open] summary::before { content: '▾'; }
+.ing-seccion summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.ing-seccion-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.ing-lista { list-style: none; margin: 0; padding: 0; }
+.ing-fila { display: flex; align-items: flex-start; gap: 0.25rem; padding: 0.6rem 0; border-top: 1px solid var(--c-linea); }
+.ing input[type='checkbox'] { width: 22px; height: 22px; flex: 0 0 auto; accent-color: var(--c-oro); }
+.ing-cuerpo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.88rem; }
+.ing-nombre { padding-top: 0.7rem; overflow-wrap: anywhere; }
+.ing-dijo { color: var(--c-oro-texto); font-size: 0.82rem; }
+.ing-espera { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.82rem; }
+.ing-espera span { flex: 1 1 200px; }
+.ing-producto { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.ing-opcion { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; overflow-wrap: anywhere; }
+.ing-detalle { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; padding-left: 1.4rem; }
+.ing-dato, .ing-aprovecha { display: flex; flex-direction: column; gap: 0.35rem; }
+.ing-pregunta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.ing-numero { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.ing-campo { min-height: 44px; padding: 0.4rem 0.6rem; font-size: 16px; border: 1px solid var(--c-linea); border-radius: 6px;
+  background: var(--c-fondo); color: var(--c-tinta); box-sizing: border-box; }
+.ing-numero .ing-campo { width: 6.5rem; text-align: right; }
+.ing-buscar, .ing-buscador .ing-campo { width: 100%; max-width: 420px; }
+.ing-buscador { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+.ing-falta { margin: 0; font-size: 0.8rem; color: var(--c-laca); }
+.ing-eco { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.ing-botones { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.ing-btn, .ing-chip { min-height: 44px; padding: 0.4rem 0.8rem; border: 1px solid var(--c-linea); background: transparent; color: inherit;
+  font: inherit; font-size: 0.82rem; cursor: pointer; border-radius: 8px; }
+.ing-chip { border-radius: 999px; }
+.ing-btn.si { border-color: var(--c-oro); color: var(--c-oro-texto); font-weight: 700; }
+.ing-btn.fuerte, .ing-chip.activo { background: var(--c-oro); border-color: var(--c-oro); color: #0a0a0a; font-weight: 700; }
+.ing-btn.quieto { border-color: transparent; color: var(--c-gris); padding: 0.4rem 0.5rem; text-decoration: underline; text-underline-offset: 3px; }
+.ing-si { min-width: 8.5rem; font-size: 0.95rem; }   /* «Guardando…» no lo ensancha: los de al lado no saltan de renglón */
+.ing-fija { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 0.8rem; box-sizing: border-box; border: 1px dashed var(--c-laca); border-radius: 8px;
+  font-size: 0.8rem; color: var(--c-laca); }
+.ing-hecha { align-items: flex-start !important; box-sizing: border-box; }
+/* Los avisos: abajo, encima de la lista y sin ocupar lugar. Si empujaran las líneas, un toque caería en otra. */
+.ing-carteles { position: sticky; bottom: 0; z-index: 5; height: 0; }
+.ing-carteles > div { position: absolute; left: 0; right: 0; bottom: 0.5rem; max-height: 45vh; overflow-y: auto; }
+.ing-carteles .ing-aviso { margin: 0.4rem 0 0; background: var(--c-fondo); box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
+.ing-carteles > div > .ing-btn { margin-top: 0.4rem; background: var(--c-fondo); }
+@media (max-width: 1023px) { .shell-contenido .ing-carteles { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px)); } }
+.ing-voz { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.ing-hallado { text-align: left; }
+.ing button:disabled { opacity: 0.45; cursor: default; }
+.ing-lote { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0; border-top: 1px solid var(--c-linea); font-size: 0.85rem; }
+.ing-lote > span { min-width: 0; overflow-wrap: anywhere; }
+.ing-lote .ing-btn { flex: 0 0 auto; }
+@media (max-width: 760px) { .ing { padding: 0.75rem 0.75rem 9rem; } .ing-si { flex: 1 0 100%; } .ing-detalle { padding-left: 0; } }
+/* «Preguntas de gerencia» (tablet): sobre las clases de recetasJefe.css */
+/* un nombre de una sola palabra larga se parte: a 390 px no empuja la pantalla */
+.pg, .pg * { overflow-wrap: anywhere; min-width: 0; }
+.pg-guardada { margin: 0; overflow-wrap: anywhere; }
+.pg-otra { text-align: left; }
+.pg-abierta { border: 2px solid var(--c-oro); gap: 0.6rem; }
+.pg-teclado { border: 0; margin: 0; padding: 0; min-width: 0; }

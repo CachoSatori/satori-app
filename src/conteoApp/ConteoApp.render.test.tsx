@@ -12,6 +12,7 @@ vi.mock('../shared/api/invConteo', () => ({
 vi.mock('../shared/api/invEncuesta', () => ({ encuestaAbrir: vi.fn(), encuestaResponder: vi.fn(), encuestaEnviar: vi.fn() }))
 vi.mock('../shared/api/recetasEncuesta', () => ({ recetasAbrir: vi.fn(async () => ({ ok: false, error: 'x' })), recetasResponder: vi.fn(), recetasSaltar: vi.fn() }))
 vi.mock('../shared/api/recetarioJefe', () => ({ jefeFichas: vi.fn(async () => ({ ok: false, error: 'x' })), jefeGuardar: vi.fn(), jefeEnviar: vi.fn() }))
+vi.mock('../shared/api/recetarioPreguntas', () => ({ jefePreguntas: vi.fn(async () => ({ ok: false, error: 'x', noDisponible: true })), jefeResponder: vi.fn() }))
 vi.mock('../shared/api/invLugaresAparato', () => ({
   lugaresAparatoLeer: vi.fn(), lugarAparatoGuardar: vi.fn(), lugaresAparatoOrdenar: vi.fn(), lugarAparatoBaja: vi.fn(),
   lugarAparatoOrdenar: vi.fn(), lugarAparatoSacar: vi.fn(),

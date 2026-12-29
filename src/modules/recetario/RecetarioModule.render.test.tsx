@@ -20,9 +20,10 @@ vi.mock('./publicar/ParaPublicarVista', () => ({
   default: ({ onCantidad }: { onCantidad: (n: number) => void }) => <div data-testid="vista">publicar<button onClick={() => onCantidad(3)}>contar</button></div>,
 }))
 vi.mock('./costos/CostosVista', () => ({ default: () => <div data-testid="vista">costos</div> }))
+vi.mock('./ingredientes/IngredientesVista', () => ({ default: ({ rol, localInicial, onVolver }: { rol: string; localInicial: string | null; onVolver: (l?: string) => void }) => <div data-testid="vista">ingredientes:{rol}{localInicial ? `:${localInicial}` : ''}<button aria-label="volver" onClick={() => onVolver('local-m')} /></div> }))
 vi.mock('./salud/SaludRecetario', () => ({
-  default: ({ vista, rol, vistas, onIr }: { vista: string; rol: string; vistas: string[]; onIr: (v: string) => void }) =>
-    <div data-testid="vista">{vista}:{rol}<button onClick={() => onIr('venta')}>{vistas.join()}</button></div>,
+  default: ({ vista, rol, localInicial, vistas, onIr }: { vista: string; rol: string; localInicial: string | null; vistas: string[]; onIr: (v: string, local?: string) => void }) =>
+    <div data-testid="vista">{vista}:{rol}{localInicial ? `:${localInicial}:` : ''}<button onClick={() => onIr('venta')}>{vistas.join()}</button><button aria-label="ingredientes" onClick={() => onIr('ingredientes', 'local-m')} /></div>,
 }))
 vi.mock('./alergenos/AlergenosVista', () => ({ default: () => <div data-testid="vista">alergenos</div> }))
 import RecetarioModule from './RecetarioModule'
@@ -64,6 +65,16 @@ describe('Recetario · pestañas por rol', () => {
     fireEvent.click(within(nav).getByText(ENVIADAS))
     expect(pestanas(nav)).toEqual([FICHAS, ENVIADAS, `${PUBLICAR} · 3`, SALUD, COSTOS, ALERGENOS, REVISAR])
   })
+  it('de «Salud» a los ingredientes y vuelta: va con el local elegido y no suelta la pestaña «Salud»', async () => {
+    const nav = await abrir('owner', false, '/recetario?vista=salud')
+    fireEvent.click(screen.getByLabelText('ingredientes')); expect(vista()).toEqual(['ingredientes:owner:local-m'])
+    expect(within(nav).getByText(SALUD).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByLabelText('volver')); expect(vista()[0]).toContain('salud:owner:local-m:')
+  })
+  for (const rol of ['owner', 'contador', 'manager']) it(`${rol}: la dirección de siempre (?vista=ingredientes) sigue llevando ahí`, async () => {
+    await abrir(rol, false, '/recetario?vista=ingredientes')
+    expect(vista()).toEqual([`ingredientes:${rol}`])
+  })
   it('?vista=revisar sin ser jefe cae en «Fichas»; siendo jefe, abre', async () => {
     await abrir('manager', false, '/recetario?vista=revisar')
     expect(vista()).toEqual(['fichas:manager'])
@@ -73,8 +84,8 @@ describe('Recetario · pestañas por rol', () => {
   })
   it('«Salud» abre «Ligar lo que se vende» sin soltar su pestaña, y solo ofrece vistas que existen', async () => {
     const nav = await abrir('manager', false, '/recetario?vista=salud')
-    expect(vista()).toEqual(['salud:managersalud,venta,publicar'])
-    fireEvent.click(screen.getByText('salud,venta,publicar'))
+    expect(vista()).toEqual(['salud:managersalud,venta,publicar,ingredientes'])
+    fireEvent.click(screen.getByText('salud,venta,publicar,ingredientes'))
     expect(vista()[0]).toContain('venta:manager')
     expect(within(nav).getByText(SALUD).getAttribute('aria-pressed')).toBe('true')
   })

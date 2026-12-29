@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 
 const A = vi.hoisted(() => ({ propuestasGerencia: vi.fn(), miNombreEmpleado: vi.fn(), jefeFichas: vi.fn(), jefeGuardar: vi.fn(), jefeEnviar: vi.fn() }))
+vi.mock('../../../shared/api/recetarioPreguntas', () => ({ jefePreguntas: vi.fn(), jefeResponder: vi.fn() }))
 vi.mock('../../../shared/api/recetarioJefe', () => A)
 vi.mock('../../../shared/api/invConteo', () => ({ misLocales: vi.fn(async () => ({ ok: true, data: [{ id: 'otro-ficticio', nombre: 'Otro' }, { id: 'local-ficticio', nombre: 'Local' }] })) }))
 import { EnviadasGerencia } from './RevisarSesion'

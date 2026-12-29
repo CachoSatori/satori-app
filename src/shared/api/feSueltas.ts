@@ -4,6 +4,7 @@
 // «Más tarde» guarda una decisión, «Descartar» pasa por el cruce (fe_cruce_resolver) o por la 231 («no es proveedor»).
 // Contrato con la migración: feSueltas.contrato274.test.ts.
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { conForma } from '../fe/formaLectura'
 import { supabase } from './supabase'
 import { leerEstadoSuelta, leerLista, leerResumen, type EstadoSuelta, type ListaSueltas, type MotivoDescarte, type ResumenSueltas } from '../fe/sueltas'
 
@@ -36,8 +37,9 @@ export function getSueltas(local: string): Promise<Resultado<ListaSueltas>> {
   return rpc('fe_sueltas', { p_local: local }, 'No se pudieron leer las facturas sueltas.', leerLista)
 }
 /** El número de la tarjeta del Inicio (por local). Usuario sin local: 0. */
-export function getResumenSueltas(): Promise<Resultado<ResumenSueltas>> {
-  return rpc('fe_sueltas_resumen', {}, 'No se pudo leer el aviso de facturas sueltas.', leerResumen)
+export function getResumenSueltas(exige = false): Promise<Resultado<ResumenSueltas>> {
+  return rpc('fe_sueltas_resumen', {}, 'No se pudo leer el aviso de facturas sueltas.',
+    conForma(exige, { total: 'numero', viejas: 'numero' }, leerResumen))
 }
 /** Los locales que el usuario ve (owner y contador: todos; manager: los suyos; sin local: ninguno). */
 export function getMisLocales(): Promise<Resultado<string[]>> {

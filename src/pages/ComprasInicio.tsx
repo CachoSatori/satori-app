@@ -9,7 +9,7 @@ export const RUTA_PARA_PUBLICAR = '/recetario?vista=publicar'
 const rutaDe = (r: RenglonInicio) => (r.id === 'recetas' ? RUTA_PARA_PUBLICAR : RUTA_PENDIENTES)
 
 export function ComprasInicio({ compras: c, onIr, onReintentar }: { compras: ResumenCompras; onIr: (path: string) => void; onReintentar: () => void }) {
-  const aLaVista = c.renglones.filter(r => r.cosas > 0 || r.estado === 'sin-comprobar')
+  const aLaVista = c.renglones.filter(r => r.cosas > 0 || r.estado === 'sin-comprobar' || (r.id === 'sin-foto' && c.vencida))
   const { ingesta } = c
   return (
     <section className="inicio-seccion" data-bloque="compras" aria-label="Compras, stock y recetas">
@@ -29,7 +29,7 @@ export function ComprasInicio({ compras: c, onIr, onReintentar }: { compras: Res
         {c.renglones.some(r => rutaDe(r) === RUTA_PENDIENTES) && <li>
           <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_PENDIENTES)}>
             <span className="inicio-pendiente-texto"><strong>Abrir «Pendientes»</strong>
-              <span className="inicio-pendiente-detalle" data-testid="compras-suma">{c.suma || 'Nada pendiente'}</span></span>
+              <span className="inicio-pendiente-detalle" data-testid="compras-suma">{c.suma || (c.vencida ? 'Nada con el plazo cumplido' : 'Nada pendiente')}</span></span>
             <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
           </button>
         </li>}
@@ -38,7 +38,7 @@ export function ComprasInicio({ compras: c, onIr, onReintentar }: { compras: Res
             <button type="button" className="inicio-pendiente" onClick={() => onIr(rutaDe(r))}>
               <span className="inicio-pendiente-texto">{r.titulo}
                 <span className="inicio-pendiente-detalle">{r.detalle}</span></span>
-              {r.estado === 'listo' ? <span className="inicio-fila-dato" data-cosas={r.cosas}>{r.cosas}</span> : <span className="pildora pildora-pendiente">sin comprobar</span>}
+              {r.estado === 'listo' ? (r.cosas > 0 ? <span className="inicio-fila-dato" data-cosas={r.cosas}>{r.cosas}</span> : <span className="pildora pildora-malo">en plazo</span>) : <span className="pildora pildora-pendiente">sin comprobar</span>}
               <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
             </button>
           </li>
@@ -47,13 +47,6 @@ export function ComprasInicio({ compras: c, onIr, onReintentar }: { compras: Res
           <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_SUELTAS)}>
             <span className="inicio-pendiente-texto">Ver «Facturas sueltas»
               <span className="inicio-pendiente-detalle">Las que llegaron hace poco y las de emisores que no conocemos. No suman acá.</span></span>
-            <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
-          </button>
-        </li>
-        <li data-renglon="otros">
-          <button type="button" className="inicio-pendiente" onClick={() => onIr(RUTA_DE_OTROS)}>
-            <span className="inicio-pendiente-texto">A cargo de otros
-              <span className="inicio-pendiente-detalle">No se leyó acá: se lee al abrirlo.</span></span>
             <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
           </button>
         </li>

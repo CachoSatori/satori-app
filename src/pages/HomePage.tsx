@@ -12,7 +12,7 @@ import { ROLE_LABELS } from '../shared/constants'
 import { modulosPara } from '../shared/layout/modulos'
 import AvisoProvisorio from '../shared/AvisoProvisorio'
 import { STOCK_EN_PAUSA } from '../shared/pantallasPausa'
-import { calcularPendientes, partesFrase, rutaClubExcepciones, SIN_PENDIENTES_LLEGADO, SOLO_LO_SUYO, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
+import { calcularPendientes, partesFrase, rutaClubExcepciones, SOLO_LO_SUYO, tituloEnOrden, TODAS_LAS_SENALES, type FilasInicio, type PedidosPendientes, type Pendiente, type Senal } from '../shared/layout/pendientes'
 import type { AlertaCierres } from '../modules/cash/diasSinCierre'
 import { alertaGuardada, leerAlertaInicio } from './alertaInicio'
 import { leerPozos } from '../shared/api/pozoPropinas'
@@ -38,7 +38,7 @@ import type { AlertaInicio } from '../shared/api/club'
 import { avisoClub, canjesEnBloque } from '../modules/club/alertasInicio'
 import { CumplesInicio } from '../modules/club/CumplesInicio'
 import { CambiosProveedoresInicio } from './CambiosProveedoresInicio'
-import { ComprasInicio } from './ComprasInicio'
+import { ComprasInicio, RUTA_DE_OTROS } from './ComprasInicio'
 import { useComprasInicio } from './useComprasInicio'
 
 // La lista de módulos vive en `shared/layout/modulos.ts`: es la misma fuente del menú global (B3).
@@ -446,7 +446,7 @@ function Inicio() {
   }
   const deAbajo = tarjetas.map(resumenDe)
   const filas: FilasInicio = { abajo: falta ? [] : tarjetas.flatMap(enFrase), fallo: deAbajo.some(r => r.estado === 'fallo' || (r.estado === 'hay' && r.incompleta)),
-                               faltaCompras: !faltaLoDemas && falta, soloLoQueLlego: compras.ingesta === 'no-la-ve' && veCompras(role), soloLoSuyo: veCompras(role) }
+                               faltaCompras: !faltaLoDemas && falta, soloLoQueLlego: compras.ingesta === 'no-la-ve' && veCompras(role), soloLoSuyo: veCompras(role), vencidas: compras.vencida }
 
   const pendientes = useMemo<Pendiente[] | null>(() => {
     if (!isManager) return null
@@ -455,7 +455,7 @@ function Inicio() {
     const esLunes = new Date(todayCR() + 'T12:00:00').getDay() === 1
     // Lo que nadie resolvió: al dueño le sale en rojo acá, sin abrir nada.
     const x = compras.sueltas
-    const sueltasViejas = x && x.viejas > 0 ? { viejas: x.viejas, sinPago: x.viejas_sin_pago, total: String(x.total), detalle: detalleTarjeta(x) } : null
+    const sueltasViejas = x && x.viejas > 0 ? { viejas: x.viejas, sinPago: x.viejas_sin_pago, total: String(x.total), detalle: [detalleTarjeta(x), compras.sueltasDe && `leído ${compras.sueltasDe}, no se pudo releer`].filter(Boolean).join(' · ') } : null
     if (statusFallo) return calcularPendientes({ ...SIN_DATOS, esLunes, sueltasViejas, pedidos: pedir }, visibles)
     if (!status) return null
     const alertaOk = alerta && alerta !== 'fallo' ? alerta : null
@@ -479,7 +479,7 @@ function Inicio() {
       sueltasViejas,
       pedidos:       pedir,
     }, visibles)
-  }, [status, statusFallo, alerta, isManager, role, pasado, compras.sueltas, pedir])
+  }, [status, statusFallo, alerta, isManager, role, pasado, compras.sueltas, compras.sueltasDe, pedir])
 
   // «Para hacer hoy» reserva los renglones de la última vez en este aparato.
   const [reserva] = useState(() => leerRenglones(usuario))
@@ -538,6 +538,15 @@ function Inicio() {
               <FilaInicio id="compras" titulo="Compras, stock y recetas" resumen={resumenCompras} onReintentar={releerCompras}>
                 <ComprasInicio compras={compras} onIr={path => navigate(path)} onReintentar={releerCompras} />
               </FilaInicio>
+            )}
+            {veCompras(role) && (
+              <div className="inicio-fila" data-otros>
+                <button type="button" className="inicio-fila-linea" onClick={() => navigate(RUTA_DE_OTROS)}>
+                  <span className="inicio-fila-titulo">A cargo de otros</span>
+                  <span className="inicio-fila-vacia">ver en «Pendientes»</span>
+                  <span className="inicio-pendiente-ir" aria-hidden="true">›</span>
+                </button>
+              </div>
             )}
             {/* Hallazgo 297: cambios de nombre y alias de proveedores hechos por otro rol (owner y contador) */}
             {veCambiosProveedores(role) && (
@@ -681,7 +690,7 @@ function ResumenDelDia({ status, statusFallo, alertaCargando, falta: faltaLeer, 
           <div className="inicio-en-orden">
             <img src={`${import.meta.env.BASE_URL}marca/daruma.png`} alt="" width={44} height={48} />
             <div>
-              <p className="inicio-en-orden-titulo">{filas.soloLoQueLlego ? SIN_PENDIENTES_LLEGADO : 'Todo en orden'}</p>
+              <p className="inicio-en-orden-titulo">{tituloEnOrden(filas)}</p>
               <p className="inicio-vacio">{filas.soloLoSuyo ? SOLO_LO_SUYO : 'No hay nada pendiente en tus módulos.'}</p>
             </div>
           </div>

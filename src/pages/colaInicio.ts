@@ -56,7 +56,7 @@ export function pedirTurno<T>(orden: number, leer: () => Promise<T>): { lectura:
 }
 
 let livianas: Promise<unknown> = Promise.resolve()
-/** Las que a la base le cuestan casi nada (milisegundos; se va todo en el viaje): por su propio carril, también de a una, sin esperar a las
+/** Las que a la base le cuestan casi nada (milisegundos y sin `fe_conciliacion`; se va todo en el viaje): por su propio carril, también de a una, sin esperar a las
  *  pesadas ni hacerlas esperar. Una pesada nunca va acá. */
 export function pedirLiviana<T>(leer: () => Promise<T>): { lectura: Promise<T>; soltar: () => void } {
   let suelta = false

@@ -243,25 +243,32 @@ export interface FilasInicio {
   faltaCompras?: boolean
   /** El rol no puede leer si las facturas están entrando (el encargado, 199): no se le afirma que está todo. */
   soloLoQueLlego?: boolean
-  /** El Inicio leyó solo lo que está a cargo de la persona: «Todo en orden» lo dice. */
+  /** El Inicio leyó solo lo que está a cargo de la persona: no dice «Todo en orden», dice «Nada tuyo pendiente». */
   soloLoSuyo?: boolean
+  /** Hay facturas sin foto ni pago de más de 7 días a su cargo: nunca «Nada urgente». null = falta leerlas. */
+  vencidas?: boolean | null
 }
 const enLista = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs.join(''))
-export const SOLO_LO_SUYO = 'De lo que está a tu cargo. Lo de otros no se leyó acá.'
+export const NADA_TUYO = 'Nada tuyo pendiente'
+export const SOLO_LO_SUYO = 'Lo de otros no se leyó acá.'
 export const SIN_PENDIENTES_LLEGADO = 'Sin pendientes de lo que ya llegó'
 
+/** Lo que se dice cuando no queda nada, sin prometer sobre lo que no se leyó. */
+export const tituloEnOrden = (f: FilasInicio): string => (f.soloLoQueLlego ? SIN_PENDIENTES_LLEGADO : f.soloLoSuyo ? NADA_TUYO : 'Todo en orden')
+
 /** E5: la frase del Inicio entero, en dos partes: lo de hoy y, aparte, lo de abajo (llega después y tiene su propio renglón).
- *  «Todo en orden.» solo si además todas las filas dicen «nada». */
+ *  El «no queda nada» sale solo si además todas las filas dicen «nada». */
 export function partesFrase(pendientes: readonly Pendiente[], f: FilasInicio): { hoy: string; abajo: string } {
   const abajo = f.abajo.length > 0 ? `Abajo: ${enLista(f.abajo)}.` : ''
   if (pendientes.length > 0) {
     const frase = fraseEstado(pendientes)
     return { hoy: f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR || p.id === ID_PEDIR_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase, abajo }
   }
+  if (f.vencidas) return { hoy: `Hay facturas sin foto ni pago hace más de 7 días${f.fallo ? ', y algo sin comprobar' : ''}.`, abajo }
   if (f.fallo) return { hoy: 'No se pudo comprobar todo — mirá los avisos de abajo.', abajo: '' }
+  if (f.faltaCompras && f.vencidas === null) return { hoy: 'Revisando el día…', abajo: 'Falta leer compras, stock y recetas.' }
   if (f.faltaCompras) return { hoy: 'Nada urgente hoy.', abajo: 'Falta leer compras, stock y recetas.' }
   if (abajo) return { hoy: 'Nada urgente hoy.', abajo }
-  // Un «todo bien» habla de lo suyo: lo de otros no se leyó.
-  return { hoy: f.soloLoQueLlego ? `${SIN_PENDIENTES_LLEGADO}.` : fraseEstado(pendientes), abajo: f.soloLoSuyo ? SOLO_LO_SUYO : '' }
+  return { hoy: `${tituloEnOrden(f)}.`, abajo: f.soloLoSuyo ? SOLO_LO_SUYO : '' }
 }
 export const fraseInicio = (pendientes: readonly Pendiente[], f: FilasInicio): string => Object.values(partesFrase(pendientes, f)).filter(Boolean).join(' ')

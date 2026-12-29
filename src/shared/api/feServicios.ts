@@ -4,6 +4,7 @@
 // Nada de acá mueve plata, crea productos ni movimientos de stock. Contrato: feServicios.contrato211.test.ts.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { conForma } from '../fe/formaLectura'
 import { supabase } from './supabase'
 import {
   parsearGastos, parsearPagoCandidatos, parsearServicios, type GastosPorCuenta, type PagoCandidatos, type PagoServicio, type Servicios,
@@ -34,8 +35,8 @@ async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: str
 const resultadoDe = (d: unknown) => (d && typeof d === 'object' ? (d as Record<string, unknown>) : {})
 
 /** Proveedores de servicios por emisor y local (owner y contador: todos; manager: su local). */
-export const getServicios = (local: string | null = null): Promise<Resultado<Servicios>> =>
-  rpc('fe_servicios', { p_local: local }, 'No se pudo leer la lista de proveedores de servicios.', parsearServicios)
+export const getServicios = (local: string | null = null, exige = false): Promise<Resultado<Servicios>> =>
+  rpc('fe_servicios', { p_local: local }, 'No se pudo leer la lista de proveedores de servicios.', conForma(exige, { emisores: 'lista' }, parsearServicios))
 
 /** «Es de servicios» (con cómo se paga y la cuenta) o «No es de servicios». Owner y contador. */
 export function confirmarServicio(local: string, cedula: string, esServicio: boolean, pago: PagoServicio = 'banco',
@@ -50,8 +51,8 @@ export const deshacerServicio = (id: string, nota: string) =>
   rpc('fe_emisor_servicio_deshacer', { p_id: id, p_nota: nota }, 'No se pudo deshacer.', resultadoDe)
 
 /** Ronda 2 · «¿Es este el pago?»: facturas de servicio por banco con egresos de Caja parecidos (sin foto, libres). */
-export const getPagoCandidatos = (local: string | null = null, cedula: string | null = null): Promise<Resultado<PagoCandidatos>> =>
-  rpc('fe_servicio_pago_candidatos', { p_local: local, p_cedula: cedula }, 'No se pudieron leer los egresos de Caja parecidos.', parsearPagoCandidatos)
+export const getPagoCandidatos = (local: string | null = null, cedula: string | null = null, exige = false): Promise<Resultado<PagoCandidatos>> =>
+  rpc('fe_servicio_pago_candidatos', { p_local: local, p_cedula: cedula }, 'No se pudieron leer los egresos de Caja parecidos.', conForma(exige, { facturas: 'lista' }, parsearPagoCandidatos))
 
 /** Sí → el egreso se une como pago por Caja de esa factura (fe_pago_grupos). No → la factura sigue por banco y el
  *  egreso no se vuelve a ofrecer para ella. Owner y contador; la base revalida que siga siendo candidato. */

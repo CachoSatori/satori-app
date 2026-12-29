@@ -13,6 +13,8 @@ vi.mock('../shared/offline/cache', async o => ({ ...await o<object>(), cachedFet
 
 vi.mock('../shared/hooks/useAuth', () => { const profile = { id: 'u1', role: 'contador' }; return { useAuth: () => ({ profile }) } })
 
+import { cierresPendientes } from '../shared/api/invCierre'
+import { pedidosDeHoy } from '../shared/api/invQuePedir'
 import { baseFicticia } from '../modules/inventario/comprasFicticias.testutil'
 import InventarioModule from '../modules/inventario/InventarioModule'
 import Pendientes from '../modules/inventario/Pendientes'
@@ -33,7 +35,7 @@ function preparar(rol: string) {
 const irA = vi.fn()
 function Fila({ rol, regreso = 0 }: { rol: string; regreso?: number }) {
   const { compras, reintentar } = useComprasInicio(rol, 'u1', true, regreso)
-  return <><output data-estado={compras.estado} data-frase={compras.frase.join('|')}>{[compras.texto, compras.sub].join(' / ')}</output>
+  return <><output data-estado={compras.estado} data-mal={compras.subMal} data-frase={compras.frase.join('|')}>{[compras.texto, compras.sub].join(' / ')}</output>
     <ComprasInicio compras={compras} onIr={irA} onReintentar={reintentar} /></>
 }
 const estado = () => document.querySelector('output')!.getAttribute('data-estado')
@@ -42,7 +44,7 @@ const renglon = (id: string) => document.querySelector(`[data-renglon="${id}"]`)
 const cosas = (id: string) => Number(renglon(id)?.querySelector('[data-cosas]')?.getAttribute('data-cosas') ?? 0)
 const abrir = async (rol: string) => { const v = render(<Fila rol={rol} />); await waitFor(() => expect(estado()).not.toBe('cargando')); return v }
 
-beforeEach(() => { localStorage.clear(); irA.mockReset(); E.falla = new Set(); E.leidas = []; preparar('contador') })
+beforeEach(() => { localStorage.clear(); olvidarComprasInicio(); irA.mockReset(); E.falla = new Set(); E.leidas = []; preparar('contador') })
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 describe('los mismos números que «Pendientes»', () => {
@@ -67,16 +69,15 @@ describe('los mismos números que «Pendientes»', () => {
   })
   it('lo que está en plazo se dice y no suma; la más vieja va en la fila', async () => {
     preparar('manager'); await abrir('manager')
-    expect(renglon('sin-foto')!.textContent).toContain('21 facturas · 1 proveedor sin factura física, con pagos por unir · aparte, 23 todavía en plazo')
+    expect(renglon('sin-foto')!.textContent).toContain('21 facturas · 1 proveedor sin factura física, con pagos por unir · aparte, 23 en plazo, la más vieja de 25 días')
     expect(dice()).toMatch(/Factura más vieja: hace 54 días · leído \d\d:\d\d$/)
   })
   it('el dueño: solo las recetas, con su camino; lo de otros, sin número y sin leerlo', async () => {
     preparar('owner'); conRecetas(3)
     await abrir('owner')
     expect(cosas('recetas')).toBe(3); expect(dice()).toMatch(/^3 cosas \/ leído/)
-    expect(renglon('sin-foto')).toBeNull(); expect(renglon('otros')!.querySelector('[data-cosas]')).toBeNull()
+    expect(renglon('sin-foto')).toBeNull()
     fireEvent.click(renglon('recetas')!.querySelector('button')!); expect(irA).toHaveBeenLastCalledWith('/recetario?vista=publicar')
-    fireEvent.click(renglon('otros')!.querySelector('button')!); expect(irA).toHaveBeenLastCalledWith('/inventario?vista=pendientes&otros=1')
     expect(screen.queryByText('Abrir «Pendientes»')).toBeNull()
     cleanup()
     // y ahí llega abierto
@@ -155,13 +156,117 @@ describe('lo vencido se ve sin abrir nada', () => {
     soloEnPlazo(dias)
     const { result } = renderHook(() => useComprasInicio('manager', 'u1', true, 0))
     await waitFor(() => expect(result.current.compras.estado).toBe(que))
-    expect(result.current.compras).toMatchObject({ cosas: 0, subMal: roja, frase: roja ? ['facturas de más de 7 días sin foto ni pago'] : [] })
-    if (roja) expect(result.current.compras.sub).toMatch(/^Factura más vieja: hace 8 días · leído/)
+    expect(result.current.compras).toMatchObject({ cosas: 0, subMal: roja, frase: roja ? ['1 factura en plazo, la más vieja de 8 días'] : [], vencida: roja })
+    if (roja) expect(result.current.compras.sub).toMatch(/^Factura más vieja: hace 8 días · \d\d:\d\d$/)
   })
-  it('encargado: sin la marca de «sin factura física» no se cuenta ni se afirma nada', async () => {
+  it('encargado: 20 en plazo de 25 días: fila, frase y renglón dicen por qué está en rojo', async () => {
+    soloEnPlazo(25)
+    const c = rpc().fe_pago_exactas.cruce as { comprobantes: Record<string, unknown>[] }
+    c.comprobantes = Array.from({ length: 20 }, (_, i) => ({ ...c.comprobantes[0], id: `pl${i}` }))
+    await abrir('manager')
+    expect(dice()).toMatch(/^20 en plazo \/ Factura más vieja: hace 25 días/)
+    expect(document.querySelector('output')!.getAttribute('data-frase')).toBe('20 facturas en plazo, la más vieja de 25 días')
+    expect(renglon('sin-foto')!.textContent).toContain('Nada con el plazo cumplido · 20 en plazo, la más vieja de 25 días')
+    expect(document.body.textContent).not.toContain('Nada pendiente')
+  })
+  it('encargado, sin la 308: no suma y dice «sin comprobar», pero lo vencido avisa igual', async () => {
     preparar('manager'); E.falla = new Set(['proveedor_sin_factura_fisica'])
     await abrir('manager')
-    expect(estado()).toBe('fallo'); expect(renglon('sin-foto')!.textContent).toContain('sin comprobar')
+    expect(estado()).toBe('hay'); expect(dice()).toBe('ver aviso / Sin comprobar · más vieja: hace 54 días')
+    expect(document.querySelector('output')!.getAttribute('data-mal')).toBe('true')
+    expect(renglon('sin-foto')!.textContent).toMatch(/Hay \d+ sin foto ni pago, la más vieja de 54 días\..*sin comprobar/); expect(cosas('sin-foto')).toBe(0)
+  })
+})
+
+describe('200 sin la forma esperada no es cero', () => {
+  const DE: [string, string, string | null][] = [['contador', 'inv_cola', 'lineas'], ['contador', 'inv_avisos_precio', 'precios'], ['contador', 'inv_contenido_pendientes', 'contenido'], ['contador', 'fe_servicios', 'dos-fotos'],
+    ['contador', 'fe_servicio_pago_candidatos', 'dos-fotos'], ['contador', 'fe_pago_exactas', 'pedir-fe'], ['contador', 'fe_ingesta_resumen', null], ['owner', 'fe_sueltas_resumen', null], ['owner', 'recetario_propuestas', 'recetas'],
+    ['owner', 'mis_locales_estricto', 'recetas'], ['manager', 'fe_pago_exactas', 'sin-foto']]
+  it.each(DE.flatMap(([rol, fn, id]) => [null, [], {}].map(x => [rol, fn, JSON.stringify(x), id] as const)))('%s · %s = %s: «sin comprobar»', async (rol, fn, crudo, id) => {
+    preparar(rol); E.base.rpc[fn] = JSON.parse(crudo)
+    await abrir(rol)
+    expect(document.body.textContent).toContain('sin comprobar'); expect(estado()).not.toBe('nada')
+    if (id) expect(renglon(id)!.textContent).toContain('sin comprobar')
+  })
+  it('el cruce sin su lista de facturas, tampoco', async () => {
+    preparar('manager'); E.base.rpc.fe_pago_exactas = { cruce: { hoy: '2026-12-29', avisos_locales: [], recepciones: [] } }
+    await abrir('manager'); expect(estado()).toBe('fallo')
+  })
+  it.each([[{ grupos: 3, a_confirmar: [], fotos: [] }], [{ grupos: [], a_confirmar: [] }]])('una lista que no es lista, o que falta: %j', async x => {
+    E.base.rpc.inv_cola = x; await abrir('contador')
+    expect(renglon('lineas')!.textContent).toContain('sin comprobar')
+  })
+  it.each([[null], [{}]])('conteos y locales = %j: falla, no «ninguno»', async x => {
+    E.base.rpc.inv_conteo_cierres_pendientes = x; E.base.rpc.mis_locales_estricto = x
+    await expect(cierresPendientes()).rejects.toThrow(); await expect(pedidosDeHoy('u1')).rejects.toThrow()
+  })
+})
+
+describe('las pesadas, de a una; ir y volver no las repite', () => {
+  const PESADAS = ['fe_pago_exactas', 'fe_servicio_pago_candidatos', 'inv_cola', 'inv_avisos_precio', 'fe_sueltas_resumen']
+  let soltar: (() => void)[] = [], enVuelo: string[] = [], juntas = 0
+  const trabar = async () => {
+    const { supabase } = await import('../shared/api/supabase') as unknown as { supabase: { rpc: (fn: string) => Promise<unknown> } }
+    const real = supabase.rpc
+    soltar = []; enVuelo = []; juntas = 0
+    supabase.rpc = async fn => {
+      if (!PESADAS.includes(fn)) return real(fn)
+      enVuelo.push(fn); juntas = Math.max(juntas, enVuelo.length)
+      await new Promise<void>(ok => soltar.push(ok))
+      enVuelo.splice(enVuelo.indexOf(fn), 1)
+      return real(fn)
+    }
+    return () => { supabase.rpc = real }
+  }
+  const esperar = () => act(async () => { await new Promise(r => setTimeout(r, 5)) })
+  const drenar = async () => { for (let i = 0; i < 40; i++) { soltar.splice(0).forEach(f => f()); await esperar() } }
+  it.each([['contador', 4], ['manager', 1], ['owner', 1]])('%s: nunca dos a la vez (%i en total)', async (rol, n) => {
+    preparar(rol); const volver = await trabar()
+    render(<Fila rol={rol} />); await drenar(); volver()
+    expect(juntas).toBe(1); expect(estado()).not.toBe('cargando')
+    expect(E.leidas.filter(x => PESADAS.includes(x))).toHaveLength(n)
+  })
+  it('seis idas y vueltas con el cruce en vuelo: uno solo, y su respuesta sirve', async () => {
+    preparar('manager'); const volver = await trabar()
+    for (let i = 0; i < 6; i++) { const v = render(<Fila rol="manager" />); await esperar(); v.unmount(); await esperar() }
+    expect(enVuelo).toEqual(['fe_pago_exactas'])
+    await drenar()   // contesta sin nadie mirando: queda guardada
+    render(<Fila rol="manager" />); expect(dice()).toContain('22 cosas')
+    volver(); expect(E.leidas.filter(x => x === 'fe_pago_exactas')).toHaveLength(1)
+  })
+  it('quien vuelve con el cruce en vuelo espera ese mismo', async () => {
+    preparar('manager'); const volver = await trabar()
+    const v = render(<Fila rol="manager" />); await esperar(); v.unmount()
+    render(<Fila rol="manager" />); await drenar(); volver()
+    expect(dice()).toContain('22 cosas'); expect(E.leidas.filter(x => x === 'fe_pago_exactas')).toHaveLength(1)
+  })
+  it('si en el medio se resolvió algo, lo que venía en camino no se guarda ni se comparte', async () => {
+    preparar('manager'); const volver = await trabar()
+    const v = render(<Fila rol="manager" />); await esperar(); v.unmount(); olvidarComprasInicio()
+    const w = render(<Fila rol="manager" />)
+    soltar.splice(0).forEach(f => f()); await esperar()   // contesta la de antes del cambio
+    expect(localStorage.length).toBe(0); expect(estado()).toBe('cargando')
+    w.unmount(); render(<Fila rol="manager" />); await drenar(); volver()
+    expect(dice()).toContain('22 cosas'); expect(E.leidas.filter(x => x === 'fe_pago_exactas')).toHaveLength(2)
+  })
+})
+
+describe('si falla la relectura', () => {
+  const T = Date.parse('2026-11-17T21:00:00Z')
+  it.each([[6, true], [24 * 60, false]])('a los %i minutos: el rojo del encargado queda, con su hora, solo si es de hoy; el número no', async (min, queda) => {
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(T); preparar('manager')
+    await abrir('manager'); expect(dice()).toContain('22 cosas'); cleanup()
+    vi.setSystemTime(T + min * 60_000); E.falla = new Set(['fe_pago_exactas'])
+    await abrir('manager')
+    expect(cosas('sin-foto')).toBe(0); expect(renglon('sin-foto')!.textContent).toContain('sin comprobar')
+    expect(estado()).toBe(queda ? 'hay' : 'fallo')
+    if (queda) expect(dice()).toBe('ver aviso / Sin comprobar · más vieja: hace 54 días · 15:00')
+  })
+  it('la ingesta que estaba atrasada sigue avisando; la que estaba al día pasa a «sin comprobar»', () => {
+    const base = { vencidas: hechoDePrueba('vencidas', 'owner'), recetas: hechoDePrueba('recetas', 'owner') }
+    const con = (alerta: boolean) => resumirCompras('owner', { ...base, ingesta: { en: T, renglones: [], viejo: 'fallo', ingesta: { texto: 'hace 9 h', alerta, ultima: 'hace 9 h' } } })
+    expect(con(true)).toMatchObject({ estado: 'hay', incompleta: true, sub: 'Algo sin comprobar y facturas atrasadas' })
+    expect(con(false)).toMatchObject({ estado: 'fallo', ingesta: 'fallo' })
   })
 })
 
@@ -213,11 +318,10 @@ describe('guardado 5 minutos, con su hora', () => {
     await waitFor(() => expect(dice()).toContain('leído 15:05'))
     expect(E.leidas).toContain('inv_cola')
   })
-  it('salir a mitad no guarda lo que llega después ni pide lo que falta', async () => {
+  it('salir antes de que salga el pedido no pide nada', async () => {
     const v = render(<Fila rol="contador" />); v.unmount()
     await act(async () => { await new Promise(r => setTimeout(r, 30)) })
-    expect(E.leidas).toEqual([])
-    expect(localStorage.length).toBe(0)
+    expect(E.leidas).toEqual([]); expect(localStorage.length).toBe(0)
   })
   it('en el equipo quedan cantidades, ningún nombre; por usuario y rol; roto o del futuro no vale; se olvida', async () => {
     await abrir('contador')

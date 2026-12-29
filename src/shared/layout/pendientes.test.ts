@@ -30,7 +30,13 @@ describe('B4 · Para hacer hoy', () => {
   it('sin leer compras, o si el rol no puede saber si las facturas entran, nunca «Todo en orden.»', () => {
     expect(fraseInicio([], { abajo: [], fallo: false, faltaCompras: true })).toBe('Nada urgente hoy. Falta leer compras, stock y recetas.')
     expect(fraseInicio([], { abajo: [], fallo: false, soloLoQueLlego: true })).toBe('Sin pendientes de lo que ya llegó.')
-    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true })).toBe('Todo en orden. De lo que está a tu cargo. Lo de otros no se leyó acá.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true })).toBe('Nada tuyo pendiente. Lo de otros no se leyó acá.')
+    expect(fraseInicio([], { abajo: [], fallo: false, soloLoSuyo: true, vencidas: null, faltaCompras: true })).toBe('Revisando el día… Falta leer compras, stock y recetas.')
+  })
+  it('con facturas vencidas nunca «Nada urgente hoy», aunque además falte algo', () => {
+    const v = { abajo: ['20 facturas en plazo, la más vieja de 25 días'], vencidas: true }
+    expect(fraseInicio([], { ...v, fallo: false })).toBe('Hay facturas sin foto ni pago hace más de 7 días. Abajo: 20 facturas en plazo, la más vieja de 25 días.')
+    expect(fraseInicio([], { ...v, abajo: [], fallo: true })).toBe('Hay facturas sin foto ni pago hace más de 7 días, y algo sin comprobar.')
   })
   it('algo sin leer se dice siempre, también con pendientes', () => {
     const de = (x: Partial<SenalesInicio>) => calcularPendientes({ ...TRANQUILO, ...x }, visibles('owner'))

@@ -5,6 +5,7 @@
 // un texto para la pantalla; nunca se inventa un costo.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { conForma } from '../fe/formaLectura'
 import { supabase } from './supabase'
 import { parsearAvisos, parsearCola, parsearCostos, type AvisoPrecio, type Cola, type Costos } from '../fe/costos'
 import { armarFacturas, claveGrupo, type CabeceraFe, type Factura, type FilaLinea } from '../fe/porFactura'
@@ -38,12 +39,12 @@ async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: str
 }
 const resultadoDe = (d: unknown) => (d && typeof d === 'object' ? (d as Record<string, unknown>) : {})
 
-export const getCola = (local: string | null = null): Promise<Resultado<Cola>> =>
-  rpc('inv_cola', { p_local: local }, 'No se pudo leer la cola de líneas.', parsearCola)
+export const getCola = (local: string | null = null, exige = false): Promise<Resultado<Cola>> =>
+  rpc('inv_cola', { p_local: local }, 'No se pudo leer la cola de líneas.', conForma(exige, { grupos: 'lista', a_confirmar: 'lista', fotos: 'lista' }, parsearCola))
 export const getCostos = (local: string | null = null): Promise<Resultado<Costos>> =>
   rpc('inv_costos', { p_local: local }, 'No se pudieron leer los costos.', parsearCostos)
-export const getAvisosPrecio = (local: string | null = null, umbral = 8): Promise<Resultado<AvisoPrecio[]>> =>
-  rpc('inv_avisos_precio', { p_local: local, p_umbral: umbral }, 'No se pudieron leer los avisos de precio.', parsearAvisos)
+export const getAvisosPrecio = (local: string | null = null, umbral = 8, exige = false): Promise<Resultado<AvisoPrecio[]>> =>
+  rpc('inv_avisos_precio', { p_local: local, p_umbral: umbral }, 'No se pudieron leer los avisos de precio.', conForma(exige, { avisos: 'lista' }, parsearAvisos))
 
 /** Aplica lo aprendido a las facturas nuevas (idempotente: correrlo N veces no suma nada). */
 export const sincronizarCompras = (local: string | null = null) =>
@@ -138,8 +139,8 @@ export const deshacerLote = (id: string, nota: string | null = null): Promise<Re
 
 // ── Mig 222 (contenido por unidad, pieza 4): «Completar contenido». La base valida rol, local y D6-bis (42501 / 22023). ──
 /** Artículos de conteo ACTIVOS sin contenido, con sus líneas de FE de 90 días (owner, contador; manager su local). */
-export const getContenidoPendientes = (local: string | null = null): Promise<Resultado<Pendientes>> =>
-  rpc('inv_contenido_pendientes', { p_local: local }, 'No se pudo leer la lista de contenido.', parsearPendientes)
+export const getContenidoPendientes = (local: string | null = null, exige = false): Promise<Resultado<Pendientes>> =>
+  rpc('inv_contenido_pendientes', { p_local: local }, 'No se pudo leer la lista de contenido.', conForma(exige, { productos: 'lista' }, parsearPendientes))
 /** Completa (o corrige / quita, owner y contador) el contenido de un artículo; deja la fila en la bitácora de la 222.
  *  base y contenido null + origen null: lo vuelve a vacío (deshacer). origen «no_aplica»: «No va en recetas». */
 export const guardarContenido = (id: string, base: string | null, contenido: number | null, origen: string | null, lectura: string | null = null) =>

@@ -51,7 +51,8 @@ export const cierreReabrir = (cierre: string, motivo: string): Promise<Resultado
 export interface CierrePendiente { local: string; localNombre: string; area: Area; fecha: string; que: 'sin_cerrar' | 'correo'; reabierto: boolean }
 /** Inicio: áreas sin cerrar desde la noche del día del conteo, y cierres cuyo correo no salió. Sin la 307 en la base: ninguna. */
 export async function cierresPendientes(): Promise<CierrePendiente[]> {
-  const r = await rpc('inv_conteo_cierres_pendientes', {}, 'x', d => (Array.isArray(d) ? d : []).map(x => { const p = o(x)
+  const r = await rpc('inv_conteo_cierres_pendientes', {}, 'x', d => (d as unknown[]).map(x => {   // sin lista no es «ninguno»: tira y se dice
+    const p = o(x)
     return { local: String(p.local ?? ''), localNombre: String(p.local_nombre ?? ''), area: p.area as Area, fecha: String(p.fecha ?? ''), que: p.que as CierrePendiente['que'], reabierto: p.reabierto === true } }))
   if (r.ok) return r.data
   if (r.falta) return []

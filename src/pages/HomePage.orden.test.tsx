@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Paso } from '../shared/fe/comprasInicio'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 const H = vi.hoisted(() => ({
   id: 'p1', rol: 'owner', local: 'local-a' as string | null,
@@ -68,13 +68,15 @@ vi.mock('../shared/api/cambiosProveedores', () => ({
 }))
 
 import HomePage from './HomePage'
+import { olvidarComprasInicio } from '../shared/fe/comprasInicio'
 import { olvidarAlertaInicio } from './alertaInicio'
 import { claveClub, olvidarCuentaClub } from './clubInicio'
 import { TOPE_MS } from './colaInicio'
 
 const PESADAS = ['caja', 'excepciones', 'alertasClub', 'vencidas', 'cumples', 'compras']
-const arbol = () => <MemoryRouter><HomePage /></MemoryRouter>
-const enOrden = () => screen.queryByText('Todo en orden.') ?? screen.queryByText('Todo en orden')
+function Donde() { const l = useLocation(); return <i data-testid="donde">{l.pathname + l.search}</i> }
+const arbol = () => <MemoryRouter><HomePage /><Donde /></MemoryRouter>
+const enOrden = () => screen.queryByText('Nada tuyo pendiente.') ?? screen.queryByText('Nada tuyo pendiente')
 const trabar = (que: string) => { let soltar = () => {}; H.trabadas.set(que, new Promise<void>(r => { soltar = r })); return () => act(async () => { H.trabadas.delete(que); soltar() }) }
 const lugares = () => [...document.querySelectorAll('[data-fila]')].map(e => e.getAttribute('data-fila'))
 const fila = (id: string) => document.querySelector<HTMLElement>(`[data-fila="${id}"]`)!
@@ -83,7 +85,7 @@ const veces = (que: string) => H.orden.filter(x => x === que).length
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-17T21:00:00Z'))   // martes 15:00 CR
-  H.id = 'p1'; H.rol = 'owner'; H.local = 'local-a'; H.enVuelo.clear(); H.juntas = []; H.orden = []; H.trabadas.clear(); H.resp = {}; H.alAsegurar = () => {}
+  H.id = 'p1'; H.rol = 'owner'; H.local = 'local-a'; olvidarComprasInicio(); H.enVuelo.clear(); H.juntas = []; H.orden = []; H.trabadas.clear(); H.resp = {}; H.alAsegurar = () => {}
   olvidarAlertaInicio(); localStorage.clear(); sessionStorage.clear()
 })
 afterEach(async () => { vi.useRealTimers(); await act(async () => { await new Promise(r => setTimeout(r, 20)) }); cleanup(); vi.useRealTimers() })
@@ -166,7 +168,7 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
     await waitFor(() => expect(linea('compras').textContent).toBe(`Compras, stock y recetas${rol === 'manager' ? 'De lo que ya llegó · ' : ''}leído 15:00nada›`))
     // al encargado, que no puede leer si las facturas entran, no se le afirma que está todo
     await waitFor(() => expect(document.querySelector('.inicio-frase')!.textContent).not.toBe('Revisando el día…'))
-    expect(document.querySelector('.inicio-frase')!.textContent).toBe(rol === 'manager' ? 'Sin pendientes de lo que ya llegó. De lo que está a tu cargo. Lo de otros no se leyó acá.' : 'Todo en orden. De lo que está a tu cargo. Lo de otros no se leyó acá.')
+    expect(document.querySelector('.inicio-frase')!.textContent).toBe(rol === 'manager' ? 'Sin pendientes de lo que ya llegó. Lo de otros no se leyó acá.' : 'Nada tuyo pendiente. Lo de otros no se leyó acá.')
     expect(!!enOrden()).toBe(rol !== 'manager')
     expect(lugares()).toEqual(esperadas)
     for (const id of esperadas) { expect(linea(id).textContent).toMatch(/nada›?$/); expect(linea(id).classList.contains('inicio-fila-linea')).toBe(true) }
@@ -219,6 +221,38 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
     render(arbol())
     await waitFor(() => expect(linea('compras').textContent).toMatch(/nada›$/))
     expect(H.orden).not.toContain('vencidas'); expect(screen.queryByText('Revisar las facturas sueltas')).toBeNull()
+  })
+  it.each([['owner'], ['manager'], ['contador']])('%s: «A cargo de otros» está a la vista sin abrir nada, sin número, y lleva a «Pendientes» ya abierto', async rol => {
+    H.rol = rol
+    render(arbol())
+    const otros = document.querySelector('[data-otros] button')!
+    expect(otros.textContent).toBe('A cargo de otrosver en «Pendientes»›')
+    expect(otros.closest('[hidden]')).toBeNull()
+    await waitFor(() => expect(linea('compras').textContent).toMatch(/nada›$/))
+    fireEvent.click(otros)
+    expect(screen.getByTestId('donde').textContent).toBe('/inventario?vista=pendientes&otros=1')
+  })
+  it('encargado: con facturas vencidas el titular lo dice, y hasta leerlas no dice «Nada urgente»', async () => {
+    H.rol = 'manager'; H.resp.compras = { 'sin-foto': 22 }; H.resp['compras:cruce'] = { vieja: 54, vencida: true }
+    const soltar = trabar('compras')
+    render(arbol())
+    await waitFor(() => expect(document.querySelector('.inicio-frase')!.textContent).toBe('Revisando el día… Falta leer compras, stock y recetas.'))
+    await soltar()
+    await waitFor(() => expect(document.querySelector('.inicio-frase')!.textContent).toBe('Hay facturas sin foto ni pago hace más de 7 días. Abajo: 22 cosas en compras, stock y recetas.'))
+    expect(document.body.textContent).not.toContain('Nada urgente')
+  })
+  it('dueño: si no se pudo releer, el rojo se queda con su hora; también mientras reintenta', async () => {
+    H.resp['compras:vencidas'] = vencidas(4)
+    render(arbol()); await screen.findByText('Revisar las facturas sueltas'); await waitFor(() => expect(H.enVuelo.size).toBe(0))
+    cleanup(); vi.setSystemTime(Date.now() + 6 * 60_000); H.resp['compras:vencidas'] = new Error('x')
+    render(arbol())
+    const rojo = () => screen.queryByText('Revisar las facturas sueltas')?.closest('button')?.textContent
+    await waitFor(() => expect(rojo()).toContain('12 sin foto · leído 15:00, no se pudo releer4 de más de 7 días'))
+    await waitFor(() => expect(document.querySelector('.inicio-frase')!.textContent).toBe('Hay una cosa para resolver hoy y algo sin comprobar.'))
+    const soltar = trabar('vencidas'); H.resp['compras:vencidas'] = vencidas(0)
+    fireEvent.click(linea('compras'))
+    expect(rojo()).toContain('4 de más de 7 días')
+    await soltar(); await waitFor(() => expect(rojo()).toBeUndefined())
   })
   it('lo de hoy no espera a la fila de compras: la frase sale antes y dice qué falta', async () => {
     H.rol = 'contador'

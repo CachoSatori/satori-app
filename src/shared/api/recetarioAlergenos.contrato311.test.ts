@@ -30,7 +30,7 @@ describe('contrato 311', () => {
     expect(sql.match(/grant [^;]*\banon\b/g)).toEqual(['grant execute on function public.recetario_alergenos_jefe(text, text, uuid, text) to anon'])
   })
   it('no hay marca de «revisado» en la base ni en la pantalla (decisión del dueño, 23-dic): no puede quedar vieja', () => {
-    for (const f of ['supabase/migrations/311_alergenos_sin_confirmar.sql', 'src/modules/recetario/alergenos/AlergenosVista.tsx', 'src/modules/recetario/alergenos/alergenosLogica.ts', 'src/shared/api/recetarioAlergenos.ts'])
+    for (const f of ['supabase/migrations/311_alergenos_sin_confirmar.sql', 'src/modules/recetario/alergenos/AlergenosReceta.tsx', 'src/modules/recetario/alergenos/alergenosLogica.ts', 'src/shared/api/recetarioAlergenos.ts'])
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/revisad|revisar/i)
   })
   it('sin respuesta o con una rara: error, nunca una lista vacía', async () => {

@@ -3,8 +3,8 @@
 // todas» → cae «una ficha con líneas afuera…» y «los conteos de §1.3».
 import { describe, expect, it } from 'vitest'
 import {
-  armarFichas, clavesDePlata, contar, estadoTexto, filtrar, lineasAfuera,
-  type Entrada, type ImportacionFila, type LineaFila, type RecetaFila, type VersionFila,
+  armarFichas, buscar, clavesDePlata, contar, estadoTexto, filtrar, lineasAfuera,
+  type Entrada, type FichaVista, type ImportacionFila, type LineaFila, type RecetaFila, type VersionFila,
 } from './fichasLogica'
 
 const receta = (id: string, o: Partial<RecetaFila> = {}): RecetaFila =>
@@ -151,5 +151,24 @@ describe('sin plata', () => {
   })
   it('lo que arma la vista no trae ninguna clave de plata', () => {
     expect(clavesDePlata(armarFichas(recetarioComoProd(true)))).toEqual([])
+  })
+})
+
+describe('buscar por ingrediente (en lugar de la lista de alérgenos por ingrediente)', () => {
+  const l = (refId: string, nombre: string, esPreparacion = false) => ({ refId, nombre, esPreparacion })
+  const f = (id: string, nombre: string, lineas: object[], afuera: string[] | null = []) => ({ id, nombre, area: 'cocina', estado: 'borrador', lineas, afuera: afuera?.map(texto => ({ texto })) ?? null }) as unknown as FichaVista
+  const TODAS = [
+    f('a', 'Plato A', [l('i1', 'Ajonjolí')]), f('b', 'Plato B', [l('i2', 'Arroz'), l('s', 'Salsa S', true)]), f('s', 'Salsa S', [l('t', 'Base T', true)]),
+    f('t', 'Base T', [l('i1', 'Ajonjolí'), l('s', 'Salsa S', true)]), f('c', 'Plato C', [l('i2', 'Arroz')], ['ajonjolí tostado']), f('d', 'Aderezo de ajonjolí', []), f('e', 'Plato E', [l('i2', 'Arroz')], null),
+  ]
+  it('directo, adentro de una preparación a cualquier nivel, en lo que no entró y por el nombre; sin acentos y sin colgarse en un círculo', () => {
+    expect([...buscar(TODAS, ' AJONJOLI ')]).toEqual([
+      ['a', 'Lleva «Ajonjolí»'], ['b', 'Lleva «Ajonjolí», en «Base T», en «Salsa S»'], ['s', 'Lleva «Ajonjolí», en «Base T»'], ['t', 'Lleva «Ajonjolí»'],
+      ['c', 'Lleva «ajonjolí tostado», que no entró al borrador'], ['d', null],
+    ])
+    expect(buscar(TODAS, 'nada').size).toBe(0)
+  })
+  it('el filtro usa la misma búsqueda', () => {
+    expect(filtrar(TODAS, 'todas', 'todas', 'ajonjoli').map(x => x.id)).toEqual(['a', 'b', 's', 't', 'c', 'd']); expect(filtrar(TODAS, 'todas', 'todas', '')).toHaveLength(7)
   })
 })

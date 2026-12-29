@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// «📥 Importar fichas» en Inventario: solo el owner que prendió la novedad `fichas248` en ese local. El manager no lo
-// ve aunque la marca esté puesta a mano en su navegador. Datos ficticios.
+// Inventario ya no muestra «Importar fichas» (pasó a Recetario → «Recetas», botón solo del dueño), ni con la marca vieja
+// `fichas248` guardada en el navegador. «Recetas · lo que falta» sigue como estaba: solo el owner que la prendió. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -33,22 +33,13 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('Inventario · «Importar fichas» por rol', () => {
-  it('owner con la novedad prendida en el local: lo ve arriba de «Ver conteos»', async () => {
+describe('Inventario · los bloques del recetario por rol', () => {
+  it('owner con la marca vieja de «Importar fichas»: ya no sale acá', async () => {
     H.profile = { id: 'u-ficticio', role: 'owner' }
-    expect(guardarVerNovedad('fichas248', 'owner', 'u-ficticio', 'local-a', true)).toBe(true)
+    localStorage.setItem('inv.novedad.fichas248:u-ficticio:local-a', '1')
     abrir()
-    expect(await screen.findByTestId('importar-fichas')).toBeTruthy()
-    expect(screen.getByTestId('pantalla-conteos')).toBeTruthy()
-  })
-
-  it('owner con las dos novedades (fichas248 y recetas280): ve los dos bloques, cada uno con su casilla', async () => {
-    H.profile = { id: 'u-ficticio', role: 'owner' }
-    guardarVerNovedad('fichas248', 'owner', 'u-ficticio', 'local-a', true)
-    guardarVerNovedad('recetas280', 'owner', 'u-ficticio', 'local-a', true)
-    abrir()
-    expect(await screen.findByTestId('importar-fichas')).toBeTruthy()
-    expect(await screen.findByTestId('recetas-lo-que-falta')).toBeTruthy()
+    expect(await screen.findByTestId('pantalla-conteos')).toBeTruthy()
+    expect(screen.queryByTestId('importar-fichas')).toBeNull()
   })
 
   it('owner solo con recetas280: ve «Recetas · lo que falta» y no «Importar fichas»', async () => {

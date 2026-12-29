@@ -53,6 +53,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Para publicar · dueño o contador', () => {
+  it('manda el local de la dirección aunque otro tenga más; sin dirección o con uno ajeno, el que tiene más. Avisa cuál se ve', async () => {
+    H.lista = armar(true); H.locales = async () => ['santa-teresa', 'nosara']
+    H.leer = async l => ({ ok: true, dato: l === 'nosara' ? { ...H.lista as object, propuestas: [] } : H.lista })
+    for (const [pide, ve] of [['nosara', 'Nosara'], [null, 'Santa Teresa'], ['ajeno', 'Santa Teresa']] as const) {
+      cleanup(); const onLocal = vi.fn(); render(<ParaPublicarVista localInicial={pide} onLocal={onLocal} />)
+      await waitFor(() => expect(screen.getByRole('button', { name: ve }).getAttribute('aria-pressed')).toBe('true')); expect(onLocal).toHaveBeenLastCalledWith(ve === 'Nosara' ? 'nosara' : 'santa-teresa')
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Nosara' })); await waitFor(() => expect(screen.getByRole('button', { name: 'Nosara' }).getAttribute('aria-pressed')).toBe('true'))
+  })
   it('al abrir una ficha muestra los alérgenos conocidos y el aviso; no desmarca ni frena', async () => {
     H.lista = armar(true); A.items = [{ id: 'r0', lleva: ['mani'], nombran: null }]
     render(<ParaPublicarVista />)

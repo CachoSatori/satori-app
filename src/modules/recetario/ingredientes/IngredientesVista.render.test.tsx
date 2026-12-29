@@ -675,11 +675,11 @@ describe('ronda 3 · N3: avisos que no son ciertos', () => {
   })
 })
 
-it('ronda 3 · N4: arranca en el local que venía de «Salud»; uno que no es suyo no vale', async () => {
+it('ronda 3 · N4: arranca en el local que venía de «Pendientes»; uno que no es suyo no vale', async () => {
   S.locales = ['L', 'M']; S.tablas.locations = [{ id: 'L', name: 'Local L', is_active: true }, { id: 'M', name: 'Local M', is_active: true }]
   const volver = vi.fn(); render(<IngredientesVista rol="owner" usuario="u1" localInicial="M" onVolver={volver} />); await screen.findByTestId('ing-resumen')
   expect(screen.getByRole('button', { name: 'Local M' }).getAttribute('aria-pressed')).toBe('true')
-  await clic(screen.getByRole('button', { name: '← Salud' })); expect(volver).toHaveBeenCalledWith('M')
+  await clic(screen.getByRole('button', { name: '← Pendientes' })); expect(volver).toHaveBeenCalledWith('M')
   cleanup(); render(<IngredientesVista rol="owner" usuario="u1" localInicial="ajeno" onVolver={volver} />)
   expect(await screen.findByText(/^Elegí el local/)).toBeTruthy()
 })

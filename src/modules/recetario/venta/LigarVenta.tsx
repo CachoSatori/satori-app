@@ -1,5 +1,5 @@
 /**
- * Recetario → Salud → «Ligar lo que se vende» (PR 7, §2.4): qué ficha es cada cosa que vende el PoS. Un toque liga, en UN
+ * Recetario → Pendientes → «Confirmar qué receta es cada cosa que se vende» (antes, «Ligar lo que se vende») (PR 7, §2.4): qué ficha es cada cosa que vende el PoS. Un toque liga, en UN
  * lote, lo que está marcado; «Deshacer» devuelve lo que había.
  *
  *  · Vienen marcadas solo «mismo nombre» y «no gasta producto» (`estaMarcada`). «Sí» marca una parecida; no liga sola.
@@ -18,7 +18,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deshacerVinculos, leerCandidatos, leerSalud, leerVendidos, leerVinculos, ligarVenta } from '../../../shared/api/recetarioVinculos'
 import AvisoEnDuda from '../envio/AvisoEnDuda'
 import { comprobarEnvio, mandarEnvio, type Duda } from '../envio/envioEnDuda'
-import type { Salud } from '../salud/saludLogica'
+import { TITULO as RENGLON, type Salud } from '../salud/saludLogica'
 import HojaDecidir from './HojaDecidir'
 import { codigosDe, fijasDe, guardarBorrador, idNuevo, leerBorrador, sinMandar, vistoDe, type Borrador, type Pendiente } from './borrador'
 import { comoPreparacion, SECCIONES, type Ficha, type Porque, type Producto, type Seccion, type Vendido } from './sugerencias'
@@ -90,7 +90,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const cargar = useCallback(async ({ contado, nuestros = [] }: { contado?: ResultadoLote; nuestros?: readonly string[] } = {}): Promise<Datos | null> => {
     const n = ++pedido.current
     const vale = () => vivo.current && n === pedido.current
-    const [s, v, c] = await Promise.all([leerSalud(local), leerVinculos(local), leerCandidatos(local)])
+    const [s, v, c] = await Promise.all([leerSalud(local, 30, 'No se pudo leer lo que se vende. Probá de nuevo en un rato.'), leerVinculos(local), leerCandidatos(local)])
     const mal = [s, v, c].find(r => !r.ok)
     if (!s.ok || !v.ok || !c.ok) { if (vale() && mal && !mal.ok) setError(mal.error); return null }
     const ventas = await leerVendidos(local, s.dato.desde, s.dato.hasta)
@@ -339,8 +339,8 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const mismasTodas = mismas.length > 0 && mismas.every(f => estaMarcada(f, elec.get(f.v.codigo)))
   return (
     <div>
-      <button type="button" className="sal-btn" disabled={ocupado !== null} onClick={onVolver}>← Salud</button>
-      <h2 style={{ fontSize: '1.05rem', margin: '0.75rem 0 0.25rem' }}>Ligar lo que se vende</h2>
+      <button type="button" className="sal-btn" disabled={ocupado !== null} onClick={onVolver}>← Pendientes</button>
+      <h2 style={{ fontSize: '1.05rem', margin: '0.75rem 0 0.25rem' }}>{RENGLON.sin_decidir}</h2>
       <p className="sal-gris" style={{ margin: '0 0 0.6rem' }}>
         Decí qué ficha es cada cosa que vende el PoS (últimos {d.salud.dias} días). Vale aunque la ficha siga en borrador. Con decisión hoy: <b data-testid="con-decision">{pct(d.salud.conDecision)}</b> de la venta.
       </p>
@@ -377,7 +377,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       {lista === 'sinDecidir' && (
         <>
           {!d.completa && <p className="sal-gris">Ves los {filas.length} que más venden; el resto aparece cuando ligues estos.</p>}
-          {filas.length === 0 && <p>Todo lo que se vendió en estos días ya tiene su decisión.</p>}
+          {filas.length === 0 && <p>{d.salud.vendidos === 0 ? 'No hay ventas del PoS en estos días: no se puede saber si falta algo.' : 'Todo lo que se vendió en estos días ya tiene su decisión.'}</p>}
           {SECCIONES.map(sec => {
             const fs = filas.filter(f => f.s.seccion === sec)
             if (fs.length === 0) return null

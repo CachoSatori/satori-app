@@ -68,6 +68,8 @@ export interface ImportacionFila {
 }
 
 export interface LineaVista {
+  /** El ingrediente o la preparación que nombra. */
+  refId: string | null
   orden: number
   /** Nombre del ingrediente o de la preparación. */
   nombre: string
@@ -227,6 +229,7 @@ export function armarFichas(e: Entrada): FichaVista[] {
         const sub = l.subreceta_id ? receta.get(l.subreceta_id) : undefined
         return {
           orden: l.orden,
+          refId: l.subreceta_id ?? l.insumo_id,
           nombre: l.subreceta_id ? sub?.nombre ?? '(preparación que no podés ver)' : insumo.get(l.insumo_id ?? '') ?? '(ingrediente)',
           esPreparacion: !!l.subreceta_id,
           preparacionSinEscribir: !!l.subreceta_id && !conVersion.has(l.subreceta_id),
@@ -281,7 +284,7 @@ export function estadoTexto(f: FichaVista): string {
 export type Filtro = 'todas' | 'borrador' | 'sin_escribir' | 'publicadas' | 'con_afuera'
 
 export function filtrar(fichas: FichaVista[], filtro: Filtro, area: Area | 'todas', texto: string): FichaVista[] {
-  const q = sinAcentos(texto.trim())
+  const hallo = texto.trim() ? buscar(fichas, texto) : null
   return fichas.filter(f =>
     (area === 'todas' || f.area === area)
     && (filtro === 'todas'
@@ -289,7 +292,35 @@ export function filtrar(fichas: FichaVista[], filtro: Filtro, area: Area | 'toda
       || (filtro === 'sin_escribir' && f.estado === 'sin_escribir')
       || (filtro === 'publicadas' && f.estado === 'publicada')
       || (filtro === 'con_afuera' && (f.afuera?.length ?? 0) > 0))
-    && (q === '' || sinAcentos(f.nombre).includes(q)))
+    && (hallo === null || hallo.has(f.id)))
+}
+
+/**
+ * Qué recetas nombran lo buscado: por su nombre (null) o por lo que llevan, con el porqué en palabras. Mira también adentro de
+ * las preparaciones y las líneas de Drive que no entraron (esas, solo quien las puede leer). Reemplaza a la lista de alérgenos
+ * por ingrediente: nadie tiene que saber de memoria qué receta usa cada uno.
+ */
+export function buscar(fichas: readonly FichaVista[], texto: string): Map<string, string | null> {
+  const q = sinAcentos(texto.trim()), por = new Map(fichas.map(f => [f.id, f]))
+  const esta = (t: string) => sinAcentos(t).includes(q)
+  const lleva = (f: FichaVista, camino: readonly string[]): string | null => {
+    const l = f.lineas.find(x => esta(x.nombre))
+    if (l) return `Lleva «${l.nombre}»`
+    const a = f.afuera?.find(x => esta(x.texto))
+    if (a) return `Lleva «${a.texto}», que no entró al borrador`
+    for (const x of f.lineas) {
+      const sub = x.esPreparacion && x.refId && !camino.includes(x.refId) ? por.get(x.refId) : undefined   // `camino` corta un círculo
+      const r = sub && lleva(sub, [...camino, sub.id])
+      if (r) return `${r}, en «${sub.nombre}»`
+    }
+    return null
+  }
+  const hallo = new Map<string, string | null>()
+  for (const f of fichas) {
+    const r = esta(f.nombre) ? null : lleva(f, [f.id])
+    if (r || esta(f.nombre)) hallo.set(f.id, r)
+  }
+  return hallo
 }
 
 const sinAcentos = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()

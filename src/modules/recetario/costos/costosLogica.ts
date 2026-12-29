@@ -42,7 +42,8 @@ export interface Costos {
   local: string; fecha: string; desde: string; hasta: string
   /** Dueño y contador: la base lo vuelve a exigir al escribir. */
   cierraDudas: boolean
-  cobertura: { confiable: number; codigos: number; sinDecidir: number; sinDecidirPct: number }
+  /** `confiable` null = la respuesta no la trajo: se dice «sin comprobar», nunca 0 %. */
+  cobertura: { confiable: number | null; codigos: number; sinDecidir: number; sinDecidirPct: number }
   filas: FilaCosto[]; subas: Suba[]; fichas: FichaCosto[]
 }
 
@@ -62,7 +63,7 @@ export function parsearCostos(d: unknown): Costos | null {
   const c = obj(r.cobertura)
   return {
     local, fecha, desde: str(r.desde) ?? '', hasta: str(r.hasta) ?? '', cierraDudas: r.cierra_dudas === true,
-    cobertura: { confiable: num(c.con_costo_confiable) ?? 0, codigos: num(c.codigos_vendidos) ?? 0, sinDecidir: num(c.sin_decidir) ?? 0, sinDecidirPct: num(c.sin_decidir_pct) ?? 0 },
+    cobertura: { confiable: num(c.con_costo_confiable), codigos: num(c.codigos_vendidos) ?? 0, sinDecidir: num(c.sin_decidir) ?? 0, sinDecidirPct: num(c.sin_decidir_pct) ?? 0 },
     filas: lista(r.filas).map(f => {
       const costo = num(f.costo), faltan = faltas(f.faltan)
       const completo = f.estado === 'completo' && costo !== null && faltan.length === 0

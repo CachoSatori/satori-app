@@ -232,8 +232,8 @@ export function motivoTexto(f: Pick<FilaLote, 'motivo' | 'detalle'>): string {
   }
 }
 export const AVISO_LOTE: Record<string, string> = {
-  producto_sin_contenido: 'quedó ligado, pero falta cargar cuánto trae el producto: aparece en Salud, en «Datos que faltan para costear».',
-  falta_conversion: 'quedó ligado, pero falta la conversión entre medidas: aparece en Salud, en «Datos que faltan para costear».',
+  producto_sin_contenido: 'quedó ligado, pero falta cargar cuánto trae el producto: aparece en «Pendientes», en «Completar los datos que faltan para el costo».',
+  falta_conversion: 'quedó ligado, pero falta la conversión entre medidas: aparece en «Pendientes», en «Completar los datos que faltan para el costo».',
 }
 /** Lo que este lote dio de baja y no estaba en la pantalla: otra persona lo ligó en el mismo instante. */
 export const pisados = (filas: readonly FilaLote[], visto: ReadonlyMap<string, string>): string[] =>

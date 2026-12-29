@@ -47,14 +47,17 @@ const SIN_RESPUESTA = 'No llegó la respuesta: puede que se haya publicado o que
 
 const SIN_COMPROBAR = 'No se pudo comprobar si están completas, y sin eso no se publica. Probá de nuevo.'
 
-export default function ParaPublicarVista({ onCantidad, onVerFicha }: { onCantidad?: (n: number) => void; /** Abre una ficha en «Fichas». */ onVerFicha?: (receta: string) => void }) {
+export default function ParaPublicarVista({ onCantidad, onVerFicha, localInicial = null, onLocal }: {
+  onCantidad?: (n: number) => void; /** Abre una receta en «Recetas». */ onVerFicha?: (receta: string) => void
+  /** El de la dirección: manda si es uno de los suyos. */ localInicial?: string | null; /** Con más de un local, el que se está viendo. */ onLocal?: (local: string) => void
+}) {
   const [locales, setLocales] = useState<string[] | 'fallo' | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const [intento, setIntento] = useState(0)
   // Con una acción en curso no se cambia de local: la respuesta (y su «Deshacer») se perdería de vista.
   const [enCurso, setEnCurso] = useState(false)
 
-  // Locales de quien mira. Con más de uno, arranca en el que tiene más para publicar.
+  // Locales de quien mira. Con más de uno, arranca en el de la dirección; si no dice ninguno, en el que tiene más para publicar.
   useEffect(() => {
     let vivo = true
     void misLocales().then(async ls => {
@@ -63,6 +66,7 @@ export default function ParaPublicarVista({ onCantidad, onVerFicha }: { onCantid
       setLocales(ls)
       if (ls.length === 0) return
       if (ls.length === 1) { setLocal(ls[0]); return }
+      if (localInicial && ls.includes(localInicial)) { setLocal(actual => actual ?? localInicial); return }
       const n = await Promise.all(ls.map(async l => {
         const r = await leerPropuestas(l)
         return r.ok ? r.dato.propuestas.filter(p => p.estado === 'enviada').length : -1
@@ -73,7 +77,11 @@ export default function ParaPublicarVista({ onCantidad, onVerFicha }: { onCantid
       setLocal(actual => actual ?? inicial)   // si ya tocó un local mientras se contaba, vale el suyo
     })
     return () => { vivo = false }
-  }, [intento])
+  }, [intento, localInicial])
+  const avisarLocal = useRef(onLocal)
+  useEffect(() => { avisarLocal.current = onLocal })
+  const varios = Array.isArray(locales) && locales.length > 1
+  useEffect(() => { if (varios && local) avisarLocal.current?.(local) }, [varios, local])
 
   if (locales === 'fallo') {
     return <Fallo texto="No se pudieron leer tus locales: puede ser la señal. Probá de nuevo." onReintentar={() => { setLocales(null); setIntento(i => i + 1) }} />

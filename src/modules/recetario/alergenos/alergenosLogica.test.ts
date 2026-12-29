@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ALERGENOS, ANOTAR, CONSULTAR, parsearDelJefe, filtrarItems, parsearAlergenos, renglones } from './alergenosLogica'
+import { ALERGENOS, ANOTAR, CONSULTAR, parsearDelJefe, parsearAlergenos, renglones } from './alergenosLogica'
 
 const item = (id: string, mas: object = {}) => ({ tipo: 'ficha', id, nombre: `Plato ${id}`, publicada: true, recetas: null, lleva: null, nombran: null, sumados: null, huella: 'h', ...mas })
 // Afirmar que algo no tiene alérgenos: decisión del dueño del 23-dic, no existe en la app ni en lo que se le dice al personal.
@@ -30,12 +30,9 @@ describe('alérgenos · nunca se afirma que algo no tiene', () => {
   it('lo que no se entiende no se lee a medias', () => {
     for (const mala of [null, {}, { items: [item('a', { lleva: 'soja' })] }, { items: [item('a', { huella: null })] }, { items: [item('a', { nombran: undefined })] }]) expect(parsearAlergenos(mala)).toBeNull()
   })
-  it('lo sumado a mano viene con su fila; filtra por tipo y sin acentos', () => {
+  it('lo sumado a mano viene con su fila', () => {
     const d = parsearAlergenos({ puede_sumar: true, items: [item('a', { nombre: 'Ají', sumados: [{ id: 7, alergeno: 'mani' }] }), item('b'), item('c', { tipo: 'ingrediente' })] })!
     expect(d.items[0].sumados).toEqual([{ id: 7, alergeno: 'mani' }])
-    expect(filtrarItems(d, 'ficha', '').map(x => x.id)).toEqual(['a', 'b'])
-    expect(filtrarItems(d, 'ficha', 'AJI').map(x => x.id)).toEqual(['a'])
-    expect(filtrarItems(d, 'ingrediente', '').map(x => x.id)).toEqual(['c'])
   })
   it('la lista es la misma que la de la base (246)', () => {
     const sql = readFileSync('supabase/migrations/246_recetario_esquema.sql', 'utf8')

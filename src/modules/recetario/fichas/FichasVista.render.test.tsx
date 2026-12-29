@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-// Recetario → «Fichas» en pantalla, por rol. Datos ficticios. La lectura (getFichas) se reemplaza por fichas armadas con
+// Recetario → «Recetas» en pantalla (antes «Fichas»), por rol. Datos ficticios. La lectura (getFichas) se reemplaza por fichas armadas con
 // la misma lógica que usa la app.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { armarFichas, type Entrada } from './fichasLogica'
 
-const H = vi.hoisted(() => ({ entrada: null as unknown as Entrada }))
+const H = vi.hoisted(() => ({ entrada: null as unknown as Entrada, falla: false }))
 vi.mock('../../../shared/api/recetarioFichas', () => ({
   puedeVerOrigen: (rol: string) => rol === 'owner' || rol === 'contador',
-  getFichas: async (rol: string) => ({ ok: true, dato: armarFichas({ ...H.entrada, importacion: rol === 'manager' ? null : H.entrada.importacion }) }),
+  getFichas: async (rol: string) => (H.falla ? { ok: false, error: 'No se pudieron leer las fichas.' } : { ok: true, dato: armarFichas({ ...H.entrada, importacion: rol === 'manager' ? null : H.entrada.importacion }) }),
 }))
 
+const A = vi.hoisted(() => ({ leer: vi.fn() }))
+vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: () => A.leer(), sumarAlergenos: vi.fn(), quitarAlergeno: vi.fn() }))
+vi.mock('../jefe/RevisarSesion', () => ({ EnviadasGerencia: ({ perfil, rol }: { perfil: string; rol: string }) => <div data-testid="con-jefe">{perfil}:{rol}</div> }))
 import FichasVista from './FichasVista'
 
 H.entrada = {
@@ -44,8 +47,20 @@ H.entrada = {
 
 afterEach(cleanup)
 
-describe('Recetario → Fichas', () => {
-  it('`abrir` (desde «Para publicar») deja esa ficha abierta', async () => {
+describe('Recetario → Recetas', () => {
+  it.each(['owner', 'contador', 'manager'])('%s: «Con el jefe» es un filtro (también arrancando ahí); «Todas» vuelve a la lista', async rol => {
+    render(<FichasVista rol={rol} perfil="u1" conElJefe />)
+    expect((await screen.findByTestId('con-jefe')).textContent).toBe(`u1:${rol}`); expect(screen.queryByTestId('fichas-lista')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Todas 3/ })); expect(screen.getByTestId('fichas-lista').children).toHaveLength(3); expect(screen.queryByTestId('con-jefe')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Con el jefe' })); expect(screen.getByTestId('con-jefe')).toBeTruthy()
+  })
+  it('«Importar fichas» es un botón solo del dueño', async () => {
+    for (const [rol, hay] of [['owner', 1], ['contador', 0], ['manager', 0]] as const) {
+      cleanup(); const importar = vi.fn(); render(<FichasVista rol={rol} onImportar={importar} />); await screen.findByTestId('cnt-total')
+      const b = screen.queryAllByRole('button', { name: 'Importar fichas' }); expect(b, rol).toHaveLength(hay); b.forEach(x => fireEvent.click(x)); expect(importar).toHaveBeenCalledTimes(hay)
+    }
+  })
+  it('`abrir` (desde «Publicar las recetas») deja esa ficha abierta', async () => {
     render(<FichasVista rol="owner" abrir="p" />)
     expect((await screen.findByTestId('ficha-detalle')).textContent).toContain('no está escrita')
     expect(screen.getByTestId('ficha-p').getAttribute('aria-expanded')).toBe('true')
@@ -93,6 +108,47 @@ describe('Recetario → Fichas', () => {
     expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
     expect(ver('p')).toBe('Ante una alergia, consultar con cocina.')
     H.entrada = base
+  })
+
+  it('lo leído al abrir los alérgenos de una receta queda en la lista: al cerrar no vuelve lo viejo', async () => {
+    A.leer.mockResolvedValue({ ok: true, dato: { puedeSumar: true, items: [{ tipo: 'ficha', id: 'a', nombre: 'Plato A', publicada: false, recetas: 0, lleva: ['apio'], nombran: null, sumados: [], huella: 'h' },
+      { tipo: 'ingrediente', id: 'i1', nombre: 'Ingrediente uno', publicada: false, recetas: 1, lleva: ['apio'], nombran: null, sumados: [], huella: 'h' }] } })
+    render(<FichasVista rol="owner" abrir="a" />)
+    fireEvent.click(await screen.findByRole('button', { name: /Sumar, sacar/ }))
+    // cada línea encuentra lo suyo por su id (la preparación P no vino: solo el aviso)
+    expect((await screen.findByTestId('alg-i1')).textContent).toContain('Lleva: apio.'); expect(screen.getByTestId('alg-p').textContent).not.toContain('Lleva')
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar alérgenos' }))
+    expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: apio.Ante una alergia, consultar con cocina.')
+  })
+
+  it.each([['owner', 1], ['contador', 0], ['manager', 0]] as const)('si no se puede leer (%s): se reintenta, y «Con el jefe» e «Importar fichas» siguen a mano', async (rol, importa) => {
+    H.falla = true
+    try {
+      render(<FichasVista rol={rol} perfil="u1" onImportar={vi.fn()} />)
+      expect((await screen.findByRole('alert')).textContent).toContain('No se pudieron leer'); expect(screen.queryAllByRole('button', { name: 'Importar fichas' })).toHaveLength(importa)
+      fireEvent.click(screen.getByRole('button', { name: 'Con el jefe' })); expect(screen.getByTestId('con-jefe')).toBeTruthy(); expect(screen.queryByRole('alert')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Todas' })); H.falla = false; fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+      expect((await screen.findByTestId('cnt-total')).textContent).toBe('3')
+    } finally { H.falla = false }
+  })
+
+  it.each(['owner', 'contador', 'manager'])('al buscar (%s), con y sin resultados, avisa que puede faltar alguna; sin buscar, no', async rol => {
+    const AVISO = 'Puede faltar alguna: hay recetas sin escribir o con líneas que no entraron. Ante una alergia, consultar con cocina.'
+    render(<FichasVista rol={rol} />); await screen.findByTestId('cnt-total'); expect(screen.queryByTestId('puede-faltar')).toBeNull()
+    const escribir = (t: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value: t } })
+    escribir('ingrediente dos'); expect(screen.getByTestId('fichas-lista').children).toHaveLength(1); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    // «colmadas» está solo en una línea que no entró: el dueño la encuentra y el encargado no la puede leer
+    escribir('colmadas'); expect(screen.getByTestId('fichas-lista').children).toHaveLength(rol === 'manager' ? 0 : 1); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    escribir(' maní '); expect(screen.getByTestId('fichas-lista').children).toHaveLength(0); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    expect(screen.getByText('No encontramos recetas con «maní»')).toBeTruthy(); expect(document.body.textContent).not.toContain('No hay recetas')
+    escribir(' '); expect(screen.queryByTestId('puede-faltar')).toBeNull()
+  })
+
+  it('«Buscar» encuentra por ingrediente y dice por qué sale cada una; por su nombre, no hace falta decirlo', async () => {
+    render(<FichasVista rol="owner" />); await screen.findByTestId('cnt-total')
+    const buscarTxt = (t: string) => { fireEvent.change(screen.getByRole('searchbox'), { target: { value: t } }); return [...screen.getByTestId('fichas-lista').children].map(x => x.id) }
+    expect(buscarTxt('ingrediente DOS')).toEqual(['ficha-t']); expect(screen.getByTestId('por-que-sale').textContent).toBe('Lleva «Ingrediente dos»')
+    expect(buscarTxt('plato a')).toEqual(['ficha-a']); expect(screen.queryByTestId('por-que-sale')).toBeNull()
   })
 
   it('filtros: «Sin escribir» deja solo la preparación; «Barra», solo el trago', async () => {

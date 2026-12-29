@@ -65,7 +65,3 @@ export function renglones(x: Conocidos | null | undefined, pie = CONSULTAR): str
   if (!x) return [pie]
   return [x.lleva ? `Lleva: ${listaTexto(x.lleva)}.` : 'Todavía no hay alérgenos cargados.', ...(x.nombran ? [`Los textos nombran: ${listaTexto(x.nombran)}.`] : []), pie]
 }
-
-const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-export const filtrarItems = (d: DatosAlergenos, tipo: ItemAlergenos['tipo'], texto: string) =>
-  d.items.filter(x => x.tipo === tipo && plano(x.nombre).includes(plano(texto.trim())))

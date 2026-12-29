@@ -377,7 +377,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
       {lista === 'sinDecidir' && (
         <>
           {!d.completa && <p className="sal-gris">Ves los {filas.length} que más venden; el resto aparece cuando ligues estos.</p>}
-          {filas.length === 0 && <p>Todo lo que se vendió en estos días ya tiene su decisión.</p>}
+          {filas.length === 0 && <p>{d.salud.vendidos === 0 ? 'No hay ventas del PoS en estos días: no se puede saber si falta algo.' : 'Todo lo que se vendió en estos días ya tiene su decisión.'}</p>}
           {SECCIONES.map(sec => {
             const fs = filas.filter(f => f.s.seccion === sec)
             if (fs.length === 0) return null

@@ -39,7 +39,7 @@ vi.mock('../../../shared/api/recetarioVinculos', () => {
       const sin = B.codigos.filter(c => !B.vinculos.has(c.codigo))
       const con = B.codigos.filter(c => B.vinculos.has(c.codigo)).reduce((s, c) => s + c.pct, 0)
       await B.esperas.shift()
-      return { ok: true, dato: parsearSalud(saludCruda({ sin_decidir: { codigos: sin.length, frena: 1 - con, items: sin } }, { con_decision: con })) }
+      return { ok: true, dato: parsearSalud({ ...saludCruda({ sin_decidir: { codigos: sin.length, frena: 1 - con, items: sin } }, { con_decision: con }), codigos_vendidos: B.codigos.length }) }
     },
     leerVendidos: async () => null,
     leerVinculos: async () => { if (B.antesDeLeer && --B.antesDeLeer.en === 0) B.antesDeLeer.f(); return { ok: true, dato: parsearVinculos({
@@ -131,6 +131,12 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('qué viene marcado', () => {
+  it('sin ventas no dice que todo tiene su decisión; con todo ligado, sí. El título es el del renglón', async () => {
+    B.vinculos = new Map(B.codigos.map((c, i) => [c.codigo, { id: `v${i}`, destino: 'receta', lote: 'x' }])); await abrir()
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Confirmar qué receta es cada cosa que se vende'); expect(document.body.textContent).toContain('ya tiene su decisión')
+    cleanup(); B.vinculos.clear(); B.codigos = []; await abrir()
+    expect(document.body.textContent).toContain('no se puede saber si falta algo'); expect(document.body.textContent).not.toContain('ya tiene su decisión')
+  })
   it('solo «mismo nombre» y «no gasta producto»; un toque los liga en UN lote y dice cuánto subió', async () => {
     await abrir()
     expect(['1', '2', '3', '4', '5'].map(c => marca(c).checked)).toEqual([true, false, false, true, false])

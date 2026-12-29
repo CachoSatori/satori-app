@@ -105,10 +105,15 @@ describe('Pendientes', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Abrir: Publicar las recetas' })); expect(onIr).toHaveBeenCalledWith('publicar', 'local-ficticio')
     })
     it('«No falta nada» pide todo leído: con los ingredientes sin contar o sin terminar, no sale', async () => {
-      H.salud.mockResolvedValue(ok())
+      H.salud.mockResolvedValue(ok()); H.costos.mockResolvedValue(completo(1))
       for (const [c, sale] of [[null, false], [{ sinProducto: 3, total: 9 }, false], [{ sinProducto: 0, total: 9 }, true]] as const) {
         cleanup(); H.contar.mockResolvedValue(c); await abrir(TODAS); expect(!!screen.queryByText(/^No falta nada/), JSON.stringify(c)).toBe(sale)
       }
+    })
+    it('sin renglones y con la barra a medias dice dónde está lo que falta; con la barra sin leer, no dice nada', async () => {
+      H.salud.mockResolvedValue(ok()); H.contar.mockResolvedValue({ sinProducto: 0, total: 9 }); await abrir(TODAS)
+      expect(document.body.textContent).toContain('todavía hay platos sin el costo completo'); expect(document.body.textContent).not.toContain('No falta nada')
+      cleanup(); H.costos.mockResolvedValue({ ok: false, error: 'x' }); await abrir(TODAS); expect(document.body.textContent).not.toMatch(/No falta nada|No queda nada/)
     })
   })
   it('lo que está al día se sigue abriendo: ahí se corrige y se deshace', async () => {

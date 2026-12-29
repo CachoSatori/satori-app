@@ -146,7 +146,8 @@ function SaludLocal({ local, rol, vistas, onIr }: { local: string; rol: string; 
   const s = salud.dato
   const siguiente = elQueMasDestraba(s, vistas, rol)
   const hechos = SIN_LEER.filter(g => puede(g) && !s.grupos.some(x => x.vista === g.vista))
-  const todoHecho = s.vendidos > 0 && s.grupos.length === 0 && (!conIngredientes || (cuenta !== null && cuenta !== 'leyendo' && cuenta.total > 0 && cuenta.sinProducto === 0))
+  // Los renglones (298) miran menos motivos que la barra (309): sin renglones y con la barra a medias, falta algo y se dice dónde.
+  const sinRenglones = s.vendidos > 0 && s.grupos.length === 0 && (!conIngredientes || (cuenta !== null && cuenta !== 'leyendo' && cuenta.total > 0 && cuenta.sinProducto === 0))
   return (
     <div>
       {error && <Fallo texto={`${error} Lo que ves es de las ${hora(salud.leida)}.`} onReintentar={() => void cargar()} />}
@@ -158,7 +159,9 @@ function SaludLocal({ local, rol, vistas, onIr }: { local: string; rol: string; 
       )}
       {siguiente && <button type="button" className="sal-btn fuerte" style={{ marginBottom: '0.75rem' }} onClick={() => { if (puede(siguiente)) onIr(siguiente.vista!, siguiente.clave); else setAbierto(siguiente.clave) }}>Seguir con lo que más destraba ›</button>}
       {s.vendidos === 0 && <p className="sal-gris">No hay ventas del PoS en este local en los últimos {s.dias} días.</p>}
-      {todoHecho && <p>No falta nada: todo lo que se vende tiene su receta y sus datos.</p>}
+      {sinRenglones && typeof completo === 'number' && (completo >= 0.9995
+        ? <p>No falta nada: todo lo que se vende tiene su receta y sus datos.</p>
+        : <p>No queda nada en esta lista, pero todavía hay platos sin el costo completo: están en «Costos», en «Incompletos».</p>)}
       <ul className="sal-lista" data-testid="grupos">
         {s.grupos.map(renglon)}
         {!s.grupos.some(g => g.clave === 'ingredientes') && ingredientes(null)}

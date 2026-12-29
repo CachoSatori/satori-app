@@ -45,9 +45,9 @@
 | Más de 21.000 decisiones | 299 ms | 340 ms |
 | Y los 480 cambiados el mismo día del conteo | 1.821 ms | 2.167 ms |
 
-**La última fila no es de esta parte:** es lo que tarda la 337 en mirar, producto por producto, qué se contó antes de una decisión tomada ese mismo día. El resumen del cierre tarda lo mismo ahí
-(1.793 ms). La tablet lee la lista cada medio minuto: **la carga grande de la lista no conviene hacerla un lunes ni un día 1**. Esas decisiones se vuelven a mirar en cada lectura, también
-en las semanas siguientes. Un día cualquiera, la decisión rige desde la fecha siguiente y no pasa.
+**La última fila no es una carga real.** La 337 vuelve a mirar una decisión solo si rige desde el mismo día en que se guardó. Los 2 s salen de sumar eso a más de 21.000 decisiones viejas.
+Con la carga prevista, a las 26 semanas, el verificador midió: lista 57 ms, cierre 25 ms, stock 96 ms. **La lista se puede cargar cualquier día.** Acelerar ese caso queda como posible
+mejora a futuro (337).
 
 **Sin probar:** staging (Postgres 17; le faltan las migraciones de antes) y la tablet real.
 

@@ -86,6 +86,15 @@ describe('un lunes', () => {
     await u.click(await screen.findByRole('button', { name: /^Terminar conteo/ })); expect([...document.querySelectorAll('[data-testid^="falta-"]')].map(x => x.getAttribute('data-testid'))).toEqual(['falta-q'])
     expect(screen.getByTestId('terminar-A').textContent).toBe('Mesada: Guardado (1 de 2) · 1 sin cantidad'); expect((boton('Sí, terminé') as HTMLButtonElement).disabled).toBe(true)
   })
+  it('«guardar a medias» con un lugar ya completo: ese sale completo y solo el otro a medias', async () => {
+    const { u, srv } = montar({ lugares: [{ id: 'A', nombre: 'Mesada', orden: 1, envio: null, productos: [p('p', 1), p('m', 2), p('q', 4)] }, { id: 'C', nombre: 'Cámara', orden: 3, envio: null, productos: [p('s', 1), p('t', 2)] }] }); await entrar(u); await abrir(u, /Mesada/)
+    for (const x of ['p', 'q']) { await u.click(screen.getByTestId(`prod-${x}`)); await teclear(u, '5') } await u.click(boton('‹ Lugares')); await abrir(u, /Cámara/); await teclear(u, '1'); await u.click(boton('‹ Lugares'))
+    await u.click(await screen.findByRole('button', { name: /^Terminar conteo/ })); await u.click(boton('Todavía no: guardar a medias')); await waitFor(() => expect(lineas(srv)).toEqual(['A completo p=5 q=5', 'C parcial s=1']))
+  })
+  it('el buscador abierto y vacío lista lo que toca y lo ya anotado que hoy no toca', async () => {
+    const { u } = montar(); await entrar(u); await abrir(u, /Mesada/); await u.click(boton(/Hoy no se cuentan 2/)); await u.click(screen.getByTestId('prod-m')); await teclear(u, '7'); await u.click(boton(/Buscar producto/))
+    expect(renglones()).toEqual(['p', 'm', 'q']); expect(screen.getByTestId('prod-m').textContent).toContain('hoy no toca')
+  })
   it('con un lugar ya aprobado no se dice un total que podría no ser el del cierre', async () => {
     const { u, srv } = montar(); await entrar(u); expect(titulo()).toBe('Conteo del lunes · 3 productos')
     srv.vigentes.set('A', { tipo: 'completo', lineas: new Map(), aprobado: true }); await releer()
@@ -118,25 +127,69 @@ describe('sin reglas o con una base vieja', () => {
 describe('sin señal', () => {
   const lunes31 = { hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: [{ fecha: '2027-05-31', productos: [no('m', false, '2027-06-01'), no('m2', false, '2027-06-01'), no('b', false, '2027-06-01'), no('n', true)] }, { fecha: '2027-06-01', productos: [no('n', true)] }] }
   it('con la lista del lunes 31, el martes 1 pide también los de una vez al mes', async () => {
-    guardarCatalogo('aparato', parsearCatalogo(crudo(lunes31))!); vi.setSystemTime(new Date('2027-06-01T12:00:00Z'))
+    vi.setSystemTime(new Date('2027-05-31T14:00:00Z')); guardarCatalogo('aparato', parsearCatalogo(crudo(lunes31))!); vi.setSystemTime(new Date('2027-06-01T12:00:00Z'))
     const m = montar(lunes31); m.srv.senal(false); await entrar(m.u)
     expect(titulo()).toBe('Conteo de fin de mes · 6 productos'); await abrir(m.u, /Mesada/); expect(renglones()).toEqual(['p', 'm', 'q', 'm2']); expect(screen.getByText('Cocina · Martes 1 de junio')).toBeTruthy()
   })
-  it('con la lista del domingo, el lunes sigue sin abrir (ya era así): no se empeora ni se pierde lo tecleado', async () => {
-    const domingo = { hoy: '2027-01-10', abierta: false }
-    const v = { empleado_id: 'e', valores: { p: { ...VACIO, cantidad: 4 } }, actualizado: '', v: 2 as const }; guardarBorrador('aparato', 'l', 'A', '2027-01-04', v)
-    guardarCatalogo('aparato', parsearCatalogo(crudo(domingo))!); vi.setSystemTime(new Date('2027-01-11T12:00:00Z'))
-    for (const no_tocan of [undefined, LUNES]) {
-      guardarCatalogo('aparato', parsearCatalogo(crudo({ ...domingo, no_tocan }))!); const m = montar(domingo); m.srv.senal(false); await entrar(m.u)
-      expect(screen.getByText('Este conteo no está abierto.')).toBeTruthy(); expect((boton(/Mesada/) as HTMLButtonElement).disabled).toBe(true)
-      expect(screen.getByTestId('no-entraron').textContent).toContain('Prod p: 4'); cleanup()
-    }
-    expect(leerBorrador('aparato', 'l', 'A', '2027-01-04')).toEqual(v)
+  it.each([['con reglas', LUNES], ['sin reglas', undefined]])('con la lista del domingo (cerrada), el lunes abre y lo contado sale: %s', async (_n, no_tocan) => {
+    const domingo = { hoy: '2027-01-10', abierta: false, no_tocan }; vi.setSystemTime(new Date('2027-01-10T20:00:00Z')); guardarCatalogo('aparato', parsearCatalogo(crudo(domingo))!)
+    vi.setSystemTime(new Date('2027-01-11T12:00:00Z')); const { u, srv, c } = montar(domingo); srv.senal(false); await entrar(u)
+    expect(screen.queryByText('Este conteo no está abierto.')).toBeNull(); await abrir(u, /Mesada/); await teclear(u, '5'); expect(leerBorrador('aparato', 'l', 'A', '2027-01-11')?.valores.p.cantidad).toBe(5)
+    Object.assign(c, { hoy: '2027-01-11', fecha_conteo: '2027-01-11', abierta: true, ...(no_tocan ? { no_tocan: [LUNES[1]] } : {}) }); srv.senal(true); await releer()      // vuelve la señal con el lugar abierto
+    expect(screen.getByTestId('valor-p').textContent).toContain('5'); await u.click(screen.getByTestId('guardar-seguir')); await u.click(boton(/guardar a medias/)); await waitFor(() => expect(lineas(srv)).toEqual(['A parcial p=5'])); expect(srv.recibidos[0].fecha_catalogo).toBe('2027-01-11')
   })
   it('un borrador del conteo anterior no se borra al cambiar la fecha', async () => {
     const v = { empleado_id: 'e', valores: { m: { ...VACIO, cantidad: 4 } }, actualizado: '', v: 2 as const }; guardarBorrador('aparato', 'l', 'A', '2026-12-28', v)
     const { u } = montar(); await entrar(u); await abrir(u, /Mesada/); await teclear(u, '5'); await u.click(screen.getByTestId('guardar-seguir'))
-    expect(leerBorrador('aparato', 'l', 'A', '2026-12-28')).toEqual(v)
+    expect(leerBorrador('aparato', 'l', 'A', '2026-12-28')).toEqual(v); await u.click(boton(/guardar a medias/)); await screen.findByTestId('prod-s'); await u.click(boton('‹ Lugares'))
+    const aviso = await screen.findByTestId('no-entraron-antes'); expect(aviso.textContent).toContain('Quedaron números sin mandar del conteo del lunes 28 de diciembre.'); expect(aviso.textContent).toContain('Mesada: Prod m: 4 botella')
+    expect(titulo()).toBe('Conteo del lunes · 3 productos'); await u.click(within(aviso).getByRole('button', { name: /borrarlos/ })); await u.click(boton('Sí, borrar')); expect(leerBorrador('aparato', 'l', 'A', '2026-12-28')).toBeNull(); expect(screen.queryByTestId('no-entraron-antes')).toBeNull()
+  })
+})
+
+describe('sin señal, con la lista de un conteo que ya pasó', () => {
+  const reloj = (iso: string) => vi.setSystemTime(new Date(iso))
+  const lunes24 = { hoy: '2027-05-24', fecha_conteo: '2027-05-24', no_tocan: [{ fecha: '2027-05-24', productos: [no('m', false, '2027-06-01'), no('m2', false, '2027-06-01'), no('b', false, '2027-06-01'), no('n', true)] },
+    { fecha: '2027-05-31', productos: [no('m', false, '2027-06-01'), no('m2', false, '2027-06-01'), no('b', false, '2027-06-01'), no('n', true)] }] }
+  const contarTodo = async (u: U) => { await abrir(u, /Mesada/); for (const x of ['p', 'q']) { await u.click(screen.getByTestId(`prod-${x}`)); await teclear(u, '5') } await u.click(screen.getByTestId('guardar-seguir')); await screen.findByTestId('prod-s'); await teclear(u, '1'); await u.click(screen.getByTestId('guardar-seguir')); await screen.findByTestId('estado-A') }
+  it('el lunes siguiente arranca de cero: nada «Terminado» de la semana pasada, y terminar no manda completos vacíos', async () => {
+    reloj('2027-05-24T14:00:00Z'); const a = montar(lunes24); await entrar(a.u); await contarTodo(a.u); await a.u.click(boton(/^Terminar conteo/)); await a.u.click(boton('Sí, terminé')); await waitFor(() => expect(a.srv.vigentes.get('A')?.tipo).toBe('completo')); await releer(); cleanup()
+    reloj('2027-05-31T13:00:00Z'); const almacen = almacenMemoria(), b = montar(lunes24, { almacen }); b.srv.senal(false); await entrar(b.u)
+    expect(screen.getByText('Lunes 31 de mayo')).toBeTruthy(); expect(titulo()).toBe('Conteo del lunes · 3 productos'); expect(screen.getByTestId('estado-A').textContent).toBe('Sin contar')
+    await b.u.click(boton(/^Terminar conteo/)); await b.u.click(boton('Sí, terminé')); await releer(); expect(almacen.leer()).toEqual([])
+  })
+  it('y si sigue un día 1, se puede terminar: no pide completar lo de la fecha pasada', async () => {
+    reloj('2027-05-31T14:00:00Z'); const l31 = { hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: [lunes24.no_tocan[1], { fecha: '2027-06-01', productos: [no('n', true)] }] }
+    const a = montar(l31); await entrar(a.u); await contarTodo(a.u); await a.u.click(boton(/^Terminar conteo/)); await a.u.click(boton('Sí, terminé')); await waitFor(() => expect(a.srv.vigentes.get('A')?.tipo).toBe('completo')); await releer()
+    a.srv.senal(false); reloj('2027-06-01T13:00:00Z'); await releer()      // la misma tablet, sin cerrar la app
+    expect(titulo()).toBe('Conteo de fin de mes · 6 productos'); expect(document.body.textContent).not.toMatch(/Terminado|falta contar/); expect(screen.getByTestId('estado-A').textContent).toBe('Sin contar')
+    await a.u.click(boton(/^Terminar conteo/)); expect((boton('Sí, terminé') as HTMLButtonElement).disabled).toBe(false)
+  })
+  it('con el lugar abierto de un conteo al otro, lo tecleado y no guardado no pasa al nuevo: se avisa', async () => {
+    reloj('2027-05-24T14:00:00Z'); const { u, srv } = montar(lunes24); await entrar(u); await abrir(u, /Mesada/); await teclear(u, '8'); srv.senal(false)
+    reloj('2027-05-31T13:00:00Z'); await releer(); expect(screen.getByTestId('valor-p').textContent).toContain('—'); expect(leerBorrador('aparato', 'l', 'A', '2027-05-31')).toBeNull()
+    await u.click(boton('‹ Lugares')); expect((await screen.findByTestId('no-entraron-antes')).textContent).toContain('Mesada: Prod p: 8 botella')
+  })
+  it('lo que esperaba señal del conteo anterior sale igual, y no se ve en el nuevo', async () => {
+    reloj('2027-05-31T20:00:00Z'); const { u, srv, c } = montar({ ...lunes24, hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: undefined }); await entrar(u); srv.senal(false); await abrir(u, /Cámara/); await teclear(u, '8'); await u.click(screen.getByTestId('guardar-seguir')); await screen.findByTestId('estado-C')
+    reloj('2027-06-01T13:00:00Z'); await releer(); await waitFor(() => expect(screen.getByTestId('estado-C').textContent).toBe('Sin contar')); expect(screen.getByText(/Un envío espera señal/)).toBeTruthy()
+    Object.assign(c, { hoy: '2027-06-01', fecha_conteo: '2027-06-01' }); srv.senal(true); await releer(); const x = srv.recibidos.at(-1)!; expect([x.fecha_catalogo, x.envio.enviado_en.slice(0, 10)]).toEqual(['2027-05-31', '2027-05-31'])
+  })
+  it('el reloj saltó diez días sin señal: al volver, lo tecleado queda en la fecha que dice la base', async () => {
+    reloj('2027-05-24T14:00:00Z'); guardarCatalogo('aparato', parsearCatalogo(crudo(lunes24))!); reloj('2027-06-01T15:00:00Z')
+    const { u, srv } = montar(lunes24); srv.senal(false); await entrar(u); await abrir(u, /Mesada/); await teclear(u, '6'); expect(leerBorrador('aparato', 'l', 'A', '2027-06-01')).not.toBeNull()
+    srv.senal(true); await releer(); expect(screen.getByText('Cocina · Lunes 24 de mayo')).toBeTruthy(); expect(screen.getByTestId('valor-p').textContent).toContain('6'); expect(leerBorrador('aparato', 'l', 'A', '2027-06-01')).toBeNull()
+  })
+  it('de lo que piden recontar, el aviso del conteo anterior no muestra ningún número', async () => {
+    guardarBorrador('aparato', 'l', 'A', '2026-12-28', { empleado_id: 'e', valores: { p: { ...VACIO, cantidad: 77 }, q: { ...VACIO, cantidad: 4 } }, actualizado: '', v: 2 })
+    const { u, srv } = montar(); srv.vigentes.set('A', { tipo: 'parcial', lineas: new Map() }); srv.pedir('A', ['p']); await releer(); await entrar(u)
+    const t = (await screen.findByTestId('no-entraron-antes')).textContent; expect(t).toContain('Prod q: 4'); expect(t).not.toMatch(/77|borrarlos/)
+  })
+  it('cerrado por el jefe el lunes anterior: el nuevo se abre, y después de terminar se puede volver a entrar', async () => {
+    reloj('2027-05-24T14:00:00Z'); const v = parsearVer({ disponible: true, fecha: '2027-05-24', huella: 'h', cierre: { id: 'c1', tipo: 'completo', cerrado_en: '2027-05-24T15:00:00Z', correo: { estado: 'enviado' } }, resumen: {} }); let hay = true
+    const cierre = { ver: async () => (hay ? { ok: true as const, data: v } : { ok: false as const, red: true, error: 'x' }), cerrar: async () => ({ ok: false as const, error: '' }), correo: async () => true }
+    const { u, srv } = montar(lunes24, { cierre }); await entrar(u); await screen.findByTestId('cierre-hecho'); hay = false; srv.senal(false); reloj('2027-05-31T13:00:00Z'); await releer()
+    await waitFor(() => expect(screen.queryByTestId('cierre-hecho')).toBeNull()); await contarTodo(u); await u.click(boton(/^Terminar conteo/)); await u.click(boton('Sí, terminé')); await screen.findByTestId('estado-A'); expect((boton(/Mesada/) as HTMLButtonElement).disabled).toBe(false)
   })
 })
 

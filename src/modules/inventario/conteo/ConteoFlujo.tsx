@@ -24,7 +24,7 @@ import {
 } from './colaConteo'
 import {
   borrarBorrador, claveRecontar, guardarBorrador, leerBorrador, soltarBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
-  leerDescartes, leerTerminada,
+  leerDescartes, leerTerminada, borradorAnterior, borrarBorradorAnterior, traerBorradoresAdelantados,
 } from './almacenAparato'
 import { avisosSinLoPedido, loPedido, marcasSinLoPedido, olvidarLoPedido, sinLoPedido } from './loPedido'
 import { gruposDe, textoTitulo, toca, totalDe } from './tocaLogica'
@@ -74,7 +74,7 @@ const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID
 interface Leido { catalogo: CatalogoConteo | null; deGuardado: boolean; error: string | null }
 /** Respuesta del catálogo → qué mostrar. Sin señal: la última lista guardada en el aparato, si hay. */
 function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
-  if (r.ok) { guardarCatalogo(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data); return { catalogo: r.data, deGuardado: false, error: null } }
+  if (r.ok) { guardarCatalogo(fuente.modo, r.data); traerBorradoresAdelantados(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data); return { catalogo: r.data, deGuardado: false, error: null } }
   if (r.red) {
     const g = leerCatalogo(fuente.modo, fuente.local, a)
     return g ? { catalogo: g, deGuardado: true, error: null }
@@ -170,7 +170,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       const r = await fuente.catalogo(item.area, item.local)       // la lista del local DEL ENVÍO
       if (!r.ok) return r.red ? 'red' : undefined
       if (r.data.local !== item.local) return undefined
-      guardarCatalogo(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data)
+      guardarCatalogo(fuente.modo, r.data); traerBorradoresAdelantados(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data)
       return r.data.lugares.find(l => l.id === item.envio.lugar_id)
     }, fuente.ahora)
     sumarDescartes(res.descartes)
@@ -241,7 +241,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
   // 307: donde hay cierre del jefe, lo que traba el área es el CIERRE (de la base, para todos los aparatos), no «terminada»
   // (solo de este aparato): hasta que el jefe cierre, se puede entrar a lo que falta.
-  const cierre = verCierre?.disponible && verCierre.fecha === catalogo?.fecha_conteo ? verCierre : null
+  // 339: sin señal y ya en otro conteo, lo que se sabía del cierre es del anterior: este todavía no lo cerró nadie que sepamos
+  const cierre = !verCierre?.disponible || !catalogo ? null : verCierre.fecha === catalogo.fecha_conteo ? verCierre
+    : deGuardado && verCierre.fecha < catalogo.fecha_conteo ? { ...verCierre, fecha: catalogo.fecha_conteo, cierre: null, anterior: null } : null
   const areaCerrada = !!cierre && cerrado(cierre.cierre)
   const trabada = cierre ? areaCerrada : terminada
   // se cerró o se reabrió (acá o en otra tablet): la lista que se tenía es de antes; se vuelve a pedir para no hablar de lo viejo
@@ -300,6 +302,14 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   // borrar, solo con lo que dice la base ahora: sin señal, lo guardado puede ser viejo (quizá ya lo reabrieron)
   const puedeBorrar = !deGuardado && (cierreFresco || !verCierre)
   const borrarPerdidos = () => { for (const l of perdidos) borrarBorrador(fuente.modo, fuente.local, l.id, catalogo?.fecha_conteo ?? ''); setTick(t => t + 1) }
+  // 339: lo tecleado y no guardado del conteo anterior. No pasa al de hoy ni se borra solo
+  const anteriores = catalogo && !cerrando && !confirmando ? catalogo.lugares.flatMap(l => { const x = borradorAnterior(fuente.modo, catalogo.local, l.id, catalogo.fecha_conteo); return x ? [{ l, ...x }] : [] }) : []
+  const fechaAnterior = anteriores.map(x => x.fecha).sort().pop()
+  const deAnterior = anteriores.filter(x => x.fecha === fechaAnterior)
+  const sinMandarAntes = noEntraron(deAnterior.map(x => ({ ...x.l, envio: null })), l => {
+    const b = deAnterior.find(x => x.l.id === l.id)?.b, ped = loPedido(catalogo?.lugares.find(x => x.id === l.id))      // 323: de lo que piden recontar no se muestra ningún número
+    return b ? { ...b, valores: Object.fromEntries(Object.entries(b.valores).filter(([p]) => !ped.has(p))) } : null
+  }, () => true)
   // la lista ya llegó (o no hay): se abre con lo que ella dice, o se queda en Lugares si ya no se puede entrar
   const abrirYa = useRef(() => {})
   useEffect(() => {
@@ -541,6 +551,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {cierre?.cierre && !cerrando && <EstadoCierreArea cierre={cierre.cierre} area={catalogo.area} onReenviar={() => mandarCorreo(cierre.cierre!.id)}
             onActualizar={() => { void leerCierre(); void cargar(catalogo.area, true) }} />}
           {perdidos.length > 0 && <NumerosQueNoEntraron key={`${catalogo.area}:${JSON.stringify(perdidos)}`} lugares={perdidos} cerrada={areaCerrada} abierta={catalogo.abierta} onDescartar={puedeBorrar ? borrarPerdidos : undefined} />}
+          {fechaAnterior && sinMandarAntes.length > 0 && <NumerosQueNoEntraron key={`antes:${catalogo.area}:${JSON.stringify(sinMandarAntes)}`} lugares={sinMandarAntes} cerrada={false} abierta deFecha={fechaAnterior}
+            onDescartar={deAnterior.some(x => loPedido(x.l).size > 0) ? undefined : () => { for (const x of deAnterior) borrarBorradorAnterior(fuente.modo, catalogo.local, x.l.id, x.fecha); setTick(t => t + 1) }} />}
           {cierre?.anterior?.yaVale && !cerrando && (
             <p className="cnt-nota" data-testid="cierre-anterior">El conteo del {fechaLarga(cierre.anterior.fecha)} ya está aprobado: no hay que hacer nada.{' '}
               <button type="button" className="cnt-link" onClick={() => { setCerrando(cierre.anterior!.fecha); setMensaje(null) }}>Cerrarlo igual (jefe)</button> le manda el resumen al contador.</p>
@@ -634,7 +646,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
         </section>
       ) : (
-        <PantallaLugar key={`${lugar.id}:${recontar ? recontar.pedido ?? 'propio' : ''}`} fuente={fuente} catalogo={catalogo} lugar={recontar ? lugarACiegas(lugar, recontar) : sinLoPedido(lugar)} pedidos={recontar ? [] : nombresDe(lugar, [...loPedido(lugar)])} recontar={recontar} motivo={lugar.envio?.reconteo_motivo ?? null} empleado={empleado}
+        <PantallaLugar key={`${lugar.id}:${catalogo.fecha_conteo}:${recontar ? recontar.pedido ?? 'propio' : ''}`} fuente={fuente} catalogo={catalogo} lugar={recontar ? lugarACiegas(lugar, recontar) : sinLoPedido(lugar)} pedidos={recontar ? [] : nombresDe(lugar, [...loPedido(lugar)])} recontar={recontar} motivo={lugar.envio?.reconteo_motivo ?? null} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           enCamino={recontar ? [] : enCamino(lugar.id, catalogo.fecha_conteo)}
           borrador={(!recontar ? borradorDe(lugar) : recontar.pedido ? leerBorrador(fuente.modo, catalogo.local, claveRecontar(lugar.id, recontar.pedido), catalogo.fecha_conteo) : null)?.valores ?? null}
@@ -1019,7 +1031,8 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
   /** Tocar un resultado = tocarlo en la lista (mismo `abrir`); se cierra el buscador y la lista completa lo muestra. */
   const elegir = (p: ProductoConteo) => { abrir(p); cerrarBusqueda(); setSaltar(n => n + 1) }
   const hayBusqueda = buscando && buscado.trim() !== ''
-  const resultados = hayBusqueda ? buscarEnLugar({ ...lugar, productos: lugar.productos.filter(p => !nunca.includes(p)) }, buscado) : tocan
+  const resultados = hayBusqueda ? buscarEnLugar({ ...lugar, productos: lugar.productos.filter(p => !nunca.includes(p)) }, buscado)
+    : buscando ? lugar.productos.filter(p => toca(p) || resuelto(valores[p.id])) : tocan      // sin escribir nada: lo que toca y lo ya anotado
   const noSeCuentan = hayBusqueda ? buscarEnLugar({ ...lugar, productos: nunca }, buscado) : []
   const enOtros = hayBusqueda ? buscarEnOtros({ ...catalogo, lugares: catalogo.lugares.map(l => (l.id === lugar.id ? l : { ...l, productos: l.productos.filter(p => !p.no_toca?.nunca) })) }, lugar.id, buscado) : []
 
@@ -1196,7 +1209,7 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
         <button type="button" className="cnt-link" onClick={onVolver}>‹ {aCerrar ? 'Cerrar conteo' : 'Lugares'}</button>
         <div>
           <div className="cnt-area">{lugar.nombre}</div>
-          <div className="cnt-fecha">{NOMBRE_AREA[catalogo.area]} · {fechaLarga(catalogo.fecha_que_toca ?? fecha)}</div>
+          <div className="cnt-fecha">{NOMBRE_AREA[catalogo.area]} · {fechaLarga(fecha)}</div>
         </div>
       </header>
       {sinGuardar && <Aviso tipo="atencion" titulo="Este navegador no guarda lo tecleado.">Si se cierra, se pierde: enviá apenas termines.</Aviso>}

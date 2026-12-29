@@ -254,12 +254,13 @@ export function CerrarConteo({ area, fecha, fuente, catalogo, empleado, nuevoId,
 }
 
 /** En «Lugares»: lo que se tecleó acá y no se mandó porque el conteo ya se cerró (casi siempre, desde otra tablet). No se borra solo. */
-export function NumerosQueNoEntraron({ lugares, cerrada, abierta, onDescartar }: { lugares: readonly NoEntro[]; cerrada: boolean; abierta: boolean; onDescartar?: () => void }) {
+export function NumerosQueNoEntraron({ lugares, cerrada, abierta, deFecha, onDescartar }: { lugares: readonly NoEntro[]; cerrada: boolean; abierta: boolean; /** 339: son del conteo de esa fecha, que ya pasó. */ deFecha?: string; onDescartar?: () => void }) {
   const [seguro, setSeguro] = useState(false)
   return (
-    <div className="cnt-rechazado" role="alert" data-testid="no-entraron">
-      <Aviso tipo="atencion" titulo={cerrada ? 'El conteo ya se cerró y estos números de esta tablet no se mandaron.' : abierta ? 'Ese lugar ya está aprobado y estos números de esta tablet no se mandaron.' : 'Ya no se puede contar esta fecha y estos números de esta tablet no se mandaron.'}>
-        {abierta ? 'Si son los buenos, mostráselos al encargado para que pida el reconteo del lugar o reabra el conteo. Siguen guardados acá.'
+    <div className="cnt-rechazado" role="alert" data-testid={deFecha ? 'no-entraron-antes' : 'no-entraron'}>
+      <Aviso tipo="atencion" titulo={deFecha ? `Quedaron números sin mandar del conteo del ${fechaLarga(deFecha).toLowerCase()}.` : cerrada ? 'El conteo ya se cerró y estos números de esta tablet no se mandaron.' : abierta ? 'Ese lugar ya está aprobado y estos números de esta tablet no se mandaron.' : 'Ya no se puede contar esta fecha y estos números de esta tablet no se mandaron.'}>
+        {deFecha ? 'Ese conteo ya pasó y no entran en el de hoy. Si hacen falta, mostráselos al encargado.'
+          : abierta ? 'Si son los buenos, mostráselos al encargado para que pida el reconteo del lugar o reabra el conteo. Siguen guardados acá.'
           : 'Si son los buenos, mostráselos al encargado.'}
         {lugares.some(l => l.sinComparar) && ' Puede que alguno ya esté contado igual: desde acá no se ve.'}
       </Aviso>

@@ -11,7 +11,7 @@
 //     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
 //   · La fecha del conteo la pone la base (conteo a la APERTURA, D-G22-2): acá solo viaja la hora del envío.
 
-import { conLoQueToca, enCuenta, marcar, parsearNoTocan, sinMarca, toca, type NoToca, type NoTocanFecha } from './tocaLogica'
+import { alConteoDeHoy, conLoQueToca, enCuenta, marcar, parsearNoTocan, sinMarca, toca, type NoToca, type NoTocanFecha } from './tocaLogica'
 
 export type Area = 'barra' | 'cocina'
 export const AREAS: readonly Area[] = ['barra', 'cocina']
@@ -90,7 +90,7 @@ export interface CatalogoConteo {
   acepta_no_esta?: boolean
   /** 339: lo que no toca en la fecha de conteo y en la que sigue. Sin esto (base vieja, o sin reglas) toca todo. */
   no_tocan?: NoTocanFecha[]
-  /** 339: cuál de esas fechas es la de hoy (`tocaLogica`). No viene de la base ni se lee de lo guardado. */
+  /** 339: la fecha de conteo, si la base dijo qué toca ese día (`tocaLogica`). No viene de la base ni se lee de lo guardado. */
   fecha_que_toca?: string
 }
 
@@ -187,12 +187,12 @@ function parsearPedido(x: unknown): PedidoReconteo | null {
   return txt(o.id) ? { id: txt(o.id), motivo: txt(o.motivo), productos, contados: num(o.contados) ?? 0, tapados: [...new Set([...productos, ...arr(o.tapados).map(txt).filter(Boolean)])] } : null
 }
 
-/** `hoy`: solo para una lista guardada en el aparato (339); una recién llegada usa el de la base. */
+/** `hoy`: solo para una lista guardada en el aparato (339): si ya empezó otro conteo, pasa a ese. En una recién llegada manda la base. */
 export function parsearCatalogo(x: unknown, hoy?: string): CatalogoConteo | null {
   const o = obj(x)
   const noTocan = parsearNoTocan(o.no_tocan)
   if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
-  return conLoQueToca({
+  const c: CatalogoConteo = {
     local: txt(o.local), area: o.area, hoy: txt(o.hoy), fecha_conteo: txt(o.fecha_conteo), abierta: o.abierta === true,
     ...(o.acepta_no_esta === true ? { acepta_no_esta: true } : {}),
     ...(noTocan ? { no_tocan: noTocan } : {}),
@@ -211,7 +211,8 @@ export function parsearCatalogo(x: unknown, hoy?: string): CatalogoConteo | null
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
     }).filter(l => l.id),
-  }, hoy)
+  }
+  return conLoQueToca(hoy ? alConteoDeHoy(c, hoy) : c)
 }
 
 // ── Teclado ─────────────────────────────────────────────────────────────────────────────────────────────────────────

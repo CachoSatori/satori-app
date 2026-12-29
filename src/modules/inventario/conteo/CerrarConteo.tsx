@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, fechaLarga, listaCorta, type Area, type CatalogoConteo } from './conteoLogica'
 import { loPedido, verSinLoPedido } from './loPedido'
-import { claveDistinto, claveMarca, confirmadosDe, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
+import { claveDistinto, claveMarca, confirmadosDe, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, textosNoTocaba, valeAlCerrar, type Cierre, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
 import type { PedidoCierre, ResultadoCierre } from '../../../shared/api/invCierre'
 import { todayCR } from '../../../shared/utils'
 import { DudasConteo, type AccionesDuda, type DondeContar } from './DudasConteo'
@@ -196,6 +196,7 @@ export function CerrarConteo({ area, fecha, fuente, catalogo, empleado, nuevoId,
     <section className="cnt-paso" data-testid="cerrar-conteo">{titulo}
       <p className="cnt-nota">Conteo del {fechaLarga(ver.fecha)}</p>
       <p className="cnt-cierre-cuenta" data-testid="cierre-cuenta"><strong>{r.contados} de {r.total}</strong> productos · <strong>{r.lugaresContados} de {r.lugaresTotal}</strong> lugares</p>
+      {textosNoTocaba(r).map(t => <p key={t} className="cnt-nota" data-testid="cierre-no-tocaba">{t}</p>)}
       {aviso && <Aviso tipo="error" titulo={aviso} />}
       {trabas.map(x => <Aviso key={x.t} tipo="error" titulo={x.t}>{x.d}</Aviso>)}
       {borradores.noEntran.length > 0 && <Aviso tipo="atencion" titulo={`Hay números sin mandar que no entran: ${listado(borradores.noEntran)}.`}>Esa fecha ya no se puede contar: quedan sin número.</Aviso>}

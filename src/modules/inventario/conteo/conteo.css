@@ -428,3 +428,11 @@
 .rec-lista li { padding: 0.45rem 0; border-top: 1px solid var(--c-linea); }
 .rec-lista p { margin: 0; }
 .rec-cambio { font-variant-numeric: tabular-nums; }
+
+/* 339: qué conteo es, y lo que hoy no toca (plegado, abajo de lo que sí) */
+.cnt-que-conteo { font-size: 1rem; font-weight: 700; }
+.cnt-otro-dia { display: flex; flex-direction: column; gap: 0.4rem; }
+.cnt-otro-dia-titulo { width: 100%; min-height: 56px; margin: 0; padding: 0.6rem 0.75rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  border: 1px dashed var(--c-linea); border-radius: 6px; background: transparent; color: var(--c-tinta); font: inherit; font-size: 0.95rem; line-height: 1.35; text-align: left; }
+button.cnt-otro-dia-titulo { cursor: pointer; touch-action: manipulation; }
+.cnt-otro-dia-titulo small { display: block; font-size: 0.8rem; color: var(--c-gris); }

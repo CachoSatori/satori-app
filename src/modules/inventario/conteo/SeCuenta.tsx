@@ -3,14 +3,14 @@
  *  · FiltroSeCuenta: «Se cuenta: Todos / Semanal / Mensual / No se cuenta».
  *  · CeldaSeCuenta: la última decisión y, al tocarla, desde cuándo, quién, cuándo y por qué. La ven owner, contador y manager.
  *  · CasillaSeCuenta y BarraSeCuenta (owner y contador): elegir uno o varios, frecuencia y motivo. La fecha la pone la base.
- *  · El stock y el consumo la leen (337). La tablet todavía pide todo, y la pantalla lo dice siempre, a todos los roles.
+ *  · La leen el stock, el consumo (337), el cierre (338) y la tablet, que pide solo lo que toca (339).
  */
 import { useState } from 'react'
 import { frecuenciaFijar } from '../../../shared/api/invFrecuencia'
 import type { CostoProducto } from '../../../shared/fe/costos'
 import { dateCR } from '../../../shared/utils'
 import {
-  AVISO_ANOTADO, decididaDe, diaCorto, diaTexto, FRECUENCIA_CUANDO, FRECUENCIA_TEXTO, FRECUENCIAS, MOTIVO_MAX, motivoValido, textoFijado, textoProxima, type Fijado, type Frecuencia,
+  decididaDe, diaCorto, diaTexto, FRECUENCIA_CUANDO, FRECUENCIA_TEXTO, FRECUENCIAS, MOTIVO_MAX, motivoValido, textoFijado, textoProxima, type Fijado, type Frecuencia,
 } from './frecuenciaLogica'
 import type { SeCuenta } from './useSeCuenta'
 
@@ -22,15 +22,14 @@ export function FiltroSeCuenta({ sc }: { sc: SeCuenta }) {
     return <div className="tips-error" style={{ margin: '0.4rem 0' }}><span>{sc.error}</span><button type="button" onClick={sc.releer}>Reintentar</button></div>
   }
   if (!sc.activa) return null
-  return (<>
+  return (
     <label style={{ fontSize: '0.85rem', marginLeft: '0.75rem', whiteSpace: 'nowrap', display: 'inline-block' }}>Se cuenta{' '}
       <select aria-label="Filtrar por cada cuánto se cuenta" value={sc.filtro} onChange={e => sc.setFiltro(e.target.value as Frecuencia | '')}>
         <option value="">Todos</option>
         {FRECUENCIAS.map(f => <option key={f} value={f}>{FRECUENCIA_TEXTO[f]}</option>)}
       </select>
     </label>
-    <div className="est" style={{ background: 'transparent' }}><div className="est-aviso atencion" role="note" style={{ margin: '0.5rem 0' }}>{AVISO_ANOTADO}</div></div>
-  </>)
+  )
 }
 
 export function CasillaSeCuenta({ sc, p }: { sc: SeCuenta; p: CostoProducto }) {

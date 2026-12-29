@@ -6,6 +6,7 @@
 
 import { esArea, parsearCatalogo, resuelto, type Area, type CatalogoConteo, type LugarConteo, type ValorLinea } from './conteoLogica'
 import type { AvisoDescarte, ModoConteo } from './colaConteo'
+import { todayCR } from '../../../shared/utils'
 
 const ls = (): Storage | null => { try { return globalThis.localStorage ?? null } catch { return null } }
 const leerJson = <T>(k: string): T | null => { try { const v = ls()?.getItem(k); return v ? JSON.parse(v) as T : null } catch { return null } }
@@ -30,7 +31,8 @@ export function guardarCatalogo(modo: ModoConteo, c: CatalogoConteo): void {
 }
 export function leerCatalogo(modo: ModoConteo, local: string, area: Area): CatalogoConteo | null {
   // se vuelve a pasar por la lista blanca: lo guardado tampoco puede traer otra cosa
-  return parsearCatalogo(leerJson<unknown>(claveCatalogo(modo, local, area)))
+  // 339: sin señal, «hoy» es el del aparato (hora de Costa Rica): si ya llegó la fecha que sigue, vale lo que la base dijo para esa
+  return parsearCatalogo(leerJson<unknown>(claveCatalogo(modo, local, area)), todayCR())
 }
 
 // ── Borradores ──────────────────────────────────────────────────────────────────────────────────────────────────────

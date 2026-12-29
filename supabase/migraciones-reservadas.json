@@ -1317,15 +1317,14 @@
       "destino": "Qué se cuenta y cada cuánto, parte 3: guardar, anclas, cierre y correo con la regla. Reemplaza con guarda md5 _inv_conteo_guardar (302), _inv_anclas (249), _inv_cierre_resumen (307) y, solo su cuenta, _inv_reconteo_tapar (323); internas nuevas _inv_envios_incompletos, _inv_lugar_no_tocan y _inv_lugar_no_toca, sin permiso para la app. Sin filas de frecuencia, contestan exactamente lo mismo. Lo que no tocaba no falta ni frena el ancla; un lugar sin productos sigue frenando. No escribe datos; sin cash_movements (I5) ni sagrados; sin pg_net ni cron. La Edge conteo-cierre-email cambia el texto del correo, en cualquier orden. Va después de la 323 y la 337. PR en borrador con firma."
     },
     "339": {
-      "nombre": "conteo_frecuencia_dudas",
+      "nombre": "conteo_frecuencia_tablet",
       "bloque": "operacion4",
-      "rama": "claude/conteo-frecuencia-dudas",
-      "estado": "reservada",
-      "destino": "Qué se cuenta y cada cuánto, parte 5: dudas del conteo con la regla. Todavía sin .sql."
+      "rama": "claude/conteo-frecuencia-tablet",
+      "destino": "Qué se cuenta y cada cuánto, parte 4: la lista de la tablet dice qué no toca. Reemplaza con guarda md5 _inv_conteo_catalogo (323; una línea) e interna nueva _inv_conteo_no_tocan, sin permiso para la app. Clave nueva «no_tocan» (la fecha de conteo y la que sigue: id, nunca, próxima), de _inv_frecuencia_tramos y _inv_frecuencia_toca (337). Sin reglas la clave no viaja y la lista es letra por letra la de antes. No dice nada de lo contado. No escribe datos; sin cash_movements (I5) ni sagrados; sin pg_net ni cron. Va después de la 338. Era la reserva de la parte 5 (dudas), que toma otro número. PR en borrador con firma."
     }
   },
   "omitidas": {
-    "335": "No se usa: era de la parte 5 de «Qué se cuenta y cada cuánto», que pasa a la 339 para entrar después de la 336. Sin .sql.",
+    "335": "No se usa: era de la parte 5 de «Qué se cuenta y cada cuánto», que pasó a la 339 y después dejó ese número a la parte 4: toma otro al escribirse. Sin .sql.",
     "334": "No se usa: era de la parte 3 de «Qué se cuenta y cada cuánto», que pasa a la 338 para entrar después de la 336. Sin .sql.",
     "333": "No se usa: era de la parte 2 de «Qué se cuenta y cada cuánto», que pasó a la 337 para entrar después de la 336. Sin .sql.",
     "305": "No se usa: era del #619 (en borrador, frenado) y quedó por debajo del ledger de prod con la 306; al retomarse toma número nuevo (R16). Sin .sql.",

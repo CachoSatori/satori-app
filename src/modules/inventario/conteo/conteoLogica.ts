@@ -11,6 +11,8 @@
 //     el servidor mandara otros (la 244 no los manda; esto es la segunda llave).
 //   · La fecha del conteo la pone la base (conteo a la APERTURA, D-G22-2): acá solo viaja la hora del envío.
 
+import { conLoQueToca, enCuenta, marcar, parsearNoTocan, sinMarca, toca, type NoToca, type NoTocanFecha } from './tocaLogica'
+
 export type Area = 'barra' | 'cocina'
 export const AREAS: readonly Area[] = ['barra', 'cocina']
 export const NOMBRE_AREA: Readonly<Record<Area, string>> = { barra: 'Barra', cocina: 'Cocina' }
@@ -46,6 +48,8 @@ export interface ProductoConteo {
    */
   unidad_base?: UnidadBase | null
   contenido_base?: number | null
+  /** 339: hoy no toca contarlo (lo dice la base). Sin esto, toca. */
+  no_toca?: NoToca
 }
 export type UnidadBase = 'g' | 'ml' | 'ud'
 const esUnidadBase = (x: unknown): x is UnidadBase => x === 'g' || x === 'ml' || x === 'ud'
@@ -84,6 +88,10 @@ export interface CatalogoConteo {
   lugares: LugarConteo[]
   /** 302: la base guarda «No está en este lugar». Sin esto (base vieja) no se ofrece: la respuesta se perdería callada. */
   acepta_no_esta?: boolean
+  /** 339: lo que no toca en la fecha de conteo y en la que sigue. Sin esto (base vieja, o sin reglas) toca todo. */
+  no_tocan?: NoTocanFecha[]
+  /** 339: cuál de esas fechas es la de hoy (`tocaLogica`). No viene de la base ni se lee de lo guardado. */
+  fecha_que_toca?: string
 }
 
 /** Lo que la persona tecleó para un producto. `cantidad: null` = vacío (no se manda). */
@@ -179,12 +187,15 @@ function parsearPedido(x: unknown): PedidoReconteo | null {
   return txt(o.id) ? { id: txt(o.id), motivo: txt(o.motivo), productos, contados: num(o.contados) ?? 0, tapados: [...new Set([...productos, ...arr(o.tapados).map(txt).filter(Boolean)])] } : null
 }
 
-export function parsearCatalogo(x: unknown): CatalogoConteo | null {
+/** `hoy`: solo para una lista guardada en el aparato (339); una recién llegada usa el de la base. */
+export function parsearCatalogo(x: unknown, hoy?: string): CatalogoConteo | null {
   const o = obj(x)
+  const noTocan = parsearNoTocan(o.no_tocan)
   if (!txt(o.local) || !esArea(o.area) || !txt(o.fecha_conteo)) return null
-  return {
+  return conLoQueToca({
     local: txt(o.local), area: o.area, hoy: txt(o.hoy), fecha_conteo: txt(o.fecha_conteo), abierta: o.abierta === true,
     ...(o.acepta_no_esta === true ? { acepta_no_esta: true } : {}),
+    ...(noTocan ? { no_tocan: noTocan } : {}),
     empleados: arr(o.empleados).map(e => ({ id: txt(obj(e).id), nombre: txt(obj(e).nombre) })).filter(e => e.id),
     lugares: arr(o.lugares).map(l => {
       const lo = obj(l)
@@ -200,7 +211,7 @@ export function parsearCatalogo(x: unknown): CatalogoConteo | null {
         productos: arr(lo.productos).map(parsearProducto).filter((p): p is ProductoConteo => p !== null),
       }
     }).filter(l => l.id),
-  }
+  }, hoy)
 }
 
 // ── Teclado ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -231,7 +242,7 @@ export const NO_ESTA: ValorLinea = Object.freeze({ ...VACIO, no_esta: true }) as
 /** ¿El producto ya tiene respuesta? Un número (también 0) o «no está en este lugar». Vacío no. */
 export const resuelto = (v: ValorLinea | null | undefined): boolean => !!v && (v.cantidad !== null || v.no_esta === true)
 export const sinResponder = (lugar: LugarConteo, valores: Readonly<Record<string, ValorLinea>>): ProductoConteo[] =>
-  lugar.productos.filter(p => !resuelto(valores[p.id]))
+  lugar.productos.filter(p => toca(p) && !resuelto(valores[p.id]))
 
 // ── Avisos ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
@@ -356,7 +367,7 @@ export function valoresIniciales(lugar: LugarConteo, borrador: Readonly<Record<s
 
 /** Cuántos productos del lugar tienen respuesta (B4: «guardado (N de M)»). «No hay (0)» y «No está» (302) cuentan; vacío no. */
 export const contadosDe = (lugar: LugarConteo, valores: Readonly<Record<string, ValorLinea>>): number =>
-  lugar.productos.filter(p => resuelto(valores[p.id])).length
+  enCuenta(lugar, valores).filter(p => resuelto(valores[p.id])).length
 
 /**
  * «+ Sumar» (14-dic): lo tecleado se SUMA a lo ya contado (12 + 3 = 15; «me faltó una caja que estaba atrás»). Si el
@@ -398,7 +409,7 @@ export function armarEnvio(a: {
   for (const p of a.lugar.productos) {
     const v = a.valores[p.id] ?? VACIO
     if (v.no_esta) { noEsta.push(p.id); continue }               // 302: ni línea ni 0
-    if (v.cantidad === null) { faltan.push(p.id); continue }     // vacío no es cero: no viaja
+    if (v.cantidad === null) { if (toca(p)) faltan.push(p.id); continue }     // vacío no es cero: no viaja (339: ni falta, si hoy no toca)
     lineas.push({
       producto_id: p.id, cantidad: v.cantidad, cerradas: v.fraccion !== null ? v.cerradas : null,
       fraccion: v.fraccion, gramos_confirmado: v.gramos_confirmado, fuera_confirmado: v.fuera_confirmado,
@@ -593,7 +604,7 @@ export function candidatosAgregar<T extends { id: string; nombre: string }>(prod
 
 /** El catálogo con el producto sumado al final del lugar (si ya estaba, igual). No toca los otros lugares. */
 export function conProductoAgregado(c: CatalogoConteo, lugarId: string, p: ProductoConteo): CatalogoConteo {
-  return {
+  const n: CatalogoConteo = {
     ...c,
     lugares: c.lugares.map(l => {
       if (l.id !== lugarId || l.productos.some(x => x.id === p.id)) return l
@@ -601,6 +612,7 @@ export function conProductoAgregado(c: CatalogoConteo, lugarId: string, p: Produ
       return { ...l, productos: [...l.productos, { ...p, orden }] }
     }),
   }
+  return n.no_tocan ? marcar(n, n.fecha_que_toca ?? null) : n
 }
 
 // ── 323 · Reconteo a ciegas ─────────────────────────────────────────────────────────────────────────────────────────
@@ -612,9 +624,10 @@ export function porRecontar(l: LugarConteo, contestados: ReadonlySet<string>): s
   return p ? l.productos.map(x => x.id).filter(id => p.productos.includes(id) && !contestados.has(id)) : null
 }
 /** El lugar como lo ve quien recuenta: solo esos productos y NADA de lo que ya se sabe de ellos. */
-export const lugarACiegas = (l: LugarConteo, r: Recontar): LugarConteo => ({ ...l, envio: null, productos: l.productos.filter(p => r.productos.includes(p.id)) })
+export const lugarACiegas = (l: LugarConteo, r: Recontar): LugarConteo => ({ ...l, envio: null, productos: l.productos.filter(p => r.productos.includes(p.id)).map(sinMarca) })
 export const marcaReconteo = (r: Recontar): NonNullable<EnvioConteo['reconteo']> => (r.pedido ? { pedido: r.pedido } : { propio: true })
 /** Cuáles, no solo cuántos: hasta tres nombres y «y N más». */
 export const listaCorta = (nombres: readonly string[]): string => (nombres.length > 3 ? `${nombres.slice(0, 3).join(', ')} y ${nombres.length - 3} más`
   : nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}` : nombres[0] ?? '')
+export const listaY = (nombres: readonly string[]): string => (nombres.length > 1 ? `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}` : nombres[0] ?? '')
 export const nombresDe = (l: LugarConteo, ids: readonly string[]): string[] => l.productos.filter(p => ids.includes(p.id)).map(p => p.nombre)

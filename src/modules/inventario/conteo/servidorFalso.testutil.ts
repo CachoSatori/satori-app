@@ -93,7 +93,9 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
         lineas.delete(id)
         noEsta.set(id, new Date(hora).toISOString())
       }
-      const todos = lugar.productos.every(p => lineas.has(p.id) || noEsta.has(p.id))
+      // 338: lo que en esa fecha no toca no hace falta
+      const libres = new Set((crudo.no_tocan as { fecha: string; productos: { id: string }[] }[] | undefined)?.find(f => f.fecha === crudo.fecha_conteo)?.productos.map(x => x.id))
+      const todos = lugar.productos.every(p => lineas.has(p.id) || noEsta.has(p.id) || libres.has(p.id))
       const tipo = todos && (item.envio.tipo === 'completo' || prev?.tipo === 'completo') ? 'completo' : 'parcial'
       vigentes.set(lugar.id, { tipo, lineas, noEsta })
       return { tipo: 'ok', repetido: false, tipo_guardado: tipo, descartadas }

@@ -11,6 +11,7 @@ import { NumeroEnLista } from './NumeroEnLista'
 import { REVISAR_Y_CERRAR } from './PorCerrar'
 import { useFrenoToques } from './frenoToques'
 import { useListaQuieta } from './useListaQuieta'
+import { useMismoPunto } from './useMismoPunto'
 
 export interface FuenteCierre {
   /** Sin `fecha`: el conteo actual. */
@@ -123,6 +124,8 @@ export function CerrarConteo({ area, fecha, del, cadaMs = 30_000, hoy, fuente, e
     forma: cargando ? 'revisando' : preguntando ? 'confirmar' : tecleando ? 'numero' : `lista:${corridas}` })
   const { lista, hueco } = useListaQuieta(() => setCorridas(n => n + 1))
 
+  const trasCero = useMismoPunto()
+
   // sin señal: se fija solo si volvió. La lista queda como está; cambia lo que dice y el botón
   const sinSenal = error?.red === true && !cargando
   useEffect(() => {
@@ -174,7 +177,11 @@ export function CerrarConteo({ area, fecha, del, cadaMs = 30_000, hoy, fuente, e
     setTecleando(sigue ? { lugar: enTeclado!.id, producto: sigue.id } : null)
   }
   const hoja = enTeclado?.x && elProducto && <NumeroEnLista clave={claveFila(enTeclado.id, elProducto.id)} p={elProducto} lugar={enTeclado.nombre} valor={enTeclado.x.valores[elProducto.id] ?? VACIO}
-    onListo={v => { if (v) responder(enTeclado.x!, elProducto.id, v); alSiguiente() }} onCerrar={() => setTecleando(null)} />
+    onListo={v => {
+      if (v) responder(enTeclado.x!, elProducto.id, v)
+      // un 0 no pasa solo al siguiente: tocando siempre en el mismo punto, dejaba en 0 productos que nadie miró
+      if (v?.cantidad === 0) { trasCero(); setTecleando(null) } else alSiguiente()
+    }} onCerrar={() => setTecleando(null)} />
   const pendientes = (i: (typeof items)[number]) => {
     const { x } = i
     if (!x || i.filas.length === 0) return null

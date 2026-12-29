@@ -555,8 +555,8 @@ export function armarCierre(a: {
 
 /**
  * Parte un envío por quién dio cada respuesta: la base guarda un nombre por envío y los fusiona (267). El de quien manda va al final y
- * conserva el tipo; los de antes van a medias, así un completo llega cuando ya está todo. `entero` (reconteo de un lugar aprobado: la base
- * lo acepta solo completo, en un envío, 256): no se parte; si todo es de una persona, sale a su nombre.
+ * conserva el tipo; los de antes van a medias, así un completo llega cuando ya está todo. `entero` (un reconteo: el de un lugar aprobado la
+ * base lo acepta solo completo, 256, y en cualquiera, si el jefe cierra entre un envío y otro, rechaza el segundo): no se parte; si todo es de una persona, sale a su nombre.
  */
 export function porAutor(envio: EnvioConteo, autor: (producto: string) => string | null, nuevoId: () => string, entero = false): EnvioConteo[] {
   const de = (p: string) => autor(p) ?? envio.empleado_id

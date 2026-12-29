@@ -273,7 +273,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       const a = (resuelto(b?.valores[p]) ? autorDe(b, p) : null) ?? enCola.get(p) ?? null
       return a && catalogo?.empleados.some(e => e.id === a) ? a : null
     }
-    const items = porAutor(item.envio, autor, fuente.nuevoId ?? uuid, !!l?.envio?.aprobado).map(envio => ({ ...item, id: envio.id, envio }))
+    const items = porAutor(item.envio, autor, fuente.nuevoId ?? uuid, !!l?.envio?.aprobado || !!l?.envio?.reconteo).map(envio => ({ ...item, id: envio.id, envio }))
     if (!encolarJuntos(fuente.almacen, items)) return null
     borrarBorrador(item.modo, item.local, item.envio.lugar_id, item.fecha_catalogo)
     return items.map(i => i.id)

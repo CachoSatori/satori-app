@@ -2,7 +2,7 @@
 // «Terminé: revisar y cerrar»: el aviso al abrir la tablet, la lista única de lo que falta, contestar ahí y cerrar. La «base» sigue las
 // reglas de la 307 que importan a la pantalla. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import './sinFrenoToques.testutil'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
@@ -328,6 +328,13 @@ describe('cada respuesta sale a nombre de quien la tecleó', () => {
     await v.click(await screen.findByRole('button', { name: /Lugar 0/ })); await v.click(screen.getByTestId('no-hay-p0-1')); await v.click(screen.getByTestId('guardar-a-medias-ya'))
     await waitFor(() => expect(enviado(t)).toEqual([['e1', 'parcial', ['p0-0']], ['e2', 'parcial', ['p0-1']]]))
   })
+  it('un reconteo de un lugar sin aprobar no se parte: si el jefe cierra en el medio, la base rechazaría el segundo', async () => {
+    const s = armar([[3, null]]); const cat = s.fuente.catalogo
+    s.fuente.catalogo = async a => { const r = await cat(a); if (r.ok) r.data.lugares[0].envio = { tipo: 'parcial', aprobado: false, reconteo: true, reconteo_motivo: 'x', lineas: [], no_esta: [] }; return r }
+    localStorage.setItem('inv.conteo.borrador:aparato:l:L0:2026-12-28', JSON.stringify({ empleado_id: 'e1', v: 2, actualizado: 'x', quien: { 'p0-0': 'e1', 'p0-1': 'e2' }, valores: { 'p0-0': linea('p0-0', 4), 'p0-1': linea('p0-1', 6) } }))
+    const u = await abrir(s); await revisar(u)
+    await waitFor(() => expect(enviado(s)).toEqual([['e2', 'parcial', ['p0-0', 'p0-1']]]))
+  })
   it('quien corrige el número de otra persona es quien lo dice', async () => {
     const s = armar([[3, 1]]); let u = await abrir(s, 'Ana P.'); await revisar(u)
     await u.click(await screen.findByTestId('no-hay-p0-1')); cleanup()
@@ -380,6 +387,26 @@ describe('lo que cambia mientras se contesta', () => {
     expect(screen.getByTestId('respuesta-p0-1').textContent).toMatch(/No hay \(0\)/)
     await u.click(screen.getByRole('button', { name: 'Seguir' }))
     expect(await screen.findByTestId('a-medias-detalle')).toBeTruthy()
+  })
+  it.each([['«No hay (0)»', ['No hay (0)']], ['«Listo» con un 0 tecleado', ['0', /^Listo/]]] as [string, (string | RegExp)[]][])('%s vuelve a la lista: no pasa solo al siguiente', async (_n, teclas) => {
+    const s = armar([[4, 1]])
+    const u = await abrir(s); await revisar(u)
+    await u.click(await screen.findByRole('button', { name: 'Poner número: Producto 0-1' }))
+    for (const k of teclas) await u.click(tecla(k))
+    expect(screen.queryByTestId('numero-en-lista')).toBeNull()
+    expect(['p0-1', 'p0-2', 'p0-3'].map(p => screen.getByTestId(`respuesta-${p}`).textContent!.replace(/ ?cambiar/, ''))).toEqual(['✓ No hay (0)', 'Sin responder', 'Sin responder'])
+  })
+  it('después de un 0, seguir tocando en ese punto no toca lo que apareció ahí; en otro lado, sí', async () => {
+    const s = armar([[4, 1]])
+    const u = await abrir(s); await revisar(u)
+    await u.click(await screen.findByRole('button', { name: 'Poner número: Producto 0-1' }))
+    const aca = { clientX: 100, clientY: 700 }
+    fireEvent.click(tecla('No hay (0)'), aca)
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'Cerrar a medias' }), aca)
+    expect(s.srv.recibidos).toHaveLength(0); expect(screen.getByTestId('falta-p0-2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Poner número: Producto 0-2' }), { clientX: 100, clientY: 300 })
+    fireEvent.click(tecla('No hay (0)'), aca)
+    expect(screen.getByTestId('respuesta-p0-2').textContent).toMatch(/No hay \(0\)/)
   })
   it('«Listo» pasa al que sigue del mismo lugar; en el último, vuelve a la lista', async () => {
     const s = armar([[3, 1], [2, 1]])

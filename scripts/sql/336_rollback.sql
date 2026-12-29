@@ -8,7 +8,7 @@ begin
   select string_agg(f.sig, ', ') into v
     from (values
       ('public.inv_stock(text,text,date)', 'c780a5dc26f6bf50c242d3071dfb2833'),
-      ('public.inv_consumo_real(text,text,date,date)', 'b23737158f6e84d37a8e5ec639a5f46a'),
+      ('public.inv_consumo_real(text,text,date,date)', 'd629a42ea016dbf6e7f2c48e52d8c98f'),
       ('public._inv_movimientos_solo_estado()', 'c2b188cd0986f8bc0efefcb0e6c63d93')) f(sig, huella)
     left join pg_proc p on p.oid = to_regprocedure(f.sig)
    where md5(regexp_replace(p.prosrc, '\s', '', 'g')) is distinct from f.huella;
@@ -18,7 +18,7 @@ begin
 end $guarda336r$;
 
 drop function public.inv_llegadas_sincronizar(text);
-drop function public._inv_llegadas(jsonb);
+drop function public._inv_llegadas(jsonb, text);
 drop trigger trg_inv_movimientos_llegada on public.inv_movimientos;
 drop function public._inv_movimientos_llegada();
 update public.inv_movimientos set recibido_en = null where origen = 'fe' and recibido_en is not null;   -- con el candado de la 336 todavía puesto

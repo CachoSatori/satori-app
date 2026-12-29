@@ -26,6 +26,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const consumo = leido?.clave === clave ? leido.consumo : null
   const error = leido?.clave === clave ? leido.error : null
 
+  const [faltaLlegada, setFaltaLlegada] = useState<{ local: string; texto: string } | null>(null)   // 336: no se pudo revisar; se dice
   const [llegadas, setLlegadas] = useState(0)   // 336: sube cuando cambió la hora de alguna llegada
   useEffect(() => {
     let vivo = true
@@ -36,10 +37,14 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
     return () => { vivo = false }
   }, [local, area, desde, hasta, clave, llegadas])
 
-  // 336: una vez por local, la hora de las fotos nuevas. No frena la lectura: si algo cambió, se lee de nuevo. Si falla, vale lo guardado.
+  // 336: una vez por local, la hora de las fotos nuevas. No frena la lectura: si algo cambió, se lee de nuevo. Si falla, vale lo guardado y se avisa.
   useEffect(() => {
     let vivo = true
-    void sincronizarLlegadas(local).then(r => { if (vivo && r.ok && r.data.cambios > 0) setLlegadas(n => n + 1) })
+    void sincronizarLlegadas(local).then(r => {
+      if (!vivo) return
+      setFaltaLlegada(r.ok ? null : { local, texto: r.error })
+      if (r.ok && r.data.cambios > 0) setLlegadas(n => n + 1)
+    })
     return () => { vivo = false }
   }, [local])
 
@@ -95,6 +100,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
         </label>
       </div>
 
+      {faltaLlegada?.local === local && <p className="cnt-nota" role="note" data-testid="consumo-falta-llegada">{faltaLlegada.texto}</p>}
       <p className="cnt-nota" data-testid="consumo-cobertura">{textoCobertura(c, k.productos)}</p>
       {c.parcial && (
         <Aviso tipo="atencion" titulo={`PARCIAL: ${c.productos - c.conConsumo} de ${c.productos} productos todavía no tienen consumo.`}>

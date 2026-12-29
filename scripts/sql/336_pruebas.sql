@@ -13,7 +13,7 @@ create function pg_temp.d(p text) returns date language sql stable as $f$ select
 create function pg_temp.t(p text) returns timestamptz language sql stable as $f$
   select (pg_temp.d(left(p, 1)) + coalesce(substring(p from '^.([+-]\d+)')::int, 0) + right(p, 5)::time) at time zone 'America/Costa_Rica' $f$;
 insert into _k336 (k) values ('OW'), ('CO'), ('MA'), ('SA'), ('E1');
-insert into public.locations (id, name) values ('p336a', 'Local Ficticio 336 A'), ('p336b', 'Local Ficticio 336 B'), ('p336v', 'Local Ficticio 336 V');
+insert into public.locations (id, name) values ('p336a', 'Local Ficticio 336 A'), ('p336b', 'Local Ficticio 336 B'), ('p336v', 'Local Ficticio 336 V'), ('p336h', 'Local Ficticio 336 H');
 insert into auth.users (id, raw_user_meta_data) select id, json_build_object('full_name', 'Ficticio 336 ' || k)::jsonb from _k336 where k in ('OW', 'CO', 'MA', 'SA');
 insert into public.profiles (id, full_name, role) select id, 'Ficticio 336 ' || k, 'salonero' from _k336 where k in ('OW', 'CO', 'MA', 'SA') on conflict (id) do nothing;
 update public.profiles p set role = x.rol::public.user_role, is_active = true
@@ -169,7 +169,7 @@ create temp table _md5 on commit drop as select md5(prosrc) h from pg_proc where
 
 -- ── al aplicarla ──
 create function pg_temp.sin_nuevo(j jsonb) returns jsonb language sql as $f$
-  select jsonb_set(j, '{productos}', (select jsonb_agg(e - array['llego_por_foto', 'llego_sin_confirmar', 'duda_desde', 'duda_hasta'] order by o) from jsonb_array_elements(j -> 'productos') with ordinality x(e, o))) $f$;
+  select jsonb_set(j, '{productos}', (select jsonb_agg(e - array['llego_por_foto', 'llego_sin_confirmar', 'duda_desde', 'duda_hasta', 'movio_desde', 'movio_hasta'] order by o) from jsonb_array_elements(j -> 'productos') with ordinality x(e, o))) $f$;
 create function pg_temp.igual() returns boolean language sql as $f$
   select pg_temp.sin_nuevo(pg_temp.como(pg_temp.k('OW'), format('public.inv_consumo_real(%L, %L, %L::date, %L::date)', 'p336a', 'barra', pg_temp.d('M'), pg_temp.d('B')))) = a.cons
      and pg_temp.como(pg_temp.k('OW'), format('public.inv_stock(%L, %L, %L::date)', 'p336a', 'barra', pg_temp.d('M') + 6)) = a.stk from _antes a $f$;
@@ -188,6 +188,8 @@ select pg_temp.r('B4 llegó ese día después de contar: entra después', pg_tem
 select pg_temp.r('B5 sin foto: por la fecha de la factura, «sin confirmar»', pg_temp.h('fSF') is null and pg_temp.c('M', 'B', 'SF') @> '{"entro": 11, "llego_por_foto": 0, "llego_sin_confirmar": 1, "duda_desde": 0}' and pg_temp.c('M', 'B', 'L1') @> '{"llego_por_foto": 1, "llego_sin_confirmar": 0}');
 select pg_temp.r('B6 el conteo cayó entre la factura y la foto: se avisa en los dos períodos; con foto antes del conteo, no', pg_temp.n('M', 'B', 'DU', 'duda_desde') = 9 and pg_temp.n('A', 'M', 'DU', 'duda_hasta') = 9 and pg_temp.n('M', 'B', 'DU', 'duda_hasta') = 0
   and pg_temp.n('A', 'M', 'NO', 'duda_hasta') = 0 and pg_temp.n('M', 'B', 'SF', 'duda_desde') = 0, pg_temp.c('A', 'M', 'DU')::text);
+select pg_temp.r('B6b la foto cambió la compra de período: se dice cuánto, en los dos', pg_temp.n('A', 'M', 'NO', 'movio_hasta') = 6 and pg_temp.n('M', 'B', 'NO', 'movio_desde') = 6 and pg_temp.n('M', 'B', 'NO', 'movio_hasta') = 0
+  and pg_temp.n('M', 'B', 'L1', 'movio_desde') = 0 and pg_temp.n('M', 'B', 'SF', 'movio_desde') = 0, pg_temp.c('M', 'B', 'NO')::text);
 select pg_temp.r('B7 fotos dudosas no confirman: dos posibles, monto distinto, calzada por el pago, pago de otro local', pg_temp.h('fDF') is null and pg_temp.h('fMD') is null and pg_temp.h('fPG') is null and pg_temp.h('fOL') is null,
   concat_ws(' · ', pg_temp.h('fDF'), pg_temp.h('fMD'), pg_temp.h('fPG'), pg_temp.h('fOL')));
 select pg_temp.r('B8 por la clave confirma', pg_temp.h('fCL') = pg_temp.t('M+1 09:00'));
@@ -226,6 +228,69 @@ delete from public.documents where id = pg_temp.k('dDF2');
 select pg_temp.r('F5 de dos fotos se borra una: la que queda confirma', pg_temp.lleg() @> '{"cambios": 1}' and pg_temp.h('fDF') = pg_temp.t('M+1 08:00'));
 select pg_temp.r('F6 después de todo, cada compra sigue una sola vez y la plata igual', pg_temp.una_vez() is null and pg_temp.meses() = (select meses from _antes), pg_temp.una_vez());
 
+-- ── una hora confirmada: con qué se queda y con qué se pierde ──
+-- En un local aparte. Tres facturas confirmadas: NA por cédula, total y fecha · NK por su clave · NM elegida a mano. Y PT, de otro proveedor, sin foto.
+select pg_temp.prov(3), pg_temp.prov(4);
+select pg_temp.prod('NA', 'p336h', 3), pg_temp.prod('NK', 'p336h', 3), pg_temp.prod('NM', 'p336h', 3), pg_temp.prod('PT', 'p336h', 3);
+select pg_temp.fe('fNA', 31, 'p336h', 3, pg_temp.t('M+1 08:00'), 'NA:50'), pg_temp.foto('dNA', 3, pg_temp.t('M+2 09:00'), 50000, null, 'p336h');
+select pg_temp.fe('fNK', 32, 'p336h', 3, pg_temp.t('M+1 08:00'), 'NK:70'), pg_temp.foto('dNK', 3, pg_temp.t('M+2 10:00'), 70000, 'fNK', 'p336h');
+select pg_temp.fe('fNM', 33, 'p336h', 3, pg_temp.t('M+1 08:00'), 'NM:90'), pg_temp.foto('dNM', 3, pg_temp.t('M+2 11:00'), 90000, null, 'p336h');
+select pg_temp.fe('fPT', 34, 'p336h', 3, pg_temp.t('M+1 08:00'), 'PT:20');
+create function pg_temp.elegir(p_fe text, p_doc text) returns void language plpgsql as $f$ declare j jsonb; begin
+  j := pg_temp.como(pg_temp.k('OW'), format('public.fe_cruce_resolver(%L::uuid, %L, %L::uuid, 0, null)', pg_temp.k(p_fe), 'elegir', pg_temp.k(p_doc)));
+  if j ? 'error' then raise exception 'elegir: %', j; end if; end $f$;
+create function pg_temp.nc(p_fe text, p_total numeric) returns void language plpgsql as $f$ declare i uuid; begin
+  insert into public.fe_comprobantes (location_id, clave, tipo, version_xml, consecutivo, fecha_emision, emisor_cedula, emisor_nombre, moneda, tipo_cambio, total_venta_neta, total_impuesto, total_comprobante,
+    xml_path, xml_sha256, estado_parseo, fuente, recibido_en, ref_clave)
+  select location_id, '9' || right(clave, 49), 'nota_credito', '4.4', '9' || right(consecutivo, 19), pg_temp.t('M+3 08:00'), emisor_cedula, emisor_nombre, 'CRC', 1, p_total, 0, p_total, 'prueba-336/nc-' || p_fe, md5(p_fe) || md5('nc' || p_fe), 'ok',
+    'prueba-336', pg_temp.t('M+3 08:00'), clave from public.fe_comprobantes where id = pg_temp.k(p_fe) returning id into i;
+  insert into public.fe_referencias (comprobante_id, orden, codigo, numero) select i, 1, '03', clave from public.fe_comprobantes where id = pg_temp.k(p_fe) on conflict do nothing; end $f$;
+select pg_temp.elegir('fNM', 'dNM'), pg_temp.sync('p336h'), pg_temp.lleg('OW', 'p336h');
+create function pg_temp.estado(p_fe text) returns text language sql as $f$
+  select concat_ws('/', e ->> 'estado', e ->> 'metodo') from jsonb_array_elements(pg_temp.como(pg_temp.k('OW'), 'public.fe_conciliacion(''p336h'', 400)') -> 'comprobantes') e where e ->> 'id' = pg_temp.k(p_fe)::text $f$;
+select pg_temp.r('H0 las tres confirmadas, cada una por su camino', pg_temp.h('fNA') = pg_temp.t('M+2 09:00') and pg_temp.h('fNK') = pg_temp.t('M+2 10:00') and pg_temp.h('fNM') = pg_temp.t('M+2 11:00')
+  and pg_temp.estado('fNA') = 'conciliada/cedula_total_fecha' and pg_temp.estado('fNK') = 'conciliada/clave' and pg_temp.estado('fNM') = 'conciliada/manual', concat_ws(' ', pg_temp.estado('fNA'), pg_temp.estado('fNK'), pg_temp.estado('fNM')));
+-- hace algo, sincroniza, dice «estado del cruce → queda | se pierde | cambia» y lo deshace. p_antes = false: como si nunca se hubiera confirmado
+create function pg_temp.tras(p_fe text, p_sql text, p_antes boolean default true) returns text language plpgsql as $f$ declare v text; h0 timestamptz := pg_temp.h(p_fe); h1 timestamptz; begin
+  begin
+    if not p_antes then update public.inv_movimientos set recibido_en = null where fe_comprobante_id = pg_temp.k(p_fe); end if;
+    execute p_sql; perform pg_temp.lleg('OW', 'p336h'); h1 := pg_temp.h(p_fe);
+    v := pg_temp.estado(p_fe) || ' → ' || case when h1 is null then 'se pierde' when h1 = h0 then 'queda' else 'cambia' end;
+    raise exception 'deshacer';
+  exception when others then if sqlerrm <> 'deshacer' then raise; end if; end;
+  return v; end $f$;
+create temp table _h (n int, fe text, que text, sql text, espera text, antes boolean default true) on commit drop;
+insert into _h values
+  (1, 'fNK', 'nota de crédito parcial, por la clave', $$select pg_temp.nc('fNK', 30000)$$, 'montos_distintos/clave → queda'),
+  (2, 'fNM', 'nota de crédito parcial, a mano', $$select pg_temp.nc('fNM', 30000)$$, 'montos_distintos/manual → queda'),
+  (3, 'fNA', 'nota de crédito parcial: el cruce suelta la foto', $$select pg_temp.nc('fNA', 20000)$$, 'espera_recepcion → queda'),
+  (4, 'fNK', 'nota de crédito por el total', $$select pg_temp.nc('fNK', 70000)$$, 'anulada_nc/clave → queda'),
+  (5, 'fNK', 'segunda foto con la misma clave', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 70000, 'fNK', 'p336h')$$, 'para_revisar → queda'),
+  (6, 'fNA', 'otra foto parecida', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 50000, null, 'p336h')$$, 'para_revisar → queda'),
+  (7, 'fNA', 'otra factura parecida', $$select pg_temp.fe('f2', 35, 'p336h', 3, pg_temp.t('M+1 08:00'), 'PT:50')$$, 'para_revisar → queda'),
+  (8, 'fNK', 'el monto leído en la foto se corrige y ya no calza', $$update public.documents set raw_json = raw_json || '{"total": 1}' where id = pg_temp.k('dNK')$$, 'conciliada/clave → queda'),
+  (9, 'fNA', 'pasa a otra empresa', $$insert into public.fe_clasificaciones (comprobante_id, clase, location_origen, por, rol, vigente) values (pg_temp.k('fNA'), 'otra_empresa', 'p336h', pg_temp.k('OW'), 'owner', true)$$, 'excluida → queda'),
+  (10, 'fNA', 'se borra la foto', $$delete from public.documents where id = pg_temp.k('dNA')$$, 'espera_recepcion → se pierde'),
+  (11, 'fNM', 'se borra la foto elegida a mano', $$delete from public.documents where id = pg_temp.k('dNM')$$, 'para_revisar/manual → se pierde'),
+  (12, 'fNK', 'se descarta la foto', $$update public.documents set estado = 'descartado' where id = pg_temp.k('dNK')$$, 'espera_recepcion → se pierde'),
+  (13, 'fNA', 'la foto deja de ser una factura', $$update public.documents set tipo = 'proforma', raw_json = raw_json || '{"tipo": "proforma"}' where id = pg_temp.k('dNA')$$, 'espera_recepcion → se pierde'),
+  (14, 'fNA', 'el pago de la foto pasa a otro proveedor', $$update public.cash_movements set supplier_id = pg_temp.k('s4') where id = (select linked_movement_id from public.documents where id = pg_temp.k('dNA'))$$, 'espera_recepcion → se pierde'),
+  (15, 'fNK', 'el pago de la foto pasa a otro local', $$update public.cash_movements set location_id = 'p336b' where id = (select linked_movement_id from public.documents where id = pg_temp.k('dNK'))$$, 'conciliada/clave → se pierde'),
+  (16, 'fNA', 'una persona pasa la foto a otra factura', $$select pg_temp.elegir('fPT', 'dNA')$$, 'espera_recepcion → se pierde'),
+  (17, 'fNM', 'una persona elige otra foto que calza', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 90000, null, 'p336h'), pg_temp.elegir('fNM', 'd2')$$, 'conciliada/manual → cambia'),
+  (18, 'fNM', 'una persona elige otra foto con otro monto', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 40000, null, 'p336h'), pg_temp.elegir('fNM', 'd2')$$, 'montos_distintos/manual → se pierde'),
+  (19, 'fNM', 'deshace la unión y ya no calza sola', $$select pg_temp.nc('fNM', 30000), pg_temp.como(pg_temp.k('OW'), format('public.fe_cruce_deshacer(%L::uuid, null)', pg_temp.k('fNM')))$$, 'espera_recepcion → se pierde'),
+  (20, 'fNA', 'descarta la factura («no hay recepción»)', $$select pg_temp.como(pg_temp.k('OW'), format('public.fe_cruce_resolver(%L::uuid, %L, null, 0, %L)', pg_temp.k('fNA'), 'descartar', 'no llegó'))$$, 'descartada/manual → se pierde');
+insert into _h values
+  (21, 'fNK', 'nota de crédito llegada antes de la primera vez', $$select pg_temp.nc('fNK', 30000)$$, 'montos_distintos/clave → queda', false),
+  (22, 'fNK', 'dos fotos con la clave desde el principio: la más vieja', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 70000, 'fNK', 'p336h')$$, 'para_revisar → queda', false),
+  (23, 'fNK', 'dos fotos con la clave y la más vieja, subida después', $$select pg_temp.foto('d2', 3, pg_temp.t('M+1 09:00'), 70000, 'fNK', 'p336h')$$, 'para_revisar → cambia', true),
+  (24, 'fNA', 'dos fotos parecidas desde el principio: ninguna', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 50000, null, 'p336h')$$, 'para_revisar → se pierde', false),
+  (25, 'fNK', 'dos fotos con la clave y se borra la vieja: la que queda', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 70000, 'fNK', 'p336h'); delete from public.documents where id = pg_temp.k('dNK')$$, 'conciliada/clave → cambia', true),
+  (26, 'fNK', 'calzaba por la clave y una persona elige otra foto, con otro monto', $$select pg_temp.foto('d2', 3, pg_temp.t('M+4 09:00'), 40000, null, 'p336h'), pg_temp.elegir('fNK', 'd2')$$, 'montos_distintos/manual → se pierde', true);
+select pg_temp.r('H' || n || ' ' || que, pg_temp.tras(fe, sql, antes) = espera, pg_temp.tras(fe, sql, antes) || ' (se esperaba ' || espera || ')') from _h order by n;
+create function pg_temp.hh(p_n int) returns boolean language sql as $f$ select pg_temp.tras(fe, sql, antes) = espera from _h where n = p_n $f$;
+
 -- ── una línea que cambia de regla nace con la llegada de su factura ──
 create function pg_temp.regla() returns boolean language plpgsql as $f$ begin
   update public.inv_linea_producto set vigente = false, reemplazado_en = now() where producto_id = pg_temp.k('CL') and vigente;
@@ -239,14 +304,14 @@ select pg_temp.r('G1 cambia la regla: la compra nueva ya sale «por la foto»', 
 
 -- ── permisos, locales y candados ──
 select pg_temp.r('P1 anon y salonero no; el manager, solo su local', pg_temp.lleg('nadie') ->> 'error' like '42501%' and pg_temp.lleg('SA') ->> 'error' like '42501%' and pg_temp.lleg('MA', 'p336b') ->> 'error' like '42501%' and pg_temp.lleg('MA') ->> 'resultado' = 'ok', pg_temp.lleg('nadie')::text);
-select pg_temp.r('P2 lo interno y la tabla, cerrados', not has_function_privilege('authenticated', 'public._inv_llegadas(jsonb)', 'execute') and not has_function_privilege('anon', 'public.inv_llegadas_sincronizar(text)', 'execute')
+select pg_temp.r('P2 lo interno y la tabla, cerrados', not has_function_privilege('authenticated', 'public._inv_llegadas(jsonb,text)', 'execute') and not has_function_privilege('anon', 'public.inv_llegadas_sincronizar(text)', 'execute')
   and not has_table_privilege('authenticated', 'public.inv_llegada_desde', 'select') and (select relrowsecurity from pg_class where oid = 'public.inv_llegada_desde'::regclass));
 create function pg_temp.toca(p_set text, p_cual text default 'fL') returns text language plpgsql as $f$ begin
   begin execute format('update public.inv_movimientos set %s where fe_comprobante_id = %L', p_set, pg_temp.k(p_cual)); raise exception 'PASO'; exception when others then return case when sqlerrm = 'PASO' then 'pasa' else sqlstate end; end; end $f$;
 select pg_temp.r('P3 el candado del libro: la llegada sola pasa; con cantidad, costo o fecha, no', pg_temp.toca('recibido_en = now()') = 'pasa' and pg_temp.toca('recibido_en = now(), cantidad = 1') = '42501' and pg_temp.toca('fecha = fecha + 1') = '42501'
   and pg_temp.toca('recibido_en = now(), costo_unitario = 1') = '42501' and pg_temp.toca('recibido_en = now(), fecha = fecha + 1') = '42501' and pg_temp.toca('estado = ''a_confirmar''') = 'pasa');
 insert into public.inv_llegada_desde values ('p336b', pg_temp.d('A')) on conflict do nothing;
-select pg_temp.r('P4 otro local, sin tocar', not exists (select 1 from public.inv_movimientos where location_id <> 'p336a' and origen = 'fe' and recibido_en is not null));
+select pg_temp.r('P4 otro local, sin tocar', not exists (select 1 from public.inv_movimientos where location_id not in ('p336a', 'p336h') and origen = 'fe' and recibido_en is not null));
 
 -- ── vuelta atrás del relleno: la fecha a hoy y sincronizar ──
 create function pg_temp.vuelta() returns boolean language plpgsql as $f$ declare v boolean; begin
@@ -282,7 +347,7 @@ declare v_def text; v_ok boolean; begin
 end $f$;
 \set CR 'public.inv_consumo_real(text,text,date,date)'
 \set ST 'public.inv_stock(text,text,date)'
-\set LL 'public._inv_llegadas(jsonb)'
+\set LL 'public._inv_llegadas(jsonb,text)'
 \set SY 'public.inv_llegadas_sincronizar(text)'
 \set CA 'public._inv_movimientos_solo_estado()'
 select pg_temp.mutar('M1 el consumo ignora la llegada al empezar', :'CR', 'else m.recibido_en >= coalesce(mom.a', 'else m.fecha >= v_a or m.recibido_en < coalesce(mom.a', $$pg_temp.una_vez() is null$$);
@@ -295,11 +360,25 @@ select pg_temp.mutar('M7 el stock ignora la hora del conteo', :'ST', 'm.recibido
 select pg_temp.mutar('M8 el stock ignora la foto', :'ST', 'case when m.recibido_en is null then', 'case when true then', $$(pg_temp.stk_m('L1') ->> 'stock')::numeric = 5.75$$);
 -- las de abajo vuelven a sincronizar con la función rota
 create function pg_temp.sinc_h(p_fe text) returns timestamptz language plpgsql as $f$ begin perform pg_temp.lleg(); return pg_temp.h(p_fe); end $f$;
-select pg_temp.mutar('M9 cualquier estado del cruce confirma', :'LL', $$c.estado = 'conciliada' and$$, '', $$pg_temp.sinc_h('fMD') is null$$);
+select pg_temp.mutar('M9 cualquier monto confirma', :'LL', 'and abs(c.total_recepcion - c.total) <= c.margen', '', $$pg_temp.sinc_h('fMD') is null$$);
 select pg_temp.mutar('M10 la que calzó por el pago confirma', :'LL', $$c.monto_fuente = 'foto' or$$, 'true or', $$pg_temp.sinc_h('fPG') is null$$);
-select pg_temp.mutar('M11 la foto de otro local confirma', :'LL', 'and (cm.id is null or cm.location_id = c.location_id)', '', $$pg_temp.sinc_h('fOL') is null$$);
-create function pg_temp.borra() returns boolean language plpgsql as $f$ declare v boolean; begin begin delete from public.documents where id = pg_temp.k('dCL'); v := pg_temp.sinc_h('fCL') is null; raise exception 'deshacer'; exception when others then if sqlerrm <> 'deshacer' then raise; end if; end; return v; end $f$;
-select pg_temp.mutar('M12 una foto que se va no desconfirma', :'SY', 'm.recibido_en is not null or x.llego is not null', 'x.llego is not null', $$pg_temp.borra()$$);
+select pg_temp.mutar('M11 la foto de otro local confirma', :'LL', 'and (cm.id is null or cm.location_id = p_local)', '', $$pg_temp.sinc_h('fOL') is null$$);
+select pg_temp.mutar('M18 la nota de crédito desconfirma (la primera vez)', :'LL', $$or c.estado = 'montos_distintos' and$$, 'or false and', $$pg_temp.hh(21)$$);
+select pg_temp.mutar('M19 lo confirmado no se guarda', :'LL', $$where ya.id = c.id and$$, 'where false and', $$pg_temp.hh(3)$$);
+select pg_temp.mutar('M20 dos fotos con la clave: ninguna', :'LL', $$where c.estado = 'para_revisar' and p.clave$$, 'where false and p.clave', $$pg_temp.hh(22)$$);
+select pg_temp.mutar('M21 dos fotos con la clave: la más nueva', :'LL', $$min(p.created_at) from foto p
+      where c.estado = 'para_revisar'$$, $$max(p.created_at) from foto p
+      where c.estado = 'para_revisar'$$, $$pg_temp.hh(5)$$);
+select pg_temp.mutar('M22 una foto borrada sigue confirmando', :'LL', $$from foto p where p.created_at = ya.hora$$, $$from (select ya.hora as created_at, gen_random_uuid() as id, 1 as facturas, ''::text as clave) p where p.created_at = ya.hora$$, $$pg_temp.hh(10)$$);
+select pg_temp.mutar('M23 una foto descartada sigue confirmando', :'LL', $$(d.estado = 'nuevo' or (d.estado = 'procesado' and d.linked_movement_id is not null))$$, 'true', $$pg_temp.hh(12)$$);
+select pg_temp.mutar('M24 una foto que ya no es factura sigue confirmando', :'LL', $$and coalesce(nullif(e.v ->> 'tipo', ''), d.tipo, 'factura') = 'factura'$$, '', $$pg_temp.hh(13)$$);
+select pg_temp.mutar('M25 no mira que el pago pasó a otro proveedor', :'LL', 'and rec.cedula <> c.emisor', 'and false', $$pg_temp.hh(14)$$);
+select pg_temp.mutar('M26 no mira que la tomó otra factura', :'LL', '< p.facturas', '< 99', $$pg_temp.hh(16)$$);
+select pg_temp.mutar('M27 no mira que eligieron otra foto', :'LL', '(c.document_id is null or c.document_id = p.id', '(true', $$pg_temp.hh(26)$$);
+select pg_temp.mutar('M28 no mira que deshicieron la unión', :'LL', 'and not x.vigente', 'and false', $$pg_temp.hh(19)$$);
+select pg_temp.mutar('M29 no mira que descartaron la factura', :'LL', $$and c.estado <> 'descartada'$$, '', $$pg_temp.hh(20)$$);
+select pg_temp.mutar('M30 no avisa la compra que cambió de período', :'CR', 'm.antes_b and m.fecha_tras_b', 'false', $$pg_temp.n('A', 'M', 'NO', 'movio_hasta') = 6$$);
+select pg_temp.mutar('M12 una foto que se va no desconfirma', :'SY', 'm.recibido_en is not null or x.llego is not null', 'x.llego is not null', $$pg_temp.hh(10)$$);
 select pg_temp.mutar('M13 ignora la fecha de arranque', :'SY', 'case when m.fecha >= x.desde then x.llego end', 'x.llego', $$pg_temp.sinc_h('fVI') is null$$);
 select pg_temp.mutar('M14 entra cualquiera', :'SY', 'public._fe_rol_compras() is null or (p_local is not null and not public._fe_puede_local(p_local))', 'false', $$pg_temp.lleg('SA') ->> 'error' like '42501%' and pg_temp.lleg('MA', 'p336b') ->> 'error' like '42501%'$$);
 select pg_temp.mutar('M15 el candado deja pasar la cantidad', :'CA', $$array['recibido_en', 'costo_crc']$$, $$array['recibido_en', 'costo_crc', 'cantidad']$$, $$pg_temp.toca('recibido_en = now(), cantidad = 1') = '42501'$$);

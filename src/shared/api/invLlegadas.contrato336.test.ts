@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const H = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('./supabase', () => ({ supabase: { rpc: H.rpc } }))
-import { sincronizarLlegadas } from './invLlegadas'
+import { LLEGADAS_OCUPADO, sincronizarLlegadas } from './invLlegadas'
 import { llegadaDe } from '../fe/productosAsociaciones'
 
 const raiz = path.resolve(__dirname, '../../..')
@@ -30,7 +30,7 @@ describe('contrato 336 — hora de llegada', () => {
     expect(c.slice(c.indexOf('sin_lugar as ('), c.indexOf('select jsonb_build_object('))).not.toContain('recibido_en')
   })
   it('las claves que lee la pantalla salen de la migración', () => {
-    for (const k of ['llego_por_foto', 'llego_sin_confirmar', 'duda_desde', 'duda_hasta']) expect(cuerpo('inv_consumo_real')).toContain(`'${k}'`)
+    for (const k of ['llego_por_foto', 'llego_sin_confirmar', 'duda_desde', 'duda_hasta', 'movio_desde', 'movio_hasta']) expect(cuerpo('inv_consumo_real')).toContain(`'${k}'`)
   })
   it('cliente: manda el local, y una base sin la 336 no es un error', async () => {
     H.rpc.mockResolvedValueOnce({ data: { resultado: 'ok', cambios: 3 }, error: null })
@@ -40,6 +40,14 @@ describe('contrato 336 — hora de llegada', () => {
     expect(await sincronizarLlegadas()).toEqual({ ok: true, data: { cambios: 0 } })
     H.rpc.mockResolvedValueOnce({ data: null, error: { code: '57014' } })
     expect(await sincronizarLlegadas()).toMatchObject({ ok: false, error: expect.stringMatching(/No se pudo revisar/) })
+  })
+  it('«ocupado»: prueba una vez más y, si sigue, lo dice (nunca «al día»)', async () => {
+    H.rpc.mockResolvedValueOnce({ data: { cambios: 2, ocupado: true }, error: null }).mockResolvedValueOnce({ data: { cambios: 1, ocupado: false }, error: null })
+    expect(await sincronizarLlegadas(null, 0)).toEqual({ ok: true, data: { cambios: 3 } })
+    H.rpc.mockClear(); H.rpc.mockResolvedValue({ data: { cambios: 0, ocupado: true }, error: null })
+    expect(await sincronizarLlegadas(null, 0)).toEqual({ ok: false, error: LLEGADAS_OCUPADO })
+    expect(H.rpc).toHaveBeenCalledTimes(2)
+    H.rpc.mockReset()
   })
   it('ficha: «por la foto» con día y hora de Costa Rica, «sin confirmar», y nada en lo que no cuenta', () => {
     expect(llegadaDe({ tipo: 'compra', estado: 'vigente', recibido_en: '2026-12-08T05:30:00Z' })).toBe('2026-12-07 23:30 · por la foto')

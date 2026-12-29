@@ -7,15 +7,15 @@
 --
 -- QUÉ HACE
 --   · inv_llegadas_sincronizar(local) escribe inv_movimientos.recibido_en de las compras de factura electrónica con la hora en que se
---     subió su foto a la Bandeja. La app la llama sola al abrir Compras y «Consumo». Idempotente: recalcula todo cada vez, así que una
---     foto que llega días después confirma, y una borrada, rechazada o pasada a otra factura desconfirma.
+--     subió su foto a la Bandeja. La app la llama sola al abrir Compras y «Consumo». Repetirla no cambia nada. Una foto que llega días
+--     después confirma; una borrada, descartada o pasada a otra factura desconfirma. Una nota de crédito no (§4).
 --   · Qué foto confirma: la que el cruce (fe_conciliacion) da por «conciliada», leída de la foto misma, o por su clave, o elegida por una
---     persona. NO confirman: varias posibles, montos distintos, «exacta por confirmar», «revisar foto», la que calzó solo por el monto
+--     persona (el resto, en §4). NO confirman: varias posibles, un monto que no es el de la factura, «exacta por confirmar», «revisar foto», la que calzó solo por el monto
 --     del pago, ni la que está en un pago de otro local.
 --   · Stock y consumo comparan la HORA de llegada con la hora en que se contó ese producto (contado_en; el último de sus lugares). Lo que
 --     llegó a las 9 y se contó a las 11 ya está en el conteo. Sin foto, o conteo sin hora: por día, como hasta hoy.
 --   · El consumo dice cuántas compras entraron «por la foto» y cuántas «sin confirmar», y cuánto pudo estar ya contado (el conteo cayó
---     entre la factura y la foto).
+--     entre la factura y la foto) o cambió de período por la foto.
 --
 -- QUÉ NO CAMBIA
 --   · Plata: costo, promedio de 90 días, avisos de precio y totales por mes leen `fecha` (la de la factura), que nadie toca. «Comprado
@@ -117,21 +117,57 @@ create trigger trg_inv_movimientos_llegada before insert on public.inv_movimient
   for each row when (new.origen = 'fe' and new.recibido_en is null) execute function public._inv_movimientos_llegada();
 
 -- ── 4. Qué foto confirma qué factura ──
--- Una fila por factura que el cruce miró; `llego` null = sin foto que confirme.
-create function public._inv_llegadas(p_cruce jsonb)
-returns table (comprobante_id uuid, location_id text, llego timestamptz)
+-- Una fila por factura del local que el cruce miró; `llego` null = sin foto que confirme. En orden:
+--   1. La del cruce: «conciliada»; o «montos_distintos» solo porque una nota cambió el esperado (la foto calza con el total de la factura).
+--   2. «para_revisar» con fotos que traen su clave (dos fotos de la misma factura): la más vieja que calza.
+--   3. La que ya estaba confirmada SE QUEDA aunque el cruce deje de estar claro (nota de crédito, otra foto o factura parecida, revisar).
+--      Se pierde solo si: la foto se borró o se descartó, o ya no es una factura · su pago pasó a otro local o a otro proveedor · la
+--      factura tomó otra foto · la foto la tomó otra factura · una persona descartó o deshizo la unión.
+create function public._inv_llegadas(p_cruce jsonb, p_local text)
+returns table (comprobante_id uuid, llego timestamptz)
 language sql stable set search_path = public, pg_temp as $$
-  select c.id, c.location_id,
-         case when c.estado = 'conciliada' and not coalesce(c.revisar_foto, false)
-                   and (c.monto_fuente = 'foto' or c.metodo in ('clave', 'manual'))
-                   and (cm.id is null or cm.location_id = c.location_id) then d.created_at end
-    from jsonb_to_recordset(coalesce(p_cruce -> 'comprobantes', '[]'::jsonb))
-         as c(id uuid, tipo text, location_id text, estado text, metodo text, monto_fuente text, revisar_foto boolean, document_id uuid)
-    left join public.documents d on d.id = c.document_id
-    left join public.cash_movements cm on cm.id = d.linked_movement_id
-   where c.tipo in ('factura', 'tiquete', 'factura_compra')
+  with c as materialized (
+    select x.*, f.clave, regexp_replace(coalesce(f.emisor_cedula, ''), '\D', '', 'g') as emisor
+      from jsonb_to_recordset(coalesce(p_cruce -> 'comprobantes', '[]'::jsonb))
+           as x(id uuid, tipo text, location_id text, estado text, metodo text, monto_fuente text, revisar_foto boolean, document_id uuid,
+                total numeric, esperado numeric, margen numeric, total_recepcion numeric)
+      join public.fe_comprobantes f on f.id = x.id
+     where x.tipo in ('factura', 'tiquete', 'factura_compra') and x.location_id = p_local),
+  foto as materialized (     -- fotos vivas con la regla del cruce, una fila por factura de la foto; sin las de un pago de otro local
+    select d.id, d.created_at, coalesce(nullif(btrim(e.v ->> 'clave_fe'), ''), case when e.i = 1 then nullif(btrim(d.clave_fe), '') end) as clave,
+           case when btrim(coalesce(e.v ->> 'total', '')) ~ '^-?[0-9]+(\.[0-9]+)?$' then btrim(e.v ->> 'total')::numeric end as total,
+           count(*) over (partition by d.id) as facturas
+      from public.documents d
+      left join public.cash_movements cm on cm.id = d.linked_movement_id
+     cross join lateral jsonb_array_elements(case when jsonb_typeof(d.raw_json -> 'documentos') = 'array' then d.raw_json -> 'documentos'
+                                                  else jsonb_build_array(coalesce(d.raw_json, '{}'::jsonb)) end) with ordinality e(v, i)
+     where (d.estado = 'nuevo' or (d.estado = 'procesado' and d.linked_movement_id is not null))
+       and coalesce(nullif(e.v ->> 'tipo', ''), d.tipo, 'factura') = 'factura'
+       and (cm.id is null or cm.location_id = p_local)),
+  ya as (                    -- lo confirmado hasta hoy
+    select m.fe_comprobante_id as id, min(m.recibido_en) as hora from public.inv_movimientos m
+     where m.location_id = p_local and m.origen = 'fe' and m.recibido_en is not null group by 1),
+  rec as (                   -- de qué proveedor es hoy cada foto, según el cruce
+    select r.document_id, r.cedula from jsonb_to_recordset(coalesce(p_cruce -> 'recepciones', '[]'::jsonb)) as r(document_id uuid, cedula text))
+  select c.id, coalesce(
+    (select min(p.created_at) from foto p
+      where p.id = c.document_id and not coalesce(c.revisar_foto, false)
+        and (c.estado = 'conciliada' and (c.monto_fuente = 'foto' or c.metodo in ('clave', 'manual'))
+             or c.estado = 'montos_distintos' and abs(c.total_recepcion - c.total) <= c.margen)),
+    (select min(p.created_at) from foto p
+      where c.estado = 'para_revisar' and p.clave = c.clave and least(abs(p.total - c.total), abs(p.total - c.esperado)) <= c.margen),
+    (select ya.hora from ya
+      where ya.id = c.id and c.estado <> 'descartada'
+        and exists (select 1 from foto p where p.created_at = ya.hora
+                       and (c.document_id is null or c.document_id = p.id or c.estado = 'exacta_por_confirmar')
+                       and (select count(*) from c o where o.document_id = p.id and o.id <> c.id and o.estado in ('conciliada', 'montos_distintos')) < p.facturas
+                       and (p.clave = c.clave or not exists (select 1 from rec where rec.document_id = p.id and rec.cedula <> c.emisor))
+                       and not exists (select 1 from public.fe_cruces x where x.comprobante_id = c.id and x.document_id = p.id and x.decision = 'elegir'
+                                         and not x.vigente and not exists (select 1 from public.fe_cruces y where y.comprobante_id = c.id and y.vigente
+                                                                              and y.decision = 'elegir' and y.document_id = p.id)))))
+    from c
 $$;
-revoke all on function public._inv_llegadas(jsonb) from public, anon, authenticated;
+revoke all on function public._inv_llegadas(jsonb, text) from public, anon, authenticated;
 
 create function public.inv_llegadas_sincronizar(p_local text default null)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
@@ -158,7 +194,7 @@ begin
     -- solo las facturas que el cruce miró: una que ya quedó fuera de su ventana conserva lo que tenía
     update public.inv_movimientos m set recibido_en = case when m.fecha >= x.desde then x.llego end
       from (select f.comprobante_id, f.llego, coalesce((select d.desde from public.inv_llegada_desde d where d.location_id = v_loc), '-infinity') as desde
-              from public._inv_llegadas(v_cruce) f where f.location_id = v_loc) x
+              from public._inv_llegadas(v_cruce, v_loc) f) x
      where m.fe_comprobante_id = x.comprobante_id and m.location_id = v_loc and m.origen = 'fe'
        and (m.recibido_en is not null or x.llego is not null)
        and m.recibido_en is distinct from case when m.fecha >= x.desde then x.llego end;
@@ -376,7 +412,7 @@ begin
                 else m.recibido_en >= coalesce(mom.a, v_a::timestamp at time zone 'America/Costa_Rica') end as tras_a,
            case when m.recibido_en is null then m.fecha < v_b
                 else m.recibido_en < coalesce(mom.b, v_b::timestamp at time zone 'America/Costa_Rica') end as antes_b,
-           m.fecha <= v_a as fact_a, m.fecha <= v_b as fact_b
+           m.fecha <= v_a as fact_a, m.fecha <= v_b as fact_b, m.fecha >= v_a as fecha_tras_a, m.fecha >= v_b as fecha_tras_b
       from public.inv_movimientos m join prods pr on pr.producto_id = m.producto_id left join mom on mom.producto_id = m.producto_id
      where v_a is not null and m.location_id = p_local and m.estado in ('vigente', 'a_confirmar')),
   flu as (                   -- entre A y B: compras y NC vigentes suman; «a confirmar» aparte; otro tipo vigente = sin regla
@@ -389,7 +425,10 @@ begin
            count(*) filter (where m.tras_a and m.antes_b and m.estado = 'vigente' and m.tipo = 'compra' and not m.con_hora) as sin_confirmar,
            -- 336: la foto es un tope. Si el conteo cae entre la factura y la foto, la mercadería pudo estar ya contada: se dice
            coalesce(sum(m.cantidad) filter (where m.tras_a and m.antes_b and m.fact_a and m.con_hora and m.estado = 'vigente' and m.tipo = 'compra'), 0) as duda_a,
-           coalesce(sum(m.cantidad) filter (where m.tras_a and not m.antes_b and m.fact_b and m.con_hora and m.estado = 'vigente' and m.tipo = 'compra'), 0) as duda_b
+           coalesce(sum(m.cantidad) filter (where m.tras_a and not m.antes_b and m.fact_b and m.con_hora and m.estado = 'vigente' and m.tipo = 'compra'), 0) as duda_b,
+           -- 336: al revés, la factura es de después del conteo y la foto de antes: la compra cambió de período
+           coalesce(sum(m.cantidad) filter (where not m.tras_a and m.fecha_tras_a and m.antes_b and m.con_hora and m.estado = 'vigente' and m.tipo = 'compra'), 0) as movio_a,
+           coalesce(sum(m.cantidad) filter (where m.tras_a and m.antes_b and m.fecha_tras_b and m.con_hora and m.estado = 'vigente' and m.tipo = 'compra'), 0) as movio_b
       from llg m
      group by m.producto_id),
   fil as (
@@ -398,7 +437,8 @@ begin
            coalesce(cardinality(per.areas) = 2, false) as compartido,   -- 304
            case when v_a is not null then round(coalesce(f.neto, 0), 4) end as entro,
            coalesce(f.sin_regla, 0) as sin_regla, coalesce(f.a_confirmar, 0) as a_confirmar,
-           coalesce(f.por_foto, 0) as por_foto, coalesce(f.sin_confirmar, 0) as sin_confirmar, coalesce(f.duda_a, 0) as duda_a, coalesce(f.duda_b, 0) as duda_b,   -- 336
+           coalesce(f.por_foto, 0) as por_foto, coalesce(f.sin_confirmar, 0) as sin_confirmar, coalesce(f.duda_a, 0) as duda_a, coalesce(f.duda_b, 0) as duda_b,
+           coalesce(f.movio_a, 0) as movio_a, coalesce(f.movio_b, 0) as movio_b,   -- 336
            case when nue.producto_id is null then ta.faltan else coalesce(ta.faltan, '[]'::jsonb) || nue.faltan end as faltan_a, tb.faltan as faltan_b, ta.lugares as lugares_a, tb.lugares as lugares_b,
            coalesce(tb.sin_lugar, false) as sin_lugar_b, coalesce(ta.sin_lugar, false) and nue.producto_id is null as sin_lugar_a,   -- 302 · 304
            (select array_agg(distinct x order by x) from unnest(coalesce(ta.areas, '{}') || coalesce(tb.areas, '{}')) x
@@ -485,6 +525,7 @@ begin
                        'compras_a_confirmar', f.a_confirmar, 'sin_regla', f.sin_regla,
                        'llego_por_foto', f.por_foto, 'llego_sin_confirmar', f.sin_confirmar,   -- 336
                        'duda_desde', trim_scale(f.duda_a), 'duda_hasta', trim_scale(f.duda_b),   -- 336
+                       'movio_desde', trim_scale(f.movio_a), 'movio_hasta', trim_scale(f.movio_b),   -- 336
                        'otras_areas', to_jsonb(coalesce(f.otras_areas, '{}'::text[])), 'compartido', f.compartido)   -- 304
                      order by abs(f.colones) desc nulls last, f.motivo = 'ok' desc, lower(f.nombre), f.id)
                 from fil2 f), '[]'::jsonb))

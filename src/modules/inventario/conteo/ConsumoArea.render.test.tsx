@@ -36,7 +36,7 @@ describe('ConsumoArea', () => {
   it('336: dice cómo se sabe cuándo llegó y lo que pudo estar ya contado; una base sin la 336 no dice nada', async () => {
     H.consumoLeer.mockResolvedValue({ ok: true, data: { ...RESP, productos: parsearConsumo({ productos: [
       fila({ llego_por_foto: 1, llego_sin_confirmar: 0, duda_desde: 2 }), fila({ producto_id: 'p2', llego_por_foto: 1, llego_sin_confirmar: 2, duda_hasta: 3 }),
-      fila({ producto_id: 'p3', llego_sin_confirmar: 1 }), fila({ producto_id: 'p4' })] }).productos } })
+      fila({ producto_id: 'p3', llego_sin_confirmar: 1, movio_desde: 4, movio_hasta: 5 }), fila({ producto_id: 'p4' })] }).productos } })
     render(<ConsumoArea local="local-ficticio" area="barra" />)
     const t = (id: string) => screen.getByTestId(`consumo-${id}`)
     await screen.findByTestId('consumo-p1')
@@ -45,18 +45,21 @@ describe('ConsumoArea', () => {
     expect(within(t('p2')).getByTestId('consumo-llegada').textContent).toBe('llegada: 1 por la foto, 2 sin confirmar')
     expect(t('p2').textContent).toMatch(/no se sumó 3: la foto es de después del conteo/)
     expect(within(t('p3')).getByTestId('consumo-llegada').textContent).toBe('llegada sin confirmar')
+    expect(t('p3').textContent).toMatch(/se sumó 5 con factura del .* o después: la foto es de antes de contar/)
+    expect(t('p3').textContent).toMatch(/no se sumó 4 con factura del .* ya estaba/)
     expect(within(t('p4')).queryByTestId('consumo-llegada')).toBeNull()
   })
-  it('336: si llegaron fotos nuevas, lee de nuevo solo; si no se pudo, queda lo leído y sin error', async () => {
+  it('336: si llegaron fotos nuevas, lee de nuevo solo; si no se pudo, queda lo leído y lo avisa', async () => {
     H.consumoLeer.mockResolvedValue({ ok: true, data: RESP })
     L.sincronizarLlegadas.mockResolvedValueOnce({ ok: true, data: { cambios: 4 } })
     render(<ConsumoArea local="local-ficticio" area="barra" />)
     await waitFor(() => expect(H.consumoLeer).toHaveBeenCalledTimes(2))
     expect(L.sincronizarLlegadas).toHaveBeenCalledWith('local-ficticio')
     cleanup(); H.consumoLeer.mockClear()
-    L.sincronizarLlegadas.mockResolvedValueOnce({ ok: false, error: 'x' })
+    L.sincronizarLlegadas.mockResolvedValueOnce({ ok: false, error: 'falta revisar' })
     render(<ConsumoArea local="local-ficticio" area="barra" />)
     await screen.findByTestId('consumo-p1')
+    expect((await screen.findByTestId('consumo-falta-llegada')).textContent).toBe('falta revisar')
     expect(H.consumoLeer).toHaveBeenCalledTimes(1)
   })
   it('muestra había, entró, quedó, se gastó y colones; «Debió gastarse» es «—» y nunca 0', async () => {

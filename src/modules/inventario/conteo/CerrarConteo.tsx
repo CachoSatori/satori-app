@@ -1,7 +1,7 @@
 // Cierre del conteo por el jefe del área, en la tablet (mig 307). «Terminé: revisar y cerrar» muestra en UNA lista lo que falta y se
 // contesta ahí, sin abrir lugar por lugar; después elige su nombre y confirma: completo o a medias. Si no falta nada, va derecho a
 // confirmar. Sin señal no se cierra (la base tiene que tener todo), pero se puede contestar: queda guardado y sale solo.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { NOMBRE_AREA, VACIO, conNuevoValor, fechaLarga, type Area, type LugarConteo, type ValorLinea } from './conteoLogica'
 import { TOPE_DE_UNA, claveDistinto, claveFila, claveMarca, cerrado, confirmadosDe, faltaEn, faltaSinFila, filasDe, motivoFila, textoPlazo, ultimoDia, quedaCompleto, textoCierre, textoCorreo, textoDistinto, textoLugar, textoReabierto, pendientesDe, separarBorradores, textoAparte, valeAlCerrar, type Cierre, type LugarCierre, type LugarParaCerrar, type NoEntro, type SinMandar, type VerCierre } from './cierreLogica'
@@ -11,7 +11,7 @@ import { NumeroEnLista } from './NumeroEnLista'
 import { REVISAR_Y_CERRAR } from './PorCerrar'
 import { useFrenoToques } from './frenoToques'
 import { useListaQuieta } from './useListaQuieta'
-import { useMismoPunto } from './useMismoPunto'
+import { useMismoPunto, type MismoPunto } from './useMismoPunto'
 
 export interface FuenteCierre {
   /** Sin `fecha`: el conteo actual. */
@@ -23,7 +23,14 @@ export interface FuenteCierre {
 
 const listado = (xs: readonly string[]) => xs.join(', ')
 
-export function CerrarConteo({ area, fecha, del, cadaMs = 30_000, hoy, fuente, empleado, nuevoId, mandar, marcas, onMarcas, lugares, onResponder, onContar, onCerrado, onVolver }: {
+export function CerrarConteo(p: Omit<Parameters<typeof PantallaCerrar>[0], 'punto'>) {
+  const { espera, trasCero, alConfirmar } = useMismoPunto()
+  const punto = useMemo(() => ({ trasCero, alConfirmar }), [trasCero, alConfirmar])
+  return <><PantallaCerrar {...p} punto={punto} />{espera}</>
+}
+
+function PantallaCerrar({ punto, area, fecha, del, cadaMs = 30_000, hoy, fuente, empleado, nuevoId, mandar, marcas, onMarcas, lugares, onResponder, onContar, onCerrado, onVolver }: {
+  punto: MismoPunto
   /** El conteo anterior que quedó sin cerrar; sin ella, el actual. */
   fecha?: string
   /** La fecha que se está cerrando, siempre: a medianoche la base puede pasar a otro conteo con esta pantalla abierta. */
@@ -124,7 +131,8 @@ export function CerrarConteo({ area, fecha, del, cadaMs = 30_000, hoy, fuente, e
     forma: cargando ? 'revisando' : preguntando ? 'confirmar' : tecleando ? 'numero' : `lista:${corridas}` })
   const { lista, hueco } = useListaQuieta(() => setCorridas(n => n + 1))
 
-  const trasCero = useMismoPunto()
+  // «Sí, cerrar» aparece donde estaba «Cerrar»: el mismo dedo no confirma lo que no leyó
+  useLayoutEffect(() => { if (preguntando) punto.alConfirmar() }, [preguntando, punto])
 
   // sin señal: se fija solo si volvió. La lista queda como está; cambia lo que dice y el botón
   const sinSenal = error?.red === true && !cargando
@@ -180,7 +188,7 @@ export function CerrarConteo({ area, fecha, del, cadaMs = 30_000, hoy, fuente, e
     onListo={v => {
       if (v) responder(enTeclado.x!, elProducto.id, v)
       // un 0 no pasa solo al siguiente: tocando siempre en el mismo punto, dejaba en 0 productos que nadie miró
-      if (v?.cantidad === 0) { trasCero(); setTecleando(null) } else alSiguiente()
+      if (v?.cantidad === 0) { punto.trasCero(); setTecleando(null) } else alSiguiente()
     }} onCerrar={() => setTecleando(null)} />
   const pendientes = (i: (typeof items)[number]) => {
     const { x } = i

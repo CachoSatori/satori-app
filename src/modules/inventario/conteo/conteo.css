@@ -435,3 +435,7 @@
 .cnt-cerrar .cnt-sin-responder { border: none; padding: 0; }
 .cnt-motivo { white-space: normal; font-weight: 600; color: var(--c-laca); }
 .cnt-cierre-quedan { margin: 0.5rem 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.95rem; line-height: 1.45; overflow-wrap: anywhere; }
+/* «Esperá un momento», arriba del dedo que sigue tocando el mismo punto. */
+.cnt-espera { position: fixed; z-index: 900; transform: translateX(-50%); pointer-events: none; white-space: nowrap; padding: 0.5rem 0.9rem; border-radius: 99px;
+  background: var(--c-tinta); color: var(--c-fondo); font-size: 0.95rem; font-weight: 600; }
+.cnt-espera:empty { padding: 0; }

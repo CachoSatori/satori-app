@@ -408,6 +408,16 @@ describe('lo que cambia mientras se contesta', () => {
     fireEvent.click(tecla('No hay (0)'), aca)
     expect(screen.getByTestId('respuesta-p0-2').textContent).toMatch(/No hay \(0\)/)
   })
+  it('«Sí, cerrar» aparece donde estaba «Cerrar»: el mismo dedo no confirma', async () => {
+    const s = armar([[2, 1]])
+    const u = await abrir(s); await revisar(u)
+    const aca = { clientX: 100, clientY: 780 }
+    fireEvent.click(await screen.findByRole('button', { name: 'Cerrar a medias' }), aca)
+    for (let i = 0; i < 3; i++) fireEvent.click(await screen.findByRole('button', { name: 'Sí, cerrar a medias' }), aca)
+    expect(s.cerrar).not.toHaveBeenCalled(); expect(screen.getByTestId('espera-punto').textContent).toBe('Esperá un momento')
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, cerrar a medias' }), { clientX: 100, clientY: 600 })
+    await screen.findByTestId('cierre-hecho')
+  })
   it('«Listo» pasa al que sigue del mismo lugar; en el último, vuelve a la lista', async () => {
     const s = armar([[3, 1], [2, 1]])
     const u = await abrir(s); await revisar(u)

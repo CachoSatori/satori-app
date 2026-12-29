@@ -18,7 +18,7 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
   unidad: string
   onTecla: (k: Tecla) => void
   onFraccion: (f: Fraccion) => void
-  /** Sin él no aparece «No hay (0)» (A2: en «+ Sumar» no tiene sentido). */
+  /** Sin él no aparece «No hay (0)» (A2: en «+ Sumar» no tiene sentido); su lugar queda vacío: los otros botones no se corren. */
   onNoHay?: () => void
   onListo: () => void
   onVaciar: () => void
@@ -48,7 +48,7 @@ export function Teclado({ texto, fraccion, conFraccion, intacto = false, unidad,
         ))}
       </div>}
       <div className="cnt-fila-acciones">
-        {onNoHay && <button type="button" className="cnt-accion" onClick={onNoHay}>No hay (0)</button>}
+        {onNoHay ? <button type="button" className="cnt-accion" data-contesta="" onClick={onNoHay}>No hay (0)</button> : <span aria-hidden="true" />}
         <button type="button" className="cnt-accion texto" onClick={onVaciar}>Dejar vacío</button>
         <button type="button" className="cnt-accion primaria" onClick={onListo}>Listo ›</button>
       </div>

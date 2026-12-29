@@ -2,4 +2,4 @@
 // ConteoTecladoFijo.render.test.tsx.
 import { FRENO } from './frenoToques'
 
-Object.assign(FRENO, { asentar: 0, doble: 0, pausa: 0 })
+Object.assign(FRENO, { asentar: 0, doble: 0, pausa: 0, gesto: 0, cero: 0 })

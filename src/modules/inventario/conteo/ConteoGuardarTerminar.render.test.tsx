@@ -231,6 +231,7 @@ describe('B2 · dentro del lugar un solo botón: «Guardar y seguir → <siguien
     await entrar(us)
     await teclear(us, '40')
     await us.click(screen.getByRole('button', { name: 'Listo ›' }))
+    await us.click(await screen.findByRole('button', { name: /Muy distinto: mirar/ }))
     await us.click(await screen.findByRole('button', { name: 'Corregir' }))
     await guardar(us)
     expect(screen.getByText(/para revisar/)).toBeTruthy()

@@ -6,11 +6,12 @@
 //   302 (dueño, 21-dic): cada producto sin número ofrece «No hay (0)» y «No está en este lugar», y al guardar o terminar la
 //   app lista los que faltan y pide elegir uno por uno. Solo si la base lo acepta (`acepta_no_esta` en el catálogo).
 // Lo que cambia entre aparato y sesión entra por `FuenteConteo` (catálogo, «la vez pasada», enviar, cola).
-// «Muy distinto a la vez pasada» lo decide el servidor (mig 247): con señal se pregunta al confirmar cada valor; sin
-// señal, el envío sale y lo que el servidor devuelva «a confirmar» se pregunta acá arriba, sin perderse.
+// «Muy distinto a la vez pasada» lo decide el servidor (mig 247): se le pregunta de fondo por cada número («Listo» no espera) y,
+// si lo es, la fila dice «Muy distinto: mirar»; sin confirmarlo no se guarda. Sin señal, el envío sale y lo que el servidor
+// devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
@@ -23,7 +24,7 @@ import {
   type AlmacenCola, type AvisoDescarte, type ItemCola, type ModoConteo, type ResultadoEnvio,
 } from './colaConteo'
 import {
-  borrarBorrador, guardarBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
+  borrarBorrador, guardarBorrador, marcarDistintoEnBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
   leerDescartes, leerTerminada,
 } from './almacenAparato'
 import { Teclado } from './Teclado'
@@ -33,6 +34,9 @@ import type { Agregado, ProductoAgregable } from '../../../shared/api/invConteo'
 import { CerrarConteo, EstadoCierreArea, NumerosQueNoEntraron, type FuenteCierre } from './CerrarConteo'
 import { cerrado, noEntraron, sinMandar, type SinMandar } from './cierreLogica'
 import { useCierre } from './useCierre'
+import { conDistintos, esDistinto, sinMarcas, type Consulta, type Distintos } from './distintos'
+import { useAlLado } from './useAlLado'
+import { NoEsta } from './NoEsta'
 import './conteo.css'
 
 type R<T> = { ok: true; data: T } | { ok: false; error: string; red?: boolean }
@@ -45,7 +49,7 @@ export interface FuenteConteo {
   catalogo: (area: Area, local?: string) => Promise<R<CatalogoConteo>>
   /** «La vez pasada» SOLO si el valor cae fuera de la banda (la decide el servidor; el aparato no la recibe). */
   vezPasada: (lugar: string, producto: string, valor: number) => Promise<R<{ fuera: boolean; fecha: string | null; cantidad: number | null }>>
-  /** Cuánto se espera la respuesta de «la vez pasada» antes de seguir sin ella (ms). Sin respuesta, lo revisa el envío. */
+  /** Cuánto espera «Guardar» las respuestas de «la vez pasada» que faltan (ms). «Listo» no espera. Sin respuesta, lo revisa el envío. */
   esperaVezMs?: number
   enviar: (item: ItemCola) => Promise<ResultadoEnvio>
   almacen: AlmacenCola
@@ -191,6 +195,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const rechazados = cola.filter(i => i.estado === 'rechazado')
   const aConfirmar = cola.filter(i => i.estado === 'confirmar')
   const lugar = catalogo?.lugares.find(l => l.id === lugarId) ?? null
+  const alLado = useAlLado(fuente.modo === 'aparato')
+  /** Consultas de «muy distinto» sin contestar, de todos los lugares: si se sale de uno y se vuelve, la respuesta igual llega a su fila. */
+  const consultas = useRef(new Set<Consulta>())
   const nombreEmpleado = catalogo?.empleados.find(e => e.id === empleado)?.nombre ?? null
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
   // 307: donde hay cierre del jefe, lo que traba el área es el CIERRE (de la base, para todos los aparatos), no «terminada»
@@ -212,7 +219,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     ...cola.filter(i => i.envio.lugar_id === l && i.fecha_catalogo === fecha && i.local === catalogo?.local
       && (soloCola ? i.estado === 'pendiente' : i.estado !== 'rechazado')).map(i => respuestasDe(i.envio)),
   ]
-  const borradorDe = (l: LugarConteo) => (catalogo ? leerBorradorVigente(fuente.modo, catalogo.local, l, catalogo.fecha_conteo) : null)
+  const borradorDe = (l: LugarConteo) => {
+    const b = catalogo ? leerBorradorVigente(fuente.modo, catalogo.local, l, catalogo.fecha_conteo) : null
+    return b && l.envio?.reconteo ? { ...b, valores: sinMarcas(b.valores) } : b      // en un reconteo, ni «Terminar» da la pista
+  }
   // 254: aprobado y sin reconteo pedido = cerrado (la base rechazaría un envío nuevo). B3: área terminada en este
   // aparato = solo se entra a lo que el encargado mandó a volver a contar.
   // 302 · ronda 3: también a un lugar que en la base quedó a medias (un reconteo que se mandó por partes, o un producto que
@@ -330,7 +340,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const mandarCorreo = async (id: string) => { if (fuente.cierre) { await fuente.cierre.correo(id); await leerCierre() } }
 
   return (
-    <div className="cnt est" {...toquesPantalla}>
+    <div className={`cnt est${alLado && empleado && lugar ? ' cnt-ancho' : ''}`} {...toquesPantalla}>
       {(pendientes.length > 0 || rechazados.length > 0 || aConfirmar.length > 0 || descartes.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
           {descartes.map(d => (
@@ -483,7 +493,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
         </section>
       ) : (
-        <PantallaLugar key={lugar.id} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
+        <PantallaLugar key={lugar.id} consultas={consultas} fuente={fuente} catalogo={catalogo} lugar={lugar} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           enCamino={enCamino(lugar.id, catalogo.fecha_conteo)} borrador={borradorDe(lugar)?.valores ?? null}
           proximo={catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(sePuedeEntrar) ?? null}
@@ -567,7 +577,8 @@ function ConfirmarTerminar({ conCierre, area, lugares, frenos, onSi, onVolver, o
       )}
       {frenos.map(f => <Aviso key={f} tipo="error" titulo={f} />)}
       <p className="cnt-nota">{conCierre ? 'Después, el jefe del área lo revisa y toca «Cerrar conteo».' : 'Después, para corregir algo, el encargado tiene que pedir «Volver a contar».'}</p>
-      <div className="cnt-pie">
+      <div className="cnt-pie cnt-pie-fijo" data-testid="pie-terminar">
+        {porResponder.length > 0 && <CuantosFaltan n={porResponder.reduce((n, x) => n + x.faltan.length, 0)} />}
         <button type="button" className="cnt-accion primaria" disabled={porResponder.length > 0} onClick={onSi}>Sí, terminé</button>
         {porResponder.length > 0 && <button type="button" className="cnt-accion" onClick={onAMedias}>Todavía no: guardar a medias</button>}
         <button type="button" className="cnt-accion" onClick={onVolver}>Volver</button>
@@ -576,13 +587,16 @@ function ConfirmarTerminar({ conCierre, area, lugares, frenos, onSi, onVolver, o
   )
 }
 
+/** Al lado de «guardar a medias», siempre a la vista: cuántos productos quedan sin responder. */
+const CuantosFaltan = ({ n }: { n: number }) => <span className="cnt-faltan cnt-cuantos" data-testid="cuantos-faltan">{n === 1 ? 'Falta 1 producto' : `Faltan ${n} productos`}</span>
+
 /** 302 · los dos toques de un producto sin número. Ninguno viene marcado; se marca el elegido. */
-function Salidas({ p, valor, onResponder }: { p: ProductoConteo; valor: ValorLinea; onResponder: (producto: string, v: ValorLinea) => void }) {
+function Salidas({ p, lugar, valor, onAbrir, onResponder }: { p: ProductoConteo; lugar: string; valor: ValorLinea; onAbrir?: () => void; onResponder: (producto: string, v: ValorLinea) => void }) {
   // quedan en su lugar después de contestar: un doble toque repite la MISMA respuesta, nunca contesta el producto de abajo
   return (
     <>
       <button type="button" className="cnt-salida" aria-pressed={valor.cantidad === 0} aria-label={`No hay (0): ${p.nombre}`} data-testid={`no-hay-${p.id}`} onClick={() => onResponder(p.id, NO_HAY)}>No hay (0)</button>
-      <button type="button" className="cnt-salida" aria-pressed={valor.no_esta === true} aria-label={`No está en este lugar: ${p.nombre}`} data-testid={`no-esta-${p.id}`} onClick={() => onResponder(p.id, NO_ESTA)}>No está en este lugar</button>
+      <NoEsta key={p.id} p={p} lugar={lugar} puesto={valor.no_esta === true} className="cnt-salida" etiqueta={`No está en este lugar: ${p.nombre}`} testid={`no-esta-${p.id}`} onAbrir={onAbrir} onSi={() => onResponder(p.id, NO_ESTA)} />
     </>
   )
 }
@@ -613,7 +627,7 @@ function SinResponder({ lugar, productos, valores, onResponder, onNumero }: {
             </span>
             <span className="cnt-salidas">
               <button type="button" className="cnt-salida" aria-label={`Poner número: ${p.nombre}`} onClick={() => onNumero(p.id)}>Poner número</button>
-              <Salidas p={p} valor={v} onResponder={onResponder} />
+              <Salidas p={p} lugar={lugar} valor={v} onResponder={onResponder} />
             </span>
           </li>
           )
@@ -700,11 +714,8 @@ function ConfirmarFuera({ item, lugar, onConfirmar, onDejar }: {
   )
 }
 
-type Pregunta =
-  | { tipo: 'revisando'; producto: ProductoConteo; valor: ValorLinea }
-  | { tipo: 'gramos'; producto: ProductoConteo; valor: ValorLinea }
-  | { tipo: 'paquete'; producto: ProductoConteo; valor: ValorLinea }   // 287
-  | { tipo: 'fuera'; producto: ProductoConteo; valor: ValorLinea; vez: { fecha: string | null; cantidad: number | null } | 'sin' }
+/** gramos · paquete (287) · fuera («muy distinto»: la vez pasada sale de `distintos`) */
+interface Pregunta { tipo: 'gramos' | 'paquete' | 'fuera'; producto: ProductoConteo; valor: ValorLinea }
 
 /** 256: el reconteo de un lugar ya aprobado entra solo completo; a medias queda en el aparato (el aprobado sigue valiendo). */
 /** 265: sin señal no se agrega (la base lo tiene que ver): se cuenta cuando vuelva. */
@@ -715,7 +726,8 @@ export const NO_SE_GUARDO_EN_APARATO = 'No se pudo guardar en este aparato (memo
 
 export const RECONTEO_A_MEDIAS = 'Guardado en este aparato, sin enviar: un reconteo se manda completo con «Terminar conteo». Hasta entonces sigue valiendo el conteo aprobado.'
 
-function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
+function PantallaLugar({ consultas, fuente, catalogo, lugar, empleado, nuevoId, ahora, enCamino, borrador, proximo, abrirEn, onVolver, onGuardar, onAgregado }: {
+  consultas: RefObject<Set<Consulta>>
   fuente: FuenteConteo; catalogo: CatalogoConteo; lugar: LugarConteo; empleado: string
   nuevoId: () => string; ahora: () => Date
   enCamino: Respuesta[][]; borrador: Readonly<Record<string, ValorLinea>> | null; proximo: LugarConteo | null; abrirEn: string | null
@@ -726,7 +738,13 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   // 256: recontar un lugar APROBADO (el encargado pidió reconteo): la base solo acepta el completo
   const reconteoDeAprobado = !!lugar.envio?.aprobado && !!lugar.envio.reconteo
   // 267 · B1: lo ya guardado hoy (base + lo que este aparato mandó y todavía no está en la lista) + lo tecleado acá.
-  const [valores, setValores] = useState<Record<string, ValorLinea>>(() => valoresIniciales(lugar, borrador, enCamino))
+  const [anotados, setValores] = useState<Record<string, ValorLinea>>(() => valoresIniciales(lugar, borrador, enCamino))
+  /** Lo que la base contestó de fondo que es muy distinto. La marca sale de comparar, no se escribe sobre lo tecleado. */
+  const [distintos, setDistintos] = useState<Distintos>({})
+  // Reconteo pedido (también si el pedido llega con el lugar abierto): se cuenta sin pistas. No se pregunta, no se marca ni se
+  // muestra «la vez pasada»; lo revisa el envío.
+  const sinPistas = !!lugar.envio?.reconteo
+  const valores = useMemo(() => (sinPistas ? sinMarcas(anotados) : conDistintos(anotados, distintos)), [anotados, distintos, sinPistas])
   // 267 · A1: lo TOCADO en este aparato desde el último «Guardar». Solo eso va al borrador y al envío: lo que vino de la
   // base no se vuelve a mandar (si otro aparato lo corrige, 12 → 3, este no lo pisa con su 12 viejo).
   const [tocados, setTocados] = useState<ReadonlySet<string>>(() =>
@@ -742,7 +760,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     return p ? alAbrir(p, valores[p.id]) : null
   })
   const activo = teclado?.producto ?? null
-  const [pregunta, setPregunta] = useState<Pregunta | null>(null)
+  const [preguntaDe, setPregunta] = useState<Pregunta | null>(null)
+  const pregunta = sinPistas && preguntaDe?.tipo === 'fuera' ? null : preguntaDe
   const [aviso, setAviso] = useState<{ texto: string; productos: string[] } | null>(null)
   const [enviando, setEnviando] = useState(false)
   // 302: la lista «falta responder» que se abre al tocar «Guardar y seguir»
@@ -750,11 +769,13 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const [preguntando, setPreguntando] = useState<ReadonlySet<string> | null>(null)
   const faltan = aceptaNoEsta ? sinResponder(lugar, valores) : []
   const [sinGuardar] = useState(() => !hayStorage())
-  /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
-  const revision = useRef(0)
-  /** Turno de «Guardar y seguir» mientras revisa lo tecleado: otro toque o salir del lugar lo anula (no guarda dos veces). */
-  const guardado = useRef(0)
-  useEffect(() => () => { guardado.current++ }, [])
+  /** La última consulta de cada producto (el mismo número no se repite) y las consultas que «Guardar» todavía espera (cada una, hasta `esperaVezMs`). */
+  const preguntado = useRef(new Map<string, Consulta>())
+  const enVuelo = useRef(new Set<Promise<void>>())
+  /** «Guardar» esperando esas respuestas. Tocar otra fila, contestar algo o salir del lugar lo anula. `listo`: ya se puede guardar. */
+  const [porGuardar, setPorGuardar] = useState<{ aMedias: boolean; listo: boolean } | null>(null)
+  const abierta = useRef(false)
+  useEffect(() => { abierta.current = true; return () => { abierta.current = false } }, [])
   // Buscador (14-dic): por si un producto quedó mal ordenado en la estantería. Abierto, la hoja del teclado propio se
   // oculta (en el celular el teclado del sistema la taparía igual); al elegir un resultado se cierra y vuelve la lista.
   const [buscando, setBuscando] = useState(false)
@@ -767,10 +788,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   }, [valores, tocados, fuente.modo, fuente.local, lugar.id, fecha, empleado])
 
   const producto = useMemo(() => lugar.productos.find(p => p.id === activo) ?? null, [lugar, activo])
-  // Mientras revisa, el teclado NO se va (si se va, la lista queda bajo el dedo y el toque siguiente abre otro producto):
-  // queda igual, con el producto y el número que se revisan, y sin recibir toques.
-  const revisando = pregunta?.tipo === 'revisando'
-  const enTeclado = pregunta && !revisando ? null : producto
+  // Mientras «Guardar» revisa, el teclado NO se va (si se va, la lista queda bajo el dedo y el toque siguiente abre otro
+  // producto): queda igual, con el producto y el número que se ven, y sin recibir toques.
+  const revisando = porGuardar !== null
+  const enTeclado = pregunta ? null : producto
   const { apurado, toques } = useFrenoToques({
     revisando, producto: activo,
     // 302 · ronda 3: la lista «falta responder» es otra pantalla (al abrirla y al volver de ella con «Poner número», se asienta)
@@ -796,16 +817,26 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     window.addEventListener('resize', medir)
     return () => { ro?.disconnect(); window.removeEventListener('resize', medir) }
   }, [])
-  // el producto activo queda a la vista, arriba de la hoja (scroll-margin-bottom = --cnt-hoja-alto)
+  // lado a lado: al abrir el lugar se arranca desde arriba, con los avisos (p. ej. números «a confirmar» del lugar anterior) a la vista
+  const alLado = useAlLado(fuente.modo === 'aparato')
+  useEffect(() => { if (alLado) window.scrollTo(0, 0) }, [alLado])
+  // el producto activo queda a la vista: arriba de la hoja (scroll-margin-bottom = --cnt-hoja-alto) o, lado a lado, con los dos que siguen
   useEffect(() => {
     if (!activo) return
     filas.current.get(activo)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
-  }, [activo, altoHoja, saltar])
+  }, [activo, altoHoja, saltar, preguntando])      // también al volver de «falta responder»
 
   const abrir = (p: ProductoConteo, sumando = false) => {
-    revision.current++
+    if (producto && teclado?.tecleado) consultar(producto, valores[producto.id] ?? VACIO)      // se fue sin «Listo»: también se pregunta
+    setPorGuardar(null)
     setPregunta(null)
     setTeclado(alAbrir(p, valores[p.id], sumando))
+  }
+  /** Tocar una fila: abre el teclado; si dice «Muy distinto: mirar», abre esa pregunta («Corregir» lleva al teclado). */
+  const mirar = (p: ProductoConteo) => {
+    abrir(p)
+    const v = valores[p.id] ?? VACIO
+    if (pendienteDe(v, p) === 'fuera') setPregunta({ tipo: 'fuera', producto: p, valor: v })
   }
   const siguiente = (desde: string) => {
     const i = lugar.productos.findIndex(p => p.id === desde)
@@ -829,7 +860,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     else { setAgregarAbierto(false); setErrorAgregar(r.red ? SIN_SENAL_AGREGAR : r.error) }
   }
   /** Tocar un resultado = tocarlo en la lista (mismo `abrir`); se cierra el buscador y la lista completa lo muestra. */
-  const elegir = (p: ProductoConteo) => { abrir(p); cerrarBusqueda(); setSaltar(n => n + 1) }
+  const elegir = (p: ProductoConteo) => { mirar(p); cerrarBusqueda(); setSaltar(n => n + 1) }
   const hayBusqueda = buscando && buscado.trim() !== ''
   const resultados = hayBusqueda ? buscarEnLugar(lugar, buscado) : lugar.productos
   const enOtros = hayBusqueda ? buscarEnOtros(catalogo, lugar.id, buscado) : []
@@ -843,7 +874,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const responderAca = (id: string, v: ValorLinea) => {
     const p = lugar.productos.find(x => x.id === id)
     if (!p) return
-    revision.current++
+    setPorGuardar(null)
     setPregunta(null)
     if (id === activo) setTeclado(alAbrir(p, v))
     // no pasa al siguiente ni desplaza la lista: el dedo sigue sobre el mismo producto (un doble toque no contesta otro)
@@ -866,36 +897,52 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
   const candidatos = agregarAbierto && agregables ? candidatosAgregar(agregables, lugar, buscado) : []
 
   /**
-   * Revisa una línea recién tecleada: «¿Son gramos?» y después le pregunta al servidor si es muy distinta a la vez
-   * pasada. Sin respuesta a tiempo (sin señal), sigue: el envío sale igual y el servidor la devuelve «a confirmar».
+   * Le pregunta a la base, sin frenar a nadie, si ese número es muy distinto a la vez pasada. Una vez por número; sin señal no
+   * queda como preguntado. Si contesta que sí, la fila lo dice. Si para entonces se salió del lugar, queda en el borrador.
+   */
+  const consultar = (p: ProductoConteo, v: ValorLinea) => {
+    const cantidad = v.cantidad
+    if (sinPistas || cantidad === null || v.fuera_confirmado || pendienteDe(v, p) !== null || preguntado.current.get(p.id)?.cantidad === cantidad) return
+    const c: Consulta = { lugar: lugar.id, fecha, producto: p.id, cantidad, respuesta: fuente.vezPasada(lugar.id, p.id, cantidad).catch(() => ({ ok: false as const })) }
+    consultas.current.add(c)
+    void c.respuesta.then(() => { consultas.current.delete(c) })
+    atender(c)
+  }
+  /** Espera la respuesta de una consulta. Solo vale la del ÚLTIMO número que se preguntó de ese producto: una vieja no pisa a la nueva. */
+  const atender = (c: Consulta) => {
+    preguntado.current.set(c.producto, c)
+    let tope = 0
+    const demasiado = new Promise<void>(ya => { tope = window.setTimeout(ya, fuente.esperaVezMs ?? 2500) })
+    const llego = c.respuesta.then(r => {
+      const fuera = r.ok && r.data.fuera
+      if (!abierta.current) { if (fuera) marcarDistintoEnBorrador(fuente.modo, fuente.local, c.lugar, c.fecha, c.producto, c.cantidad); return }
+      const ultima = preguntado.current.get(c.producto)
+      if (!r.ok) { if (ultima === c) preguntado.current.delete(c.producto); return }      // sin señal: ese número se puede volver a preguntar
+      if (fuera && ultima?.cantidad === c.cantidad) setDistintos(ds => ({ ...ds, [c.producto]: { cantidad: c.cantidad, fecha: r.data.fecha, vez: r.data.cantidad } }))
+    })
+    // «Guardar» la espera hasta el tope; si contesta después, la marca llega igual mientras siga en el lugar
+    const espera: Promise<void> = Promise.race([llego, demasiado]).then(() => { window.clearTimeout(tope); enVuelo.current.delete(espera) })
+    enVuelo.current.add(espera)
+  }
+  // Se volvió a entrar antes de que la base contestara: se retoman las consultas de lo tecleado acá que sigue siendo ese número
+  const retomar = useRef(() => {})
+  useEffect(() => { retomar.current = () => {
+    if (sinPistas) return
+    for (const c of consultas.current) if (c.lugar === lugar.id && c.fecha === fecha && tocados.has(c.producto) && valores[c.producto]?.cantidad === c.cantidad) atender(c)
+  } })
+  useEffect(() => { retomar.current() }, [])
+
+  /**
+   * Revisa una línea recién tecleada: «¿Son gramos?» (lo sabe el aparato) se pregunta ya; «muy distinto» se consulta de fondo y
+   * se pasa al siguiente en el momento, haya señal o no.
    */
   const revisar = (p: ProductoConteo, v: ValorLinea, alPasar: () => void = () => siguiente(p.id)) => {
     fijar(p, v)
     const pend = pendienteDe(v, p)
-    if (pend === 'gramos') { setPregunta({ tipo: 'gramos', producto: p, valor: v }); return }
-    if (pend === 'paquete') { setPregunta({ tipo: 'paquete', producto: p, valor: v }); return }
-    if (pend === 'fuera') { setPregunta({ tipo: 'fuera', producto: p, valor: v, vez: 'sin' }); return }
-    if (v.cantidad === null || v.fuera_confirmado || v.fuera) { setPregunta(null); alPasar(); return }
-    const cantidad = v.cantidad
-    if (pregunta) setTeclado(alAbrir(p, v))          // viene de «¿Son gramos?»: el teclado vuelve con el número que se revisa
-    setPregunta({ tipo: 'revisando', producto: p, valor: v })
-    const turno = ++revision.current
-    const seguir = (fuera: { fecha: string | null; cantidad: number | null } | null) => {
-      if (revision.current !== turno) return          // ya respondió, o la persona se fue a otro producto
-      revision.current++
-      if (fuera) {
-        fijar(p, { ...v, fuera: true })
-        setPregunta({ tipo: 'fuera', producto: p, valor: { ...v, fuera: true }, vez: fuera })
-      } else {
-        setPregunta(null)
-        alPasar()
-      }
-    }
-    const espera = window.setTimeout(() => seguir(null), fuente.esperaVezMs ?? 2500)
-    void fuente.vezPasada(lugar.id, p.id, cantidad)
-      .then(r => seguir(r.ok && r.data.fuera ? { fecha: r.data.fecha, cantidad: r.data.cantidad } : null))
-      .catch(() => seguir(null))
-      .finally(() => window.clearTimeout(espera))
+    if (pend) { setPregunta({ tipo: pend, producto: p, valor: v }); return }
+    setPregunta(null)
+    consultar(p, v)
+    alPasar()
   }
 
   /** Una tecla o una fracción: cambia lo que se escribe y deja anotado el número que se ve. */
@@ -911,18 +958,6 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     // («¿Son gramos?», muy distinto…) o si es un reconteo pedido (ahí es la confirmación: cuenta como tocado y se manda).
     const revisa = teclado?.tecleado || lugar.envio?.reconteo || pendienteDe(v, producto) !== null
     if (revisa && resuelto(v)) revisar(producto, v); else siguiente(producto.id)
-  }
-
-  /**
-   * «Guardar y seguir» con algo tecleado sin «Listo»: pasa por las mismas preguntas que «Listo» y después guarda; si aparece
-   * una, se queda en el lugar para responderla.
-   */
-  function guardarYSeguir(aMedias = false) {
-    const turno = ++guardado.current
-    const v = producto && teclado?.tecleado && !pregunta && !preguntando ? valores[producto.id] : undefined
-    if (!producto || !v || v.cantidad === null) { void guardarLugar(aMedias); return }
-    setAviso(null)
-    revisar(producto, v, () => { if (guardado.current === turno) void guardarLugar(aMedias) })
   }
 
   /**
@@ -943,7 +978,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     const pend = lugar.productos.filter(p => pendienteDe(valores[p.id] ?? VACIO, p) !== null)
     if (pend.length > 0) {
       setAviso({ texto: `Hay ${pend.length === 1 ? 'un número' : `${pend.length} números`} para revisar: corregilo o confirmalo.`, productos: pend.map(p => p.id) })
-      abrir(pend[0])
+      setPreguntando(null)
+      mirar(pend[0]); setSaltar(n => n + 1)
       return
     }
     if (Object.keys(soloTocados).length === 0) { await onGuardar(null, irA); return }
@@ -955,7 +991,35 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
     if (!quedo) { setEnviando(false); setAviso({ texto: NO_SE_GUARDO_EN_APARATO, productos: [] }) }
   }
 
+  /**
+   * «Guardar y seguir» con algo tecleado sin «Listo»: pasa por las mismas preguntas que «Listo» y después guarda; si aparece
+   * una, se queda en el lugar para responderla. Acá sí se esperan las respuestas de «muy distinto» que faltan (cada una,
+   * hasta `esperaVezMs` desde que se preguntó): lo que no contestó a tiempo lo revisa el envío.
+   */
+  function guardarYSeguir(aMedias = false) {
+    if (porGuardar) return
+    const v = producto && teclado?.tecleado && !pregunta && !preguntando ? valores[producto.id] : undefined
+    if (producto && v && v.cantidad !== null) {
+      setAviso(null)
+      const pend = pendienteDe(v, producto)
+      if (pend) { setPregunta({ tipo: pend, producto, valor: v }); return }
+      consultar(producto, v)
+    }
+    if (enVuelo.current.size === 0) { void guardarLugar(aMedias); return }
+    const espera = { aMedias, listo: false }
+    setPorGuardar(espera)
+    void Promise.all(enVuelo.current).then(() => setPorGuardar(g => (g === espera ? { ...espera, listo: true } : g)))
+  }
+  // ya contestó (o no va a contestar): se guarda con lo que la pantalla sabe AHORA, no con lo que sabía al tocar «Guardar»
+  const guardarYa = useRef(() => {})
+  useEffect(() => { guardarYa.current = () => { if (porGuardar?.listo) { setPorGuardar(null); void guardarLugar(porGuardar.aMedias) } } })
+  useEffect(() => { if (porGuardar?.listo) void Promise.resolve().then(() => guardarYa.current()) }, [porGuardar])
+
   const marcados = new Set(aviso?.productos ?? [])
+  const deLaPregunta = pregunta ? distintos[pregunta.producto.id] : undefined
+  const vez = pregunta && esDistinto(pregunta.valor, deLaPregunta) ? deLaPregunta : undefined
+  // empezado y con productos sin responder: se puede guardar a medias desde acá, sin pasar por la lista de los que faltan
+  const aMedias = faltan.length > 0 && faltan.length < lugar.productos.length
   if (preguntando) {
     const seguir = proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'
     return (
@@ -966,18 +1030,20 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
         <SinResponder lugar={lugar.nombre} productos={lugar.productos.filter(p => preguntando.has(p.id))} valores={valores}
           onResponder={responderAca} onNumero={id => { const p = lugar.productos.find(x => x.id === id); setPreguntando(null); if (p) { abrir(p); setSaltar(n => n + 1) } }} />
         {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
-        <div className="cnt-pie cnt-terminar">
+        <div className="cnt-pie cnt-terminar cnt-pie-fijo" data-testid="pie-responder">
+          {faltan.length > 0 && <CuantosFaltan n={faltan.length} />}
           {faltan.length === 0
-            ? <button type="button" className="cnt-accion primaria" disabled={enviando} data-testid="guardar-seguir" onClick={() => guardarYSeguir()}>{seguir}</button>
-            : <button type="button" className="cnt-accion" disabled={enviando} data-testid="guardar-a-medias" onClick={() => guardarYSeguir(true)}>Todavía no terminé: guardar a medias</button>}
+            ? <button type="button" className="cnt-accion primaria" disabled={enviando || revisando} data-testid="guardar-seguir" onClick={() => guardarYSeguir()}>{seguir}</button>
+            : <button type="button" className="cnt-accion" disabled={enviando || revisando} data-testid="guardar-a-medias" onClick={() => guardarYSeguir(true)}>Todavía no terminé: guardar a medias</button>}
           <button type="button" className="cnt-accion texto" onClick={() => setPreguntando(null)}>Volver al lugar</button>
         </div>
       </section>
     )
   }
   return (
-    <section className="cnt-paso cnt-lugar-pantalla" data-testid="pantalla-lugar" data-apurado={apurado || undefined} {...toques}
-      style={{ paddingBottom: buscando ? '1rem' : altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
+    <section className={`cnt-paso cnt-lugar-pantalla${alLado ? ' cnt-al-lado' : ''}`} data-testid="pantalla-lugar" data-apurado={apurado || undefined} {...toques}
+      style={{ paddingBottom: buscando || alLado ? '1rem' : altoHoja, ['--cnt-hoja-alto' as string]: `${altoHoja}px` } as CSSProperties}>
+      <div className="cnt-lugar-lista">
       <header className="cnt-encabezado">
         <button type="button" className="cnt-link" onClick={onVolver}>‹ Lugares</button>
         <div>
@@ -1004,7 +1070,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             <button type="button" className="cnt-accion texto" onClick={cerrarBusqueda}>Cerrar</button>
           </>
         ) : (
-          <button type="button" className="cnt-buscar-abrir" onClick={() => setBuscando(true)}>
+          <button type="button" className="cnt-buscar-abrir" onClick={() => { setPorGuardar(null); setBuscando(true) }}>
             <span aria-hidden="true">🔍</span> Buscar producto
           </button>
         )}
@@ -1023,10 +1089,10 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
             <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
               <button type="button" data-testid={`prod-${p.id}`}
                 className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
-                onClick={() => { if (buscando) elegir(p); else abrir(p) }}>
+                onClick={() => { if (buscando) elegir(p); else mirar(p) }}>
                 <span className="cnt-producto-nombre">{p.nombre}</span>
                 <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{v.no_esta ? '· cambiar' : unidadTexto(p)}</small></span>
-                {pend && <span className="cnt-revisar">Revisar</span>}
+                {pend && <span className="cnt-revisar">{pend === 'fuera' ? 'Muy distinto: mirar' : 'Revisar'}</span>}
               </button>
               {puedeSumar && !buscando && v.cantidad !== null && (
                 <button type="button" className="cnt-sumar" data-testid={`sumar-${p.id}`} aria-label={`Sumar a ${p.nombre}`}
@@ -1034,7 +1100,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
               )}
               {aceptaNoEsta && !buscando && (v.cantidad === null || v.cantidad === 0) && (
                 <span className="cnt-salidas">
-                  <Salidas p={p} valor={v} onResponder={responderAca} />
+                  <Salidas p={p} lugar={lugar.nombre} valor={v} onAbrir={() => setPorGuardar(null)} onResponder={responderAca} />
                 </span>
               )}
             </li>
@@ -1080,10 +1146,14 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
         </div>
       )}
 
+      </div>
       {/* Hoja fija abajo (fix celular): teclado, preguntas y «Guardar y seguir» siempre a la vista. La lista
-          lleva abajo el espacio que tapa la hoja y el producto activo se desplaza a la vista. */}
+          lleva abajo el espacio que tapa la hoja y el producto activo se desplaza a la vista. En la tablet horizontal
+          (`cnt-al-lado`) va a la derecha de la lista y no tapa nada. */}
       <div className="cnt-hoja" ref={hojaRef} data-testid="hoja-conteo" hidden={buscando}>
         <div className="cnt-hoja-cuerpo">
+          {/* alto fijo lado a lado: con cualquier producto, pregunta o modo, los botones quedan en el mismo píxel */}
+          <div className="cnt-hoja-medio">
           {pregunta?.tipo === 'gramos' && (
             <div className="cnt-pregunta" role="dialog" aria-label="¿Son gramos?">
               <p><strong>¿Son gramos?</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} g de {pregunta.producto.nombre}. Este producto se cuenta en gramos.</p>
@@ -1112,8 +1182,8 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
           {pregunta?.tipo === 'fuera' && (
             <div className="cnt-pregunta" role="dialog" aria-label="Muy distinto">
               <p><strong>Muy distinto a la vez pasada.</strong> Anotaste {numeroTexto(pregunta.valor.cantidad)} {pregunta.producto.unidad} de {pregunta.producto.nombre}.</p>
-              {pregunta.vez !== 'sin' && pregunta.vez.cantidad !== null
-                  ? <p data-testid="vez-pasada">La vez pasada{pregunta.vez.fecha ? ` (${fechaLarga(pregunta.vez.fecha)})` : ''}: <strong>{numeroTexto(pregunta.vez.cantidad)} {pregunta.producto.unidad}</strong></p>
+              {vez && vez.vez !== null
+                  ? <p data-testid="vez-pasada">La vez pasada{vez.fecha ? ` (${fechaLarga(vez.fecha)})` : ''}: <strong>{numeroTexto(vez.vez)} {pregunta.producto.unidad}</strong></p>
                   : null}
               <div className="cnt-pie">
                 <button type="button" className="cnt-accion" onClick={() => abrir(pregunta.producto)}>Corregir</button>
@@ -1126,6 +1196,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
 
           {enTeclado && teclado && (
             <div className="cnt-teclado-caja" data-testid="teclado-caja" aria-busy={revisando}>
+              <div className={`cnt-teclado-cabeza${teclado.sumando ? ' sumando' : ''}`}>
               <div className="cnt-teclado-titulo">
                 <div className="cnt-teclado-producto">{enTeclado.nombre}{teclado.sumando && ' · sumar'}</div>
                 <span className="cnt-teclado-estado" role="status">{revisando ? 'Revisando…' : apurado ? 'Muy rápido: tecleá de nuevo' : ''}</span>
@@ -1136,6 +1207,7 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                     {valorTexto(numeroQueSeVe(teclado, enTeclado))}</strong> <small>{enTeclado.unidad}</small>
                 </p>
               )}
+              </div>
               <Teclado texto={teclado.texto} fraccion={teclado.fraccion} conFraccion={admiteFraccion(enTeclado)} unidad={unidadTexto(enTeclado)}
                 intacto={teclado.cargado && !teclado.tecleado && !revisando}
                 onTecla={k => escribir(enTeclado, conTecla(teclado, k))} onFraccion={f => escribir(enTeclado, conFraccion(teclado, f))}
@@ -1143,12 +1215,20 @@ function PantallaLugar({ fuente, catalogo, lugar, empleado, nuevoId, ahora, enCa
                 onNoHay={teclado.sumando ? undefined : () => { setTeclado(alAbrir(enTeclado, NO_HAY)); revisar(enTeclado, conNuevoValor(valores[enTeclado.id] ?? VACIO, NO_HAY)) }}
                 onVaciar={() => { setTeclado(alAbrir(enTeclado, VACIO)); fijar(enTeclado, VACIO) }}
                 onListo={listo} />
+              {/* lado a lado, las dos salidas van acá y no en la fila: así nunca aparecen debajo del dedo que la tocó */}
+              {alLado && aceptaNoEsta && (
+                <NoEsta key={enTeclado.id} p={enTeclado} lugar={lugar.nombre} puesto={valores[enTeclado.id]?.no_esta === true} className="cnt-accion cnt-no-esta" testid="no-esta-teclado"
+                  disabled={teclado.sumando || (valores[enTeclado.id]?.cantidad ?? 0) > 0} onAbrir={() => setPorGuardar(null)} onSi={() => responderAca(enTeclado.id, NO_ESTA)} />
+              )}
             </div>
           )}
 
-          {aviso && <Aviso tipo="atencion" titulo={aviso.texto} />}
-          <div className="cnt-pie">
-            <button type="button" className="cnt-accion primaria cnt-guardar-seguir" disabled={enviando} data-testid="guardar-seguir"
+          </div>
+          {aviso && <div className="cnt-hoja-aviso"><Aviso tipo="atencion" titulo={aviso.texto} /></div>}
+          <div className="cnt-pie cnt-pie-guardar">
+            {aMedias && <button type="button" className="cnt-accion cnt-a-medias" disabled={enviando || revisando} data-testid="guardar-a-medias-ya"
+              onClick={() => guardarYSeguir(true)}>Guardar a medias <small>{faltan.length === 1 ? 'falta 1' : `faltan ${faltan.length}`}</small></button>}
+            <button type="button" className="cnt-accion primaria cnt-guardar-seguir" disabled={enviando || revisando} data-testid="guardar-seguir"
               onClick={() => guardarYSeguir()}>
               {proximo ? `Guardar y seguir → ${proximo.nombre}` : 'Guardar y volver a Lugares'}
             </button>

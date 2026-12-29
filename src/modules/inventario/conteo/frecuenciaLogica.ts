@@ -57,6 +57,10 @@ export const diaCorto = (iso: string): string => {
   return `${d}-${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'set', 'oct', 'nov', 'dic'][m - 1] ?? ''}`
 }
 
+/** Parte 1: nadie lee la regla todavía. Sale fijo y después de guardar, para que nadie le avise a cocina antes de tiempo. Se saca con la tablet nueva (parte 4). */
+export const AVISO_SIGUE_TODO = 'Todavía hay que contar todo: la tablet lo sigue pidiendo.'
+export const AVISO_ANOTADO = `${AVISO_SIGUE_TODO} «Se cuenta» por ahora solo queda anotado; el stock y el consumo tampoco cambian.`
+
 const cuantos = (n: number) => (n === 1 ? '1 producto' : `${n} productos`)
 
 /** Lo que se dice después de guardar. Con varios locales, uno detrás del otro. */
@@ -64,13 +68,13 @@ export function textoFijado(frecuencia: Frecuencia, partes: readonly Fijado[]): 
   const cambiados = partes.reduce((s, p) => s + p.cambiados, 0)
   const ya = partes.reduce((s, p) => s + p.yaEstaban, 0)
   const nombre = `«${FRECUENCIA_TEXTO[frecuencia]}»`
-  if (cambiados === 0) return `Nada que cambiar: ${ya === 1 ? 'ya estaba' : `los ${ya} ya estaban`} en ${nombre}.`
+  if (cambiados === 0) return `Nada que cambiar: ${ya === 1 ? 'ya estaba' : `los ${ya} ya estaban`} en ${nombre}. ${AVISO_SIGUE_TODO}`
   const fechas = new Map<string, number>()
   for (const d of partes.flatMap(p => p.desde)) fechas.set(d.fecha, (fechas.get(d.fecha) ?? 0) + d.productos)
   const orden = [...fechas].sort(([a], [b]) => a.localeCompare(b))
   const cuando = orden.length === 1 ? `desde el ${diaTexto(orden[0][0])}`
     : orden.map(([f, n]) => `${n} desde el ${diaTexto(f)}`).join(' y ')
-  return `Listo: ${cuantos(cambiados)} en ${nombre}, ${cuando}.${ya > 0 ? ` ${ya === 1 ? '1 ya estaba' : `${ya} ya estaban`} así.` : ''}`
+  return `Listo, quedó anotado: ${cuantos(cambiados)} en ${nombre}, ${cuando}.${ya > 0 ? ` ${ya === 1 ? '1 ya estaba' : `${ya} ya estaban`} así.` : ''} ${AVISO_SIGUE_TODO}`
 }
 
 export const MOTIVO_MIN = 3

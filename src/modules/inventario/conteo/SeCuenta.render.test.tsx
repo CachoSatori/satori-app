@@ -62,7 +62,7 @@ describe('Productos · «Se cuenta»', () => {
     expect(boton('Guardar').disabled).toBe(true)   // falta el motivo
     fireEvent.change(screen.getByLabelText('Motivo del cambio'), { target: { value: ' secos ' } })
     fireEvent.click(boton('Guardar'))
-    expect((await screen.findByRole('status')).textContent).toBe('Listo: 4 productos en «Mensual», desde el viernes 1 de enero.')
+    expect((await screen.findByRole('status')).textContent).toBe('Listo, quedó anotado: 4 productos en «Mensual», desde el viernes 1 de enero. Todavía hay que contar todo: la tablet lo sigue pidiendo.')
     expect(K.frecuenciaFijar.mock.calls).toEqual([['local-a', ['ar', 'hi', 'sa'], 'mensual', 'secos'], ['local-b', ['ot'], 'mensual', 'secos']])
     await waitFor(() => expect(K.frecuenciasLeer).toHaveBeenCalledTimes(4))
     expect(screen.queryByText(/elegidos?$/)).toBeNull()
@@ -78,6 +78,18 @@ describe('Productos · «Se cuenta»', () => {
     expect(K.frecuenciaFijar).toHaveBeenCalledWith('local-a', ['ar'], 'nunca', 'vida corta')
     expect(screen.getByText('1 producto elegido')).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull()
+  })
+  it.each([['contador', true], ['manager', false]])('%s, sin elegir nada: ya se lee que todavía hay que contar todo', async (rol, puede) => {
+    K.frecuenciasLeer.mockImplementation(leido(puede))
+    montar(lista, rol)
+    expect((await screen.findByRole('note')).textContent).toMatch(/^Todavía hay que contar todo: la tablet lo sigue pidiendo\..*solo queda anotado/)
+  })
+  it('al elegir, avisa del conteo sin señal que llega después; no promete que lo contado no cambia', async () => {
+    montar()
+    fireEvent.click(await screen.findByLabelText('Elegir Arroz ficticio'))
+    const t = screen.getByRole('group', { name: 'Cada cuánto se cuentan los elegidos' }).textContent
+    expect(t).toMatch(/tablet sin señal ya contó ese día y lo\s+manda después, esa fecha queda con la frecuencia nueva/)
+    expect(t).not.toContain('lo ya contado no cambia')
   })
   it('el encargado la ve y no la cambia', async () => {
     K.frecuenciasLeer.mockImplementation(leido(false))

@@ -3,8 +3,9 @@
 > **Firma del dueño con el SHA de cabeza del PR** y Gate verde de ese SHA. Entra por **merge → Branching** (regla 1). Rama
 > `claude/conteo-frecuencia`, con la columna «Se cuenta» en el mismo PR.
 >
-> **Orden:** no depende de las 308 a 331 ni reemplaza nada de ellas. **Ojo con la numeración (R16):** si la 332 entra antes que ellas,
-> todas las que queden por debajo se tienen que renumerar. Conviene que entre después, o decidirlo sabiendo eso.
+> **Orden, fijo:** la 332 entra **después de la última de las 308 a 331 que esté por entrar** (R16: Branching rechaza un número menor al último
+> aplicado). No depende de ellas. **Si por algo entra antes:** subir `ultimo_ledger_prod` a 332 y renumerar las pendientes **por encima de la
+> 336** (333 a 335 son de las partes siguientes y la 336 está tomada).
 
 ## Qué pasa y qué no
 
@@ -13,8 +14,23 @@
 - **En la app:** «🧮 Líneas y costos» → «Productos», columna «Se cuenta», filtro y cambio de a uno o en lote con motivo.
 - **Al aplicarla no cambia ningún número ni la tablet.** Sin filas todo es semanal, y aunque haya filas **ningún cálculo las lee todavía**.
 - **Desde cuándo rige un cambio de la app:** la primera fecha de conteo (lunes o día 1), de hoy en adelante en hora de Costa Rica, en que el
-  área del producto no tiene envíos. El martes, el lunes que quedó sin contar ya no cambia.
+  área del producto no tiene envíos recibidos. El martes, el lunes que quedó sin contar ya no cambia.
 - **No va acá:** la carga inicial con fecha 28-dic (script firmado aparte; el esquema la admite) ni las partes 2 a 5.
+
+## Script de la carga inicial (aparte, con su firma)
+
+Inserta directo en la tabla, así que no pasa por los controles de `inv_conteo_frecuencia_fijar`. Tiene que validar él, y parar sin escribir si algo no da:
+
+- **Fecha:** `desde` es exactamente la firmada (2026-12-28). La tabla solo exige que sea lunes o día 1: otra fecha pasada también entraría.
+- **Local:** cada producto existe, está activo y es del `location_id` de su fila. La tabla no cruza producto con local.
+- Cantidad exacta de filas y un solo `lote`, con `por` del dueño y el motivo.
+- **Vuelta atrás: suma filas, no borra** (el trigger no deja). Por cada fila del lote, otra con el mismo `desde`, el `n` siguiente y la frecuencia
+  que valía antes (`semanal` si no había). Si después del lote alguien guardó otra decisión para ese producto, no la pisa: lo informa.
+
+## Límite conocido, para la parte 2
+
+Un conteo hecho sin señal que llega **después** de fijar la regla entra con la fecha en que se contó, y esa fecha ya puede tener la frecuencia
+nueva. Hoy no cambia nada, porque ningún cálculo la lee; la parte 2 tiene que resolverlo antes de usarla. La pantalla lo avisa.
 
 ## Huellas
 

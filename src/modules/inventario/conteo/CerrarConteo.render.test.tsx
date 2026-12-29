@@ -74,11 +74,11 @@ describe('cerrar el conteo', () => {
     const u = await abrir(s)
     await u.click(await boton())
     expect((await screen.findByTestId('cierre-cuenta')).textContent).toBe('3 de 3 productos · 2 de 2 lugares')
-    const cerrar = screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement
+    // no falta nada: un toque y ya está en la confirmación
+    const cerrar = screen.getByRole('button', { name: 'Sí, cerrar' }) as HTMLButtonElement
     expect(cerrar.disabled).toBe(true)                      // cuenta Ana, que no es jefa: hay que elegir quién cierra
     await u.click(screen.getByRole('button', { name: 'Jefa F.' }))
-    await u.click(cerrar)
-    await u.dblClick(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    await u.dblClick(cerrar)
     expect(await screen.findByTestId('cierre-hecho')).toBeTruthy()
     expect(s.b.cierres).toHaveLength(1)
     expect(s.cerrar.mock.calls[0][1]).toMatchObject({ empleado: 'e2', aMedias: false, confirmar: [] })
@@ -96,9 +96,9 @@ describe('cerrar el conteo', () => {
     expect((screen.getByRole('button', { name: /Estante/ }) as HTMLButtonElement).disabled).toBe(false)
     await u.click(b)
     const l = await screen.findByTestId('cierre-L2')
-    expect(l.textContent).toMatch(/Nadie lo contó.*Arroz ficticio, Harina ficticia/)
+    expect(l.textContent).toMatch(/Nadie lo contó.*Arroz ficticio.*Harina ficticia/)
     await u.click(screen.getByRole('button', { name: 'Cerrar a medias' }))      // la jefa contaba: su nombre ya está elegido
-    expect(screen.getByTestId('a-medias-detalle').textContent).toMatch(/Quedan 2 productos sin número/)
+    expect(screen.getByTestId('a-medias-detalle').textContent).toMatch(/Quedan 2 productos sin contar:.*No es cero.*Estante \(nadie lo contó\): Arroz ficticio, Harina ficticia/)
     await u.click(screen.getByRole('button', { name: 'Todavía no' }))
     expect(s.cerrar).not.toHaveBeenCalled()
     await u.click(screen.getByRole('button', { name: 'Cerrar a medias' }))
@@ -144,17 +144,15 @@ describe('sin señal', () => {
     localStorage.setItem('inv.conteo.borrador:aparato:l:L1:2026-12-28', JSON.stringify({ empleado_id: 'e1', v: 2, actualizado: 'x', valores: { p1: linea('p1', 8) } }))
     const u = await abrir(s, 'Jefa F.')
     await u.click(await boton())
-    expect(await screen.findByText('Falta mandar: Estante.')).toBeTruthy()
-    expect(screen.getByText('Hay números sin guardar en: Heladera.')).toBeTruthy()
+    expect(await screen.findByText('Falta mandar: Estante, Heladera.')).toBeTruthy()      // lo tecleado sin guardar también fue a la cola
     expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(s.fuente.almacen.leer()).toHaveLength(1)
+    expect(s.fuente.almacen.leer().map(i => i.envio.lineas[0].cantidad)).toEqual([9, 8])      // no se perdió nada
   })
   it('se corta justo al cerrar: tocar de nuevo es el MISMO cierre (un cierre, un correo)', async () => {
     const s = armar(); contar(s); s.b.cortar = true
     const u = await abrir(s, 'Jefa F.')
     await u.click(await boton())
-    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
-    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    await u.click(await screen.findByRole('button', { name: 'Sí, cerrar' }))
     expect(await screen.findByText(/no sabemos si quedó cerrado/)).toBeTruthy()
     await u.click(screen.getByRole('button', { name: 'Cerrar conteo' }))
     await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
@@ -199,8 +197,7 @@ describe('lo demás', () => {
     const s = armar(); contar(s); s.b.correoOk = false
     const u = await abrir(s, 'Jefa F.')
     await u.click(await boton())
-    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
-    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    await u.click(await screen.findByRole('button', { name: 'Sí, cerrar' }))
     await waitFor(() => expect(screen.getByTestId('cierre-correo').textContent).toMatch(/no salió\. El cierre quedó igual/))
     s.b.correoOk = true
     await u.click(screen.getByRole('button', { name: 'Reenviar' }))
@@ -245,9 +242,8 @@ describe('ronda 2 del verificador', () => {
     }
     expect(s.srv.recibidos.every(i => i.envio.tipo === 'parcial')).toBe(true)
     await u.click(await boton())
-    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
     expect(screen.queryByRole('button', { name: 'Cerrar a medias' })).toBeNull()
-    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
+    await u.click(await screen.findByRole('button', { name: 'Sí, cerrar' }))
     await screen.findByTestId('cierre-hecho')
     expect(s.cerrar.mock.calls[0][1]).toMatchObject({ aMedias: false, fecha: '2026-12-28' })
   })
@@ -259,12 +255,19 @@ describe('ronda 2 del verificador', () => {
     expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(false)
     expect(localStorage.getItem('inv.conteo.borrador:aparato:l:L1:2026-12-28')).toContain('8')
   })
-  it('si ese lugar tiene reconteo pedido o está a medias, SÍ traba (se puede contar)', async () => {
-    const s = armar(); contar(s); s.b.lugar = { L1: { estado: 'vale_reconteo', bloqueado: false } }; borrador('L1')
+  it('un número en duda frena el envío: SÍ traba, y se contesta en la lista', async () => {
+    const s = armar(); contar(s, false); s.srv.vigentes.clear(); s.b.lugar = { L1: { estado: 'a_medias', bloqueado: false } }
+    localStorage.setItem('inv.conteo.borrador:aparato:l:L1:2026-12-28', JSON.stringify({ empleado_id: 'e1', v: 2, actualizado: 'x', valores: { p1: { ...linea('p1', 80), fuera: true } } }))
     const u = await abrir(s, 'Jefa F.')
     await u.click(await boton())
     expect(await screen.findByText('Hay números sin guardar en: Heladera.')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Cerrar a medias' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByTestId('respuesta-p1').textContent).toMatch(/Anotaste 80: falta revisarlo/)
+    await u.click(screen.getByRole('button', { name: 'Revisar el número: Salsa ficticia' }))
+    await u.click(screen.getByRole('button', { name: 'Sí, son 80' }))
+    s.b.lugar = {}
+    await u.click(screen.getByRole('button', { name: 'Cerrar a medias' }))      // al Estante nadie entró
+    await waitFor(() => expect(s.srv.recibidos.at(-1)?.envio.lineas[0]).toMatchObject({ cantidad: 80, fuera_confirmado: true }))
   })
   it('la fecha ya no se puede contar: lo tecleado se avisa y no traba', async () => {
     const s = armar(); contar(s, false); s.b.contable = false; borrador('L2')
@@ -299,7 +302,6 @@ describe('ronda 2 del verificador', () => {
     const u = await abrir(s, 'Jefa F.')
     await u.click(await screen.findByRole('button', { name: /Cerrar el conteo del Lunes 21 de diciembre/ }))
     expect(await screen.findByText('Conteo del Lunes 21 de diciembre')).toBeTruthy()
-    await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
     s.cerrar.mockImplementationOnce(async (_a, p) => { s.b.anterior = null; return { ok: true as const, data: parsearVer({ cierre: { id: p.id, tipo: 'completo', correo: { estado: 'pendiente' } } }).cierre! } })
     s.correo.mockResolvedValueOnce(true)
     await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))

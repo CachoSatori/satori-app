@@ -1,6 +1,6 @@
 // Lo que el teclado del conteo está escribiendo: UN estado, atado a UN producto. Puro, sin DOM.
 // `numeroQueSeVe` es la única cuenta de «qué número es este»: la fila lo muestra, «Listo» lo revisa y «Guardar y seguir» lo manda.
-import { admiteFraccion, conNuevoValor, dudoso, enPaquetes, leerTecleado, medidaSola, numeroTexto, pidePaquete, sumarValores, valorDesde, VACIO, type Fraccion, type Medida, type Origen, type ProductoConteo, type ValorLinea } from './conteoLogica'
+import { admiteFraccion, ambiguo, conNuevoValor, dudoso, enPaquetes, leerTecleado, medidasDe, medidaSola, nombreMedida, nombreUnidad, numeroTexto, pidePaquete, sumarValores, unidadTexto, valorDesde, valorTexto, VACIO, type Fraccion, type Medida, type Origen, type ProductoConteo, type ValorLinea } from './conteoLogica'
 
 export interface Tecleo {
   producto: string
@@ -96,4 +96,16 @@ export function numeroQueSeVe(t: Tecleo, p: ProductoConteo): ValorLinea {
   if (n === null || (!pesado && !t.sumando)) return v
   const de: Origen = { n, antes: t.sumando ? t.antes : null, ...pesado }
   return pidePaquete({ ...v, de }, p) ? { ...v, de } : { ...v, de: undefined }
+}
+
+/** Lo que el teclado muestra de este tecleo: el número, en qué medida y a cuánto equivale. */
+export function vistaTeclado(t: Tecleo, p: ProductoConteo) {
+  const medidas = medidasDe(p)
+  // «Lo pesé» sin decir en qué, y pueden ser las dos: no se muestra una como si se supiera
+  const sinDecidir = t.medida === 'sola' && ambiguo(leerTecleado(t.texto) ?? 0, p)
+  const nuevo = tecleadoEnPaquetes(t, p)
+  return { texto: t.texto, fraccion: t.fraccion, conFraccion: admiteFraccion(p), unidad: unidadTexto(p), medidas, pesando: t.medida !== null,
+    medida: sinDecidir ? null : medidaEnUso(t, p),
+    equivale: sinDecidir ? `¿${medidas.map(nombreMedida).join(' o ')}?` : t.tecleado ? `= ${valorTexto(nuevo)} ${nombreUnidad(p.unidad, nuevo.cantidad)}`
+      : t.antes.cantidad !== null && !t.sumando ? `hay ${valorTexto(t.antes)} ${nombreUnidad(p.unidad, t.antes.cantidad)}` : p.unidad_base === 'g' ? 'poné el peso' : 'poné la medida' }
 }

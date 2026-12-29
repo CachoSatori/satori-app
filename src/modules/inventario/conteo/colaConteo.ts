@@ -127,6 +127,18 @@ export function encolarSeguro(alm: AlmacenCola, item: ItemCola): boolean {
   try { return alm.leer().some(i => i.id === item.id) } catch { return false }
 }
 
+/** Varios envíos del MISMO lugar (uno por persona), en una sola escritura: entran todos o ninguno. Como `encolar`: con un completo, los
+ *  parciales sin mandar de ese lugar sobran (sus respuestas ya vienen acá, cada una con su autor). */
+export function encolarJuntos(alm: AlmacenCola, items: readonly ItemCola[]): boolean {
+  const cierra = items.find(i => i.envio.tipo === 'completo')
+  try {
+    alm.guardar([...alm.leer().filter(i => !items.some(x => x.id === i.id)
+      && !(cierra && i.estado === 'pendiente' && i.envio.tipo === 'parcial' && i.local === cierra.local && i.envio.lugar_id === cierra.envio.lugar_id && i.fecha_catalogo === cierra.fecha_catalogo)), ...items])
+    const hay = new Set(alm.leer().map(i => i.id))
+    return items.every(i => hay.has(i.id))
+  } catch { return false }
+}
+
 const enCurso = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
 const otraCorrida = new WeakMap<AlmacenCola, Promise<ResultadoVaciado>>()
 

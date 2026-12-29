@@ -553,6 +553,26 @@ export function armarCierre(a: {
     ...(noEsta.length > 0 ? { no_esta: noEsta } : {}) } }
 }
 
+/**
+ * Parte un envío por quién dio cada respuesta: la base guarda un nombre por envío y los fusiona (267). El de quien manda va al final y
+ * conserva el tipo; los de antes van a medias, así un completo llega cuando ya está todo. `entero` (un reconteo: el de un lugar aprobado la
+ * base lo acepta solo completo, 256, y en cualquiera, si el jefe cierra entre un envío y otro, rechaza el segundo): no se parte; si todo es de una persona, sale a su nombre.
+ */
+export function porAutor(envio: EnvioConteo, autor: (producto: string) => string | null, nuevoId: () => string, entero = false): EnvioConteo[] {
+  const de = (p: string) => autor(p) ?? envio.empleado_id
+  const autores = [...new Set([...envio.lineas.map(l => l.producto_id), ...(envio.no_esta ?? [])].map(de))]
+  if (autores.length === 0) return [envio]
+  if (autores.length === 1) return [{ ...envio, empleado_id: autores[0] }]
+  if (entero) return [envio]
+  const orden = [...autores.filter(a => a !== envio.empleado_id), ...autores.filter(a => a === envio.empleado_id)]
+  return orden.map((a, i) => {
+    const ultimo = i === orden.length - 1
+    const { no_esta, ...resto } = envio
+    const suyos = (no_esta ?? []).filter(p => de(p) === a)
+    return { ...resto, id: ultimo ? envio.id : nuevoId(), empleado_id: a, tipo: ultimo ? envio.tipo : 'parcial', lineas: envio.lineas.filter(l => de(l.producto_id) === a), ...(suyos.length > 0 ? { no_esta: suyos } : {}) }
+  })
+}
+
 /** «Lunes 7 de diciembre» desde AAAA-MM-DD (sin zona: es una fecha de calendario). */
 export function fechaLarga(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)

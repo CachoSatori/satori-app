@@ -241,6 +241,7 @@ export function textoErrorReconteo(code: string | undefined, mensaje: string): s
   if (/reemplazado/.test(mensaje)) return 'Ese envío fue reemplazado por uno más nuevo: actualizá y pedí el reconteo del último.'
   if (/motivo/.test(mensaje)) return `Escribí el motivo del reconteo (de ${MOTIVO_MIN} a ${MOTIVO_MAX} letras).`
   if (/planilla|prueba/.test(mensaje)) return 'Ese conteo no se recuenta (es de la planilla o de prueba).'
+  if (/elegí productos/.test(mensaje)) return 'Alguno de esos productos ya no está en el lugar: actualizá la lista y elegí de nuevo.'
   if (/desconocido/.test(mensaje)) return 'Ese conteo ya no está: actualizá la lista.'
   if (code === '42501') return 'Piden reconteo el owner, el contador y el manager del local.'
   if (code === 'PGRST202' || code === '42883') return 'Esta función todavía no está en la base: avisá al owner.'

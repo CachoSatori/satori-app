@@ -2,7 +2,7 @@
 // todo (quién cierra, qué vale, qué sale); acá solo se muestra. Nunca stock, costo ni proveedor.
 import { horaCR, dateCR } from '../../../shared/utils'
 import { fechaLarga, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
-import type { ItemCola } from './colaConteo'
+import { esDeAntesDelPedido, type ItemCola } from './colaConteo'
 import type { Borrador } from './almacenAparato'
 
 type O = Record<string, unknown>
@@ -19,6 +19,8 @@ export interface Distinto { producto_id: string; nombre: string; unidad: string;
 export interface LugarCierre {
   id: string; nombre: string; estado: EstadoLugarCierre; total: number; contados: number; faltan: string[]
   salen: string[]; quedan: { nombre: string; antes: number | null }[]; distintos: Distinto[]; motivoReconteo: string | null
+  /** 323: lo que gerencia mandó a recontar (nombres). No sale en ninguna de las otras listas. */
+  recontar: string[]
   /** Ya vale completo y sin reconteo pedido: la base no acepta contarlo de nuevo. */
   bloqueado: boolean
 }
@@ -54,7 +56,7 @@ export function parsearResumen(d: unknown): ResumenCierre {
         quedan: a(l.quedan).map(y => ({ nombre: s(o(y).nombre), antes: nn(o(y).antes) })),
         distintos: a(l.distintos).map(y => { const v = o(y); return { producto_id: s(v.producto_id), nombre: s(v.nombre), unidad: s(v.unidad), cantidad: n(v.cantidad),
           confirmado: v.confirmado === true, fecha: sn(v.fecha), vezPasada: nn(v.vez_pasada) } }),
-        motivoReconteo: sn(l.reconteo_motivo), bloqueado: l.bloqueado === true }
+        motivoReconteo: sn(l.reconteo_motivo), recontar: a(l.recontar).map(s).filter(Boolean), bloqueado: l.bloqueado === true }
     }) }
 }
 export function parsearCierre(d: unknown): Cierre | null {
@@ -92,6 +94,10 @@ export const textoAparte = (x: LugarAparte): string => (x.motivo === 'sin_produc
   ? `Lugar sin productos: ${x.nombre}. Mientras esté así, el stock no arranca. Si no se usa, dalo de baja en «Lugares y orden»: el próximo conteo ya no lo pide.`
   : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`)
 export const claveDistinto = (l: LugarCierre, d: Distinto): string => `${l.id}:${d.producto_id}`
+/** 314 · la marca «está bien» del jefe vale para ESE número de ese conteo: sigue puesta al recargar o al ir a contar otra cosa y volver; si el número cambió, se pide de nuevo. */
+export const claveMarca = (fecha: string, l: LugarCierre, d: Distinto): string => `${fecha}|${claveDistinto(l, d)}|${d.cantidad}`
+export const confirmadosDe = (v: VerCierre, marcas: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(v.resumen.lugares.flatMap(l => l.distintos.filter(d => marcas.has(claveMarca(v.fecha, l, d))).map(d => claveDistinto(l, d))))
 
 /** ¿Todo lo contado ya vale sin que el jefe cierre? Un lugar que nadie contó no cambia nada: de una fecha pasada ya no se cuenta. */
 export const todoVale = (r: ResumenCierre): boolean => {
@@ -152,7 +158,7 @@ export function noEntraron(lugares: readonly LugarConteo[], borrador: (l: LugarC
   })
 }
 export function sinMandar(p: { lugares: readonly LugarConteo[]; cola: readonly ItemCola[]; local: string; area: Area; fecha: string; borrador: (l: LugarConteo) => Borrador | null }): SinMandar {
-  const deArea = p.cola.filter(i => i.local === p.local && i.area === p.area && i.fecha_catalogo === p.fecha)
+  const deArea = p.cola.filter(i => i.local === p.local && i.area === p.area && i.fecha_catalogo === p.fecha && !esDeAntesDelPedido(i))
   const nombre = (id: string) => p.lugares.find(l => l.id === id)?.nombre ?? 'Un lugar'
   const de = (estado: ItemCola['estado']) => [...new Set(deArea.filter(i => i.estado === estado).map(i => nombre(i.envio.lugar_id)))]
   return { cola: de('pendiente'), rechazados: de('rechazado'),

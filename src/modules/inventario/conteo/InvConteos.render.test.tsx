@@ -14,6 +14,7 @@ const H_CONSUMO = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invLlegadas', () => ({ sincronizarLlegadas: vi.fn(async () => ({ ok: true, data: { cambios: 0 } })) }))   // 336
 vi.mock('../../../shared/api/invCierre', () => ({ cierreEstado: async () => ({ ok: false, falta: true, error: '' }), cierreReabrir: vi.fn(), cierreCorreo: vi.fn() }))
 vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
+vi.mock('../../../shared/api/invReconteo', () => ({ reconteosLeer: vi.fn(async () => ({ ok: false, falta: true, error: '' })) }))   // 323: base sin ella; su prueba: Reconteos.render
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)

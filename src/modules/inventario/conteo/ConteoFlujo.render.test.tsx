@@ -41,7 +41,7 @@ function fuente(extra: Partial<FuenteConteo> = {}): FuenteConteo {
 
 async function entrarAlLugar(u: ReturnType<typeof userEvent.setup>) {
   await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
-  await u.click(screen.getByRole('button', { name: /Estante del fondo/ }))
+  await u.click(screen.getByRole('button', { name: /Estante del fondo/ })); await screen.findByTestId('pantalla-lugar')
 }
 async function teclear(u: ReturnType<typeof userEvent.setup>, n: string) {
   for (const d of n) await u.click(screen.getByRole('button', { name: d === ',' ? 'coma' : d }))
@@ -215,7 +215,7 @@ describe('ConteoFlujo', () => {
       expect(await screen.findByText(RECONTEO_A_MEDIAS)).toBeTruthy()
       expect(enviados).toHaveLength(0)
       // vuelve al lugar: lo tecleado sigue ahí (borrador); el completo sale con «Terminar conteo»
-      await u.click(screen.getByRole('button', { name: /Estante del fondo/ }))
+      await u.click(screen.getByRole('button', { name: /Estante del fondo/ })); await screen.findByTestId('pantalla-lugar')
       expect(screen.getByTestId('valor-p1').textContent).toContain('5')
       await u.click(screen.getByTestId('prod-p2'))
       await u.click(screen.getByRole('button', { name: 'No hay (0)' }))

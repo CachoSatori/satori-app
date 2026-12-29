@@ -20,7 +20,7 @@ const CRUDO = { local: 'l', area: 'cocina', hoy: '2026-12-28', fecha_conteo: '20
 
 function armar() {
   const srv = servidorFalso(structuredClone(CRUDO))
-  const b = { cierres: [] as Record<string, unknown>[], raro: false, cortar: false, falta: false, hayRed: true, correoOk: true, lugar: {} as Record<string, object>, aparte: [] as object[], anterior: null as { fecha: string } | null, contable: true }
+  const b = { cierres: [] as Record<string, unknown>[], raro: false, cortar: false, /** respuestas sin código (502): `antes`, no llegó a la base; `despues`, sí. */ puerta: [] as ('antes' | 'despues')[], falta: false, hayRed: true, correoOk: true, lugar: {} as Record<string, object>, aparte: [] as object[], anterior: null as { fecha: string } | null, contable: true }
   const resumen = () => {
     const lugares = CRUDO.lugares.map(l => {
       const v = srv.vigentes.get(l.id)
@@ -36,19 +36,22 @@ function armar() {
   const correo = vi.fn(async (id: string) => { const c = b.cierres.find(x => x.id === id)!; c.correo = { estado: b.correoOk ? 'enviado' : 'fallo', en: b.correoOk ? '2026-12-28T16:06:00Z' : null, error: b.correoOk ? null : 'resend_500', contador: true }; return b.correoOk })
   const cerrar = vi.fn(async (_a: string, p: PedidoCierre) => {
     if (!b.hayRed) return { ok: false as const, red: true, error: 'Sin señal' }
+    const puerta = b.puerta.shift()
+    if (puerta === 'antes') return { ok: false as const, sinCodigo: true, error: 'No se pudo cerrar. Probá de nuevo; si sigue, avisá al encargado.' }
     const ya = b.cierres.find(x => x.id === p.id)
     if (!ya) {
       if (p.huella !== crudoVer().huella) return { ok: false as const, cambio: true, error: 'El conteo cambió mientras lo mirabas: revisá de nuevo y cerrá.' }
       srv.vigentes.forEach(v => { v.aprobado = true })   // 307: con el cierre vale lo contado
       b.cierres.push({ id: p.id, n: b.cierres.length + 1, tipo: p.aMedias ? 'a_medias' : 'completo', tardio: false, cerrado_en: '2026-12-28T16:05:00Z', quien: 'Jefa F.', contados: resumen().contados, total: 3, reabierto: null, correo: { estado: 'pendiente' } })
     }
+    if (puerta) return { ok: false as const, sinCodigo: true, error: 'No se pudo cerrar. Probá de nuevo; si sigue, avisá al encargado.' }
     if (b.cortar) { b.cortar = false; return { ok: false as const, red: true, error: 'Sin señal' } }
     return { ok: true as const, data: parsearVer({ cierre: b.cierres.at(-1) }).cierre as Cierre }
   })
   const ver = vi.fn(async (_a?: string, fecha?: string) => (b.falta ? { ok: false as const, falta: true, error: 'x' } : !b.hayRed ? { ok: false as const, red: true, error: 'Sin señal' } : { ok: true as const, data: parsearVer(crudoVer(fecha)) }))
   let n = 0
   const fuente: FuenteConteo = { modo: 'aparato', local: 'l', areas: ['cocina'], almacen: almacenMemoria(), cadaMs: 0, catalogo: srv.catalogo, enviar: srv.enviar,
-    vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }), nuevoId: () => `id-${++n}`, ahora: () => new Date('2026-12-28T15:00:00Z'), cierre: { ver, cerrar, correo } }
+    vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }), nuevoId: () => `id-${++n}`, ahora: () => new Date('2026-12-28T15:00:00Z'), cierre: { ver, cerrar, correo, esperasMs: [5, 5] } }
   const senal = (hay: boolean) => { b.hayRed = hay; srv.senal(hay) }
   return { srv, b, fuente, cerrar, correo, ver, senal }
 }
@@ -149,19 +152,44 @@ describe('sin señal', () => {
     expect((screen.getByRole('button', { name: 'Cerrar conteo' }) as HTMLButtonElement).disabled).toBe(true)
     expect(s.fuente.almacen.leer()).toHaveLength(1)
   })
-  it('se corta justo al cerrar: tocar de nuevo es el MISMO cierre (un cierre, un correo)', async () => {
-    const s = armar(); contar(s); s.b.cortar = true
+  const cerrarlo = async (s: ReturnType<typeof armar>) => {
     const u = await abrir(s, 'Jefa F.')
     await u.click(await boton())
     await u.click(await screen.findByRole('button', { name: 'Cerrar conteo' }))
     await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
-    expect(await screen.findByText(/no sabemos si quedó cerrado/)).toBeTruthy()
-    await u.click(screen.getByRole('button', { name: 'Cerrar conteo' }))
-    await u.click(screen.getByRole('button', { name: 'Sí, cerrar' }))
-    await screen.findByTestId('cierre-hecho')
-    expect(new Set(s.cerrar.mock.calls.map(c => c[1].id)).size).toBe(1)
-    expect(s.b.cierres).toHaveLength(1)
-    await waitFor(() => expect(s.correo).toHaveBeenCalledTimes(1))
+    return u
+  }
+  describe('se corta justo al cerrar: se comprueba y se dice la verdad (el MISMO cierre: uno solo, un correo)', () => {
+    it.each([['se cortó la señal', (s: ReturnType<typeof armar>) => { s.b.cortar = true }], ['502 y la base ya lo había cerrado', (s: ReturnType<typeof armar>) => { s.b.puerta = ['despues'] }],
+      ['502 y no había llegado', (s: ReturnType<typeof armar>) => { s.b.puerta = ['antes', 'antes'] }]])('%s: queda cerrado', async (_n, romper) => {
+      const s = armar(); contar(s); romper(s); await cerrarlo(s)
+      await screen.findByTestId('cierre-hecho')
+      expect(screen.queryByText(/No se pudo cerrar|no sabemos/)).toBeNull()
+      expect(s.cerrar.mock.calls.length).toBeGreaterThan(1); expect(new Set(s.cerrar.mock.calls.map(c => JSON.stringify(c[1]))).size).toBe(1)
+      expect(s.b.cierres).toHaveLength(1)
+      await waitFor(() => expect(s.correo).toHaveBeenCalledTimes(1))
+    })
+    it('502 y después la base dice que no: «No quedó cerrado», con el motivo', async () => {
+      const s = armar(); contar(s)
+      s.cerrar.mockImplementationOnce(async () => { s.srv.vigentes.get('L2')!.lineas.delete('p2'); return { ok: false as const, sinCodigo: true, error: 'x' } as never })
+      await cerrarlo(s)
+      expect(await screen.findByText(/^No quedó cerrado\. El conteo cambió/)).toBeTruthy()
+      expect(s.b.cierres).toHaveLength(0); expect(screen.queryByTestId('cierre-sin-saber')).toBeNull()
+    })
+    it('nadie contesta: dice que todavía no se sabe, no que falló; al volver la señal se comprueba solo', async () => {
+      const s = armar(); contar(s); s.b.puerta = ['despues', 'antes', 'antes']; await cerrarlo(s)
+      const x = await screen.findByTestId('cierre-sin-saber')
+      expect(x.textContent).toContain('Todavía no sabemos si el conteo quedó cerrado.'); expect(screen.queryByText(/No se pudo|No quedó/)).toBeNull()
+      expect(s.correo).not.toHaveBeenCalled()
+      window.dispatchEvent(new Event('online'))
+      await screen.findByTestId('cierre-hecho'); expect(s.b.cierres).toHaveLength(1)
+    })
+    it('«Comprobar» a mano, y sigue sin saberse: no inventa nada', async () => {
+      const s = armar(); contar(s); s.b.puerta = Array(6).fill('antes'); const u = await cerrarlo(s)
+      await u.click(await screen.findByRole('button', { name: 'Comprobar' }))
+      await waitFor(() => expect(s.cerrar).toHaveBeenCalledTimes(6)); await screen.findByRole('button', { name: 'Comprobar' })
+      await u.click(screen.getByRole('button', { name: 'Comprobar' })); await screen.findByTestId('cierre-hecho')
+    })
   })
   it('cerrada y sin señal después: sigue cerrada (lo último que se supo)', async () => {
     const s = armar(); contar(s)
@@ -237,11 +265,11 @@ describe('ronda 2 del verificador', () => {
     const s = armar()
     const u = await abrir(s, 'Jefa F.')
     for (const [lugar, n] of [[/Heladera/, 1], [/Estante/, 2]] as const) {
-      await u.click(await screen.findByRole('button', { name: lugar }))
+      await u.click(await screen.findByRole('button', { name: lugar })); await screen.findByTestId('pantalla-lugar')
       for (let i = 0; i < n; i++) { await u.click(screen.getByRole('button', { name: '5' })); await u.click(screen.getByRole('button', { name: /^Listo/ })) }
       await u.click(screen.getByTestId('guardar-seguir'))
       await waitFor(() => expect(s.srv.recibidos.length).toBeGreaterThanOrEqual(n))
-      if (screen.queryByRole('button', { name: '‹ Lugares' })) await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
+      if (n === 1) { await screen.findByText('Estante', { selector: '.cnt-area' }); await u.click(screen.getByRole('button', { name: '‹ Lugares' })) }      // siguió solo con el otro
     }
     expect(s.srv.recibidos.every(i => i.envio.tipo === 'parcial')).toBe(true)
     await u.click(await boton())
@@ -428,7 +456,7 @@ describe('menores del cierre (#635)', () => {
       const s = armar(); contar(s, false)
       const u = await abrir(s)
       await boton()
-      await u.click(screen.getByRole('button', { name: /Estante/ }))
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar')
       await u.click(screen.getByRole('button', { name: '7' }))
       cerrarDesdeOtra(s)
       await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
@@ -442,8 +470,8 @@ describe('menores del cierre (#635)', () => {
       await u.click(screen.getByRole('button', { name: 'Actualizar' }))
       await screen.findByTestId('cierre-reabierto')
       expect(screen.queryByTestId('no-entraron')).toBeNull()
-      await u.click(screen.getByRole('button', { name: /Estante/ }))
-      expect(screen.getByTestId('valor-p2').textContent).toMatch(/^9/)
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar')
+      expect((await screen.findByTestId('valor-p2')).textContent).toMatch(/^9/)
     })
     it('borrarlos pide confirmar; antes de confirmar siguen', async () => {
       const s = armar(); contar(s, false); cerrarDesdeOtra(s); borrador('L2', 9)
@@ -485,7 +513,7 @@ describe('menores del cierre (#635)', () => {
     it('la otra tablet contó y cerró mientras tanto: la lista se vuelve a pedir y el texto dice que puede ser el mismo número', async () => {
       const s = armar(); contar(s, false)
       const u = await abrir(s); await boton()
-      await u.click(screen.getByRole('button', { name: /Estante/ })); await u.click(screen.getByRole('button', { name: '9' }))
+      await u.click(screen.getByRole('button', { name: /Estante/ })); await screen.findByTestId('pantalla-lugar'); await u.click(screen.getByRole('button', { name: '9' }))
       contar(s); cerrarDesdeOtra(s)
       await u.click(screen.getByRole('button', { name: '‹ Lugares' }))
       await waitFor(() => expect(screen.getByTestId('no-entraron').textContent).toMatch(/Puede que alguno ya esté contado igual/))
@@ -512,7 +540,7 @@ describe('menores del cierre (#635)', () => {
       expect(screen.queryByTestId('no-entraron')).toBeNull()
       soltar(); await boton()
       expect(screen.queryByTestId('no-entraron')).toBeNull()
-      await u.click(screen.getByRole('button', { name: /Heladera/ }))
+      await u.click(screen.getByRole('button', { name: /Heladera/ })); await screen.findByTestId('pantalla-lugar')
       expect(screen.getByTestId('valor-p1').textContent).toMatch(/^8/)
     })
     it.each([['no contesta nunca', () => new Promise<never>(() => {})], ['da error', async () => ({ ok: false as const, error: 'x' })], ['no hay señal ni nada guardado', async () => ({ ok: false as const, red: true, error: 'x' })]])(

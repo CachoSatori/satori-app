@@ -8,10 +8,14 @@ import type { ItemCola, ResultadoEnvio } from './colaConteo'
 
 interface LugarCrudo { id: string; productos: { id: string }[]; envio?: unknown; [k: string]: unknown }
 interface Vigente { tipo: 'parcial' | 'completo'; lineas: Map<string, LineaEnvio & { en: string }>; noEsta?: Map<string, string>; aprobado?: boolean }
+/** 323: un pedido abierto. Las respuestas esperan acá hasta que está todo. */
+interface Pedido { id: string; motivo: string; productos: string[]; resp: Map<string, { linea?: LineaEnvio; en: number }> }
 
 export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unknown }) {
   const vigentes = new Map<string, Vigente>()
   const ids = new Set<string>()
+  const pedidos = new Map<string, Pedido>()
+  let nPedido = 0
   const recibidos: ItemCola[] = []
   let sinSenal = false
   let ahoraSrv: number | null = null
@@ -32,6 +36,12 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       vigentes.set(lugar, v)
     },
     senal(hay: boolean) { sinSenal = !hay },
+    /** 323: gerencia pide recontar unos productos de un lugar ya contado. */
+    pedidos,
+    pedir(lugar: string, productos: string[], motivo = 'no cierra') {
+      const p = pedidos.get(lugar) ?? { id: `ped-${++nPedido}`, motivo, productos: [], resp: new Map() }
+      pedidos.set(lugar, { ...p, productos: [...new Set([...p.productos, ...productos])] })
+    },
     /** Fija el reloj del servidor (ISO). */
     relojServidor(iso: string) { ahoraSrv = Date.parse(iso) },
     async catalogo(): Promise<{ ok: true; data: CatalogoConteo } | { ok: false; error: string; red: true }> {
@@ -40,9 +50,11 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
         const v = vigentes.get(l.id)
         // como la 302: «aprobado» solo si está completo, y de un aprobado completo NO vienen los números
         const cerrado = !!v?.aprobado && v.tipo !== 'parcial'
-        return v ? { ...l, envio: { tipo: v.tipo, aprobado: cerrado, reconteo: false, reconteo_motivo: null,
-          no_esta: [...(v.noEsta?.keys() ?? [])],
-          lineas: (cerrado ? [] : [...v.lineas.values()]).map(x => ({ ...x, en: undefined })) } } : l
+        const p = pedidos.get(l.id)      // 323: de lo pedido no viaja ningún número; el motivo de siempre lleva el aviso para la app vieja
+        return v ? { ...l, envio: { tipo: v.tipo, aprobado: cerrado, reconteo: !!p, reconteo_motivo: p ? `${p.motivo} · Para recontar, actualizá la app` : null,
+          ...(p ? { pedido: { id: p.id, motivo: p.motivo, contados: p.resp.size, productos: p.productos.filter(x => !p.resp.has(x)), tapados: p.productos } } : {}),
+          no_esta: [...(v.noEsta?.keys() ?? [])].filter(x => !p?.productos.includes(x)),
+          lineas: (cerrado ? [] : [...v.lineas.values()]).filter(x => !p?.productos.includes(x.producto_id)).map(x => ({ ...x, en: undefined })) } } : l
       }) })! }
     },
     async enviar(item: ItemCola): Promise<ResultadoEnvio> {
@@ -52,6 +64,18 @@ export function servidorFalso(crudo: { lugares: LugarCrudo[]; [k: string]: unkno
       ids.add(item.id)
       const lugar = crudo.lugares.find(l => l.id === item.envio.lugar_id)!
       const prev = vigentes.get(lugar.id)
+      const marca = item.envio.reconteo
+      if (marca && 'pedido' in marca) {
+        const p = pedidos.get(lugar.id)
+        const resp = [...item.envio.lineas.map(l => ({ id: l.producto_id, linea: l })), ...(item.envio.no_esta ?? []).map(id => ({ id, linea: undefined }))]
+        if (p?.id !== marca.pedido) return { tipo: 'ok', repetido: false, tipo_guardado: 'parcial', descartadas: resp.map(r => ({ producto_id: r.id, nombre: nombreDe(lugar, r.id), motivo: 'ya_recontado' as const })) }
+        for (const r of resp) p.resp.set(r.id, { linea: r.linea, en: horaDe(item.envio) })
+        if (p.productos.every(x => p.resp.has(x)) && prev) {
+          for (const [id, r] of p.resp) { prev.lineas.delete(id); prev.noEsta?.delete(id); if (r.linea) prev.lineas.set(id, { ...r.linea, en: new Date(r.en).toISOString() }); else (prev.noEsta ??= new Map()).set(id, new Date(r.en).toISOString()) }
+          prev.aprobado = false; pedidos.delete(lugar.id)
+        }
+        return { tipo: 'ok', repetido: false, tipo_guardado: 'parcial', descartadas: [] }
+      }
       const lineas = new Map(prev?.lineas ?? [])
       const noEsta = new Map(prev?.noEsta ?? [])   // 302
       const hora = horaDe(item.envio)

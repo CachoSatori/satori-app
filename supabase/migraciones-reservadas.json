@@ -1274,6 +1274,24 @@
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
     },
+    "314": {
+      "nombre": "conteo_dudas",
+      "bloque": "operacion4",
+      "rama": "claude/dudas-del-conteo",
+      "destino": "Dudas del conteo, PR 1 «Avisos antes de cerrar» (docs/specs/SPEC-dudas-del-conteo.md; decidida por el dueño el 24-dic). Tabla nueva inv_conteo_dudas (RLS sin políticas ni grants; sin plata ni proveedor): lo raro de un conteo contra el anterior (lugar sin número, subió, bajó) y lo que contestó el jefe del área, que es una nota y nunca cambia un número. Funciones nuevas: _inv_margen_medida, _inv_dudas_calcular, _inv_dudas_guardar, _inv_duda_respuesta, _inv_dudas_jefe, inv_aparato_dudas e inv_aparato_duda_responder (aparato: anon con credencial, jefe vigente) e inv_conteo_dudas (gerencia, solo lee). No reemplaza ninguna función viva ni es paso del cierre (307). No escribe conteos, inv_movimientos, inv_stock, cash_movements (I5) ni sagrados; sin pg_net ni cron. Pide la 302, la 304 y la 307. PR en borrador con firma."
+    },
+    "316": {
+      "nombre": "merma_anotar",
+      "bloque": "operacion4",
+      "rama": "claude/merma-pr1",
+      "destino": "Anotar merma, PR 1 (docs/specs/SPEC-merma.md; D-M1 a D-M4 decididas por el dueño el 24-dic). Tabla nueva inv_mermas (RLS sin políticas ni grants; sin plata ni proveedor), con candado: no se edita ni se borra, se anula una vez. Funciones nuevas: _inv_mermas_candado, inv_aparato_merma_hoy, inv_aparato_merma_anotar e inv_aparato_merma_anular (aparato: anon con credencial, su área y su local) e inv_mermas (gerencia, solo lee). No reemplaza ninguna función viva. No escribe conteos, inv_movimientos, inv_stock, cash_movements (I5) ni sagrados; sin pg_net ni cron. Pide la 246, la 298 y la 307; entra después de la 314 (misma pantalla). La 313 es del #658 y la 315 del #664. PR en borrador con firma."
+    },
+    "323": {
+      "nombre": "reconteo_a_ciegas",
+      "bloque": "operacion4",
+      "rama": "claude/reconteo-a-ciegas",
+      "destino": "Decisión del dueño (27-dic): el reconteo es a ciegas y solo de lo dudoso. Tabla nueva inv_conteo_reconteos (RLS sin políticas ni grants): un producto pedido a recontar, con el número de antes, quién lo pidió, el de después y quién lo contó. Un pedido se cumple solo con envíos que traen su id y recién cuando está contado todo lo pedido; la app vieja no lo cumple. Gerencia puede retirarlo, también vencido (inv_conteo_retirar_reconteo; decidido por el dueño el 27-dic). Nada de lo que la base contesta al aparato trae el número anterior de lo pedido. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (307; firma nueva con p_productos), _inv_conteo_catalogo (302), inv_aparato_catalogo, inv_conteo_catalogo, inv_aparato_enviar, inv_conteo_enviar, inv_aparato_vez_pasada, inv_conteo_vez_pasada, inv_aparato_cierre_ver (307), inv_aparato_lugares (270) e inv_aparato_dudas (314). No toca _inv_conteo_guardar, inv_aparato_cierre_cerrar, _inv_cierre_resumen, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; carga en la tabla nueva los pedidos abiertos que todavía se pueden contar. No escribe cash_movements (I5) ni sagrados; sin pg_net ni cron. Pide la 307 y la 314; entra después de la 316 (misma pantalla). De la 317 a la 322 y la 324, en otras ramas. PR en borrador con firma."
+    },
     "332": {
       "nombre": "conteo_frecuencia",
       "bloque": "operacion4",

@@ -73,7 +73,7 @@ async function secuencia(semilla: number, largo: number) {
   for (const p of PRODUCTOS) if (r() < 0.5) base.set(p.id, uno([0, 9, 12, 60, 100]))
   render(<ConteoFlujo fuente={fuente()} />)
   await act(async () => {})
-  await tocar(porNombre(/^Ana P/)); await tocar(porNombre(/^Estante/))
+  await tocar(porNombre(/^Ana P/)); await tocar(porNombre(/^Estante/)); await screen.findByTestId('pantalla-lugar')
   const pasos: string[] = []
   const visto: Record<string, Visto> = Object.fromEntries(PRODUCTOS.map(p => [p.id, fila(p.id)]))
   let filas = { ...visto }, tecladoAntes = enTeclado()
@@ -109,7 +109,7 @@ async function secuencia(semilla: number, largo: number) {
     expect(porNombre(/^Estante/), falla('no se pudo guardar')).toBeTruthy()
     for (const e of envios.slice(antes)) for (const [id, v] of Object.entries(e.lineas)) expect(v, falla(`se mandó ${id}`)).toBe(visto[id])
     for (const p of PRODUCTOS) if (visto[p.id] !== null) expect(base.get(p.id), falla(`la base quedó sin lo que se vio de ${p.id}`)).toBe(visto[p.id])
-    await tocar(porNombre(/^Estante/))
+    await tocar(porNombre(/^Estante/)); await screen.findByTestId('pantalla-lugar')
     filas = Object.fromEntries(PRODUCTOS.map(p => [p.id, fila(p.id)])); Object.assign(visto, filas); tecladoAntes = enTeclado()
   }
   for (let k = 0; k < largo; k++) {

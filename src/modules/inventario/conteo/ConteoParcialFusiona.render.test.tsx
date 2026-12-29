@@ -43,7 +43,7 @@ function fuente(envio: unknown): FuenteConteo {
 }
 async function entrar(u: ReturnType<typeof userEvent.setup>) {
   await u.click(await screen.findByRole('button', { name: 'Ana P.' }))
-  await u.click(screen.getByRole('button', { name: /Heladera ficticia/ }))
+  await u.click(screen.getByRole('button', { name: /Heladera ficticia/ })); await screen.findByTestId('pantalla-lugar')
 }
 async function teclear(u: ReturnType<typeof userEvent.setup>, n: string) {
   for (const d of n) await u.click(screen.getByRole('button', { name: d }))

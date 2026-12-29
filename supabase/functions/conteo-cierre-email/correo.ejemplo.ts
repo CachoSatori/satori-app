@@ -19,3 +19,10 @@ export const ejemploAMedias: Cierre = {
       { ...L, nombre: 'Cámara ficticia', estado: 'sin_contar', total: 13, contados: 0, faltan: Array.from({ length: 13 }, (_, i) => `Producto ficticio ${i + 1}`) },
     ] },
 }
+/** 338: un lunes con la regla de qué se cuenta. */
+export const ejemploLunes: Cierre = {
+  id: '00000000-0000-4000-8000-000000000003', area: 'cocina', fecha: '2027-01-11', n: 1, tipo: 'completo', tardio: false, cerrado_en: '2027-01-11T16:05:00Z',
+  resumen: { total: 66, contados: 66, lugares_total: 2, lugares_contados: 2, quien: 'Jefa F.', local: 'Local Ficticio', area_anclada: true, motivo_reabierto: null,
+    no_tocaban: 118, proximo_mensual: '2027-02-01', no_se_cuentan: 67, lugares_no_tocan: ['Empaques ficticios'],
+    lugares: [{ ...L, nombre: 'Heladera ficticia', estado: 'listo', total: 41, contados: 41 }, { ...L, nombre: 'Estante ficticio', estado: 'listo', total: 25, contados: 25 }] },
+}

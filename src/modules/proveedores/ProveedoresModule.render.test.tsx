@@ -152,6 +152,8 @@ describe('/proveedores — contador (D-3)', () => {
     const { container } = pintar('/proveedores?p=A1')
     await screen.findByText('Historial de pagos')
     expect(container.querySelector('[data-seccion="datos-pago"] [data-solo-lectura="false"]')).not.toBeNull()
+    // 308: la marca está en «Datos de pago» de la ficha (acá la lectura falla: supabase es un objeto vacío)
+    await waitFor(() => expect(container.querySelector('[data-seccion="datos-pago"] [data-marca-sin-papel="error"]')).not.toBeNull())
     expect(screen.queryByText('+ Registrar saldo a favor')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Desactivar' }))
     await waitFor(() => expect(cash.deactivateSupplier).toHaveBeenCalledWith('A1'))

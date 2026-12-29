@@ -180,6 +180,13 @@ describe('Inicio · una fila pareja por tarjeta (E5)', () => {
     await waitFor(() => expect(fila('sueltas').hidden).toBe(true))
     expect(document.querySelector('.inicio-frase')!.textContent).toBe('Hay una cosa para resolver hoy.')
   })
+  it('308: una suelta de un proveedor sin factura física, en rojo, no dice «de más de 7 días»', async () => {
+    H.resp.sueltas = { ok: true, data: { total: 2, sin_foto: 0, sin_pago: 2, emisor: 0, viejas: 1, viejas_sin_pago: 1, locales: [] } }
+    render(arbol())
+    const renglon = await screen.findByText('Revisar las facturas sueltas')
+    expect(renglon.closest('button')!.textContent).toBe(
+      'Revisar las facturas sueltas2 en total: 2 sin pago. En rojo: 1 sin pago con su espera vencida hace más de 7 días1 atrasada›')
+  })
   it.each([['sueltas', 'sueltas'], ['proveedores', 'proveedores'], ['cumples', 'cumples'], ['club', 'alertasClub'], ['club', 'excepciones']])(
     'error en %s: «sin comprobar · Reintentar», y tocarla vuelve a leer', async (id, que) => {
       H.resp[que] = que === 'sueltas' ? { ok: false, error: 'x' } : new Error('sin conexión')

@@ -35,6 +35,7 @@ import {
   activarProducto, aplicarReglasFoto, avisoVisto, confirmarFoto, crearReglaFoto, quitarReglaFoto, confirmarMovimiento, costoManual, descartarMovimiento, factorSoloCompra, getAvisosPrecio, getCola,
   getContenidoPendientes, getCostos, resolverLinea, servicioProductoRevisado, sincronizarCompras,
 } from '../../shared/api/invCompras'
+import { sincronizarLlegadas } from '../../shared/api/invLlegadas'
 import { aplicarCambio, puedeCompletar, puedeCorregir, type CambioContenido, type Pendientes } from '../../shared/fe/completarContenido'
 import InvCompletarContenido from './InvCompletarContenido'
 import { getLocalesCorreo } from '../../shared/api/locales'
@@ -104,9 +105,10 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     const s = sincronizar ? await sincronizarCompras(null) : null
     // 262: las reglas por proveedor resuelven las fotos que llegaron (idempotente); si falla, igual se lee lo que hay
     const rf = sincronizar ? await aplicarReglasFoto(null) : null
-    const [c, k, a, l, pc] = await Promise.all([getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => []),
+    // 336: después de cargar las compras y a la par de las lecturas: ningún costo depende de cuándo llegó
+    const [ll, c, k, a, l, pc] = await Promise.all([sincronizar ? sincronizarLlegadas(null) : Promise.resolve(null), getCola(null), getCostos(null), getAvisosPrecio(null, 8), getLocalesCorreo().catch(() => []),
       completa ? leerPendientes() : Promise.resolve(null)])
-    return { s, rf, c, k, a, l, pc }
+    return { s, rf, ll, c, k, a, l, pc }
   }, [completa])
   const aplicar = useCallback((r: Awaited<ReturnType<typeof leer>>) => {
     if (!r.c.ok) { setError(r.c.error); return }
@@ -119,6 +121,7 @@ export default function InvLineasCostos({ rol = '' }: { rol?: string }) {
     setPendientesFallo(r.pc === null ? false : !r.pc.ok)
     if (r.s && !r.s.ok) setAviso(r.s.error)
     else if (r.rf && !r.rf.ok) setAviso(r.rf.error)
+    else if (r.ll && !r.ll.ok) setAviso(r.ll.error)
   }, [])
   const cargar = useCallback((sincronizar = false) => { void leer(sincronizar).then(aplicar) }, [leer, aplicar])
   useEffect(() => {

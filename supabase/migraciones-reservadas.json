@@ -1279,6 +1279,12 @@
       "bloque": "operacion4",
       "rama": "claude/conteo-frecuencia",
       "destino": "Qué se cuenta y cada cuánto, parte 1: solo guarda la regla (semanal, mensual o nunca) por producto y local; ningún cálculo la lee todavía y no reemplaza ninguna función. Tabla nueva inv_conteo_frecuencia (RLS sin políticas ni grants, solo suma filas por trigger), internas _inv_frecuencia, _inv_toca y _inv_frecuencia_desde, y dos RPC: inv_conteo_frecuencia_fijar (owner y contador, de a uno o en lote, con motivo) e inv_conteo_frecuencias (gerencia del local; el jefe, su área). Rige desde la próxima fecha de conteo sin envíos, nunca hacia atrás. No depende de las 308 a 331 (de otros PR). Sin datos, cash_movements (I5) ni sagrados; sin pg_net. PR en borrador con firma."
+    },
+    "336": {
+      "nombre": "compras_hora_llegada",
+      "bloque": "operacion4",
+      "rama": "claude/compras-fecha-llegada",
+      "destino": "Decisión del dueño (29-dic): la hora de la foto de la factura vale como hora de llegada (es un tope); sin foto sigue la fecha de la factura, «sin confirmar». inv_llegadas_sincronizar escribe inv_movimientos.recibido_en de las compras de FE según el cruce (solo «conciliada»; una foto dudosa no confirma). Stock y consumo comparan con la hora en que se contó cada producto. Tabla nueva inv_llegada_desde (local → desde qué fecha de factura; arranca el día en que se aplica: no cambia ningún número). Reemplaza con guarda md5 _inv_movimientos_solo_estado (208), inv_stock e inv_consumo_real (304). inv_compras_sincronizar queda igual. Costo, avisos y totales por mes siguen con la fecha de la factura. Sin cash_movements (I5), pagos ni sagrados; sin pg_net ni cron. No depende de la 308 a la 335 (de otros PR). PR en borrador con firma."
     }
   },
   "omitidas": {

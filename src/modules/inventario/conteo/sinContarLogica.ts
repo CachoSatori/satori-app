@@ -2,6 +2,7 @@
 // chico. Lógica pura, sin red ni DOM. Reglas:
 //   · Compra = movimiento «compra» vigente × su costo en colones, sin IVA (la misma regla de «comprado sin lugar» de la 291/304). Las
 //     «a confirmar» no suman y se avisa cuántas hay. Un costo que falta es «—», nunca 0.
+//   · Es plata: va por la fecha de la factura, nunca por la de llegada (336).
 //   · No inventariable (ficha del producto): no aparece ni cuenta en el porcentaje.
 //   · «Sin lugar»: ningún lugar activo. «Tiene lugar y no se contó»: sin número en el último conteo aprobado de Barra ni de Cocina.
 //     Un 0 contado es un número. Si le pusieron lugar el día de ese conteo o después, se dice: puede que todavía no le tocara.
@@ -9,7 +10,7 @@
 import { dateCR } from '../../../shared/utils'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
 
-export interface Compra { producto_id: string; cantidad: number; costo_crc: number | null; estado: string; fecha: string | null; recibido_en: string | null }
+export interface Compra { producto_id: string; cantidad: number; costo_crc: number | null; estado: string; fecha: string | null }
 export interface ProductoSC { id: string; nombre: string; unidad: string; area: string; activo: boolean; inventariable: boolean }
 export interface LugarSC { id: string; nombre: string; area: Area }
 /** `desde`: cuándo le pusieron ese lugar; null = vino de la planilla (estaba de antes). */
@@ -53,7 +54,7 @@ export function armarSinContar(d: DatosSinContar, desde: string, hasta: string):
   let aConfirmar = 0
   let sinCosto = 0
   for (const c of d.compras) {
-    const dia = c.recibido_en ? dateCR(c.recibido_en) : c.fecha ?? ''
+    const dia = c.fecha ?? ''
     if (!productos.has(c.producto_id) || dia < desde || dia > hasta) continue
     if (c.estado === 'a_confirmar') { aConfirmar += 1; continue }
     if (c.estado !== 'vigente') continue

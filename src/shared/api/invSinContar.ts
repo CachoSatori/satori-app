@@ -19,9 +19,9 @@ export type ResultadoSinContar = { ok: true; data: DatosSinContar } | { ok: fals
 export async function sinContarLeer(local: string, desde: string): Promise<ResultadoSinContar> {
   try {
     const [compras, productos, lugares, ubicaciones, envios] = await Promise.all([
-      leerTodo((a, b) => sb.from('inv_movimientos').select('producto_id, cantidad, costo_crc, estado, fecha, recibido_en')
+      leerTodo((a, b) => sb.from('inv_movimientos').select('producto_id, cantidad, costo_crc, estado, fecha')
         .eq('location_id', local).eq('tipo', 'compra').in('estado', ['vigente', 'a_confirmar'])
-        .or(`recibido_en.gte.${desde}T06:00:00Z,and(recibido_en.is.null,fecha.gte.${desde})`).order('id').range(a, b)),   // 06:00Z = 00:00 CR
+        .gte('fecha', desde).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('inv_productos').select('id, nombre, unidad, area, activo, inventariable').eq('location_id', local).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('inv_lugares').select('id, nombre, area').eq('location_id', local).is('baja_en', null).order('id').range(a, b)),
       leerTodo((a, b) => sb.from('inv_producto_lugar').select('producto_id, lugar_id, en, origen_id').eq('location_id', local).eq('activo', true).order('id').range(a, b)),
@@ -44,7 +44,7 @@ export async function sinContarLeer(local: string, desde: string): Promise<Resul
       for (const l of lin) contados.add(s(l.producto_id))
     }
     return { ok: true, data: {
-      compras: compras.map(c => ({ producto_id: s(c.producto_id), cantidad: n(c.cantidad) ?? 0, costo_crc: n(c.costo_crc), estado: s(c.estado), fecha: sn(c.fecha), recibido_en: sn(c.recibido_en) })),
+      compras: compras.map(c => ({ producto_id: s(c.producto_id), cantidad: n(c.cantidad) ?? 0, costo_crc: n(c.costo_crc), estado: s(c.estado), fecha: sn(c.fecha) })),
       productos: productos.map(p => ({ id: s(p.id), nombre: s(p.nombre), unidad: s(p.unidad), area: s(p.area), activo: p.activo !== false, inventariable: p.inventariable !== false })),
       lugares: lugares.flatMap(l => { const area = s(l.area); return esArea(area) ? [{ id: s(l.id), nombre: s(l.nombre), area }] : [] }),
       ubicaciones: ubicaciones.map(u => ({ producto_id: s(u.producto_id), lugar_id: s(u.lugar_id), desde: u.origen_id ? null : sn(u.en) })),

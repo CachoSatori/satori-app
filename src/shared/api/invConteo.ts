@@ -361,7 +361,7 @@ export const fechasConEnvios = (local: string, area: Area) =>
   d => [...new Set(d.map(x => s(o(x).fecha_conteo)).filter(Boolean))])
 
 export const lineasDeEnvio = (envio: string) =>
-  leerTabla(sb.from('inv_conteo_lineas').select('producto_id, cantidad, gramos_confirmado, fuera_banda, fuera_confirmado')
+  leerTabla(sb.from('inv_conteo_lineas').select('producto_id, cantidad, gramos_confirmado, fuera_banda, fuera_confirmado, contado_en')
     .eq('envio_id', envio).limit(2000), 'No se pudieron leer las líneas del conteo.', d => parsearLineas(d))
 
 /** «La vez pasada» de un lugar: el último envío vigente y APROBADO de una fecha anterior (301: también a medias; lo que no se contó ahí queda «—»). */

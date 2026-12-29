@@ -10,7 +10,7 @@ import { SinContar } from './SinContar'
 import type { DatosSinContar } from './sinContarLogica'
 
 const p = (id: string, nombre: string) => ({ id, nombre, unidad: 'kg', area: 'cocina', activo: true, inventariable: true })
-const c = (producto_id: string, costo_crc: number | null) => ({ producto_id, cantidad: 1, costo_crc, estado: 'vigente', fecha: '2026-12-10', recibido_en: null })
+const c = (producto_id: string, costo_crc: number | null) => ({ producto_id, cantidad: 1, costo_crc, estado: 'vigente', fecha: '2026-12-10' })
 const DATOS: DatosSinContar = { compras: [c('a', 750), c('b', 50), c('d', 200)], productos: [p('a', 'Arroz ficticio'), p('b', 'Sal ficticia'), p('d', 'Pan ficticio')],
   lugares: [{ id: 'C1', nombre: 'Cámara', area: 'cocina' }], ubicaciones: [{ producto_id: 'a', lugar_id: 'C1', desde: null }, { producto_id: 'd', lugar_id: 'C1', desde: null }],
   ultimo: { barra: null, cocina: '2026-12-21' }, contados: ['a'] }

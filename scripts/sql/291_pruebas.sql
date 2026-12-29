@@ -247,7 +247,9 @@ select pg_temp.r('P09 RC-13: ni quién contó, ni quién aprobó, ni empleados e
   not exists (select 1 from jsonb_array_elements(pg_temp.j('barra')->'productos') e, jsonb_object_keys(e) k
                where k not in ('producto_id', 'nombre', 'unidad', 'habia', 'entro', 'quedo', 'se_gasto', 'debio', 'colones', 'costo',
                                'costo_fuente', 'negativo', 'motivo', 'faltan_desde', 'faltan_hasta', 'lugares_desde', 'lugares_hasta',
-                               'compras_a_confirmar', 'sin_regla', 'otras_areas', 'compartido'))   -- compartido: 304
+                               'compras_a_confirmar', 'sin_regla', 'otras_areas', 'compartido',   -- compartido: 304
+                               'llego_por_foto', 'llego_sin_confirmar', 'duda_desde', 'duda_hasta',
+                               'movio_desde', 'movio_hasta'))   -- 336
   and not exists (select 1 from jsonb_object_keys(pg_temp.j('barra')) k
                    where k not in ('local', 'area', 'desde', 'hasta', 'dias', 'regla', 'debio_gastarse', 'cobertura', 'se_gasto_crc',
                                    'comprado_sin_lugar', 'fechas', 'productos', 'compartidos')));   -- compartidos: 304

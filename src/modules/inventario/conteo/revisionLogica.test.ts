@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   MOTIVO_I16, MOTIVO_I16_CONFIRMAR, MOTIVO_PARCIAL, MOTIVO_ROL, MOTIVO_ROL_CONFIRMAR, armarDetalle, motivoAConfirmar,
-  puedeConfirmar, textoErrorConfirmar, armarLugares, celda, diaMovimiento, estadoStock, fechaCalendario, parsearRevision,
+  puedeConfirmar, textoErrorConfirmar, armarLugares, celda, estadoStock, fechaCalendario, llegoDespues, parsearRevision,
   parsearStock, puedeAprobar, textoErrorAprobar, textoEsperado, type EnvioRevision, MOTIVO_RECONTEO_PEDIDO, motivoValido,
   puedePedirReconteo, textoErrorReconteo, MOTIVO_SIN_NUMEROS, TEXTO_ESTADO_REVISION, cuentaAMedias, estadoDeEnvio,
   textoAMedias, puedeAprobarDejando, MOTIVO_TODOS_SALEN, MOTIVO_DEJAR, MOTIVO_ACTUALIZAR_APP, type NoEsta,
@@ -174,7 +174,7 @@ describe('armarLugares', () => {
 
 describe('armarDetalle: consumo = vez pasada + compras − contado; nunca un cero inventado', () => {
   const productos = [{ id: 'p1', nombre: 'Ron', unidad: 'botella' }, { id: 'p2', nombre: 'Harina', unidad: 'g' }, { id: 'p3', nombre: 'Gin', unidad: 'botella' }]
-  const lin = (producto_id: string, cantidad: number, x = {}) => ({ producto_id, cantidad, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, ...x })
+  const lin = (producto_id: string, cantidad: number, x = {}) => ({ producto_id, cantidad, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: null, ...x })
   const base = {
     productos, fecha: '2026-12-07', fechaPrevia: '2026-12-01',
     lineas: [lin('p1', 4), lin('p2', 2), lin('p3', 1, { fuera_banda: true, fuera_confirmado: true })],
@@ -235,9 +235,28 @@ describe('calendario y stock', () => {
     expect(fechaCalendario('2026-12-03')).toBe('2026-12-01') // el lunes 30-nov es del mes anterior
     expect(fechaCalendario('2027-01-02')).toBe('2027-01-01')
   })
-  it('diaMovimiento usa el día CR de recibido_en', () => {
-    expect(diaMovimiento({ fecha: '2026-11-01', recibido_en: '2026-12-03T05:30:00Z' })).toBe('2026-12-02')
-    expect(diaMovimiento({ fecha: '2026-11-01', recibido_en: null })).toBe('2026-11-01')
+  it('llegoDespues (336): con hora de llegada manda la hora del conteo; sin ella, la fecha de la factura', () => {
+    const m = (fecha: string, recibido_en: string | null) => ({ fecha, recibido_en })
+    // contado el 7 a las 11:00 CR
+    const once = '2026-12-07T17:00:00Z'
+    expect(llegoDespues(m('2026-12-07', '2026-12-07T15:00:00Z'), '2026-12-07', once)).toBe(false)   // 09:00: ya estaba, aunque la factura sea de ese día
+    expect(llegoDespues(m('2026-12-05', '2026-12-07T23:00:00Z'), '2026-12-07', once)).toBe(true)    // 17:00
+    expect(llegoDespues(m('2026-12-07', null), '2026-12-07', once)).toBe(true)
+    expect(llegoDespues(m('2026-12-06', null), '2026-12-07', once)).toBe(false)
+    // conteo sin hora: el principio del día de Costa Rica (23:30 del 6 = 05:30 UTC del 7)
+    expect(llegoDespues(m('2026-12-01', '2026-12-07T05:30:00Z'), '2026-12-07', null)).toBe(false)
+    expect(llegoDespues(m('2026-12-01', '2026-12-07T06:00:00Z'), '2026-12-07', null)).toBe(true)
+    // un número corregido días después: tope, el fin del día siguiente
+    expect(llegoDespues(m('2026-12-05', '2026-12-09T15:00:00Z'), '2026-12-07', '2026-12-12T15:00:00Z')).toBe(true)
+  })
+  it('armarDetalle: la compra que llegó la mañana del conteo entra una sola vez, antes', () => {
+    const una = (fechaPrevia: string, fecha: string) => armarDetalle({
+      productos: [{ id: 'p', nombre: 'P', unidad: 'botella' }], fechaPrevia, fecha, lugaresPorProducto: new Map([['p', 1]]), compartidos: new Set(),
+      lineas: [{ producto_id: 'p', cantidad: 5, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: `${fecha}T17:00:00Z` }],
+      lineasPrevias: [{ producto_id: 'p', cantidad: 5, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: `${fechaPrevia}T17:00:00Z` }],
+      movimientos: [{ producto_id: 'p', cantidad: 6, tipo: 'compra', estado: 'vigente', fecha: '2026-12-07', recibido_en: '2026-12-07T15:00:00Z' }],
+    })[0].compras
+    expect([una('2026-11-30', '2026-12-07'), una('2026-12-07', '2026-12-14')]).toEqual([6, 0])
   })
   it('estadoStock: negativo, sin total, sin regla, anclado', () => {
     const s = parsearStock({ local: 'x', area: 'barra', fecha: '2026-12-10', ultima_ancla: '2026-12-07', productos: [

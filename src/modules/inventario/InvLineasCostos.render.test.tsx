@@ -36,6 +36,8 @@ const api = vi.hoisted(() => ({
   reintentarAsociarIgual: vi.fn(),
 }))
 vi.mock('../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(async () => ({ ok: true, data: [] })), compartirProducto: vi.fn() }))   // 304
+const L = vi.hoisted(() => ({ sincronizarLlegadas: vi.fn(async () => ({ ok: true, data: { cambios: 0 } })) }))
+vi.mock('../../shared/api/invLlegadas', () => L)
 vi.mock('../../shared/api/invCompras', () => api)
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: vi.fn(async () => [{ id: 'local-a', name: 'Local A' }]) }))
 
@@ -81,6 +83,9 @@ describe('InvLineasCostos', () => {
     render(<InvLineasCostos rol="manager" />)
     const filaC = (await screen.findByText('Producto C')).closest('tr') as HTMLElement
     expect(api.sincronizarCompras).toHaveBeenCalledTimes(1)
+    // 336: la llegada se revisa sola, después de cargar las compras
+    expect(L.sincronizarLlegadas).toHaveBeenCalledTimes(1)
+    expect(L.sincronizarLlegadas.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(api.sincronizarCompras).mock.invocationCallOrder[0])
     expect(within(filaC).getByText('sin precio')).toBeTruthy()
     expect(filaC.textContent).not.toMatch(/₡0(?![\d.,])/)
     expect(document.querySelector('[data-bloque="sin-precio"]')?.textContent).toContain('Producto C')

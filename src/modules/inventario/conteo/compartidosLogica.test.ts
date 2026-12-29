@@ -10,7 +10,7 @@ const comp = (x: Partial<Compartido> = {}): Compartido =>
   ({ productoId: 'fr', nombre: 'Fruta ficticia', marcado: true, lugares: [B, C], juntosDesde: '2026-12-08', juntosHasta: null, ...x })
 
 describe('detalle de un lugar: un compartido no hace cuenta', () => {
-  const linea = (cantidad: number) => ({ producto_id: 'fr', cantidad, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false })
+  const linea = (cantidad: number) => ({ producto_id: 'fr', cantidad, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: null })
   const detalle = (compartidos: ReadonlySet<string>) => armarDetalle({
     productos: [{ id: 'fr', nombre: 'Fruta ficticia', unidad: 'kg' }], fecha: '2026-12-14', fechaPrevia: '2026-12-07', lineas: [linea(3)], lineasPrevias: [linea(5)],
     movimientos: [{ producto_id: 'fr', cantidad: 20, tipo: 'compra', estado: 'vigente', fecha: '2026-12-09', recibido_en: null }],

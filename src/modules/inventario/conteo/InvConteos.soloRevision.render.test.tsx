@@ -20,8 +20,10 @@ vi.mock('../../../shared/api/invCompartidos', () => ({ compartidosLeer: vi.fn(as
 vi.mock('../../../shared/api/invConteo', () => H)
 vi.mock('../../../shared/api/invConteoExport', () => ({ conteosExportLeer: vi.fn() }))
 vi.mock('../../../shared/api/invConsumo', () => ({ consumoLeer: H_CONSUMO }))   // 291: la vista «Consumo» (su prueba: ConsumoArea.render)
+vi.mock('../../../shared/api/invLlegadas', () => ({ sincronizarLlegadas: vi.fn(async () => ({ ok: true, data: { cambios: 0 } })) }))   // 336
 const H_SIN = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/invSinContar', () => ({ sinContarLeer: H_SIN }))   // «Se compra y no se cuenta» (su prueba: SinContar.render)
+import { todayCR } from '../../../shared/utils'
 import InvConteos from './InvConteos'
 
 const ok = <T,>(data: T) => ({ ok: true, data })
@@ -98,7 +100,7 @@ describe('InvConteos · soloRevision («🗂 Ver conteos» fuera de pausa)', () 
   it.each([['owner', false, true, true], ['manager', false, true, false], ['contador', false, false, true], ['owner', true, false, true], ['manager', true, false, false]] as const)(
     '%s (soloRevision=%s): ubicar=%s, líneas y costos=%s', async (rol, solo, ubicar, costos) => {
       H_CONSUMO.mockResolvedValue({ ok: false, error: 'x' }); H.ubicarPendientes.mockResolvedValue({ ok: false, error: 'x' }); H.conteoMisAreas.mockResolvedValue(ok([]))
-      H_SIN.mockResolvedValue(ok({ compras: [{ producto_id: 'p1', cantidad: 1, costo_crc: 5, estado: 'vigente', fecha: null, recibido_en: new Date().toISOString() }],
+      H_SIN.mockResolvedValue(ok({ compras: [{ producto_id: 'p1', cantidad: 1, costo_crc: 5, estado: 'vigente', fecha: todayCR() }],
         productos: [{ id: 'p1', nombre: 'Ron ficticio', unidad: 'botella', area: 'barra', activo: true, inventariable: true }], lugares: [], ubicaciones: [], ultimo: { barra: null, cocina: null }, contados: [] }))
       const u = userEvent.setup(); const irACostos = vi.fn()
       render(<InvConteos rol={rol} usuario="u-otro" soloRevision={solo} irACostos={irACostos} />)

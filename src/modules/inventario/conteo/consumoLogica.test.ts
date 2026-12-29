@@ -83,8 +83,8 @@ describe('un producto de un solo lugar: «Consumo» de la revisión = «Se gast�
   const consumoRevision = (id: string, previa: number, contado: number, movimientos: MovimientoFlujo[]) =>
     armarDetalle({
       productos: [{ id, nombre: id, unidad: 'botella' }], fecha: '2026-11-09', fechaPrevia: '2026-11-02',
-      lineas: [{ producto_id: id, cantidad: contado, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }],
-      lineasPrevias: [{ producto_id: id, cantidad: previa, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false }],
+      lineas: [{ producto_id: id, cantidad: contado, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: null }],
+      lineasPrevias: [{ producto_id: id, cantidad: previa, gramos_confirmado: false, fuera_banda: false, fuera_confirmado: false, contado_en: null }],
       movimientos, lugaresPorProducto: new Map([[id, 1]]), compartidos: new Set(),
     })[0].consumo
   it('V: compra del día A entra, la del día B no, «a confirmar» no suma → 42', () => {

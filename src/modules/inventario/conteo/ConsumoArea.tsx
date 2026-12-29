@@ -6,11 +6,12 @@
 import { useEffect, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import { consumoLeer } from '../../../shared/api/invConsumo'
+import { sincronizarLlegadas } from '../../../shared/api/invLlegadas'
 import { useAngosto } from '../useAngosto'
 import { NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import { celda } from './revisionLogica'
 import {
-  colonesTexto, faltaContar, faltaLaOtra, fechaMasNueva, fechasDistintas, marcasFila, textoCobertura, textoFaltaContar, textoMotivo,
+  colonesTexto, faltaContar, faltaLaOtra, fechaMasNueva, fechasDistintas, marcasFila, textoCobertura, textoFaltaContar, textoLlegada, textoMotivo, textosDuda,
   type Consumo, type FechaConteo, type FilaConsumo,
 } from './consumoLogica'
 import { otraArea } from './compartidosLogica'
@@ -25,6 +26,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const consumo = leido?.clave === clave ? leido.consumo : null
   const error = leido?.clave === clave ? leido.error : null
 
+  const [llegadas, setLlegadas] = useState(0)   // 336: sube cuando cambió la hora de alguna llegada
   useEffect(() => {
     let vivo = true
     void consumoLeer(local, area, desde, hasta).then(r => {
@@ -32,7 +34,14 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
       setLeido(r.ok ? { clave, consumo: r.data, error: null } : { clave, consumo: null, error: r.error })
     })
     return () => { vivo = false }
-  }, [local, area, desde, hasta, clave])
+  }, [local, area, desde, hasta, clave, llegadas])
+
+  // 336: una vez por local, la hora de las fotos nuevas. No frena la lectura: si algo cambió, se lee de nuevo. Si falla, vale lo guardado.
+  useEffect(() => {
+    let vivo = true
+    void sincronizarLlegadas(local).then(r => { if (vivo && r.ok && r.data.cambios > 0) setLlegadas(n => n + 1) })
+    return () => { vivo = false }
+  }, [local])
 
   // 304: solo si a un compartido le falta un lugar de la otra área, se miran las fechas en que esa área contó.
   const mirarOtra = !!consumo && faltaLaOtra(consumo, area)
@@ -62,6 +71,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
   const hayColones = consumo.productos.some(f => f.colones !== null && !f.negativo && !f.compartido)
   const k = consumo.compartidos
   const [negativos, sinCosto] = [c.negativos - k.negativos, c.sinCosto - k.sinCosto]
+  const duda = (f: FilaConsumo) => textosDuda(f, celda, fechaLarga, consumo.desde, consumo.hasta)
   const otrasFechas = mirarOtra && otra?.clave === `${local}:${area}` ? fechasDistintas(consumo, area, otra.fechas, fechaLarga) : null
   return (
     <div className="cnt-paso" data-testid="consumo-area">
@@ -124,7 +134,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
 
       {angosto ? (
         <ul className="cons-tarjetas" data-testid="consumo-tarjetas">
-          {consumo.productos.map(f => <TarjetaConsumo key={f.producto_id} f={f} motivo={textoMotivo(f, fechaLarga, consumo.desde, consumo.hasta)} />)}
+          {consumo.productos.map(f => <TarjetaConsumo key={f.producto_id} f={f} marcas={[...marcasFila(f), ...duda(f)]} motivo={textoMotivo(f, fechaLarga, consumo.desde, consumo.hasta)} />)}
         </ul>
       ) : (
         <div style={{ overflowX: 'auto' }}>
@@ -138,10 +148,10 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
                     <td>
                       {f.nombre} <small>{f.unidad}</small>
                       {motivo && <><br /><span className={`rev-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span></>}
-                      {marcasFila(f).map(m => <span key={m} className="rev-marca">{m}</span>)}
+                      {[...marcasFila(f), ...duda(f)].map(m => <span key={m} className="rev-marca">{m}</span>)}
                     </td>
                     <td>{celda(f.habia)}</td>
-                    <td>{celda(f.entro)}</td>
+                    <td>{celda(f.entro)}{textoLlegada(f) && <><br /><small data-testid="consumo-llegada">{textoLlegada(f)}</small></>}</td>
                     <td>{celda(f.quedo)}</td>
                     <td data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{celda(f.seGasto)}</td>
                     <td data-testid="consumo-debio">—</td>
@@ -164,7 +174,7 @@ export function ConsumoArea({ local, area }: { local: string; area: Area }) {
 }
 
 // Celular: una tarjeta por producto (nombre y motivo arriba, los cinco números en dos renglones, colones a la derecha).
-function TarjetaConsumo({ f, motivo }: { f: FilaConsumo; motivo: string | null }) {
+function TarjetaConsumo({ f, motivo, marcas }: { f: FilaConsumo; motivo: string | null; marcas: string[] }) {
   return (
     <li className={`cons-tarjeta${f.negativo ? ' rev-negativo' : ''}`} data-testid={`consumo-${f.producto_id}`}>
       <div className="cons-tarjeta-cab">
@@ -172,7 +182,7 @@ function TarjetaConsumo({ f, motivo }: { f: FilaConsumo; motivo: string | null }
         <strong data-testid="consumo-colones">{colonesTexto(f.colones)}</strong>
       </div>
       {motivo && <span className={`rev-marca cons-marca${f.negativo ? ' rev-st-negativo' : ''}`} data-testid="consumo-motivo">{motivo}</span>}
-      {marcasFila(f).map(m => <span key={m} className="rev-marca cons-marca">{m}</span>)}
+      {marcas.map(m => <span key={m} className="rev-marca cons-marca">{m}</span>)}
       <dl className="cons-numeros">
         <div><dt>Había</dt><dd>{celda(f.habia)}</dd></div>
         <div><dt>Entró</dt><dd>{celda(f.entro)}</dd></div>
@@ -180,6 +190,7 @@ function TarjetaConsumo({ f, motivo }: { f: FilaConsumo; motivo: string | null }
         <div><dt>Se gastó</dt><dd data-testid="consumo-se-gasto" className={f.negativo ? 'rev-rojo' : undefined}>{celda(f.seGasto)}</dd></div>
         <div><dt>Debió gastarse</dt><dd data-testid="consumo-debio">—</dd></div>
       </dl>
+      {textoLlegada(f) && <small data-testid="consumo-llegada">Entró: {textoLlegada(f)}</small>}
     </li>
   )
 }

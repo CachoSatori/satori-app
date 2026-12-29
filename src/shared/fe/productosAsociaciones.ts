@@ -11,6 +11,7 @@
  *  · `filtrarProductos`: buscador por nombre (sin acentos ni mayúsculas, todas las palabras).
  *  · `textoConfirmacion`: «Las N compras de esta línea pasan de X a Y y se recalcula el costo».
  */
+import { dateCR, horaCR } from '../utils'
 import { llave, normalizar, type NuevoProducto } from './sugerencias'
 import type { LlaveResolver } from './porFactura'
 
@@ -47,6 +48,15 @@ export interface CompraProducto {
   /** 212: 'compra' o 'nc' (devolución) y por qué no cuenta (p. ej. «anulada_nc:<final de la clave de la nota>») */
   tipo?: string
   motivo_estado?: string | null
+  /** 336: hora de llegada (la de la foto). null = sin foto que lo confirme: vale la fecha de la factura. */
+  recibido_en?: string | null
+}
+
+/** 336: cuándo llegó una compra y cómo se sabe. null = no aplica (devolución o compra que ya no cuenta). */
+export function llegadaDe(c: Pick<CompraProducto, 'tipo' | 'estado' | 'recibido_en'>): string | null {
+  if (c.tipo === 'nc' || c.estado === 'reemplazado') return null
+  if (!c.recibido_en) return 'sin confirmar'
+  return `${dateCR(c.recibido_en)} ${horaCR(c.recibido_en)} · por la foto`
 }
 
 /** 212: cómo se muestra una compra del producto: la devolución (NC) y la compra de una factura anulada por su nota. */

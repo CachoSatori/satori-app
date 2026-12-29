@@ -39,7 +39,11 @@ describe('contrato 339 — la lista de la tablet dice qué no toca', () => {
     for (const k of ['nunca', 'proxima', 'id']) expect(app).toContain(`p.${k}`)
     expect(leer('src/modules/inventario/conteo/conteoLogica.ts')).toContain('parsearNoTocan(o.no_tocan)')
   })
-  it('la app no decide la regla: no nombra las frecuencias ni mira qué día es lunes', () => {
-    for (const f of ['tocaLogica.ts', 'HoyNoToca.tsx', 'ConteoFlujo.tsx']) expect(sinNotas(leer(`src/modules/inventario/conteo/${f}`)), f).not.toMatch(/'(semanal|mensual)'|getUTCDay|getDay\(/)
+  it('la app no decide la regla: no nombra las frecuencias, y qué día es lunes lo mira solo para saber qué conteo es, sin señal', () => {
+    for (const f of ['tocaLogica.ts', 'HoyNoToca.tsx', 'ConteoFlujo.tsx', 'almacenAparato.ts']) {
+      const app = leer(`src/modules/inventario/conteo/${f}`), i = app.indexOf('export function fechaDeConteo('), sin = i < 0 ? app : app.slice(0, i) + app.slice(app.indexOf('\n}\n', i))
+      expect(app, f).not.toMatch(/'(semanal|mensual)'/); expect(sin, f).not.toMatch(/getUTCDay|getDay\(/)
+    }
+    expect(leer('src/modules/inventario/conteo/tocaLogica.ts').match(/fechaDeConteo\(/g)).toHaveLength(2)      // se define y la usa solo la lista guardada (`alConteoDeHoy`)
   })
 })

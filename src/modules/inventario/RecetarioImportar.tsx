@@ -1,8 +1,7 @@
 /**
  * «📥 Importar fichas» — R3 recetas, SOLO owner. Carga el `lote.json` que arma `scripts/recetario/armar-lote.ts` en la
- * base de la marca con `recetario_importar_lote` (mig 248; sin migración nueva). Va arriba de «Stock y conteos / Ver
- * conteos» solo si el owner prendió «Importar fichas» en Admin → Locales (novedad `fichas248`, regla 4). Igual, la base
- * responde 42501 a cualquiera que no sea owner.
+ * base de la marca con `recetario_importar_lote` (mig 248; sin migración nueva). Se abre con el botón «Importar fichas» de
+ * Recetario → «Recetas», que ve solo el owner. Igual, la base responde 42501 a cualquiera que no lo sea.
  *
  * 1) Elegir el archivo → se valida EN EL CLIENTE (un archivo que no es un lote no se manda) y se muestra el resumen
  *    previo (fichas, por área, completas / por completar / dudosas, md5 del archivo).

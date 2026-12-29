@@ -32,7 +32,7 @@ describe('Costos', () => {
     expect(g01).toContain('incompleto (falta 1)')
 
     expect(g01).toMatch(/% costo—margen—/)
-    expect(screen.getByTestId('cobertura').textContent).toContain('de la venta tiene un costo confiable')
+    expect(screen.getByTestId('cobertura').textContent).toContain('de la venta tiene el costo completo')
     expect(screen.getByTestId('costo-F04').textContent).toContain('estimado')
   })
   it('el detalle dice qué subió, a cuántos platos toca, y «Verlos» los lista', async () => {
@@ -65,12 +65,12 @@ describe('Costos', () => {
     expect(screen.getByText(/Todavía no se puede saber si algo subió/)).toBeTruthy()
     expect(screen.queryByText(/nada subió/)).toBeNull()
   })
-  it('un plato completo que no se puede comparar dice de qué no se sabe el costo; y la diferencia con Salud está escrita', async () => {
+  it('un plato completo que no se puede comparar dice de qué no se sabe el costo; y qué deja incompleto un plato está escrito', async () => {
     const lista = { ...R.lista, filas: R.lista.filas.map(f => (f.codigo === 'F01' ? { ...f, subio: false, costo_antes: null, sin_antes: ['Ingrediente Z'] } : f)) }
     H.leer.mockImplementation(async (_l: string, r?: string) => ({ ok: true, dato: parsearCostos(r ? DETALLE[r] : lista) }))
     render(<CostosVista />)
     expect(within(await abrir('F01')).getByTestId('sin-antes').textContent).toContain('no se sabe cuánto costaba hace 30 días «Ingrediente Z»')
-    expect(screen.getByTestId('cobertura').textContent).toContain('Puede dar menos que «🩺 Salud»')
+    expect(screen.getByTestId('cobertura').textContent).toContain('No está completo un plato con una duda del jefe')
   })
   it('una preparación se abre y muestra lo suyo, y la de adentro también', async () => {
     render(<CostosVista />)

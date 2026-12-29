@@ -339,7 +339,7 @@ export default function LigarVenta({ local, rol, usuario, empezarEn = 'sinDecidi
   const mismasTodas = mismas.length > 0 && mismas.every(f => estaMarcada(f, elec.get(f.v.codigo)))
   return (
     <div>
-      <button type="button" className="sal-btn" disabled={ocupado !== null} onClick={onVolver}>← Salud</button>
+      <button type="button" className="sal-btn" disabled={ocupado !== null} onClick={onVolver}>← Pendientes</button>
       <h2 style={{ fontSize: '1.05rem', margin: '0.75rem 0 0.25rem' }}>Ligar lo que se vende</h2>
       <p className="sal-gris" style={{ margin: '0 0 0.6rem' }}>
         Decí qué ficha es cada cosa que vende el PoS (últimos {d.salud.dias} días). Vale aunque la ficha siga en borrador. Con decisión hoy: <b data-testid="con-decision">{pct(d.salud.conDecision)}</b> de la venta.

@@ -1,4 +1,4 @@
-/* Recetario → «Salud» y «Ligar lo que se vende» (PR 7). El pie y la hoja conviven con la barra de abajo del celular
+/* Recetario → «Pendientes» y «Ligar lo que se vende» (PR 7). El pie y la hoja conviven con la barra de abajo del celular
    (.shell-barra, z-index 900), igual que en «Para publicar».
    Nada de alinear por la línea de base en grillas con columna `auto`: Safari no vuelve a medir la columna y corta el texto. */
 .sal { padding: 1rem 1.5rem; max-width: 1000px; }
@@ -16,6 +16,8 @@
   border: 1px solid var(--c-oro); border-radius: 8px; font-size: 0.85rem; }
 .sal-aviso.error { border-color: var(--c-laca, #b33); }
 .sal-aviso > span { flex: 1 1 200px; }
+.sal-titulo { margin: 0.25rem 0; font-size: 0.85rem; font-weight: 600; color: var(--c-oro-texto); text-align: left; }
+.sal-que { font-size: 0.9rem; font-weight: 600; }
 .sal-lista { list-style: none; margin: 0; padding: 0; }
 
 .sal-barra { position: relative; height: 14px; border-radius: 7px; background: var(--c-linea); margin: 0.5rem 0; }

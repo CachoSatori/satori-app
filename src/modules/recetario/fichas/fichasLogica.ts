@@ -68,6 +68,8 @@ export interface ImportacionFila {
 }
 
 export interface LineaVista {
+  /** El ingrediente o la preparación que nombra. */
+  refId: string | null
   orden: number
   /** Nombre del ingrediente o de la preparación. */
   nombre: string
@@ -227,6 +229,7 @@ export function armarFichas(e: Entrada): FichaVista[] {
         const sub = l.subreceta_id ? receta.get(l.subreceta_id) : undefined
         return {
           orden: l.orden,
+          refId: l.subreceta_id ?? l.insumo_id,
           nombre: l.subreceta_id ? sub?.nombre ?? '(preparación que no podés ver)' : insumo.get(l.insumo_id ?? '') ?? '(ingrediente)',
           esPreparacion: !!l.subreceta_id,
           preparacionSinEscribir: !!l.subreceta_id && !conVersion.has(l.subreceta_id),

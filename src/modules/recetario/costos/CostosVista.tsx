@@ -99,10 +99,10 @@ function CostosDelLocal({ local }: { local: string }) {
     <>
       {error && <Fallo texto={error} onReintentar={() => void releer()} />}
       <p className="cos-nota" data-testid="cobertura">
-        <b>{pct(datos.cobertura.confiable)} de la venta tiene un costo confiable.</b>
+        <b>{pct(datos.cobertura.confiable)} de la venta tiene el costo completo.</b>
         {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'está ligada' : 'están ligadas'} a su ficha y no ${datos.cobertura.sinDecidir === 1 ? 'sale' : 'salen'} en esta lista.`}
         <br />Precio: lo cobrado de verdad del {diaTexto(datos.desde)} al {diaTexto(datos.hasta)}, con los descuentos. Costo: sin IVA, promedio de 90 días de las facturas.
-        <br />Puede dar menos que «🩺 Salud»: acá tampoco es confiable una ficha con una duda del jefe o una línea de Drive sin cerrar, sin nada para costear o que no dice cuántas porciones salen.
+        <br />No está completo un plato con una duda del jefe o una línea de Drive sin cerrar, sin nada para costear o que no dice cuántas porciones salen.
       </p>
       <div role="group" aria-label="Qué ver" className="cos-chips">
         {chip('vendidos', 'Más vendidos')}{chip('caros', 'Más caros de hacer')}{chip('subieron', `Subieron ${n('subieron')}`)}{chip('incompletos', `Incompletos ${n('incompletos')}`)}

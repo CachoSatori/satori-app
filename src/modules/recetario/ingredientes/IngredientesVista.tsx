@@ -44,7 +44,7 @@ const cuando = (iso: string) => {
 }
 
 export default function IngredientesVista({ rol, usuario, localInicial = null, onVolver }: {
-  rol: string; usuario: string; /** El que estaba elegido en «Salud». */ localInicial?: string | null; /** A «Salud», con el local elegido acá. */ onVolver: (local?: string) => void
+  rol: string; usuario: string; /** El que estaba elegido en «Pendientes». */ localInicial?: string | null; /** A «Pendientes», con el local elegido acá. */ onVolver: (local?: string) => void
 }) {
   const [locales, setLocales] = useState<{ id: string; nombre: string }[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +60,7 @@ export default function IngredientesVista({ rol, usuario, localInicial = null, o
     })
     return () => { vivo = false }
   }, [intento, localInicial])
-  const volver = <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onVolver(local ?? undefined)}>← Salud</button>
+  const volver = <button type="button" className="ing-btn" disabled={ocupado} onClick={() => onVolver(local ?? undefined)}>← Pendientes</button>
   if (error) return <div className="ing">{volver}<Fallo texto={error} onReintentar={() => setIntento(i => i + 1)} /></div>
   if (!locales) return <Cargando />
   if (locales.length === 0) return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Recetario → «Fichas» en pantalla, por rol. Datos ficticios. La lectura (getFichas) se reemplaza por fichas armadas con
+// Recetario → «Recetas» en pantalla (antes «Fichas»), por rol. Datos ficticios. La lectura (getFichas) se reemplaza por fichas armadas con
 // la misma lógica que usa la app.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -11,6 +11,9 @@ vi.mock('../../../shared/api/recetarioFichas', () => ({
   getFichas: async (rol: string) => ({ ok: true, dato: armarFichas({ ...H.entrada, importacion: rol === 'manager' ? null : H.entrada.importacion }) }),
 }))
 
+const A = vi.hoisted(() => ({ leer: vi.fn() }))
+vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: () => A.leer(), sumarAlergenos: vi.fn(), quitarAlergeno: vi.fn() }))
+vi.mock('../jefe/RevisarSesion', () => ({ EnviadasGerencia: ({ perfil, rol }: { perfil: string; rol: string }) => <div data-testid="con-jefe">{perfil}:{rol}</div> }))
 import FichasVista from './FichasVista'
 
 H.entrada = {
@@ -44,8 +47,20 @@ H.entrada = {
 
 afterEach(cleanup)
 
-describe('Recetario → Fichas', () => {
-  it('`abrir` (desde «Para publicar») deja esa ficha abierta', async () => {
+describe('Recetario → Recetas', () => {
+  it.each(['owner', 'contador', 'manager'])('%s: «Con el jefe» es un filtro (también arrancando ahí); «Todas» vuelve a la lista', async rol => {
+    render(<FichasVista rol={rol} perfil="u1" conElJefe />)
+    expect((await screen.findByTestId('con-jefe')).textContent).toBe(`u1:${rol}`); expect(screen.queryByTestId('fichas-lista')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Todas 3/ })); expect(screen.getByTestId('fichas-lista').children).toHaveLength(3); expect(screen.queryByTestId('con-jefe')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Con el jefe' })); expect(screen.getByTestId('con-jefe')).toBeTruthy()
+  })
+  it('«Importar fichas» es un botón solo del dueño', async () => {
+    for (const [rol, hay] of [['owner', 1], ['contador', 0], ['manager', 0]] as const) {
+      cleanup(); const importar = vi.fn(); render(<FichasVista rol={rol} onImportar={importar} />); await screen.findByTestId('cnt-total')
+      const b = screen.queryAllByRole('button', { name: 'Importar fichas' }); expect(b, rol).toHaveLength(hay); b.forEach(x => fireEvent.click(x)); expect(importar).toHaveBeenCalledTimes(hay)
+    }
+  })
+  it('`abrir` (desde «Publicar las recetas») deja esa ficha abierta', async () => {
     render(<FichasVista rol="owner" abrir="p" />)
     expect((await screen.findByTestId('ficha-detalle')).textContent).toContain('no está escrita')
     expect(screen.getByTestId('ficha-p').getAttribute('aria-expanded')).toBe('true')
@@ -93,6 +108,17 @@ describe('Recetario → Fichas', () => {
     expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
     expect(ver('p')).toBe('Ante una alergia, consultar con cocina.')
     H.entrada = base
+  })
+
+  it('lo leído al abrir los alérgenos de una receta queda en la lista: al cerrar no vuelve lo viejo', async () => {
+    A.leer.mockResolvedValue({ ok: true, dato: { puedeSumar: true, items: [{ tipo: 'ficha', id: 'a', nombre: 'Plato A', publicada: false, recetas: 0, lleva: ['apio'], nombran: null, sumados: [], huella: 'h' },
+      { tipo: 'ingrediente', id: 'i1', nombre: 'Ingrediente uno', publicada: false, recetas: 1, lleva: ['apio'], nombran: null, sumados: [], huella: 'h' }] } })
+    render(<FichasVista rol="owner" abrir="a" />)
+    fireEvent.click(await screen.findByRole('button', { name: /Sumar, sacar/ }))
+    // cada línea encuentra lo suyo por su id (la preparación P no vino: solo el aviso)
+    expect((await screen.findByTestId('alg-i1')).textContent).toContain('Lleva: apio.'); expect(screen.getByTestId('alg-p').textContent).not.toContain('Lleva')
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar alérgenos' }))
+    expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: apio.Ante una alergia, consultar con cocina.')
   })
 
   it('filtros: «Sin escribir» deja solo la preparación; «Barra», solo el trago', async () => {

@@ -15,7 +15,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import type { Guardado, ResultadoJefe } from '../../../shared/api/recetarioJefe'
 import {
-  baseUnidad, buscar, dudas, estadoTexto, faltan, lineaLista, medidaDeNuevo, medidaPreparacion, muyLejos, NOMBRE_MEDIDA,
+  baseUnidad, buscar, conOriginales, dudas, esAgregada, estadoTexto, faltan, lineaAgregada, lineaLista, marcarNoLleva,
+  medidaDeNuevo, medidaPreparacion, mismaRevision, muyLejos, NOMBRE_MEDIDA, siLleva, volverAComoEstaba,
   NOMBRE_U, ordenar, revisionInicial, sinEscribir, sugerencias, textoFaltan, UNIDADES_RINDE, unidadesDe, unidadesPreparacion,
   unidadPreferida, type AccionJefe, type AreaJefe, type DatosJefe, type FichaJefe, type LineaRev, type Pendiente, type Pestana,
   type Ref, type Revision,
@@ -29,6 +30,9 @@ import {
   sello, textoCantidad, TEXTO_ACCION, vaEn,
 } from './revisionLocal'
 import type { BaseInsumo, UnidadReceta } from '../logica/unidades'
+import SacarOVolver from './SacarOVolver'
+import { elegirRef, loDicho, noSeCual, noSeCuanto, prepSinEscribir } from './elegirIngrediente'
+import { useFrenoToques } from '../../inventario/conteo/frenoToques'
 import './recetasJefe.css'
 
 export interface FuenteJefe {
@@ -245,6 +249,7 @@ export default function RecetasRevisar({ fuente, area, onSalir, volver = '‹ Pe
 type Hoja =
   | { tipo: 'cual'; k: string | null }   // k null = «+ Agregar algo que falta»
   | { tipo: 'cuanto'; k: string }
+  | { tipo: 'noLleva'; k: string }   // marcado «No lleva»: ¿volver a ponerlo?
   | { tipo: 'medida'; k: string | null; nombre: string }   // ingrediente nuevo: ¿cómo se mide?
   | { tipo: 'rinde' }
   | null
@@ -260,7 +265,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
   const r = resolver(f, guardada)
   const g = r.g
   const inicial = useMemo(() => revisionInicial(f, datos), [f, datos])
-  const rev = g?.rev ?? inicial
+  const rev = conOriginales(g?.rev ?? inicial, inicial)
   const [cambioAlgo, setCambioAlgo] = useState(false)
   const [escribirAhora, setEscribirAhora] = useState(false)
   const [compraMedida, setCompraMedida] = useState(false)
@@ -268,6 +273,10 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
   const [nota, setNota] = useState<Nota>(() => notaInicial ?? (soloEnMemoria(donde, f.id) ? { tipo: 'error', texto: MSG_NO_GUARDO }
     : r.tipo === 'local' && r.g.estado === 'sin_enviar' ? { tipo: 'info', texto: r.g.porSenal ? MSG_SIN_SENAL : 'Quedó sin enviar. Tocá «Enviar».' } : null))
   const [ocupado, setOcupado] = useState(false)
+  // lo que quitó en esta pantalla, para «Deshacer» (la última primero)
+  const [quitadas, setQuitadas] = useState<{ l: LineaRev; i: number }[]>([])
+  // al quitar, los renglones suben: el segundo toque de un doble toque no borra el de abajo ni abre otra cosa
+  const { toques } = useFrenoToques({ revisando: false, producto: null, forma: `quitadas:${quitadas.length}`, alAbrir: false })
   const [confirmarNoSeHace, setConfirmarNoSeHace] = useState(false)
   const vivo = useRef(true)
   // al terminar de mandar se usa la lista de ESE momento (la que se acaba de releer), no la de cuando tocó Enviar
@@ -291,7 +300,28 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     const ok = poner(x.estado === 'enviada' ? { ...x, estado: 'borrador' } : x)
     if (!ok) setNota({ tipo: 'error', texto: MSG_NO_GUARDO })
   }
-  const ponerLinea = (k: string, cambio: Partial<LineaRev>) => cambiar({ ...rev, lineas: rev.lineas.map(l => l.k === k ? { ...l, ...cambio } : l) })
+  const conLinea = (k: string, x: (l: LineaRev) => LineaRev): Revision => ({ ...rev, lineas: rev.lineas.map(l => l.k === k ? x(l) : l) })
+  const ponerLinea = (k: string, cambio: Partial<LineaRev>) => cambiar(conLinea(k, l => ({ ...l, ...cambio })))
+  /** Deshacer algo. Si todo queda como se abrió y nunca se tocó «Enviar», no hay nada corregido: se saca de la tablet. */
+  const deshacer = (nueva: Revision) => {
+    if (g?.estado === 'borrador' && g.intentos.length === 0 && r.tipo === 'local' && mismaRevision(nueva, inicial)) {
+      setCambioAlgo(true); setEscribirAhora(true); quitar()
+    } else cambiar(nueva)
+    setHoja(null)
+  }
+  const quitarLinea = (k: string) => {
+    const i = rev.lineas.findIndex(l => l.k === k)
+    if (i < 0) return
+    setQuitadas(q => [{ l: rev.lineas[i], i }, ...q])
+    deshacer({ ...rev, lineas: rev.lineas.filter(l => l.k !== k) })
+  }
+  const reponer = () => {
+    const [{ l, i }, ...resto] = quitadas
+    setQuitadas(resto)
+    cambiar({ ...rev, lineas: [...rev.lineas.slice(0, i), l, ...rev.lineas.slice(i)] })
+  }
+  /** «Quitar» si lo agregó en esta revisión (no queda rastro); si venía en la ficha, «No lleva» (queda tachado). */
+  const sacar = (l: LineaRev) => { if (esAgregada(l)) quitarLinea(l.k); else { cambiar(conLinea(l.k, marcarNoLleva)); setHoja(null) } }
 
   /**
    * Manda lo que el jefe confirmó. Primero queda guardado como «sin enviar» con SU acción; después se vuelve a leer la base:
@@ -360,7 +390,7 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
   const nFaltan = faltan(rev, esPrep)
   const nDudas = dudas(rev)
   const textoEnviar = nDudas > 0 ? `Enviar con ${nDudas} ${nDudas === 1 ? 'duda' : 'dudas'} para el dueño` : 'Así lo hacemos · Enviar ✓'
-  const enviarAsi = () => void mandar('asi_lo_hacemos', rev)
+  const enviarAsi = () => { setQuitadas([]); void mandar('asi_lo_hacemos', rev) }
 
   const encabezado = (
     <>
@@ -440,11 +470,11 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
     const lista = lineaLista(l)
     const nombre = nombreLinea(l)
     const cant = textoCantidad(l)
-    const pide = !lista ? (!l.ref ? '¿cuál es? ›' : '¿cuánto? ›') : '›'
-    return (
+    const pide = !lista ? (!l.ref ? '¿cuál es? ›' : '¿cuánto? ›') : l.noLleva ? '· deshacer ›' : '›'
+    const renglon = (
       <button key={l.k} type="button" data-testid="rj-linea" disabled={!editando || ocupado}
         className={`rj-linea${!lista ? ' hueco' : ''}${l.noLleva ? ' fuera' : ''}`}
-        onClick={() => setHoja(!l.ref && !l.noLleva && !l.noSe ? { tipo: 'cual', k: l.k } : { tipo: 'cuanto', k: l.k })}>
+        onClick={() => setHoja({ tipo: l.noLleva ? 'noLleva' : !l.ref ? 'cual' : 'cuanto', k: l.k })}>
         <span aria-hidden="true">{!lista ? '⚠' : l.ref?.tipo === 'sub' ? '↳' : ''}</span>
         <span>
           {nombre}
@@ -456,26 +486,35 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
         <span className="rj-linea-cant">{cant} {editando ? pide : ''}</span>
       </button>
     )
+    return !esAgregada(l) || !editando ? renglon : (
+      <div key={l.k} className="rj-agregada">
+        {renglon}
+        <button type="button" className="cnt-accion" data-testid="rj-quitar" aria-label={`Quitar ${nombre}`} disabled={ocupado} onClick={() => quitarLinea(l.k)}>Quitar</button>
+      </div>
+    )
   }
 
   /** La medida que viene elegida: la suya, o la del rinde si es una preparación. */
   const medidaDeRef = (ref: Ref): BaseInsumo | null => (ref.tipo === 'sub' ? medidaPreparacion(ref.id, datos.fichas ?? []) : ref.medida)
+  const elegir = (linea: LineaRev, ref: Ref, unidad: UnidadReceta) => {
+    const nueva = elegirRef(linea, ref, unidad)
+    cambiar(conLinea(linea.k, () => nueva))
+    setHoja(lineaLista(nueva) ? null : { tipo: 'cuanto', k: linea.k })
+  }
   /** Pone un ingrediente nuevo, con su medida: en el renglón sin resolver o como renglón agregado. */
   const ponerNuevo = (linea: LineaRev | null, nombre: string, medida: BaseInsumo) => {
     const ref: Ref = { tipo: 'nuevo', nombre: nombre.slice(0, 120), medida }
     if (!linea) {
-      const k = `n${Date.now().toString(36)}`
-      cambiar({ ...rev, lineas: [...rev.lineas, { k, ref, cantidad: null, unidad: medida, noLleva: false, noSe: false, hueco: 'cuanto', dicho: null, deEncuesta: false, antes: null, nota: null }] })
-      setHoja({ tipo: 'cuanto', k }); return
+      const l = lineaAgregada(ref, medida, rev.lineas)
+      cambiar({ ...rev, lineas: [...rev.lineas, l] })
+      setHoja({ tipo: 'cuanto', k: l.k }); return
     }
-    const sirve = baseUnidad(linea.unidad) === medida && (linea.cantidad ?? 0) > 0
-    ponerLinea(linea.k, { ref, noLleva: false, noSe: false, dudaTexto: null, ...(sirve ? {} : { unidad: medida, cantidad: null }) })
-    setHoja(sirve ? null : { tipo: 'cuanto', k: linea.k })
+    elegir(linea, ref, medida)
   }
   const lineaHoja = hoja && hoja.tipo !== 'rinde' && hoja.k ? rev.lineas.find(l => l.k === hoja.k) ?? null : null
 
   return (
-    <section className="cnt est cnt-paso rj" data-testid="rj-ficha">
+    <section className="cnt est cnt-paso rj" data-testid="rj-ficha" {...toques}>
       {encabezado}
       {editando && <p className="cnt-nota">¿Así lo hacen hoy? Tocá lo que esté distinto.</p>}
 
@@ -484,28 +523,23 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
           onElegir={ref => {
             if (!lineaHoja) {
               // «+ Agregar algo que falta»: la línea nueva, y enseguida «¿cuánto?»
-              const k = `n${Date.now().toString(36)}`
               const u: UnidadReceta = ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : medidaDeRef(ref) ?? 'g'
-              cambiar({ ...rev, lineas: [...rev.lineas, { k, ref, cantidad: null, unidad: u, noLleva: false, noSe: false, hueco: 'cuanto', dicho: null, deEncuesta: false, antes: null, nota: null }] })
-              setHoja({ tipo: 'cuanto', k }); return
+              const l = lineaAgregada(ref, u, rev.lineas)
+              cambiar({ ...rev, lineas: [...rev.lineas, l] })
+              setHoja({ tipo: 'cuanto', k: l.k }); return
             }
-            const medida = ref.tipo === 'sub' ? null : ref.medida
-            const compatible = lineaHoja.unidad === 'a_gusto' || (lineaHoja.unidad !== null && (medida === null || baseUnidad(lineaHoja.unidad) === medida))
-            if (compatible && (lineaHoja.unidad === 'a_gusto' || (lineaHoja.cantidad ?? 0) > 0)) {
-              ponerLinea(lineaHoja.k, { ref, noLleva: false, noSe: false, dudaTexto: null }); setHoja(null); return
-            }
-            const u: UnidadReceta = ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : (compatible && lineaHoja.unidad) || (medidaDeRef(ref) ?? 'g')
-            ponerLinea(lineaHoja.k, { ref, unidad: u, cantidad: null, noLleva: false, noSe: false, dudaTexto: null })
-            setHoja({ tipo: 'cuanto', k: lineaHoja.k })
+            const suya = !lineaHoja.ref && lineaHoja.unidad !== 'a_gusto' ? lineaHoja.unidad : null
+            elegir(lineaHoja, ref, ref.tipo === 'insumo' ? unidadPreferida(ref.id, ref.medida, datos.fichas ?? []) : suya ?? medidaDeRef(ref) ?? 'g')
           }}
           onNuevo={nombre => {
             const medida = medidaDeNuevo(lineaHoja)
             if (medida) ponerNuevo(lineaHoja, nombre, medida)
             else setHoja({ tipo: 'medida', k: lineaHoja?.k ?? null, nombre })
           }}
-          onPrepSinEscribir={() => { if (lineaHoja) ponerLinea(lineaHoja.k, { noSe: true, noLleva: false, dudaTexto: `Es una preparación nuestra sin escribir: «${(lineaHoja.dicho ?? '').slice(0, 120)}»` }); setHoja(null) }}
-          onNoLleva={() => { if (lineaHoja) ponerLinea(lineaHoja.k, { noLleva: true, noSe: false }); setHoja(null) }}
-          onNoSe={() => { if (lineaHoja) ponerLinea(lineaHoja.k, { noSe: true, noLleva: false, dudaTexto: null }); setHoja(null) }}
+          onPrepSinEscribir={() => { if (lineaHoja) ponerLinea(lineaHoja.k, prepSinEscribir(lineaHoja)); setHoja(null) }}
+          onSacar={() => { if (lineaHoja) sacar(lineaHoja) }}
+          onVolver={() => { if (lineaHoja) deshacer(conLinea(lineaHoja.k, volverAComoEstaba)) }}
+          onNoSe={() => { if (lineaHoja) ponerLinea(lineaHoja.k, noSeCual(lineaHoja)); setHoja(null) }}
           onCerrar={() => setHoja(null)} />
       )}
       {hoja?.tipo === 'medida' && (
@@ -521,11 +555,22 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
       )}
       {hoja?.tipo === 'cuanto' && lineaHoja && (
         <HojaCuanto key={lineaHoja.k} linea={lineaHoja} medidaPrep={lineaHoja.ref?.tipo === 'sub' ? medidaDeRef(lineaHoja.ref) : null}
-          onListo={(cantidad, unidad) => { ponerLinea(lineaHoja.k, { cantidad, unidad, noLleva: false, noSe: false, dudaTexto: null }); setHoja(null) }}
-          onNoLleva={() => { ponerLinea(lineaHoja.k, { noLleva: true, noSe: false }); setHoja(null) }}
-          onNoSe={() => { ponerLinea(lineaHoja.k, { noSe: true, noLleva: false, dudaTexto: null }); setHoja(null) }}
+          onListo={(cantidad, unidad) => { ponerLinea(lineaHoja.k, { cantidad, unidad, noLleva: false, noSe: false, dudaTexto: null, anterior: undefined }); setHoja(null) }}
+          onSacar={() => sacar(lineaHoja)}
+          onVolver={() => deshacer(conLinea(lineaHoja.k, volverAComoEstaba))}
+          onNoSe={() => { ponerLinea(lineaHoja.k, noSeCuanto(lineaHoja)); setHoja(null) }}
           onCambiar={() => setHoja({ tipo: 'cual', k: lineaHoja.k })}
           onCerrar={() => setHoja(null)} />
+      )}
+      {hoja?.tipo === 'noLleva' && lineaHoja && (
+        <div className="rj-hoja" role="dialog" aria-label="No lleva" data-testid="rj-hoja-no-lleva">
+          <p className="rj-hoja-titulo">{nombreLinea(lineaHoja)} · marcaste «No lleva»</p>
+          <p className="cnt-nota">Si fue sin querer, vuelve como estaba antes de marcarlo.</p>
+          <div className="rj-pie">
+            <button type="button" className="cnt-accion texto" onClick={() => setHoja(null)}>Cerrar</button>
+            <button type="button" className="cnt-accion primaria" data-testid="rj-si-lleva" onClick={() => deshacer(conLinea(lineaHoja.k, siLleva))}>Sí lleva: volver a ponerlo</button>
+          </div>
+        </div>
       )}
       {hoja?.tipo === 'rinde' && (
         <HojaRinde rinde={rev.rinde} dicho={rev.rindeDicho}
@@ -538,6 +583,12 @@ function FichaRevisar({ f, datos, fuente, donde, area, empleado, notaInicial, re
             <span className="rj-etq">Lleva</span>
             {rev.lineas.length === 0 && <p className="cnt-nota">Todavía no tiene ingredientes.</p>}
             {rev.lineas.map(fila)}
+            {quitadas.length > 0 && !ocupado && (
+              <div className="rj-agregada" role="status" data-testid="rj-quitada">
+                <span>Quitaste: {nombreLinea(quitadas[0].l)}</span>
+                <button type="button" className="cnt-accion" data-testid="rj-deshacer" onClick={reponer}>Deshacer</button>
+              </div>
+            )}
             {editando && <button type="button" className="cnt-accion" data-testid="rj-agregar" disabled={ocupado} onClick={() => setHoja({ tipo: 'cual', k: null })}>+ Agregar algo que falta</button>}
             <span className="rj-etq">Rinde</span>
             <button type="button" data-testid="rj-rinde" disabled={!editando || ocupado}
@@ -613,18 +664,18 @@ function Conflicto({ encabezado, motivo, ahora, mia, onDejar, onMia }: {
 }
 
 // ── Hoja «¿Cuál es?» ─────────────────────────────────────────────────────────────────────────────────────────────────
-function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onNoLleva, onNoSe, onCerrar }: {
+function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onSacar, onVolver, onNoSe, onCerrar }: {
   linea: LineaRev | null; datos: DatosJefe
   onElegir: (r: Ref) => void; onNuevo: (nombre: string) => void; onPrepSinEscribir: () => void
-  onNoLleva: () => void; onNoSe: () => void; onCerrar: () => void
+  onSacar: () => void; onVolver: () => void; onNoSe: () => void; onCerrar: () => void
 }) {
   const [busca, setBusca] = useState('')
   const sug = useMemo(() => sugerencias(linea?.nombreFicha ?? linea?.dicho ?? null, datos), [linea, datos])
   const encontrados = useMemo(() => buscar(busca, datos), [busca, datos])
-  const nombreNuevo = (busca.trim() || linea?.nombreFicha || linea?.dicho || '').trim()
+  const nombreNuevo = (busca.trim() || linea?.nombreFicha || loDicho(linea?.dicho ?? '')).trim()
   return (
     <div className="rj-hoja" role="dialog" aria-label="¿Cuál es?" data-testid="rj-hoja-cual">
-      <p className="rj-hoja-titulo">{linea?.dicho ? <>En la ficha dice: «{linea.dicho}»</> : 'Agregar algo que falta'}</p>
+      <p className="rj-hoja-titulo">{linea?.dicho ? <>En la ficha dice: «{linea.dicho}»</> : linea ? <>Cambiar: {nombreLinea(linea)}</> : 'Agregar algo que falta'}</p>
       <p className="cnt-nota">{linea ? '¿Cuál es?' : '¿Qué lleva?'}{sug.length > 0 ? ' (las más parecidas)' : ''}</p>
       {sug.length > 0 && (
         <div className="rj-sugeridas" data-testid="rj-sugeridas">
@@ -638,11 +689,11 @@ function HojaCual({ linea, datos, onElegir, onNuevo, onPrepSinEscribir, onNoLlev
         </div>
       )}
       <div className="rj-sugeridas">
-        {linea && <button type="button" className="cnt-accion" onClick={onPrepSinEscribir}>Es una preparación nuestra sin escribir</button>}
+        {linea?.dicho && <button type="button" className="cnt-accion" onClick={onPrepSinEscribir}>Es una preparación nuestra sin escribir</button>}
         <button type="button" className="cnt-accion" disabled={!nombreNuevo} onClick={() => onNuevo(nombreNuevo)}>
           Es un ingrediente nuevo{nombreNuevo ? `: «${nombreNuevo.slice(0, 40)}»` : ''}
         </button>
-        {linea && <button type="button" className="cnt-accion" onClick={onNoLleva}>No lleva</button>}
+        {linea && <SacarOVolver linea={linea} onSacar={onSacar} onVolver={onVolver} />}
         {linea && <button type="button" className="cnt-accion" onClick={onNoSe}>No sé</button>}
         <button type="button" className="cnt-accion texto" onClick={onCerrar}>Cerrar</button>
       </div>
@@ -668,8 +719,8 @@ function Teclas({ texto, onTexto }: { texto: string; onTexto: (t: string) => voi
 }
 const leer = (t: string): number | null => { const x = t.replace(',', '.'); return /^\d+(\.\d+)?$/.test(x) && Number(x) > 0 ? Number(x) : null }
 
-function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, onCerrar }: {
-  linea: LineaRev; medidaPrep: BaseInsumo | null; onListo: (c: number | null, u: UnidadReceta) => void; onNoLleva: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
+function HojaCuanto({ linea, medidaPrep, onListo, onSacar, onVolver, onNoSe, onCambiar, onCerrar }: {
+  linea: LineaRev; medidaPrep: BaseInsumo | null; onListo: (c: number | null, u: UnidadReceta) => void; onSacar: () => void; onVolver: () => void; onNoSe: () => void; onCambiar: () => void; onCerrar: () => void
 }) {
   const medida = linea.ref?.tipo === 'sub' || !linea.ref ? null : linea.ref.medida
   const ofrecidas = medida ? unidadesDe(medida) : unidadesPreparacion(medidaPrep)
@@ -698,6 +749,7 @@ function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, 
     <div className="rj-hoja" role="dialog" aria-label="¿Cuánto lleva?" data-testid="rj-hoja-cuanto">
       <p className="rj-hoja-titulo">{linea.ref?.nombre ?? 'Ingrediente'} · ¿cuánto lleva?</p>
       {linea.dicho && <p className="cnt-nota">En la ficha dice: «{linea.dicho}»</p>}
+      {linea.anterior && linea.cantidad === null && <p className="cnt-nota" data-testid="rj-anterior">Antes decía: {linea.anterior}. Poné cuánto lleva de este.</p>}
       <div className="rj-hoja-cuerpo">
         <div>
           <div className="cnt-pantallita" aria-live="polite"><span data-testid="rj-tecleado">{texto || '—'}</span> <small>{NOMBRE_U[unidad]}</small></div>
@@ -716,9 +768,9 @@ function HojaCuanto({ linea, medidaPrep, onListo, onNoLleva, onNoSe, onCambiar, 
           </p>
           <div className="rj-sugeridas">
             <button type="button" className="cnt-accion" onClick={() => onListo(null, 'a_gusto')}>A gusto</button>
-            <button type="button" className="cnt-accion" onClick={onNoLleva}>No lleva</button>
             <button type="button" className="cnt-accion" onClick={onNoSe}>No sé</button>
-            {!linea.hueco && <button type="button" className="cnt-accion" onClick={onCambiar}>Cambiar el ingrediente</button>}
+            {linea.ref && <button type="button" className="cnt-accion" onClick={onCambiar}>Cambiar el ingrediente</button>}
+            <SacarOVolver linea={linea} onSacar={onSacar} onVolver={onVolver} />
           </div>
           <div className="rj-pie">
             <button type="button" className="cnt-accion texto" onClick={onCerrar}>Cerrar</button>

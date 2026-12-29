@@ -85,6 +85,12 @@ export const textoCantidad = (l: LineaRev): string =>
   (l.noLleva ? 'no lleva' : l.noSe ? 'no sé' : l.unidad === 'a_gusto' ? 'a gusto'
     : l.cantidad !== null && l.unidad ? `${String(l.cantidad).replace('.', ',')} ${NOMBRE_U[l.unidad]}` : '')
 export const nombreLinea = (l: LineaRev): string => l.ref?.nombre ?? (l.dicho ? `«${l.dicho}»` : 'Línea sin completar')
+/** Lo que se lee en «Volver a como estaba: …». */
+export const textoOriginal = (l: LineaRev): string => {
+  const x = { ...l, ...l.original }
+  const cant = textoCantidad(x)
+  return (x.ref || x.noSe || x.noLleva) && cant ? `${nombreLinea(x)} · ${cant}` : nombreLinea(x)
+}
 export function renglones(accion: AccionJefe, rev: Revision): string[] {
   if (accion === 'no_se_hace_mas' || accion === 'pasar_al_dueno') return [`«${TEXTO_ACCION[accion]}»`]
   return [

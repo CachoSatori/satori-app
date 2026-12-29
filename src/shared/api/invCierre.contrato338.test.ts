@@ -19,10 +19,10 @@ const cuerpo = (fuente: string, fn: string): string => {
 const CUATRO = ['_inv_anclas', '_inv_cierre_resumen', '_inv_conteo_guardar', '_inv_reconteo_tapar']
 
 describe('contrato 338 — guardar, anclas y cierre usan la regla', () => {
-  it('reemplaza solo cuatro funciones, suma dos internas sin permiso y no toca nada más', () => {
+  it('reemplaza solo cuatro funciones, suma tres internas sin permiso y no toca nada más', () => {
     expect(nombres(codigo, /create or replace function public\.(\w+)/gi)).toEqual(CUATRO)
-    expect(nombres(codigo, /create function public\.(\w+)/g)).toEqual(['_inv_lugar_no_toca', '_inv_lugar_no_tocan'])
-    expect(codigo).toMatch(/revoke all on function public\._inv_lugar_no_tocan[^;]+_inv_lugar_no_toca[^;]+from public, anon, authenticated;/)
+    expect(nombres(codigo, /create function public\.(\w+)/g)).toEqual(['_inv_envios_incompletos', '_inv_lugar_no_toca', '_inv_lugar_no_tocan'])
+    expect(codigo).toMatch(/revoke all on function public\._inv_envios_incompletos[^;]+_inv_lugar_no_tocan[^;]+_inv_lugar_no_toca[^;]+from public, anon, authenticated;/)
     expect(codigo).not.toMatch(/\b(grant|create\s+table|alter\s+table|delete\s+from|cash_movements|net\.http|cron\.)/i)
   })
   it('solo escribe guardar, y en las mismas tablas que antes', () => {
@@ -31,8 +31,9 @@ describe('contrato 338 — guardar, anclas y cierre usan la regla', () => {
     expect(nombres(codigo.replace(g, ''), escribe)).toEqual([])
     expect([...new Set(nombres(g, escribe))]).toEqual(['inv_conteo_envios', 'inv_conteo_lineas', 'inv_conteo_no_esta'])
   })
-  it('nadie lee la tabla de frecuencias directo: la regla sale de los tramos de la 337', () => {
-    expect(codigo).not.toMatch(/public\.inv_conteo_frecuencia\b/)
+  it('la regla sale de los tramos de la 337; la tabla solo la lee quien pregunta qué estaba librado al recibir un conteo', () => {
+    const i = codigo.indexOf('create function public._inv_envios_incompletos('), fin = codigo.indexOf('$$;', i)
+    expect(codigo.slice(0, i) + codigo.slice(fin)).not.toMatch(/public\.inv_conteo_frecuencia\b/)
     expect(codigo).toContain('_inv_frecuencia_tramos(p_local)')
   })
   it('las anclas arman los tramos una sola vez, no por lugar y fecha', () => {
@@ -40,12 +41,15 @@ describe('contrato 338 — guardar, anclas y cierre usan la regla', () => {
     expect(cuerpo(codigo, '_inv_anclas')).toContain('fromlibresn')
     expect(cuerpo(codigo, '_inv_lugar_no_toca').match(/_inv_frecuencia_tramos\(/g)).toHaveLength(1)
   })
+  it('ancla y cierre preguntan por los «completos» a los que hoy les falta algo', () => {
+    for (const f of ['_inv_anclas', '_inv_cierre_resumen']) expect(cuerpo(codigo, f).match(/_inv_envios_incompletos\(/g), f).toHaveLength(1)
+  })
   it('el rollback devuelve los cuerpos de la 302, la 249, la 307 y la 323, y saca lo nuevo', () => {
     for (const [fn, mig] of [['_inv_conteo_guardar', '302_conteo_no_esta_aca'], ['_inv_anclas', '249_inv_conteo_importado'],
       ['_inv_cierre_resumen', '307_conteo_cierre_jefe'], ['_inv_reconteo_tapar', '323_reconteo_a_ciegas']]) {
       expect(cuerpo(vuelta, fn), fn).toBe(cuerpo(sinNotas(leer(`supabase/migrations/${mig}.sql`)), fn))
     }
-    expect(vuelta).toMatch(/drop function public\._inv_lugar_no_tocan\([^)]*\), public\._inv_lugar_no_toca\([^)]*\);/)
+    expect(vuelta).toMatch(/drop function public\._inv_envios_incompletos\([^)]*\), public\._inv_lugar_no_tocan\([^)]*\), public\._inv_lugar_no_toca\([^)]*\);/)
   })
   it('las claves nuevas que lee el correo las escribe el resumen', () => {
     const correo = leer('supabase/functions/conteo-cierre-email/correo.ts'), r = cuerpo(codigo, '_inv_cierre_resumen')

@@ -39,7 +39,8 @@ begin
   if v is not null then
     raise exception '338: no son las esperadas (falta la 323 o la 337, o alguien las cambió): %. Se para sin tocar nada', v;
   end if;
-  if to_regprocedure('public._inv_lugar_no_tocan(text,uuid,date)') is not null or to_regprocedure('public._inv_lugar_no_toca(text,uuid[],date[])') is not null then
+  if to_regprocedure('public._inv_lugar_no_tocan(text,uuid,date)') is not null or to_regprocedure('public._inv_lugar_no_toca(text,uuid[],date[])') is not null
+     or to_regprocedure('public._inv_envios_incompletos(text,uuid[])') is not null then
     raise exception '338: lo de la 338 ya existe: se para sin tocar nada';
   end if;
 end $guarda338$;
@@ -66,7 +67,33 @@ returns table (lugar_id uuid, fecha date) language sql stable security definer s
   select a.lugar_id, a.fecha from a left join tr on tr.producto_id = a.producto_id and a.fecha >= tr.desde and a.fecha < tr.hasta
    group by a.lugar_id, a.fecha having bool_and(not public._inv_frecuencia_toca(coalesce(tr.frecuencia, 'semanal'), a.fecha))   -- sin tramo ese día, es semanal: toca
 $$;
-revoke all on function public._inv_lugar_no_tocan(text, uuid, date), public._inv_lugar_no_toca(text, uuid[], date[]) from public, anon, authenticated;
+-- De esos envíos, los que se guardaron «completo» y con la regla que rige AHORA tienen un faltante. Pasa si una decisión decía que ese día no se contaba y
+-- después dejó de regir (337: llegó un conteo hecho antes de tomarla). Se mira al leer y no al guardar: así no importa en qué orden ni por qué llegó.
+-- Solo productos que estaban librados al recibir ese conteo, que estaban en el lugar al recibir el conteo y seguían al darlo por bueno: ni cargar una
+-- regla ni mover un producto hoy cambian un conteo viejo. Lo importado no pasó por guardar: queda como estaba.
+create function public._inv_envios_incompletos(p_local text, p_envios uuid[])
+returns table (envio_id uuid) language sql stable security definer set search_path = public, pg_temp set jit = off as $$
+  with falta as materialized (
+    select distinct e.id, e.fecha_conteo, pl.producto_id
+      from public.inv_conteo_envios e join public.inv_producto_lugar pl on pl.lugar_id = e.lugar_id join public.inv_productos p on p.id = pl.producto_id and p.activo
+     where e.id = any (p_envios) and e.location_id = p_local and e.tipo = 'completo' and e.origen <> 'importado'
+       and exists (select 1 from public.inv_conteo_frecuencia f where f.location_id = p_local)
+       and pl.en <= e.recibido_en and (pl.baja_en is null or pl.baja_en > e.recibido_en)
+       and not exists (select 1 from public.inv_conteo_lineas l where l.envio_id = e.id and l.producto_id = pl.producto_id)
+       and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = e.id and x.producto_id = pl.producto_id)
+       -- al recibirlo había una decisión que lo libraba, y ninguna posterior ya firme (la única que puede correrse es la tomada el mismo día en que empieza)
+       and exists (select 1 from public.inv_conteo_frecuencia f where f.location_id = p_local and f.producto_id = pl.producto_id and f.desde <= e.fecha_conteo
+                      and f.en <= e.recibido_en and not public._inv_frecuencia_toca(f.frecuencia, e.fecha_conteo)
+                      and not exists (select 1 from public.inv_conteo_frecuencia s where s.location_id = p_local and s.producto_id = f.producto_id
+                                         and s.desde <= e.fecha_conteo and s.en <= e.recibido_en and (s.desde, s.n) > (f.desde, f.n)
+                                         and (s.desde < e.fecha_conteo or s.desde <> (s.en at time zone 'America/Costa_Rica')::date)))
+       and exists (select 1 from public.inv_producto_lugar q where q.lugar_id = e.lugar_id and q.producto_id = pl.producto_id
+                      and (q.baja_en is null or q.baja_en > coalesce(e.aprobado_en, now())))),
+  tr as materialized (select t.producto_id, t.frecuencia, t.desde, t.hasta from public._inv_frecuencia_tramos(p_local) t where exists (select 1 from falta))
+  select distinct f.id from falta f left join tr on tr.producto_id = f.producto_id and f.fecha_conteo >= tr.desde and f.fecha_conteo < tr.hasta
+   where public._inv_frecuencia_toca(coalesce(tr.frecuencia, 'semanal'), f.fecha_conteo)
+$$;
+revoke all on function public._inv_envios_incompletos(text, uuid[]), public._inv_lugar_no_tocan(text, uuid, date), public._inv_lugar_no_toca(text, uuid[], date[]) from public, anon, authenticated;
 
 -- ── 2. Guardar (302 → 338) ──
 create or replace function public._inv_conteo_guardar(p_local text, p_areas text[], p_dispositivo uuid, p_perfil uuid, p_envio jsonb)
@@ -438,13 +465,17 @@ returns table (fecha date) language sql stable security definer set search_path 
      where e.location_id = p_local and e.area = p_area and e.fecha_conteo <= p_hasta
        and e.estado = 'vigente' and e.tipo = 'completo' and (e.aprobado_en is not null or e.origen = 'importado'))
   -- 338: los lugares de cada fecha sin un conteo completo que valga, menos los que esa fecha no tenían nada que contar
-  , sin as materialized (select lg.id, f.fecha from f join public.inv_lugares lg
+  , rotos as materialized (select i.envio_id from (select array_agg(e.id) as l from public.inv_conteo_envios e
+     where e.location_id = p_local and e.area = p_area and e.fecha_conteo <= p_hasta and e.estado = 'vigente' and e.tipo = 'completo' and e.aprobado_en is not null) z
+     cross join lateral public._inv_envios_incompletos(p_local, z.l) i),
+  sin as materialized (select lg.id, f.fecha from f join public.inv_lugares lg
         on lg.location_id = p_local and lg.area = p_area
           and coalesce(lg.vigente_desde, lg.creado_en) < ((f.fecha + 2)::timestamp at time zone 'America/Costa_Rica')
           and (lg.baja_en is null or lg.baja_en >= (f.fecha::timestamp at time zone 'America/Costa_Rica'))
           and not exists (select 1 from public.inv_conteo_envios e
                            where e.lugar_id = lg.id and e.fecha_conteo = f.fecha and e.estado = 'vigente'
-                             and e.tipo = 'completo' and (e.aprobado_en is not null or e.origen = 'importado'))),
+                             and e.tipo = 'completo' and (e.aprobado_en is not null or e.origen = 'importado')
+                             and not exists (select 1 from rotos r where r.envio_id = e.id))),
   libres as materialized (select n.lugar_id, n.fecha from (select array_agg(s.id) as l, array_agg(s.fecha) as d from sin s) z cross join lateral public._inv_lugar_no_toca(p_local, z.l, z.d) n)
   select f.fecha from f
    where exists (select 1 from public.inv_lugares lg
@@ -461,11 +492,19 @@ returns jsonb language sql stable security definer set search_path = public, pg_
   fq as materialized (   -- 338: los que no son semanales en esa fecha, y si les tocaba (de la única regla: _inv_frecuencia_tramos)
     select t.producto_id, t.frecuencia = 'nunca' as nunca, public._inv_frecuencia_toca(t.frecuencia, p_fecha) as toca
       from public._inv_frecuencia_tramos(p_local) t where t.frecuencia <> 'semanal' and p_fecha >= t.desde and p_fecha < t.hasta),
+  ped as materialized (   -- 338: lo pedido a recontar (323) cuenta igual haya habido número, «no está» o nada: si no, el total decía la respuesta anterior
+    select lg.id as lugar_id, r.producto_id from public.inv_lugares lg cross join lateral public._inv_lo_pedido(lg.id, p_fecha) r
+     where lg.location_id = p_local and lg.area = p_area and lg.baja_en is null and exists (select 1 from fq)),
+  rotos as materialized (   -- 338: guardados «completo» a los que, con la regla de ahora, les falta algo
+    select i.envio_id from (select array_agg(e.id) as l from public.inv_conteo_envios e
+                             where e.location_id = p_local and e.area = p_area and e.fecha_conteo = p_fecha and e.estado = 'vigente' and e.tipo = 'completo') z
+     cross join lateral public._inv_envios_incompletos(p_local, z.l) i),
   x as (                 -- cada producto activo de cada lugar activo, con lo que dice el envío que vale
     select lg.id as lugar_id, lg.nombre as lugar, lg.orden, p.id as producto_id, p.nombre, p.unidad, pl.orden as orden_p,
            e.id as envio_id, e.tipo, coalesce(e.aprobado_en is not null and e.tipo = 'completo' and e.reconteo_en is null, false) as bloqueado, (e.aprobado_en is not null or e.origen = 'importado') as vale, e.reconteo_en is not null as reconteo, e.reconteo_motivo,
            coalesce(fq.nunca, false) as nunca,
-           coalesce(fq.toca, true) or (not fq.nunca and l.producto_id is not null) as pide,   -- 338: tocaba; o no, pero lo contaron igual (vale)
+           coalesce(fq.toca, true) or (not fq.nunca and (l.producto_id is not null or ped.producto_id is not null)) as pide,   -- 338: tocaba; o no, pero lo contaron igual (vale) o lo pidieron
+           ped.producto_id is not null as pedido,
            case when fq.nunca is not true then l.cantidad end as cantidad, l.fuera_banda and fq.nunca is not true as fuera_banda, l.fuera_confirmado,   -- 338: de «no se cuenta», el número no se lee
            ne.producto_id is not null as dicen_no, ne.antes,
            ne.producto_id is not null and coalesce(ne.antes, 0) <= 0
@@ -483,6 +522,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
       left join public.inv_conteo_envios e on e.lugar_id = lg.id and e.fecha_conteo = p_fecha and e.estado = 'vigente' and e.tipo <> 'prueba'
       left join public.inv_conteo_lineas l on l.envio_id = e.id and l.producto_id = p.id
       left join fq on fq.producto_id = p.id   -- 338
+      left join ped on ped.lugar_id = lg.id and ped.producto_id = p.id   -- 338
       left join public.inv_conteo_no_esta ne on ne.envio_id = e.id and ne.producto_id = p.id and ne.estado = 'propuesto' and e.aprobado_en is null
      where lg.location_id = p_local and lg.area = p_area and lg.baja_en is null and coalesce(lg.vigente_desde, lg.creado_en) < c.corte
        -- lo que pusieron en el lugar después de esa fecha no falta en ella (reordenar no cuenta: sale y entra en el mismo instante)
@@ -502,7 +542,7 @@ returns jsonb language sql stable security definer set search_path = public, pg_
            count(*) filter (where fuera_banda and not fuera_confirmado) as sin_confirmar,
            -- 338: lo que no tocaba no cuenta como falta ni frena; se dice aparte
            count(*) filter (where pide) as piden, count(*) filter (where sale and pide) as salen_piden, count(*) filter (where dicen_no and not sale and pide) as quedan_piden,
-           count(*) filter (where not pide and not nunca and not sale) as no_tocaban, count(*) filter (where nunca and not sale) as no_se_cuentan
+           count(*) filter (where not pide and not nunca and not sale) as no_tocaban, count(*) filter (where nunca and (pedido or not sale)) as no_se_cuentan
       from x left join lateral (   -- la vez pasada: como _inv_banda, pero de una fecha ANTERIOR (al volver a cerrar, el de hoy ya vale)
         select pe.fecha_conteo as fecha, l2.cantidad as cant
           from public.inv_conteo_envios pe join public.inv_conteo_lineas l2 on l2.envio_id = pe.id and l2.producto_id = x.producto_id
@@ -514,15 +554,15 @@ returns jsonb language sql stable security definer set search_path = public, pg_
     select g.*, case
              when envio_id is null then 'sin_contar'
              when vale and reconteo then 'vale_reconteo'
-             when vale and tipo = 'completo' then 'vale'
+             when vale and tipo = 'completo' and not roto then 'vale'
              when vale then 'vale_a_medias'
              when reconteo then 'reconteo'
              when sin_confirmar > 0 then 'a_confirmar'
              when contados = 0 and total > 0 then 'sin_contar'
-             when (tipo = 'completo' or jsonb_array_length(faltan) = 0) and quedan_piden = 0 then 'listo'   -- por partes y sin faltantes: completo
+             when (tipo = 'completo' and not roto or jsonb_array_length(faltan) = 0) and quedan_piden = 0 then 'listo'   -- por partes y sin faltantes: completo
              else 'a_medias' end as estado,
            envio_id is null and piden = 0 as libre   -- 338: ese día no hay nada que contar ahí y nadie mandó nada: no se pide
-      from g),
+      from (select g.*, exists (select 1 from rotos r where r.envio_id = g.envio_id) as roto from g) g),
   t as (                 -- los que «no están» salen SOLO si el lugar vale; si no, siguen ahí y sin número
     select h.*, total + case when estado in ('listo', 'a_medias') then 0 else salen_piden end as total_v from h where not libre),
   ap0 as materialized (  -- lugares que _inv_anclas pide y que no tienen nada para contar

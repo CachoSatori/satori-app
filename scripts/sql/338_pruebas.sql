@@ -300,6 +300,68 @@ create function pg_temp.s16() returns void language plpgsql as $f$ declare v jso
   perform pg_temp.prod('z', 'MB', 'botella', 'B'); perform pg_temp.frec('z', 'MB', 'mensual'); perform pg_temp.a(pg_temp.res('z')->'lugares_no_tocan' = '["Lugar B", "Lugar E"]' and pg_temp.res('z')->'aparte' = '[]', 'un semanal dado de baja no hace que el lugar toque');
   perform pg_temp.env('z', '1', 'A', '{"Q": 2}', null, null, 'NO', 'completo'); perform pg_temp.aprobar('z', 'A'); perform pg_temp.a(pg_temp.ancla('z'), 'ni que frene');
 end $f$;
+-- lo que encontró el verificador: V en A y en B; se decide «no se cuenta»; B se guarda sin V; después llega A de la cola, contado antes, y la decisión pasa a la fecha siguiente
+create function pg_temp.tarde(p text, p_cerrar boolean) returns void language plpgsql as $f$ declare h date := (now() at time zone 'America/Costa_Rica')::date; begin
+  if exists (select 1 from pg_constraint where conname = 'inv_conteo_frecuencia_desde_check') then alter table public.inv_conteo_frecuencia drop constraint inv_conteo_frecuencia_desde_check; end if;
+  perform pg_temp.en(h); perform pg_temp.base(p); perform pg_temp.prod(p, 'V', 'botella', 'AB'); perform pg_temp.frec(p, 'V', 'nunca', h, now() - interval '10 seconds');
+  if extract(day from h) = 1 then update public.inv_productos set activo = false where id in (pg_temp.k(p || 'M'), pg_temp.k(p || 'ME')); end if;
+  perform pg_temp.env(p, '1', 'B', '{"S": 4}', null, null, 'NO', 'completo'); perform pg_temp.a((pg_temp.vig(p, 'B')).tipo = 'completo' and pg_temp.lg(p, 'B')->>'estado' = 'listo', 'B, sin V, está completo mientras V no se cuenta');
+  if p_cerrar then perform pg_temp.aprobar(p, 'B'); perform pg_temp.a(pg_temp.lg(p, 'B')->>'estado' = 'vale', 'y aprobado, vale'); end if;
+  perform pg_temp.env(p, '2', 'A', '{"P": 1, "Q": 2, "V": 3}', null, null, 'NO', 'completo', '20 seconds');
+end $f$;
+create function pg_temp.s17() returns void language plpgsql as $f$ declare v jsonb; begin
+  perform pg_temp.tarde('z', false); v := pg_temp.lg('z', 'B');
+  perform pg_temp.a(v->>'estado' = 'a_medias' and v->'faltan' = '["Prod V"]', 'V vuelve a tocar: a B le falta, aunque se guardó completo');
+  perform pg_temp.a(pg_temp.cerrar('z', 'c')->>'error' like 'P0001:falta algo%', 'no cierra completo');
+  perform pg_temp.a(pg_temp.cerrar('z', 'c2', true)->'cierre'->>'tipo' = 'a_medias' and not pg_temp.ancla('z') and (pg_temp.vig('z', 'B')).tipo = 'parcial' and pg_temp.stk('z', 'V')->'stock' = 'null', 'a medias: no ancla y V no tiene un stock falso');
+  perform pg_temp.env('z', '3', 'B', '{"V": 5}', null, null, 'NO', 'completo'); perform pg_temp.a(pg_temp.cerrar('z', 'c3')->'cierre'->>'tipo' = 'completo' and pg_temp.ancla('z') and (pg_temp.stk('z', 'V')->>'stock')::numeric = 8, 'contado V en B, cierra completo y suma los dos');
+end $f$;
+create function pg_temp.s18() returns void language plpgsql as $f$ begin   -- lo mismo, con B ya aprobado cuando llega A
+  perform pg_temp.tarde('z', true); perform pg_temp.aprobar('z', 'A');
+  perform pg_temp.a(not pg_temp.ancla('z') and pg_temp.stk('z', 'V')->'stock' = 'null', 'aprobados los dos, no ancla');
+  perform pg_temp.a(pg_temp.lg('z', 'B')->>'estado' = 'vale_a_medias' and pg_temp.lg('z', 'B')->'faltan' = '["Prod V"]', 'y el cierre dice qué falta');
+  perform pg_temp.pedir('MA', 'z', 'B', array['V']); perform pg_temp.env('z', 'r', 'B', '{"V": 5}', null, pg_temp.ped('z', 'B')); perform pg_temp.aprobar('z', 'B');
+  perform pg_temp.a(pg_temp.ancla('z') and (pg_temp.stk('z', 'V')->>'stock')::numeric = 8, 'recontado V, ancla');
+end $f$;
+create function pg_temp.s19() returns void language plpgsql as $f$ declare d date := pg_temp.hoy() - 14; begin   -- mirar al leer no mueve los conteos viejos
+  alter table public.inv_conteo_frecuencia drop constraint inv_conteo_frecuencia_desde_check;
+  perform pg_temp.base('z', false); perform pg_temp.antes('z', 14, 'A', '{"P": 1, "Q": 2, "M": 1, "N": 1}'), pg_temp.antes('z', 14, 'B', '{"S": 2}'), pg_temp.antes('z', 14, 'E', '{"ME": 1, "NE": 1}');
+  perform pg_temp.prod('z', 'T', 'botella', 'B'); perform pg_temp.a(pg_temp.ancla('z', d), 'T no tenía número y el conteo quedó completo: ancla, como siempre');
+  perform pg_temp.frec('z', 'T', 'nunca', pg_temp.hoy() - 7), pg_temp.frec('z', 'T', 'semanal', pg_temp.hoy() - 3); perform pg_temp.a(pg_temp.ancla('z', d), 'una regla de después no lo cambia');
+  perform pg_temp.frec('z', 'T', 'nunca', d - 21), pg_temp.frec('z', 'T', 'semanal', d - 14); perform pg_temp.a(pg_temp.ancla('z', d), 'ya era semanal al contar: quedó completo por otra cosa, como siempre');
+  perform pg_temp.frec('z', 'T', 'nunca', d - 7), pg_temp.frec('z', 'T', 'semanal', d, now()); perform pg_temp.a(not pg_temp.ancla('z', d), 'librado al contar y corregido después a semanal: falta');
+  update public.inv_producto_lugar set en = pg_temp.hora(13, '09:00') where producto_id = pg_temp.k('zT'); perform pg_temp.a(pg_temp.ancla('z', d), 'puesto en el lugar después de contar, no');
+  update public.inv_producto_lugar set en = pg_temp.hora(60, '09:00'), activo = false, baja_en = pg_temp.hora(14, '09:01'), baja_por = pg_temp.k('OW') where producto_id = pg_temp.k('zT');
+  update public.inv_conteo_envios set aprobado_en = pg_temp.hora(14, '10:00') where location_id = 'z'; perform pg_temp.a(pg_temp.ancla('z', d), 'sacado antes de aprobar, tampoco');
+  update public.inv_producto_lugar set baja_en = now() where producto_id = pg_temp.k('zT'); perform pg_temp.a(not pg_temp.ancla('z', d), 'sacarlo hoy no lo arregla');
+end $f$;
+-- reconteo a ciegas: la tablet ve lo mismo si antes hubo número, «no está» o nada
+create function pg_temp.ciego(p text, q text, p_como text, p_apr boolean) returns jsonb language plpgsql as $f$ declare v jsonb; begin
+  perform pg_temp.base(p); perform pg_temp.env(p, '1', 'A', '{"P": 1, "Q": 2}'::jsonb || case p_como when 'num' then jsonb_build_object(q, 7) else '{}' end, case p_como when 'no' then array[q] end, null, 'NO', 'completo');
+  perform pg_temp.env(p, '2', 'B', '{"S": 4}'); if p_apr then perform pg_temp.aprobar(p, 'A'); end if;
+  v := pg_temp.pedir('MA', p, 'A', array[q]); perform pg_temp.a(not v ? 'error', v::text);
+  return replace(regexp_replace((pg_temp.res(p) || jsonb_build_object('lugares', (select jsonb_agg(x - 'id' - 'envio_id') from jsonb_array_elements(pg_temp.res(p)->'lugares') x)))::text, '[0-9a-f]{8}-[0-9a-f-]{27}', 'id', 'g'), 'zz', '')::jsonb; end $f$;
+create function pg_temp.s20() returns void language plpgsql as $f$ declare q text; a jsonb; b jsonb; c jsonb; i int := 0; begin
+  foreach q in array array['M', 'N'] loop i := i + 1;
+    a := pg_temp.ciego('a' || i, q, 'num', false); b := pg_temp.ciego('b' || i, q, 'no', false); c := pg_temp.ciego('c' || i, q, 'nada', false);
+    perform pg_temp.a(a = b and b = c, format('%s: %s | %s | %s', q, a, b, c)); perform pg_temp.a(a->'lugares'->0->'recontar' = jsonb_build_array('Prod ' || q) and a->'lugares'->0->>'estado' = 'reconteo', 'y está pedido');
+  end loop;
+  a := pg_temp.ciego('d1', 'M', 'num', true); c := pg_temp.ciego('d2', 'M', 'nada', true); perform pg_temp.a(a = c, format('aprobado: %s | %s', a, c));
+end $f$;
+create function pg_temp.s21() returns void language plpgsql as $f$ declare v jsonb; h date := (now() at time zone 'America/Costa_Rica')::date; begin   -- bordes
+  perform pg_temp.base('z'); perform pg_temp.antes('z', 14, 'A', '{"P": 1, "Q": 2}'), pg_temp.antes('z', 14, 'B', '{"S": 2}'); perform pg_temp.prod('z', 'T', 'botella', 'E');
+  update public.inv_producto_lugar set en = now(), origen_id = 'ficticio' where producto_id = pg_temp.k('zT'); perform pg_temp.a(not pg_temp.ancla('z', pg_temp.hoy() - 14), 'lo importado estaba en el lugar aunque se cargó después: frena');
+  perform pg_temp.base('y'); perform pg_temp.env('y', '1', 'A', '{"P": 1, "Q": 2}', array['N']); perform pg_temp.pedir('MA', 'y', 'A', array['P']); v := pg_temp.lg('y', 'A');
+  perform pg_temp.a(v->>'estado' = 'reconteo' and v->>'total' = '2' and jsonb_array_length(v->'salen') = 1, 'un «no está» que no tocaba no suma aunque el lugar no valga todavía');
+  perform pg_temp.base('x', false); perform pg_temp.frec('x', 'N', 'nunca', pg_temp.lunes()); perform pg_temp.env('x', '1', 'A', '{"P": 1, "Q": 2, "M": 4, "N": 8}'); perform pg_temp.pedir('MA', 'x', 'A', array['N']);
+  perform pg_temp.a(pg_temp.lg('x', 'A')->>'contados' = '3', 'la cuenta de lo pedido usa la regla de esa fecha, no la de hoy');
+  alter table public.inv_conteo_frecuencia drop constraint inv_conteo_frecuencia_desde_check;
+  perform pg_temp.base('w', false); perform pg_temp.antes('w', d, 'A', '{"P": 1, "Q": 2, "M": 1, "N": 1}'), pg_temp.antes('w', d, 'B', '{"S": 2}') from unnest(array[14, 7]) d;
+  perform pg_temp.frec('w', 'ME', 'nunca', pg_temp.hoy() - 7), pg_temp.frec('w', 'NE', 'nunca', pg_temp.hoy() - 7);
+  perform pg_temp.a(pg_temp.ancla('w', pg_temp.hoy() - 7) and not pg_temp.ancla('w', pg_temp.hoy() - 14), 'E quedó libre hace una semana; hace dos, todavía frenaba');
+  perform pg_temp.en(h); perform pg_temp.base('v', false); perform pg_temp.frec('v', 'Q', 'nunca', h, now() - interval '10 seconds');
+  v := pg_temp.env('v', '1', 'A', '{"P": 1, "Q": 2, "M": 2}', array['N'], null, 'NO', 'completo', '20 seconds'); perform pg_temp.a(v->>'tipo' = 'completo' and v->>'faltan' = '0', 'al volver a mirar, el «no está» sigue siendo una respuesta');
+end $f$;
 create function pg_temp.correr(p_s text) returns text language plpgsql as $f$ declare v text; begin
   begin execute 'select pg_temp.' || p_s || '()'; raise exception 'bien' using errcode = 'P0338';
   exception when sqlstate 'P0338' then v := 'bien'; when others then v := sqlstate || ' ' || sqlerrm; end;
@@ -308,11 +370,11 @@ do $c$ declare s text; v text; begin for s in select p.proname from pg_proc p wh
   v := pg_temp.correr(s); perform pg_temp.r(s, v = 'bien', v); end loop; end $c$;
 
 -- ── Permisos, y que nada escriba de más ──
-select pg_temp.r('F01 solo cambiaron las cuatro funciones y las dos nuevas', (select string_agg(cosa, ' ' order by cosa) from _cat0 a full join pg_temp.catalogo() b using (cosa) where a.huella is distinct from b.huella)
-  = '_inv_anclas(text,text,date) _inv_cierre_resumen(text,text,date) _inv_conteo_guardar(text,text[],uuid,uuid,jsonb) _inv_lugar_no_toca(text,uuid[],date[]) _inv_lugar_no_tocan(text,uuid,date) _inv_reconteo_tapar(jsonb,date)',
+select pg_temp.r('F01 solo cambiaron las cuatro funciones y las tres nuevas', (select string_agg(cosa, ' ' order by cosa) from _cat0 a full join pg_temp.catalogo() b using (cosa) where a.huella is distinct from b.huella)
+  = '_inv_anclas(text,text,date) _inv_cierre_resumen(text,text,date) _inv_conteo_guardar(text,text[],uuid,uuid,jsonb) _inv_envios_incompletos(text,uuid[]) _inv_lugar_no_toca(text,uuid[],date[]) _inv_lugar_no_tocan(text,uuid,date) _inv_reconteo_tapar(jsonb,date)',
   (select string_agg(cosa, ' ' order by cosa) from _cat0 a full join pg_temp.catalogo() b using (cosa) where a.huella is distinct from b.huella));
-select pg_temp.r('F02 las nuevas: definer, search_path fijo, STABLE, sin anon ni sesión', (select count(*) = 2 and bool_and(p.prosecdef and p.provolatile = 's' and coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%'
-  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.proname in ('_inv_lugar_no_toca', '_inv_lugar_no_tocan')));
+select pg_temp.r('F02 las nuevas: definer, search_path fijo, STABLE, sin anon ni sesión', (select count(*) = 3 and bool_and(p.prosecdef and p.provolatile = 's' and coalesce(p.proconfig::text, '') like '%search_path=public, pg_temp%'
+  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')) from pg_proc p where p.proname in ('_inv_envios_incompletos', '_inv_lugar_no_toca', '_inv_lugar_no_tocan')));
 create function pg_temp.guarda() returns text language plpgsql as $f$ begin
 -- @@338G@@
   return 'paso'; exception when others then return sqlerrm; end $f$;
@@ -348,12 +410,30 @@ select pg_temp.mutar('A6 lo sacado dentro de la ventana frena', 'public._inv_lug
 select pg_temp.mutar('A7 lo puesto después cuenta para atrás', 'public._inv_lugar_no_toca(text,uuid[],date[])', '(pl.en < c.corte or pl.origen_id is not null)', 'true', 's09');
 select pg_temp.mutar('A8 un producto dado de baja hace tocar el lugar', 'public._inv_lugar_no_toca(text,uuid[],date[])', 'and p.activo', '', 's16');
 select pg_temp.mutar('A9 sin decisión, no toca', 'public._inv_lugar_no_toca(text,uuid[],date[])', $$'semanal'$$, $$'nunca'$$, 's08');
+select pg_temp.mutar('A10 libre en una fecha, libre en todas', 'public._inv_anclas(text,text,date)', 'where n.lugar_id = s.id and n.fecha = s.fecha)', 'where n.lugar_id = s.id)', 's21');
+select pg_temp.mutar('A11 lo importado no estaba en el lugar', 'public._inv_lugar_no_toca(text,uuid[],date[])', '(pl.en < c.corte or pl.origen_id is not null)', 'pl.en < c.corte', 's21');
+select pg_temp.mutar('A12 un completo con un faltante ancla', 'public._inv_anclas(text,text,date)', 'and not exists (select 1 from rotos r where r.envio_id = e.id)', '', 's18');
+select pg_temp.mutar('I1 una regla de después mueve un conteo viejo', 'public._inv_envios_incompletos(text,uuid[])', 'and f.desde <= e.fecha_conteo', '', 's19');
+select pg_temp.mutar('I5 lo que ya era semanal al contar cuenta como librado', 'public._inv_envios_incompletos(text,uuid[])', 'and (s.desde < e.fecha_conteo or s.desde <> (s.en at time zone ''America/Costa_Rica'')::date)', 'and false', 's19');
+select pg_temp.mutar('I6 una corrección posterior no se mira', 'public._inv_envios_incompletos(text,uuid[])', 'and s.en <= e.recibido_en', '', 's19');
+select pg_temp.mutar('I2 lo puesto después de contar falta', 'public._inv_envios_incompletos(text,uuid[])', 'pl.en <= e.recibido_en and', '', 's19');
+select pg_temp.mutar('I3 lo sacado antes de aprobar falta', 'public._inv_envios_incompletos(text,uuid[])', 'q.baja_en > coalesce(e.aprobado_en, now())', 'true', 's19');
+select pg_temp.mutar('I4 sin mirar la regla de ahora, falta igual', 'public._inv_envios_incompletos(text,uuid[])', $$where public._inv_frecuencia_toca(coalesce(tr.frecuencia, 'semanal'), f.fecha_conteo)$$, 'where true', 's08');
+select pg_temp.mg('G9 al volver a mirar, el «no está» falta', $$       and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_id and x.producto_id = pl.producto_id and x.estado = 'propuesto');
+    v_tipo$$, $$;
+    v_tipo$$, 's21');
+select pg_temp.mr('R16 «listo» con un faltante que toca', $$tipo = 'completo' and not roto or$$, $$tipo = 'completo' or$$, 's17');
+select pg_temp.mr('R17 «vale» con un faltante que toca', $$tipo = 'completo' and not roto then 'vale'$$, $$tipo = 'completo' then 'vale'$$, 's18');
+select pg_temp.mr('R18 el total delata si había número', 'or ped.producto_id is not null)) as pide', ')) as pide', 's20');
+select pg_temp.mr('R19 lo que no se cuenta delata el «no está»', '(pedido or not sale)', '(not sale)', 's20');
+select pg_temp.mr('R20 un «no está» que no tocaba suma en el total', 'then 0 else salen_piden end as total_v', 'then 0 else jsonb_array_length(salen) end as total_v', 's21');
+select pg_temp.mutar('T2 la cuenta de lo pedido usa la regla de hoy', 'public._inv_reconteo_tapar(jsonb,date)', 'public._inv_frecuencia(p.location_id, p.id, p_fecha)', 'public._inv_frecuencia(p.location_id, p.id, pg_temp.hoy())', 's21');
 select pg_temp.mr('R1 lo que no tocaba falta', 'filter (where cantidad is null and not sale and pide)', 'filter (where cantidad is null and not sale)', 's01');
 select pg_temp.mr('R2 y suma en el total', 'count(*) filter (where not sale and pide) as total', 'count(*) filter (where not sale) as total', 's01');
-select pg_temp.mr('R3 un mensual contado de más no vale', 'or (not fq.nunca and l.producto_id is not null)', '', 's04');
+select pg_temp.mr('R3 un mensual contado de más no vale', '(l.producto_id is not null or ped.producto_id is not null)', '(ped.producto_id is not null)', 's04');
 select pg_temp.mr('R4 el 0 de «no se cuenta» se lee', 'case when fq.nunca is not true then l.cantidad end', 'l.cantidad', 's05');
 select pg_temp.mr('R5 un «no se cuenta» muy distinto frena', 'l.fuera_banda and fq.nunca is not true', 'l.fuera_banda', 's05');
-select pg_temp.mr('R6 «no se cuenta» con número pide', '(not fq.nunca and l.producto_id is not null)', '(l.producto_id is not null)', 's05');
+select pg_temp.mr('R6 «no se cuenta» con número pide', '(not fq.nunca and (l.producto_id', '((l.producto_id', 's05');
 select pg_temp.mr('R7 un lugar que no tocaba sale «sin contar»', 'from h where not libre)', 'from h)', 's01');
 select pg_temp.mr('R8 un lugar que no tocaba y se contó desaparece', 'envio_id is null and piden = 0 as libre', 'piden = 0 or tipo is distinct from ''completo'' as libre', 's04');
 select pg_temp.mr('R9 un lugar que no tocaba figura como que frena', 'where not (ap0.id = any (li.ids))', '', 's09');

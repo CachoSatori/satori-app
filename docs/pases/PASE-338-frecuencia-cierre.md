@@ -25,23 +25,34 @@
 | Producto que decían que «no está acá» y ese día no tocaba | Sale del lugar igual; no cuenta como falta |
 | Reconteo pendiente (323) | Igual que antes: frena hasta que esté todo lo pedido, toque o no ese día |
 | Decisión tomada el mismo día, y conteo hecho antes sin señal | Vale la regla de antes (337): guardar lo vuelve a mirar con el conteo ya adentro |
+| Lugar guardado «completo» cuando algo no tocaba, y después vuelve a tocar | Al cerrar y al anclar vale la regla de **ese momento**: falta, no es «listo» ni «vale», y el área no ancla |
+| Lo pedido a recontar, mensual o «no se cuenta» | La tablet ve los mismos totales si antes hubo número, «no está» o nada |
 
-Los productos de un lugar en una fecha vieja son los que tenía al cerrar esa ventana: mover algo hoy no cambia si aquel conteo ancló.
+**El «completo» se decide al leer** (`_inv_envios_incompletos`), no con lo que valía al guardar. El caso: V está en A y en B; se decide «no se cuenta»; B se guarda sin V; llega A, contado
+antes sin señal con V = 3; la decisión pasa a la fecha siguiente y a B le falta V. Si B ya estaba aprobado, o es de la otra área, no se reabre solo: ese día no ancla y
+se arregla pidiendo el reconteo de V en B. «Ver conteos» lo sigue mostrando aprobado «completo».
+
+## Lo que sí puede mover un ancla vieja
+
+Mover, sacar o sumar un producto en un lugar no la mueve: valen los que tenía al cerrar esa ventana. Tampoco cargar una regla nueva. **Activar o inactivar un producto sí**, porque
+la base no guarda desde cuándo está inactivo. Alcance: solo un lugar que ese día **nadie contó** y donde ese producto decide si algo tocaba. Inactivar hoy el único semanal de
+ese lugar puede hacer que una fecha vieja pase a anclar; reactivarlo, que deje de hacerlo. Un lugar contado completo no cambia por esto. Cerrarlo pide guardar esa fecha: otra migración.
 
 ## Huellas
 
 | Archivo | sha256 |
 |---|---|
-| `supabase/migrations/338_conteo_frecuencia_cierre.sql` | `c2f06234486480adddf22f39274e48d66dd9c34cf2b4ca7c088224de1f63b75e` |
-| `scripts/sql/338_rollback.sql` | `dd41da1e1badf3333465ed0ad83e7002b00d2bf554488c2f39e5446acf1de3de` |
+| `supabase/migrations/338_conteo_frecuencia_cierre.sql` | `a800f913f8af965e4237a45786695ba1034602a749d4c10065943a23435e4c06` |
+| `scripts/sql/338_rollback.sql` | `dec913c186b490a629cce84559d1f1f5546bbbd8ad55a37e6bc0c2a6ebd40ed3` |
 
 | Función (md5 de prosrc sin espacios) | antes | después |
 |---|---|---|
 | `_inv_conteo_guardar` | `9c3edfc5b68eead259f1bbf24d1c2311` (302) | `834ed1b07b40d32d4dc5decd2dacc729` |
-| `_inv_anclas` | `ace1a4e02d1e095ef89b78565a4bd070` (249) | `c0f434af25b45a8ba8fa8769b064b626` |
-| `_inv_cierre_resumen` | `86d98804fd8ca2774e64b04e55450327` (307) | `6ef5073eef926e5c6a7e56ac9fb627dd` |
+| `_inv_anclas` | `ace1a4e02d1e095ef89b78565a4bd070` (249) | `1487158dbb7a5c3e7112a87bf6ca8d0e` |
+| `_inv_cierre_resumen` | `86d98804fd8ca2774e64b04e55450327` (307) | `47801d572e6c009eede429f30b4e73d8` |
 | `_inv_reconteo_tapar` (solo su cuenta) | `c3bf3ba921025cf30e3223e5a1ba81b2` (323) | `f80ffb39b97b5247ab65566c76ad01df` |
 | `_inv_lugar_no_tocan` · `_inv_lugar_no_toca` | no existen | `afcb7d4dd06951fcb954b3d4ad1015bf` · `3c5d86c2670121f813a8e26a6ef6c374` |
+| `_inv_envios_incompletos` | no existe | `78b39b75083f43f6a64a900eecc0699a` |
 
 ## La Edge
 
@@ -51,12 +62,16 @@ sale el correo de siempre sin la línea de lo que no tocaba. Leer versión y `ve
 ## Pruebas (29-dic)
 
 - **Local, Postgres 16**, base armada desde las migraciones hasta la 337 con la 314, la 316 y la 323. `python3 scripts/sql/338_pruebas.py | psql …`:
-  **338-OK, 28 casos, caen las 33 mutaciones**, con la vuelta atrás. Sin filas, una secuencia de guardar, ver, cerrar, reconteo y stock contesta letra por letra lo
+  **338-OK, 33 casos, caen las 49 mutaciones**, con la vuelta atrás. Sin filas, una secuencia de guardar, ver, cerrar, reconteo y stock contesta letra por letra lo
   mismo, y 24 lecturas de volumen también (480 productos, 17 lugares, 27 fechas).
-- **P2, local, lo más lento:** anclas 7 ms, resumen del cierre 13 ms y stock 24 ms con 256 reglas; con 36 decisiones más por producto y cuatro lugares siempre pendientes,
-  121, 179 y 234 ms. Una versión anterior armaba los tramos por lugar y fecha y llevaba «Stock» a 18 s con ese volumen: la encontró la batería de la 337, y quedó el caso T04.
-- **Baterías de la 307, 314, 323 y 337** corridas sobre la base sin y con la 338: contestan lo mismo. La mutación X29 de la 307 ya no encuentra su texto. En la 323, el caso s03
-  a veces da rojo solo, porque busca «50» en un texto con un identificador al azar (visto una vez, y no volvió en seis corridas más; no es de la 338).
+- **Ronda 2, con las pruebas del verificador** (no se cambiaron): 400 secuencias al azar sin filas, idénticas; 250 con filas, ningún «completo» con faltante ni sin ancla.
+  Lo único que marcan ya era así: un aprobado con reconteo pedido sigue valiendo hasta que llegue el nuevo (256).
+- **P2, local, lo más lento:** anclas 24 ms, resumen del cierre 35 ms y stock 47 ms con 256 reglas; con 36 decisiones más por producto y cuatro lugares siempre pendientes,
+  325, 134 y 431 ms. Una versión anterior armaba los tramos por lugar y fecha y llevaba «Stock» a 18 s con ese volumen: quedó el caso T04.
+- **Baterías de la 307, 314 y 323** sobre la base sin y con la 338: contestan lo mismo. La mutación X29 de la 307 ya no encuentra su texto. En la 323, el caso s03
+  a veces da rojo solo, porque busca «50» en un texto con un identificador al azar (no es de la 338).
+- **Batería de la 337 sobre la 338:** cambian G03, V06 y M27, y es lo esperado: sus datos ponen a mano como «completo» un lugar al que le falta un producto que toca (G2, G7 y mensuales
+  con una corrección hacia atrás). Dándoles ese número a G2 y sacando esos mensuales, G03 y V06 dan bien. Por `inv_conteo_guardar` ese «completo» habría quedado a medias.
 - **Vuelta atrás:** el volcado del esquema antes y después de ir y volver es idéntico.
 - **Correo:** 25 pruebas; el de un cierre guardado es idéntico al de antes. No se mandó ninguno.
 
@@ -67,6 +82,12 @@ sale el correo de siempre sin la línea de lo que no tocaba. Leer versión y `ve
 1. **Aprobar por lugar** («Ver conteos», `inv_conteo_aprobar`) no cambió: un «no se cuenta» muy distinto y sin confirmar todavía frena esa aprobación, y un lugar guardado
    por partes al que solo le faltan mensuales se aprueba ahí como «a medias». El cierre del jefe lo deja completo.
 2. **Pedir reconteo de un lugar entero** pide todos sus productos, también los que no tocan.
+3. **Lo guardado mientras no se contaba queda como «la vez pasada».** Si un producto que no se cuenta tenía un 3 de la tablet vieja y vuelve a contarse, el primer número
+   se compara con ese 3: puede preguntar «¿seguro?» de más. No cambia el stock.
+4. **Un reconteo cumplido de un lugar guardado por partes** lo deja a medias si se pidió sin «Terminar»; aprobado así desde «Ver conteos», no ancla aunque solo falten
+   mensuales. El cierre del jefe, si no se aprobó antes, lo deja completo.
+5. **La tablet vieja reabre el cierre** si manda, después de cerrar, un lugar donde ese día no tocaba nada: como cualquier conteo que llega tarde (307). El ancla no cambia, pero
+   el jefe tiene que cerrar otra vez y sale otro correo. Se termina con la parte 4.
 
 ## Lectura antes y después (solo lectura)
 
@@ -74,7 +95,7 @@ sale el correo de siempre sin la línea de lo que no tocaba. Leer versión y `ve
 begin read only;
 select max(version) from supabase_migrations.schema_migrations;
 select proname, md5(regexp_replace(prosrc, '\s', '', 'g')) from pg_proc where pronamespace = 'public'::regnamespace
-   and proname in ('_inv_conteo_guardar', '_inv_anclas', '_inv_cierre_resumen', '_inv_reconteo_tapar', '_inv_lugar_no_tocan', '_inv_lugar_no_toca') order by 1;
+   and proname in ('_inv_conteo_guardar', '_inv_anclas', '_inv_cierre_resumen', '_inv_reconteo_tapar', '_inv_lugar_no_tocan', '_inv_lugar_no_toca', '_inv_envios_incompletos') order by 1;
 select l.id, x.area, (select array_agg(a.fecha order by a.fecha) from public._inv_anclas(l.id, x.area, current_date) a)
   from public.locations l cross join (values ('barra'), ('cocina')) x(area) order by 1, 2;   -- las mismas fechas antes y después
 select count(*) from public.inv_conteo_frecuencia;

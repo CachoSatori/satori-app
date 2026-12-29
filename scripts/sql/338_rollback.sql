@@ -5,7 +5,8 @@
 begin;
 do $guarda338r$
 begin
-  if to_regprocedure('public._inv_lugar_no_tocan(text,uuid,date)') is null or to_regprocedure('public._inv_lugar_no_toca(text,uuid[],date[])') is null then
+  if to_regprocedure('public._inv_lugar_no_tocan(text,uuid,date)') is null or to_regprocedure('public._inv_lugar_no_toca(text,uuid[],date[])') is null
+     or to_regprocedure('public._inv_envios_incompletos(text,uuid[])') is null then
     raise exception '338 rollback: la 338 no está: se para sin tocar nada';
   end if;
 end $guarda338r$;
@@ -473,5 +474,5 @@ returns jsonb language sql stable security definer set search_path = public, pg_
            'lugares_contados', count(*) filter (where (t.l->>'contados')::int > 0 or t.l->>'estado' in ('listo', 'vale') and (t.l->>'total')::int = 0)) end from t
 $$;
 
-drop function public._inv_lugar_no_tocan(text, uuid, date), public._inv_lugar_no_toca(text, uuid[], date[]);
+drop function public._inv_envios_incompletos(text, uuid[]), public._inv_lugar_no_tocan(text, uuid, date), public._inv_lugar_no_toca(text, uuid[], date[]);
 commit;

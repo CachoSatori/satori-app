@@ -3958,6 +3958,14 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
   width: 24px;
   text-align: center;
 }
+.vt-comp-minimos { font-size: 0.8rem; color: var(--c-gris); margin-bottom: 0.5rem; }
+.vt-comp-estado { margin-left: 0.5rem; font-size: 0.8rem; font-weight: 600; color: var(--c-laca); }
+.vt-comp-estado.si { color: var(--c-musgo); }
+.vt-comp-detalle { display: block; font-size: 0.8rem; color: var(--c-gris); }
+.vt-comp-resultado {
+  margin-top: 0.75rem; padding: 0.6rem 0.75rem; font-size: 0.88rem; color: var(--vt-ink);
+  background: var(--c-oro-fondo); border-radius: 2px;
+}
 .vt-comp-form {
   background: #fff;
   border: 1px solid var(--vt-border);
@@ -4957,6 +4965,10 @@ button.inicio-fila-linea:focus-visible { outline: 2px solid var(--c-oro); outlin
 .mr-icp-label { font-size: 0.72rem; letter-spacing: 0.02em; color: var(--c-gris); margin-bottom: 0.3rem; }
 .mr-icp-val { font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: 1.3rem; font-weight: 800; color: var(--t-teal, var(--c-teal)); line-height: 1; }
 .mr-icp-card.team .mr-icp-val { color: var(--t-ink, var(--c-tinta)); }
+.mr-comp-estado { font-size: 0.95rem; font-weight: 700; color: var(--c-tinta); margin-bottom: 0.2rem; }
+.mr-comp-estado.si { color: var(--c-musgo); }
+.mr-comp-nota { font-size: 0.8rem; color: var(--c-gris); margin-bottom: 0.5rem; }
+.mr-comp-no { font-size: 0.75rem; font-weight: 600; color: var(--c-laca); }
 .mr-icp-sub { font-size: 0.62rem; margin-top: 0.3rem; color: var(--c-gris); }
 
 /* Estado vacío claro */

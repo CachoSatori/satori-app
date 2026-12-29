@@ -10,6 +10,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { olvidarComprasInicio } from '../../shared/fe/comprasInicio'
 import { useAuth } from '../../shared/hooks/useAuth'
 import FichasVista from './fichas/FichasVista'
 import { EnviadasGerencia, PorRevisarSesion } from './jefe/RevisarSesion'
@@ -28,6 +29,7 @@ export default function RecetarioModule() {
   const [params, setParams] = useSearchParams()
   const [cuantas, setCuantas] = useState<number | null>(null)
   const [puestos, setPuestos] = useState<PuestoJefe[]>([])
+  useEffect(() => olvidarComprasInicio, [])   // al salir (acá se publica), la fila de compras del Inicio vuelve a contar
   useEffect(() => { let vivo = true; if (profile?.id) void buscarPuestosJefe(profile.id).then(p => { if (vivo) setPuestos(p) }); return () => { vivo = false } }, [profile?.id])
   const esJefe = puestos.length > 0
   const pedida = params.get('vista')

@@ -14,10 +14,10 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuth } from '../../shared/hooks/useAuth'
 import { deshacerSuelta, descartarSuelta, getMisLocales, getSueltas, posponerSuelta } from '../../shared/api/feSueltas'
 import { getLocalesCorreo } from '../../shared/api/locales'
-import { agrupar, errorDescarte, filaRoja, MOTIVOS, olvidarMemoria, TEXTO_DESCARTADA, textoHace, textoMasTarde, textoPospuesta,
+import { olvidarComprasInicio } from '../../shared/fe/comprasInicio'
+import { agrupar, errorDescarte, filaRoja, MOTIVOS, TEXTO_DESCARTADA, textoHace, textoMasTarde, textoPospuesta,
   textoSinPapel, textoTotal, TITULO_GRUPO, type ListaSueltas, type MotivoDescarte, type Resuelta, type Suelta } from '../../shared/fe/sueltas'
 import { dateCR, fmtDate } from '../../shared/utils'
 
@@ -25,9 +25,7 @@ const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 const GRIS = { fontSize: '0.72rem', color: 'var(--c-gris)' }
 
 export default function FacturasSueltas() {
-  const { profile } = useAuth()
   const navigate = useNavigate()
-  const usuario = profile?.id ?? ''
 
   const [locales, setLocales] = useState<{ id: string; nombre: string }[] | null>(null)
   const [local, setLocal] = useState<string | null>(null)
@@ -76,7 +74,7 @@ export default function FacturasSueltas() {
     setOcupado(null)
     if (r.ok) {
       setAviso(listo(r.data ?? {}))
-      olvidarMemoria(usuario)
+      olvidarComprasInicio()
       await leer(local)
     } else {
       setAviso(r.error ?? 'No se pudo.')

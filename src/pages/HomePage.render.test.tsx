@@ -4,6 +4,7 @@
 // La base está simulada (solo lecturas); los datos son ficticios.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, waitFor, within, fireEvent } from '@testing-library/react'
+import type { Paso } from '../shared/fe/comprasInicio'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 let role = 'owner'
@@ -20,10 +21,8 @@ vi.mock('../shared/pantallasPausa', async (orig) => {
   const real = await orig<typeof import('../shared/pantallasPausa')>()
   return { ...real, get STOCK_EN_PAUSA() { return pausa.stock } }
 })
-// Mig 274: la tarjeta de facturas sueltas tiene su propia prueba (FacturasSueltasInicio.render.test.tsx); acá no lee la base.
-// E5: avisan «nada»; una tarjeta que nunca avisa deja el Inicio en «Revisando el día…» (HomePage.orden.test.tsx).
-vi.mock('./FacturasSueltasInicio', async () => ({ FacturasSueltasInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))
-vi.mock('./RecetasParaPublicarInicio', async () => ({ RecetasParaPublicarInicio: (await import('./tarjetaDePrueba')).TarjetaSinNada }))   // Recetario PR 5: su propia prueba
+// 28-dic: la fila de compras tiene su propia prueba (ComprasInicio.render.test.tsx); acá se lee vacía.
+vi.mock('./leerCompras', async () => { const { hechoDePrueba } = await import('./comprasDePrueba'); return { leerPaso: async (paso: Paso, rol: string) => hechoDePrueba(paso, rol) } })
 vi.mock('../shared/hooks/useAuth', () => ({
   useAuth: () => ({
     profile: { id: perfilId, role, is_active: true, full_name: 'Persona Ficticia' },
@@ -550,7 +549,7 @@ describe('Inicio · Club · Para revisar hoy · locales y duplicados (164)', () 
     clubAlertas = [canje(1, 'local-a')]
     montar()
     await waitFor(() => expect(screen.getByText('1 canje sin código sin resolver')).toBeTruthy())
-    await waitFor(() => expect(screen.getByText('Sin pendientes urgentes. Hay 1 tema para ver abajo.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Abajo: 1 aviso del Club.')).toBeTruthy())
     expect(screen.queryByText('Revisar las excepciones del Club')).toBeNull()
   })
   it('las demás excepciones siguen: 3 abiertas − 1 canje del bloque = «2 excepciones»', async () => {
@@ -629,12 +628,12 @@ describe('Inicio · «Contraseña» (llave)', () => {
 // Compras P1 (#428, ronda 2): con «📊 Stock» en pausa el Inicio no lee `ingredients`, no avisa stock y una falla de
 // esa tabla no da «no se pudo comprobar todo».
 describe('Inicio · Stock en pausa', () => {
-  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda «Todo en orden.» aunque esa tabla falle', async r => {
+  it.each(['owner', 'manager', 'contador'] as const)('%s: no lee ingredients y queda sin pendientes aunque esa tabla falle', async r => {
     pausa.stock = true
     role = r
     tablas.ingredients = { error: { message: 'falló' } }
     montar()
-    await waitFor(() => expect(screen.getByText('Todo en orden.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(r === 'manager' ? 'Sin pendientes de lo que ya llegó.' : 'Todo en orden.')).toBeTruthy())
     expect(lecturas).not.toContain('ingredients')
     expect(screen.queryByText('No se pudo comprobar todo — revisá Caja.')).toBeNull()
     expect(screen.queryByText(/sin stock|stock bajo/)).toBeNull()

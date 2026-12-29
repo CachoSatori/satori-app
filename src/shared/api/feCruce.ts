@@ -95,6 +95,16 @@ export async function getCruceAlDia(local: string | null = null): Promise<Result
   return r.ok ? { ok: true, data: { conc: r.data, exactas: null, app: new Set(), soltadas: new Map(), errorUnir } } : r
 }
 
+/** El cruce para CONTAR (la fila del Inicio): una sola lectura (264), sin unir ni soltar nada. Sin respuesta de esa función
+ *  no hay cruce a medias: sin los pagos no se puede decir qué factura está sin pagar. */
+export async function getCruceSoloLectura(): Promise<Resultado<Conciliacion>> {
+  const r = await rpc('fe_pago_exactas', { p_local: null, p_con_cruce: true }, 'No se pudo leer el cruce de facturas.', d => d)
+  if (!r.ok) return r
+  const cruce = resultadoDe(r.data).cruce
+  if (!cruce || typeof cruce !== 'object') return { ok: false, error: 'No se pudo leer el cruce de facturas.' }
+  return { ok: true, data: parsearConciliacion(cruce) }
+}
+
 /** Monto de cada pago y las facturas que cubre (vínculos vigentes), para decir si no coinciden. Solo lectura, por RLS (owner,
  *  contador y manager de su local). null si no se pudo leer: la pantalla dice que no pudo comparar. */
 export async function getPagosConFacturas(movimientos: readonly string[]): Promise<Map<string, PagoConFacturas> | null> {

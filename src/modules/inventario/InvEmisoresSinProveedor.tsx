@@ -19,7 +19,7 @@ import {
   type EmisorNoProveedor, type EmisorSinDestino,
 } from '../../shared/api/feCruce'
 import type { Supplier } from '../../shared/types/database'
-import { olvidarMemoriaSueltas } from '../../shared/fe/sueltas'
+import { olvidarComprasInicio } from '../../shared/fe/comprasInicio'
 
 const ENVUELVE = { minWidth: 0, overflowWrap: 'anywhere' as const }
 
@@ -61,7 +61,7 @@ export default function InvEmisoresSinProveedor({ suppliers, onCambio }: Props) 
     const r = await accion()
     setOcupado(null)
     setAviso(r.ok ? listo : (r as { error: string }).error)
-    if (r.ok) { olvidarMemoriaSueltas(); await leer(); onCambio?.() }   // 288: el número del Inicio se relee
+    if (r.ok) { olvidarComprasInicio(); await leer(); onCambio?.() }   // 288: la fila del Inicio se relee
   }
 
   if (error) return <p role="alert" style={{ fontSize: '0.8rem', color: 'var(--c-laca)' }}>{error}</p>

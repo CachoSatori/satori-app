@@ -7,7 +7,6 @@
 // 15-nov (validación del dueño): donde el módulo tiene una vista concreta para lo que se avisa, el link abre esa
 // vista directo (`?vista=…`). El parámetro nunca da permisos: cada módulo lo ignora si el rol no ve esa pestaña.
 
-import { RUTA_SUELTAS } from '../fe/sueltas'
 import { STOCK_EN_PAUSA } from '../pantallasPausa'
 
 export type Tono = 'malo' | 'pendiente'
@@ -88,9 +87,6 @@ export interface SenalesInicio {
   pedidos?:       readonly PedidosPendientes[] | 'fallo' | null
   /** Señales cuya lectura falló (B5): no se calculan y se avisa «sin comprobar». */
   sinComprobar?:  readonly Senal[]
-  /** Facturas electrónicas sueltas en rojo. «sinPago» (mig 308): las de proveedores que se pagan sin factura física, que no
-   *  se cuentan desde la emisión sino desde que venció su espera. Solo viene si el rol las ve. */
-  sueltasViejas?: { viejas: number; sinPago?: number; total: string; detalle: string } | null
 }
 
 /** Caja → pestaña «Pendientes» (movimientos con estado `pendiente`, los mismos que cuenta el Inicio). */
@@ -107,17 +103,6 @@ export function rutaClubExcepciones(local?: string | null): string {
 export const HORAS_TURNO_LARGO = 20
 
 const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
-
-/** El renglón de las facturas sueltas en rojo. «De más de 7 días» solo vale para las que se cuentan desde la emisión; con
- *  alguna de un proveedor que se paga sin factura física (su plazo es la espera elegida + 7), se dice cuántas y por qué. */
-export function textoSueltasViejas(v: { viejas: number; sinPago?: number; total: string; detalle: string }): { detalle: string; estado: string } {
-  const detalle = `${v.total} en total: ${v.detalle}`
-  const sinPago = v.sinPago ?? 0
-  if (sinPago <= 0) return { detalle, estado: `${v.viejas} de más de 7 días` }
-  const normales = v.viejas - sinPago
-  const partes = [normales > 0 ? `${normales} de más de 7 días` : '', `${sinPago} sin pago con su espera vencida hace más de 7 días`]
-  return { detalle: `${detalle}. En rojo: ${partes.filter(Boolean).join(' y ')}`, estado: v.viejas === 1 ? '1 atrasada' : `${v.viejas} atrasadas` }
-}
 
 export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySet<string>): Pendiente[] {
   const out: Pendiente[] = []
@@ -174,13 +159,6 @@ export function calcularPendientes(s: SenalesInicio, modulosVisibles: ReadonlySe
       estado: `${s.invLowStock} stock bajo` })
   }
 
-  // ── Facturas sueltas viejas: lo rojo va en esta lista y la fila de abajo no lo repite (22-dic) ──
-  // Quién las ve lo decide `veSueltas`, no la grilla: por eso no pasa por `add`.
-  if (s.sueltasViejas) {
-    out.push({ id: 'sueltas-viejas', modulo: 'inventario', path: RUTA_SUELTAS, tono: 'malo',
-      texto: 'Revisar las facturas sueltas', ...textoSueltasViejas(s.sueltasViejas) })
-  }
-
   // ── Conteo: el jefe del área no cerró, o cerró y el correo al contador no salió (mig 307) ──
   if (ok('conteo')) for (const c of s.conteos ?? []) {
     add({ id: `conteo-${c.que}-${c.clave}`, modulo: 'inventario', path: RUTA_VER_CONTEOS, tono: 'malo',
@@ -233,17 +211,31 @@ export function fraseEstado(pendientes: readonly Pendiente[]): string {
   return `${n === 1 ? 'Hay una cosa' : `Hay ${n} cosas`} para resolver hoy${sinComprobar ? ' y algo sin comprobar' : ''}.`
 }
 
-/** Las filas de abajo del Inicio, ya leídas: cuántas tienen contenido y si alguna no se pudo leer. Son solo para ver: lo que
- *  está en rojo va en la lista y no se repite abajo. */
-export interface FilasInicio { temas: number; fallo: boolean }
+/** Las filas de abajo del Inicio, ya leídas. Son solo para ver: lo de hoy va en la lista y no se repite abajo. */
+export interface FilasInicio {
+  /** Lo que tiene cada fila con contenido, en cosas: «17 cosas en compras, stock y recetas», «2 cambios en proveedores». */
+  abajo: readonly string[]
+  /** Alguna no se pudo leer. */
+  fallo: boolean
+  /** Lo de hoy ya se leyó y solo falta la fila de compras. */
+  faltaCompras?: boolean
+  /** El rol no puede leer si las facturas están entrando (el encargado, 199): no se le afirma que está todo. */
+  soloLoQueLlego?: boolean
+}
+const enLista = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}` : xs.join(''))
+export const SIN_PENDIENTES_LLEGADO = 'Sin pendientes de lo que ya llegó'
 
-/** E5: la frase del Inicio entero. Las filas están cerradas: «Todo en orden.» solo si además todas dicen «nada». */
-export function fraseInicio(pendientes: readonly Pendiente[], f: FilasInicio): string {
+/** E5: la frase del Inicio entero, en dos partes: lo de hoy y, aparte, lo de abajo (llega después y tiene su propio renglón).
+ *  «Todo en orden.» solo si además todas las filas dicen «nada». */
+export function partesFrase(pendientes: readonly Pendiente[], f: FilasInicio): { hoy: string; abajo: string } {
+  const abajo = f.abajo.length > 0 ? `Abajo: ${enLista(f.abajo)}.` : ''
   if (pendientes.length > 0) {
     const frase = fraseEstado(pendientes)
-    return f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR || p.id === ID_PEDIR_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase
+    return { hoy: f.fallo && !pendientes.some(p => p.id === ID_SIN_COMPROBAR || p.id === ID_PEDIR_SIN_COMPROBAR) ? `${frase.slice(0, -1)} y algo sin comprobar.` : frase, abajo }
   }
-  if (f.fallo) return 'No se pudo comprobar todo — mirá los avisos de abajo.'
-  if (f.temas > 0) return `Sin pendientes urgentes. Hay ${f.temas} ${f.temas === 1 ? 'tema' : 'temas'} para ver abajo.`
-  return fraseEstado(pendientes)
+  if (f.fallo) return { hoy: 'No se pudo comprobar todo — mirá los avisos de abajo.', abajo: '' }
+  if (f.faltaCompras) return { hoy: 'Nada urgente hoy.', abajo: 'Falta leer compras, stock y recetas.' }
+  if (abajo) return { hoy: 'Nada urgente hoy.', abajo }
+  return { hoy: f.soloLoQueLlego ? `${SIN_PENDIENTES_LLEGADO}.` : fraseEstado(pendientes), abajo }
 }
+export const fraseInicio = (pendientes: readonly Pendiente[], f: FilasInicio): string => Object.values(partesFrase(pendientes, f)).filter(Boolean).join(' ')

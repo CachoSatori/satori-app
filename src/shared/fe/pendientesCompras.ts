@@ -57,15 +57,16 @@ export const partesConteo = (sinCerrar: number, correos: number): Parte[] => [
   parte(sinCerrar, 'área sin cerrar', 'áreas sin cerrar'), parte(correos, 'correo sin salir', 'correos sin salir'),
 ]
 
+/** Un renglón con lo que se leyó. Lo usan «Pendientes» y la fila del Inicio: la misma regla del «sin comprobar» en las dos. */
+export function armarRenglon<Id extends string>(r: { id: Id; cargo: Cargo; titulo: string }, l: Leido): Omit<Renglon, 'id'> & { id: Id } {
+  if (!l.listo) return { ...r, estado: 'leyendo', cosas: 0, detalle: 'Leyendo…' }
+  if (l.falla !== null) return { ...r, estado: 'sin-comprobar', cosas: 0, detalle: l.falla }
+  if (l.apagado) return { ...r, estado: 'apagado', cosas: 0, detalle: l.apagado }
+  const con = l.partes.filter(p => p.n > 0)
+  return { ...r, estado: 'listo', cosas: con.reduce((s, p) => s + p.n, 0), detalle: con.length ? con.map(contar).join(' · ') : l.nada ?? 'Nada pendiente' }
+}
 export function armarRenglones(leidos: Readonly<Record<IdRenglon, Leido>>): Renglon[] {
-  return RENGLONES.map(r => {
-    const l = leidos[r.id]
-    if (!l.listo) return { ...r, estado: 'leyendo', cosas: 0, detalle: 'Leyendo…' }
-    if (l.falla !== null) return { ...r, estado: 'sin-comprobar', cosas: 0, detalle: l.falla }
-    if (l.apagado) return { ...r, estado: 'apagado', cosas: 0, detalle: l.apagado }
-    const con = l.partes.filter(p => p.n > 0)
-    return { ...r, estado: 'listo', cosas: con.reduce((s, p) => s + p.n, 0), detalle: con.length ? con.map(contar).join(' · ') : l.nada ?? 'Nada pendiente' }
-  })
+  return RENGLONES.map(r => armarRenglon(r, leidos[r.id]))
 }
 
 export const suyos = (rs: readonly Renglon[], rol: string) => rs.filter(r => r.cargo === rol)
@@ -73,7 +74,7 @@ export const deOtros = (rs: readonly Renglon[], rol: string) => rs.filter(r => r
 
 const cuantas = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`
 /** «17 cosas · 3 temas · 1 sin comprobar»: la suma de esos renglones, ni una más. Vacío si no hay nada que decir. */
-export function textoSuma(rs: readonly Renglon[]): string {
+export function textoSuma(rs: readonly Pick<Renglon, 'cosas' | 'estado'>[]): string {
   const cosas = rs.reduce((s, r) => s + r.cosas, 0)
   const sin = rs.filter(r => r.estado === 'sin-comprobar').length
   return [cosas > 0 ? `${cuantas(cosas, 'cosa', 'cosas')} · ${cuantas(rs.filter(r => r.cosas > 0).length, 'tema', 'temas')}` : '',

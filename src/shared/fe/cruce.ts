@@ -658,6 +658,10 @@ export function tienePagoUnido(c: Pick<ComprobanteCruce, 'pago_via' | 'pago_movi
   return c.pago_via === 'grupo' && c.pago_movimiento !== null && (c.pago_estado === 'aprobado' || c.pago_estado === 'pendiente')
 }
 
+/** Los comprobantes que son una compra (no notas ni recibos): los que cuentan el Cruce, «Pendientes» y el Inicio. */
+export const FACTURAS = ['factura', 'tiquete', 'factura_compra']
+export const esFacturaDeCompra = (tipo: string): boolean => FACTURAS.includes(tipo)
+
 export interface SinFoto { faltan: ComprobanteCruce[]; conPago: ComprobanteCruce[]; enEspera: ComprobanteCruce[] }
 /** Facturas sin foto: `faltan` (sin foto NI pago y con el plazo vencido: `fe_sin_recepcion`, 30 días o el de la ficha del
  *  proveedor), `conPago` (vencidas pero con su pago unido: quedan para consultar) y `enEspera` (sin foto ni pago, todavía

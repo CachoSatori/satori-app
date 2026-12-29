@@ -4,8 +4,7 @@
  * Qué es «suelta» lo decide la base (`fe_sueltas` / `fe_sueltas_resumen`, con el cruce de siempre y la regla de emisores de
  * la 231); acá solo:
  *  · leer las respuestas sin inventar nada (lo que no viene, null; lo raro se descarta);
- *  · los textos de la tarjeta del Inicio y de cada fila (spec §5 y §6);
- *  · la memoria de 5 minutos del número de la tarjeta en el equipo (spec §8: `fe_conciliacion` tarda ~0,3 s en prod);
+ *  · los textos de cada fila (spec §5 y §6);
  *  · los motivos de «No es de Satori / descartar» y la regla «Otro + nota de 3 letras o más» (la base la vuelve a validar).
  * Nada de esto mueve plata ni toca Caja (I5).
  */
@@ -160,18 +159,6 @@ export const textoSinPapel = (s: Pick<Suelta, 'dias_aviso'>): string =>
   `Se paga sin factura física: avisa a los ${s.dias_aviso} días sin pago unido`
 
 // ── Textos ───────────────────────────────────────────────────────────────────────────────────────────────────────
-/** «a sin foto · c sin pago · b de un emisor que no conocemos» (sin la parte que da 0; «sin pago» es de la 308). */
-export function detalleTarjeta(r: Pick<ResumenSueltas, 'sin_foto' | 'emisor'> & { sin_pago?: number }): string {
-  const sinPago = r.sin_pago ?? 0
-  return [r.sin_foto > 0 ? `${r.sin_foto} sin foto` : '', sinPago > 0 ? `${sinPago} sin pago` : '',
-          r.emisor > 0 ? `${r.emisor} de un emisor que no conocemos` : '']
-    .filter(Boolean).join(' · ')
-}
-/** Con 0 la tarjeta no se dibuja. */
-export const tarjetaVisible = (r: ResumenSueltas | null): r is ResumenSueltas => !!r && r.total > 0
-/** Si alguna tiene más de 7 días (o, con la marca de la 308, pasó su espera hace más de 7), el número va en rojo. */
-export const tarjetaRoja = (r: ResumenSueltas): boolean => r.viejas > 0
-
 export function textoTotal(total: number | null, moneda: string | null): string {
   if (total == null) return '—'
   return moneda === 'USD' ? fd(total) : moneda && moneda !== 'CRC' ? `${moneda} ${total.toLocaleString('es-CR')}` : fi(total)
@@ -191,43 +178,6 @@ export function errorDescarte(motivo: MotivoDescarte | null, nota: string): stri
   return null
 }
 
-// ── Memoria de 5 minutos del número de la tarjeta (en el equipo, por usuario) ───────────────────────────────────────
-export const MEMORIA_MS = 5 * 60 * 1000
-export const claveMemoria = (usuario: string) => `satori-fe-sueltas-resumen:${usuario}`
-
-export function leerMemoria(usuario: string, ahora: number): ResumenSueltas | null {
-  try {
-    const raw = localStorage.getItem(claveMemoria(usuario))
-    if (!raw) return null
-    const o = JSON.parse(raw) as { en?: unknown; datos?: unknown }
-    const en = typeof o.en === 'number' ? o.en : NaN
-    if (!Number.isFinite(en) || ahora - en >= MEMORIA_MS || ahora < en) return null
-    return leerResumen(o.datos)
-  } catch {
-    return null
-  }
-}
-export function guardarMemoria(usuario: string, ahora: number, datos: ResumenSueltas): void {
-  try { localStorage.setItem(claveMemoria(usuario), JSON.stringify({ en: ahora, datos })) } catch { /* sin almacenamiento: se relee */ }
-}
-/** Después de «Más tarde», «Descartar» o «Deshacer»: la tarjeta se relee la próxima vez. */
-export function olvidarMemoria(usuario: string): void {
-  try { localStorage.removeItem(claveMemoria(usuario)) } catch { /* nada */ }
-}
-/** Fase 2 (288): una decisión del Cruce o de «Emisores sin proveedor» puede cambiar la lista: se olvida el número guardado
- *  de cualquier usuario de este equipo (esas pantallas no saben de quién es la memoria). */
-export function olvidarMemoriaSueltas(): void {
-  try {
-    const prefijo = claveMemoria('')
-    const claves: string[] = []
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k && k.startsWith(prefijo)) claves.push(k)
-    }
-    claves.forEach(k => localStorage.removeItem(k))
-  } catch { /* sin almacenamiento: nada que olvidar */ }
-}
-
 // ── Fase 2 (288): después de «Deshacer» en el Cruce ──────────────────────────────────────────────────────────────────
 export interface EstadoSuelta { suelta: boolean; caso: CasoSuelta | null; pospuesta_hasta: string | null }
 export function leerEstadoSuelta(raw: unknown): EstadoSuelta {
@@ -243,6 +193,4 @@ export function textoDeshacerCruce(e: EstadoSuelta | null): string {
   return TEXTO_DESHACER_CRUCE
 }
 
-/** Quién ve la tarjeta y la lista (la base lo vuelve a validar). El cajero no. */
-export const veSueltas = (rol: string): boolean => rol === 'owner' || rol === 'contador' || rol === 'manager'
 export const RUTA_SUELTAS = '/facturas-sueltas'

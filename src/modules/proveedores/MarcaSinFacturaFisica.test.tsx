@@ -9,7 +9,7 @@ vi.mock('./sinFacturaFisica', async (orig) => {
   return { ...actual, leerMarcaSinPapel: m.leer, cambiarMarcaSinPapel: m.cambiar }
 })
 import MarcaSinFacturaFisica from './MarcaSinFacturaFisica'
-import { guardarMemoria, leerMemoria, leerResumen } from '../../shared/fe/sueltas'
+import { guardarPaso, leerComprasGuardadas } from '../../shared/fe/comprasInicio'
 
 const casilla = () => screen.getByRole('checkbox', { name: 'Se paga sin factura física' }) as HTMLInputElement
 const dias = () => screen.getByRole('combobox', { name: 'Días de espera' }) as HTMLSelectElement
@@ -96,14 +96,14 @@ describe('MarcaSinFacturaFisica', () => {
     expect(await screen.findByText(/todavía no se puede usar: falta una actualización de la base/)).toBeTruthy()
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
-  it('al guardar se olvida el número de «Facturas sueltas» del Inicio (si no, queda viejo hasta 5 minutos)', async () => {
-    guardarMemoria('u1', Date.now(), leerResumen({ total: 4 }))
+  it('al guardar se olvida la cuenta de compras del Inicio (si no, queda viejo hasta 5 minutos)', async () => {
+    guardarPaso('u1', 'owner', 'cruce', { en: Date.now(), renglones: [] })
     m.cambiar.mockResolvedValue({ activo: true, dias: 30, desde: null })
     render(<MarcaSinFacturaFisica supplierId="p1" rol="owner" />)
     await waitFor(() => expect(casilla().disabled).toBe(false))
-    expect(leerMemoria('u1', Date.now())).not.toBeNull()
+    expect(leerComprasGuardadas('u1', 'owner', Date.now()).cruce).toBeTruthy()
     fireEvent.click(casilla())
     await waitFor(() => expect(casilla().checked).toBe(true))
-    expect(leerMemoria('u1', Date.now())).toBeNull()
+    expect(leerComprasGuardadas('u1', 'owner', Date.now()).cruce).toBeUndefined()
   })
 })

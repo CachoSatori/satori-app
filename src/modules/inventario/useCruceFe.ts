@@ -9,14 +9,14 @@ import { getSuppliers } from '../../shared/api/cash'
 import { getCuentasActivas, getPagoCandidatos, getServicios } from '../../shared/api/feServicios'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import {
-  agruparSinPapel, apartarSinPapel, avisosCompras, fichasProveedor, repartirSinFoto, type CruceAlDia, type PagoConFacturas, type PagoSinUnir, type ParGemelas,
+  agruparSinPapel, apartarSinPapel, avisosCompras, esFacturaDeCompra, fichasProveedor, repartirSinFoto, type CruceAlDia, type PagoConFacturas, type PagoSinUnir, type ParGemelas,
 } from '../../shared/fe/cruce'
 import type { PagoCandidatos, Servicios } from '../../shared/fe/servicios'
-import { olvidarMemoriaSueltas } from '../../shared/fe/sueltas'
+import { olvidarComprasInicio } from '../../shared/fe/comprasInicio'
 import type { Supplier } from '../../shared/types/database'
 import { leerMarcasSinPapel } from '../proveedores/sinFacturaFisica'
 
-export const FACTURAS = ['factura', 'tiquete', 'factura_compra']
+export { FACTURAS } from '../../shared/fe/cruce'
 const NO_PEDIDO = { ok: false as const, error: '' }
 
 export function useCruceFe(rol: string, verNuevo226 = false, soloPendientes = false) {
@@ -84,7 +84,7 @@ export function useCruceFe(rol: string, verNuevo226 = false, soloPendientes = fa
 
   const supNombre = useMemo(() => new Map(suppliers.map(s => [s.id, s.name])), [suppliers])
   const locNombre = useMemo(() => new Map(locales.map(l => [l.id, l.name])), [locales])
-  const facturas = useMemo(() => (conc?.comprobantes ?? []).filter(c => FACTURAS.includes(c.tipo)), [conc])
+  const facturas = useMemo(() => (conc?.comprobantes ?? []).filter(c => esFacturaDeCompra(c.tipo)), [conc])
   const avisos = useMemo(() => avisosCompras(conc), [conc])
   const fichas = useMemo(() => fichasProveedor(conc), [conc])
   // 27-dic: sin foto NI pago vencidas, las que siguen en espera y las que ya tienen su pago. `exactas` en null = la lectura
@@ -119,7 +119,7 @@ export function useCruceFe(rol: string, verNuevo226 = false, soloPendientes = fa
     const r = await accion()
     setOcupado(null)
     setAviso(r.ok ? (r.mensaje ?? listo) : (r as { error: string }).error)
-    if (r.ok) { olvidarMemoriaSueltas(); void cargar() }   // 288: el número de «Facturas sueltas» del Inicio se relee
+    if (r.ok) { olvidarComprasInicio(); void cargar() }   // 288: la fila de compras del Inicio se relee
   }
 
   return { cruce, conc, error, aviso, setAviso, ocupado, marcas, pagos, suppliers, locales, config, vinculos, avisosLoc, exactasLoc, servicios, servError,

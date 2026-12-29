@@ -25,7 +25,7 @@ import { cierreEstado, type EstadoCierre } from '../../../shared/api/invCierre'
 import { DescargarConteos } from './DescargarConteos'
 import { AREAS, NOMBRE_AREA, fechaLarga, type Area } from './conteoLogica'
 import {
-  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, dicenQueNo, puedeAprobarDejando, textoCambio, estadoStock, salenPorDefecto, textoAMedias, fechaCalendario, motivoValido,
+  MOTIVO_MAX, ROLES_APRUEBAN, TEXTO_ESTADO_REVISION, armarDetalle, armarLugares, celda, cuentaAMedias, dicenQueNo, puedeAprobarDejando, textoCambio, estadoStock, textoMensual, salenPorDefecto, textoAMedias, fechaCalendario, motivoValido,
   marcaUnidadConfirmada, puedeAprobar, puedeConfirmar, puedePedirReconteo, resumenEstados, textoEsperado, type EnvioRevision, type FilaDetalle,
   type LugarRevision, type Stock,
 } from './revisionLogica'
@@ -402,7 +402,7 @@ function PedirReconteo({ rol, envio, onPedir }: { rol: string; envio: EnvioRevis
 }
 
 // ── Stock del área a una fecha (inv_stock) ─────────────────────────────────────────────────────────────────────────
-const TEXTO_STOCK = { anclado: 'anclado', sin_total: 'sin total', negativo: 'negativo', sin_regla: 'sin regla', compartido: 'Compartido' } as const
+const TEXTO_STOCK = { anclado: 'anclado', sin_total: 'sin total', negativo: 'negativo', sin_regla: 'sin regla', compartido: 'Compartido', no_se_cuenta: 'no se cuenta' } as const
 
 function StockArea({ local, area }: { local: string; area: Area }) {
   const [fecha, setFecha] = useState(todayCR())
@@ -428,8 +428,12 @@ function StockArea({ local, area }: { local: string; area: Area }) {
           {stock.ultima_ancla
             ? <p className="cnt-nota">Anclado el {fechaLarga(stock.ultima_ancla)} (último conteo completo aprobado de todos los lugares).</p>
             : <Aviso tipo="atencion" titulo={`${NOMBRE_AREA[area]} todavía no está anclada.`}>Hasta que se aprueben todos los lugares de una fecha, no hay stock total.</Aviso>}
-          {stock.productos.some(f => f.compartido) && <p className="cnt-nota" data-testid="stock-compartidos">
+          {stock.productos.some(f => f.compartido && !f.no_se_cuenta) && <p className="cnt-nota" data-testid="stock-compartidos">
             «Compartido»: se cuenta en Barra y en Cocina. La compra no dice a qué área fue, así que no hay stock por área; se ve lo que contó {NOMBRE_AREA[area]}.</p>}
+          {stock.productos.some(f => f.no_se_cuenta) && <p className="cnt-nota" data-testid="stock-no-se-cuentan">
+            <strong>«No se cuenta»</strong> ({stock.productos.filter(f => f.no_se_cuenta).length}): se compra y se da por gastado, así que acá no tiene número. No quiere decir que haya 0. Cuánto se compró está en «Consumo», «Se gasta al comprar».</p>}
+          {stock.productos.some(f => f.mensual) && <p className="cnt-nota" data-testid="stock-mensuales">
+            <strong>«Una vez al mes»</strong> ({stock.productos.filter(f => f.mensual).length}): se cuenta solo el día 1. El stock es ese conteo más lo que se compró después: lo que se usó desde entonces todavía no está restado.</p>}
           <div style={{ overflowX: 'auto' }}>
             <table className="rev-tabla">
               <thead><tr><th>Producto</th><th>Conteo (fecha)</th><th>Compras desde</th><th>Stock</th><th>Estado</th></tr></thead>
@@ -440,11 +444,12 @@ function StockArea({ local, area }: { local: string; area: Area }) {
                     <tr key={f.producto_id} data-testid={`stock-${f.producto_id}`} className={est === 'negativo' ? 'rev-negativo' : undefined}>
                       <td>{f.nombre} <small>{f.unidad}</small></td>
                       <td>{celda(f.conteo)}{f.ancla && <small> ({fechaCorta(f.ancla)})</small>}</td>
-                      <td>{f.sin_total ? '—' : celda(f.flujos)}{est === 'compartido' && !f.sin_total && <small> · de las dos áreas</small>}</td>
+                      <td>{f.sin_total || f.no_se_cuenta ? '—' : celda(f.flujos)}{est === 'compartido' && !f.sin_total && <small> · de las dos áreas</small>}</td>
                       <td data-testid="stock-valor" className={est === 'negativo' ? 'rev-rojo' : undefined}>{celda(f.stock)}</td>
                       <td>
                         <span className={`rev-marca rev-st-${est}`}>{TEXTO_STOCK[est]}</span>
                         {est === 'compartido' && <span className="rev-marca" data-testid="stock-contado-aca">{f.contado_aca === null ? 'todavía sin conteo de esta área' : `contado acá: ${celda(f.contado_aca)}`}</span>}
+                        {textoMensual(f, stock.fecha) && <small style={{ display: 'block' }} data-testid="stock-mensual">{textoMensual(f, stock.fecha)}</small>}
                         {f.compras_a_confirmar > 0 && <span className="rev-marca">{f.compras_a_confirmar} compras a confirmar</span>}
                       </td>
                     </tr>

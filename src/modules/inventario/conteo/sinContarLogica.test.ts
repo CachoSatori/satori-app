@@ -32,6 +32,12 @@ describe('armarSinContar', () => {
     const r = armarSinContar(datos({ compras: [compra('sin', 1, 5, { fecha: '2026-12-22' }), compra('nuevo', 1, 4, { fecha: '2026-11-23' }), compra('falta', 1, 5, { fecha: '2026-11-22' })] }), '2026-11-23', '2026-12-22')
     expect(r.filas.map(f => f.id)).toEqual(['sin', 'nuevo'])
   })
+  it('337: lo que no se cuenta no se reclama (con o sin lugar) y sigue en lo comprado; un mensual, solo si el último conteo fue un día 1', () => {
+    const f = (x: [string, 'mensual' | 'nunca'][], y: Partial<DatosSinContar> = {}) => { const r = armar({ frecuencias: new Map(x), ...y }); return [r.filas.map(i => i.id), r.noSeCuentan, r.noTocaban, r.comprado] }
+    expect(f([['sin', 'nunca'], ['falta', 'nunca']])).toEqual([['nuevo'], 2, 0, 1560])
+    expect(f([['falta', 'mensual'], ['sin', 'mensual']])).toEqual([['sin', 'nuevo'], 0, 1, 1560])   // sin lugar se avisa igual: el día 1 nadie lo va a contar
+    expect(f([['falta', 'mensual']], { ultimo: { barra: '2026-12-21', cocina: '2026-12-01' } })).toEqual([['falta', 'sin', 'nuevo'], 0, 0, 1560])
+  })
   it('a confirmar no suma y se cuenta; sin costo es null, va al final y se cuenta', () => {
     const r = armar({ compras: [compra('sin', 1, null), compra('falta', 1, 5), compra('nuevo', 9, 9, { estado: 'a_confirmar' })] })
     expect(r.filas.map(f => [f.id, f.gasto])).toEqual([['falta', 5], ['sin', null]])

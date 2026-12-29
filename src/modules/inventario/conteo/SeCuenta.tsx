@@ -3,7 +3,7 @@
  *  · FiltroSeCuenta: «Se cuenta: Todos / Semanal / Mensual / No se cuenta».
  *  · CeldaSeCuenta: la última decisión y, al tocarla, desde cuándo, quién, cuándo y por qué. La ven owner, contador y manager.
  *  · CasillaSeCuenta y BarraSeCuenta (owner y contador): elegir uno o varios, frecuencia y motivo. La fecha la pone la base.
- *  · Parte 1: solo queda anotado. El conteo, el stock y el consumo todavía no la leen, y la pantalla lo dice siempre, a todos los roles.
+ *  · El stock y el consumo la leen (337). La tablet todavía pide todo, y la pantalla lo dice siempre, a todos los roles.
  */
 import { useState } from 'react'
 import { frecuenciaFijar } from '../../../shared/api/invFrecuencia'
@@ -120,8 +120,8 @@ export function BarraSeCuenta({ sc, lista, todos }: { sc: SeCuenta; lista: reado
               style={{ width: '100%', maxWidth: 420, boxSizing: 'border-box' }} onChange={e => setMotivo(e.target.value)} />
           </label>
           <p style={{ ...NOTA, margin: '0.4rem 0' }}>
-            Se anota desde la próxima fecha en que el área todavía no mandó ningún conteo. Si una tablet sin señal ya contó ese día y lo
-            manda después, esa fecha queda con la frecuencia nueva.
+            Se anota desde la próxima fecha en que el área todavía no mandó ningún conteo. Si una tablet sin señal ya había contado ese
+            día y lo manda después, ese conteo vale con la frecuencia de antes y la nueva empieza en la fecha siguiente.
           </p>
           <button type="button" className="tips-btn-primary" disabled={!completo || ocupado} onClick={() => void guardar()}>
             {ocupado ? 'Guardando…' : 'Guardar'}

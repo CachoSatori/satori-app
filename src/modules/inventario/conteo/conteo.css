@@ -337,3 +337,10 @@
 .sinc p, .sinc h3 { margin: 0; }
 .sinc-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .sinc-filtros { flex-wrap: wrap; }
+/* Mig 337: lo que no se mide, aparte del total («Se gasta al comprar» y «No tocaba») */
+.cons-aparte p { margin: 0; }
+.cons-aparte summary { cursor: pointer; min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.3rem; }
+.cons-aparte summary::before { content: '▸'; color: var(--c-oro-texto); }
+.cons-aparte details[open] > summary::before { content: '▾'; }
+.cons-aparte details > .cnt-nota { margin-bottom: 0.5rem; }
+.rev-st-no_se_cuenta { color: var(--c-gris); }

@@ -6,9 +6,12 @@
 //   · No inventariable (ficha del producto): no aparece ni cuenta en el porcentaje.
 //   · «Sin lugar»: ningún lugar activo. «Tiene lugar y no se contó»: sin número en el último conteo aprobado de Barra ni de Cocina.
 //     Un 0 contado es un número. Si le pusieron lugar el día de ese conteo o después, se dice: puede que todavía no le tocara.
+//   · 337: lo que «no se cuenta» no está acá: va en «Se gasta al comprar». Un mensual con lugar no se reclama si el último conteo no fue un día 1.
 //   · El último conteo de un área es la fecha más nueva con algo aprobado: uno que se está haciendo ahora no deja todo «sin contar».
 import { dateCR } from '../../../shared/utils'
 import { NOMBRE_AREA, type Area } from './conteoLogica'
+import { esDia1 } from './aparteLogica'
+import type { Frecuencia } from './frecuenciaLogica'
 
 export interface Compra { producto_id: string; cantidad: number; costo_crc: number | null; estado: string; fecha: string | null }
 export interface ProductoSC { id: string; nombre: string; unidad: string; area: string; activo: boolean; inventariable: boolean }
@@ -19,6 +22,8 @@ export interface DatosSinContar {
   compras: Compra[]; productos: ProductoSC[]; lugares: LugarSC[]; ubicaciones: UbicacionSC[]
   /** Fecha del último conteo aprobado de cada área (null = todavía no hay) y los productos con número en esas fechas. */
   ultimo: Record<Area, string | null>; contados: string[]
+  /** 337: la frecuencia que rige hoy, solo de los que tienen una guardada. Sin ella, semanal. */
+  frecuencias?: ReadonlyMap<string, Frecuencia>
 }
 
 export type EstadoSinContar = 'sin_lugar' | 'con_lugar'
@@ -33,7 +38,9 @@ export interface FilaSinContar {
   sinConteo: Area[]
   activo: boolean
 }
-export interface SinContar { filas: FilaSinContar[]; gasto: number; comprado: number; productosComprados: number; aConfirmar: number; sinCosto: number }
+export interface SinContar { filas: FilaSinContar[]; gasto: number; comprado: number; productosComprados: number; aConfirmar: number; sinCosto: number
+  /** 337: comprados que no se cuentan a propósito, y mensuales que no tocaban: no están en `filas`. */
+  noSeCuentan: number; noTocaban: number }
 
 /** Primer día de un período de `dias` que termina hoy (los dos incluidos). */
 export function desdeHace(hoy: string, dias: number): string {
@@ -64,19 +71,24 @@ export function armarSinContar(d: DatosSinContar, desde: string, hasta: string):
   }
   const filas: FilaSinContar[] = []
   let comprado = 0
+  let noSeCuentan = 0
+  let noTocaban = 0
   for (const [id, x] of acum) {
     comprado += x.gasto ?? 0
     const p = productos.get(id)!
     const suyas = d.ubicaciones.filter(u => u.producto_id === id && lugares.has(u.lugar_id))
+    const frecuencia = d.frecuencias?.get(id) ?? 'semanal'
+    if (frecuencia === 'nunca') { noSeCuentan += 1; continue }
     if (suyas.length > 0 && contados.has(id)) continue
     const susLugares = suyas.map(u => lugares.get(u.lugar_id)!)
+    if (frecuencia === 'mensual' && suyas.length > 0 && susLugares.every(l => { const f = d.ultimo[l.area]; return f !== null && !esDia1(f) })) { noTocaban += 1; continue }
     const nuevas = suyas.every(u => { const f = d.ultimo[lugares.get(u.lugar_id)!.area]; return u.desde !== null && f !== null && dateCR(u.desde) >= f })
     filas.push({ id, nombre: p.nombre, unidad: p.unidad, area: p.area, estado: suyas.length === 0 ? 'sin_lugar' : 'con_lugar', gasto: x.gasto, compras: x.compras,
       lugares: susLugares, ubicadoEl: suyas.length > 0 && nuevas ? suyas.map(u => dateCR(u.desde)).sort()[0] : null,
       sinConteo: (['barra', 'cocina'] as const).filter(a => d.ultimo[a] === null && susLugares.some(l => l.area === a)), activo: p.activo })
   }
   filas.sort((a, b) => (b.gasto ?? -1) - (a.gasto ?? -1) || a.nombre.localeCompare(b.nombre, 'es'))
-  return { filas, gasto: filas.reduce((n, f) => n + (f.gasto ?? 0), 0), comprado, productosComprados: acum.size, aConfirmar, sinCosto }
+  return { filas, gasto: filas.reduce((n, f) => n + (f.gasto ?? 0), 0), comprado, productosComprados: acum.size, aConfirmar, sinCosto, noSeCuentan, noTocaban }
 }
 
 const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`

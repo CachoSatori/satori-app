@@ -1,7 +1,7 @@
 // Cierre del conteo por el jefe del área (mig 307) · lógica pura: leer lo que manda la base y decir qué falta. La base decide
 // todo (quién cierra, qué vale, qué sale); acá solo se muestra. Nunca stock, costo ni proveedor.
 import { horaCR, dateCR } from '../../../shared/utils'
-import { fechaLarga, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
+import { fechaLarga, numeroTexto, pendienteDe, resuelto, valorTexto, type Area, type LugarConteo, type ProductoConteo, type ValorLinea } from './conteoLogica'
 import type { ItemCola } from './colaConteo'
 import type { Borrador } from './almacenAparato'
 
@@ -18,7 +18,7 @@ const ESTADOS: readonly string[] = ['listo', 'a_medias', 'sin_contar', 'a_confir
 export interface Distinto { producto_id: string; nombre: string; unidad: string; cantidad: number; confirmado: boolean; fecha: string | null; vezPasada: number | null }
 export interface LugarCierre {
   id: string; nombre: string; estado: EstadoLugarCierre; total: number; contados: number; faltan: string[]
-  salen: string[]; quedan: { nombre: string; antes: number | null }[]; distintos: Distinto[]; motivoReconteo: string | null
+  salen: string[]; quedan: { id: string; nombre: string; antes: number | null }[]; distintos: Distinto[]; motivoReconteo: string | null
   /** Ya vale completo y sin reconteo pedido: la base no acepta contarlo de nuevo. */
   bloqueado: boolean
 }
@@ -51,7 +51,7 @@ export function parsearResumen(d: unknown): ResumenCierre {
       // un estado que esta app no conoce se trata como «a medias»: nunca como listo
       return { id: s(l.id), nombre: s(l.nombre), estado: (ESTADOS.includes(s(l.estado)) ? s(l.estado) : 'a_medias') as EstadoLugarCierre, total: n(l.total), contados: n(l.contados),
         faltan: a(l.faltan).map(s).filter(Boolean), salen: a(l.salen).map(y => s(o(y).nombre)).filter(Boolean),
-        quedan: a(l.quedan).map(y => ({ nombre: s(o(y).nombre), antes: nn(o(y).antes) })),
+        quedan: a(l.quedan).map(y => ({ id: s(o(y).id), nombre: s(o(y).nombre), antes: nn(o(y).antes) })),
         distintos: a(l.distintos).map(y => { const v = o(y); return { producto_id: s(v.producto_id), nombre: s(v.nombre), unidad: s(v.unidad), cantidad: n(v.cantidad),
           confirmado: v.confirmado === true, fecha: sn(v.fecha), vezPasada: nn(v.vez_pasada) } }),
         motivoReconteo: sn(l.reconteo_motivo), bloqueado: l.bloqueado === true }
@@ -92,6 +92,10 @@ export const textoAparte = (x: LugarAparte): string => (x.motivo === 'sin_produc
   ? `Lugar sin productos: ${x.nombre}. Mientras esté así, el stock no arranca. Si no se usa, dalo de baja en «Lugares y orden»: el próximo conteo ya no lo pide.`
   : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`)
 export const claveDistinto = (l: LugarCierre, d: Distinto): string => `${l.id}:${d.producto_id}`
+/** La marca «está bien» del jefe vale para ESE número de ese conteo: sigue puesta al recargar o al ir a contar y volver; si el número cambió, se pide de nuevo. */
+export const claveMarca = (fecha: string, l: LugarCierre, d: Distinto): string => `${fecha}|${claveDistinto(l, d)}|${d.cantidad}`
+export const confirmadosDe = (v: VerCierre, marcas: ReadonlySet<string>): ReadonlySet<string> =>
+  new Set(v.resumen.lugares.flatMap(l => l.distintos.filter(d => marcas.has(claveMarca(v.fecha, l, d))).map(d => claveDistinto(l, d))))
 
 /** ¿Todo lo contado ya vale sin que el jefe cierre? Un lugar que nadie contó no cambia nada: de una fecha pasada ya no se cuenta. */
 export const todoVale = (r: ResumenCierre): boolean => {
@@ -106,7 +110,7 @@ export function textoLugar(l: LugarCierre, sePuedeContar = true): string {
     case 'sin_contar': return 'Nadie lo contó.'
     case 'reconteo': return `Pidieron contarlo de nuevo${motivo} y todavía no llegó: lo contado antes no vale.`
     case 'vale_reconteo': return `Pidieron contarlo de nuevo${motivo} y todavía no llegó: sigue valiendo el anterior.`
-    default: if (l.estado === 'vale_a_medias' && l.faltan.length === 0) return sePuedeContar ? 'Vale, pero quedó a medias: tocá «Terminar conteo» para que valga completo.' : 'Vale lo contado; quedó a medias.'
+    default: if (l.estado === 'vale_a_medias' && l.faltan.length === 0) return sePuedeContar ? 'Vale, pero quedó a medias.' : 'Vale lo contado; quedó a medias.'
       return l.faltan.length > 0 ? `Contados ${l.contados} de ${l.total}.` : ''
   }
 }
@@ -157,4 +161,57 @@ export function sinMandar(p: { lugares: readonly LugarConteo[]; cola: readonly I
   const de = (estado: ItemCola['estado']) => [...new Set(deArea.filter(i => i.estado === estado).map(i => nombre(i.envio.lugar_id)))]
   return { cola: de('pendiente'), rechazados: de('rechazado'),
     borradores: p.lugares.filter(l => Object.values(p.borrador(l)?.valores ?? {}).some(resuelto)).map(l => ({ id: l.id, nombre: l.nombre })) }
+}
+
+// ── «Terminé: revisar y cerrar»: lo que falta, en una lista ─────────────────────────────────────────────────────────
+/** Con más que esto, una tarjeta por lugar y sin el 0 de un toque. */
+export const TOPE_DE_UNA = 10
+/** Un lugar que se puede contar ahora, con lo que esta tablet sabe de él (base, cola y lo tecleado). `enDuda`: lo tecleado acá que espera respuesta y no sale. */
+export interface LugarParaCerrar { lugar: LugarConteo; valores: Readonly<Record<string, ValorLinea>>; enDuda: ReadonlySet<string> }
+/** Lo tecleado en el aparato que pide una respuesta («¿son gramos?», «muy distinto»): frena el envío de todo el lugar. */
+export const enDudaDe = (l: LugarConteo, tecleado: Readonly<Record<string, ValorLinea>> | undefined): ReadonlySet<string> =>
+  new Set(l.productos.filter(p => tecleado?.[p.id] && pendienteDe(tecleado[p.id], p) !== null).map(p => p.id))
+export const claveFila = (lugar: string, producto: string): string => `${lugar}:${producto}`
+/** Dijeron «no está acá», pero antes lo habían contado: la base lo deja en el lugar, sin número. */
+const seQueda = (l: LugarCierre | null, p: ProductoConteo) => l?.quedan.find(q => q.id === p.id) ?? null
+/** ¿Le falta algo a ese producto? `contestados`: lo que se respondió en esta lista. */
+export const faltaEn = (x: LugarParaCerrar, l: LugarCierre | null, p: ProductoConteo, contestados: ReadonlySet<string>): boolean =>
+  !resuelto(x.valores[p.id]) || x.enDuda.has(p.id) || (seQueda(l, p) !== null && !contestados.has(claveFila(x.lugar.id, p.id)))
+/** Las filas de un lugar: lo que falta y lo ya contestado acá (una fila contestada no se va: nada se mueve bajo el dedo). */
+export const filasDe = (x: LugarParaCerrar, l: LugarCierre | null, contestados: ReadonlySet<string>): ProductoConteo[] =>
+  x.lugar.productos.filter(p => contestados.has(claveFila(x.lugar.id, p.id)) || faltaEn(x, l, p, contestados))
+/** Por qué está en la lista, si no es «sin responder». */
+export function motivoFila(x: LugarParaCerrar, l: LugarCierre | null, p: ProductoConteo, contestados: ReadonlySet<string>): string | null {
+  if (x.enDuda.has(p.id)) return `Anotaste ${valorTexto(x.valores[p.id])}: falta revisarlo`
+  const q = contestados.has(claveFila(x.lugar.id, p.id)) || !x.valores[p.id]?.no_esta ? null : seQueda(l, p)
+  return q ? `Dijeron que no está acá${q.antes ? `, pero antes contaron ${numeroTexto(q.antes)}` : ', pero después lo volvieron a poner'}` : null
+}
+/** Lo que falta según la base y no se puede contestar en la lista (la fecha ya cerró, o la tablet no tiene ese producto). */
+export const faltaSinFila = (l: LugarCierre, filas: readonly ProductoConteo[], confirmados: ReadonlySet<string>): string[] => {
+  const enFila = new Set(filas.map(p => p.nombre))
+  return pendientesDe(l, confirmados).filter(n => !enFila.has(n))
+}
+
+/** Todos los lugares mandados y nadie cerró: lo que se avisa al abrir la tablet. */
+export interface FaltaCerrar { lugares: number; sinNumero: number }
+export function faltaCerrar(v: VerCierre): FaltaCerrar | null {
+  const ls = v.resumen.lugares
+  if (!v.disponible || cerrado(v.cierre) || ls.length === 0 || todoVale(v.resumen)) return null
+  if (ls.some(l => l.estado === 'sin_contar' || l.estado === 'reconteo' || l.estado === 'vale_reconteo')) return null
+  return { lugares: ls.length, sinNumero: ls.reduce((x, l) => x + l.faltan.length, 0) }
+}
+
+/** Último día para contar esa fecha, como la base (`_inv_cierre_contable`): el siguiente, salvo que ese día ya empiece otro conteo (lunes o día 1). */
+export function ultimoDia(fecha: string): string {
+  const d = new Date(`${fecha}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 1)
+  return d.getUTCDay() === 1 || d.getUTCDate() === 1 ? fecha : d.toISOString().slice(0, 10)
+}
+/** Hasta cuándo. Lo que vence es contar y corregir; cerrar se puede también después (queda «tarde») y vale lo contado. */
+export function textoPlazo(fecha: string, hoy: string): string {
+  const u = ultimoDia(fecha)
+  const dia = fechaLarga(u).replace(/^./, c => c.toLowerCase())
+  if (hoy > u) return `El plazo para contar y corregir venció el ${dia}. Cerralo con lo que hay.`
+  return hoy === u ? 'Hay tiempo hasta hoy a la medianoche. Después ya no se puede contar ni corregir.'
+    : `Hay tiempo hasta mañana, ${dia}, a la medianoche. Después ya no se puede contar ni corregir.`
 }

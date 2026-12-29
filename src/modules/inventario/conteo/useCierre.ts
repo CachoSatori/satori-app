@@ -2,10 +2,11 @@
 // sigue cerrada y el botón sigue estando. Una base sin la 307 no contesta: no hay cierre y el conteo sigue como antes.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Area } from './conteoLogica'
-import { todoVale, type Anterior, type Cierre, type VerCierre } from './cierreLogica'
+import { faltaCerrar, todoVale, type FaltaCerrar, type Anterior, type Cierre, type VerCierre } from './cierreLogica'
 import type { FuenteCierre } from './CerrarConteo'
 
-type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre' | 'anterior'>
+/** `falta`: todos los lugares mandados y sin cerrar. */
+type Guardado = Pick<VerCierre, 'disponible' | 'fecha' | 'cierre' | 'anterior'> & { falta?: FaltaCerrar | null }
 const clave = (local: string, area: Area) => `inv.conteo.cierre:${local}:${area}`
 function leerGuardado(local: string, area: Area): Guardado | null {
   try { const v = JSON.parse(globalThis.localStorage?.getItem(clave(local, area)) ?? 'null') as Guardado | null; return v && typeof v.fecha === 'string' ? v : null } catch { return null }
@@ -33,7 +34,7 @@ export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, l
     const mio = ++turno.current
     const poner = (d: VerCierre) => {
       const sabido = d.anterior && comoQuedo.current?.clave === `${local}:${area}:${d.anterior.fecha}` ? comoQuedo.current.anterior : null
-      aplicar(area, d.disponible ? { disponible: true, fecha: d.fecha, cierre: d.cierre, anterior: sabido ?? d.anterior } : null)
+      aplicar(area, d.disponible ? { disponible: true, fecha: d.fecha, cierre: d.cierre, anterior: sabido ?? d.anterior, falta: faltaCerrar(d) } : null)
     }
     const r = await fuente.ver(area)
     if (turno.current !== mio) return
@@ -77,4 +78,26 @@ export function useCierre(fuente: FuenteCierre | undefined, area: Area | null, l
 
   const actual = estado && estado.area === area ? estado : null
   return { dato: actual?.dato ?? null, fresco: actual?.fresco ?? false, leer, poner }
+}
+
+/** Para elegir área: qué áreas tienen todo mandado y nadie cerró. Sin señal, lo último que se supo. */
+export function useFaltaCerrar(fuente: FuenteCierre | undefined, areas: readonly Area[], local: string, mirar: boolean): { area: Area; fecha: string; falta: FaltaCerrar }[] {
+  const [porArea, setPorArea] = useState<Partial<Record<Area, Guardado | null>>>({})
+  useEffect(() => {
+    if (!fuente || !mirar) return
+    let vivo = true
+    const leer = () => {
+      for (const a of areas) void fuente.ver(a).then(r => {
+        if (!vivo) return
+        const d = r.ok ? (r.data.disponible ? { disponible: true, fecha: r.data.fecha, cierre: r.data.cierre, anterior: null, falta: faltaCerrar(r.data) } : null) : r.red ? leerGuardado(local, a) : null
+        setPorArea(x => ({ ...x, [a]: d }))
+      })
+    }
+    const ir = () => { if (document.visibilityState !== 'hidden') leer() }
+    ir()
+    window.addEventListener('online', ir)
+    document.addEventListener('visibilitychange', ir)
+    return () => { vivo = false; window.removeEventListener('online', ir); document.removeEventListener('visibilitychange', ir) }
+  }, [fuente, areas, local, mirar])
+  return areas.flatMap(a => { const d = porArea[a]; return d?.falta ? [{ area: a, fecha: d.fecha, falta: d.falta }] : [] })
 }

@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getFichas, puedeVerOrigen } from '../../../shared/api/recetarioFichas'
 import AlergenosReceta from '../alergenos/AlergenosReceta'
-import type { ItemAlergenos } from '../alergenos/alergenosLogica'
+import { CONSULTAR, type ItemAlergenos } from '../alergenos/alergenosLogica'
 import { EnviadasGerencia } from '../jefe/RevisarSesion'
 import {
   buscar, cantidadTexto, contar, estadoTexto, filtrar,
@@ -128,7 +128,9 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
           style={{ flex: '1 1 230px', minWidth: 140, padding: '0.35rem 0.6rem', fontSize: '0.85rem' }} />
       </div>
 
-      {lista.length === 0 && <p style={{ fontSize: '0.85rem', color: 'var(--c-gris)' }}>No hay recetas con ese filtro.</p>}
+      {/* Al buscar, siempre: que una receta no salga no asegura que no lo lleve (y el encargado no lee lo que no entró). */}
+      {texto.trim() && <p data-testid="puede-faltar" style={{ fontSize: '0.8rem', margin: '0 0 0.5rem' }}>Puede faltar alguna: hay recetas sin escribir o con líneas que no entraron. {CONSULTAR}</p>}
+      {lista.length === 0 && <p style={{ fontSize: '0.85rem', color: 'var(--c-gris)' }}>{texto.trim() ? `No encontramos recetas con «${texto.trim()}»` : 'No hay recetas con ese filtro.'}</p>}
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} data-testid="fichas-lista">
         {lista.map(f => (
           <li key={f.id} id={`ficha-${f.id}`} style={{ borderBottom: '1px solid var(--c-linea)' }}>

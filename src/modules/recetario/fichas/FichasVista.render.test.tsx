@@ -132,6 +132,18 @@ describe('Recetario → Recetas', () => {
     } finally { H.falla = false }
   })
 
+  it.each(['owner', 'contador', 'manager'])('al buscar (%s), con y sin resultados, avisa que puede faltar alguna; sin buscar, no', async rol => {
+    const AVISO = 'Puede faltar alguna: hay recetas sin escribir o con líneas que no entraron. Ante una alergia, consultar con cocina.'
+    render(<FichasVista rol={rol} />); await screen.findByTestId('cnt-total'); expect(screen.queryByTestId('puede-faltar')).toBeNull()
+    const escribir = (t: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value: t } })
+    escribir('ingrediente dos'); expect(screen.getByTestId('fichas-lista').children).toHaveLength(1); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    // «colmadas» está solo en una línea que no entró: el dueño la encuentra y el encargado no la puede leer
+    escribir('colmadas'); expect(screen.getByTestId('fichas-lista').children).toHaveLength(rol === 'manager' ? 0 : 1); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    escribir(' maní '); expect(screen.getByTestId('fichas-lista').children).toHaveLength(0); expect(screen.getByTestId('puede-faltar').textContent).toBe(AVISO)
+    expect(screen.getByText('No encontramos recetas con «maní»')).toBeTruthy(); expect(document.body.textContent).not.toContain('No hay recetas')
+    escribir(' '); expect(screen.queryByTestId('puede-faltar')).toBeNull()
+  })
+
   it('«Buscar» encuentra por ingrediente y dice por qué sale cada una; por su nombre, no hace falta decirlo', async () => {
     render(<FichasVista rol="owner" />); await screen.findByTestId('cnt-total')
     const buscarTxt = (t: string) => { fireEvent.change(screen.getByRole('searchbox'), { target: { value: t } }); return [...screen.getByTestId('fichas-lista').children].map(x => x.id) }

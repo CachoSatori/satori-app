@@ -12,6 +12,9 @@ import { jefeEnviar, jefeFichas, jefeGuardar, miNombreEmpleado, propuestasGerenc
 import type { PuestoJefe } from './puestosJefe'
 import RecetasRevisar, { type FuenteJefe } from './RecetasRevisar'
 import { procedencia } from './jefeLogica'
+import { jefePreguntas, jefeResponder } from '../../../shared/api/recetarioPreguntas'
+import { contarPreguntas, type FuentePreguntas } from '../ingredientes/preguntasLogica'
+import PreguntasJefe from '../ingredientes/PreguntasJefe'
 import '../../inventario/conteo/conteo.css'
 
 export function PorRevisarSesion({ puestos, usuario }: { puestos: PuestoJefe[]; usuario: string }) {
@@ -24,7 +27,26 @@ export function PorRevisarSesion({ puestos, usuario }: { puestos: PuestoJefe[]; 
     guardar: (area, _emp, id, receta, accion, cont, sobre) => jefeGuardar({ credencial: null, local: p.local }, area, null, id, receta, accion, cont, sobre),
     enviar: (area, _emp, id) => jefeEnviar({ credencial: null, local: p.local }, area, null, id),
   } : null), [p, usuario])
-  if (!p || !fuente) return null
+  // PR 8: las preguntas de gerencia de esa área, con la misma pantalla de la tablet. Sin ninguna, no aparece nada.
+  const fuentePreguntas = useMemo<FuentePreguntas | null>(() => (p ? {
+    modo: 'sesion', quien: usuario, local: p.local,
+    leer: area => jefePreguntas({ credencial: null, local: p.local }, area, null),
+    responder: (area, _emp, id, r) => jefeResponder({ credencial: null, local: p.local }, area, null, id, r),
+  } : null), [p, usuario])
+  const [hay, setHay] = useState<{ f: FuentePreguntas; n: number } | null>(null)
+  const [enPreguntas, setEnPreguntas] = useState(false)
+  useEffect(() => {
+    let vivo = true
+    if (p && fuentePreguntas && !enPreguntas) void contarPreguntas(fuentePreguntas, p.area).then(r => { if (vivo) setHay({ f: fuentePreguntas, n: r.ok ? r.data : 0 }) })
+    return () => { vivo = false }
+  }, [p, fuentePreguntas, enPreguntas])
+  if (!p || !fuente || !fuentePreguntas) return null
+  const n = hay?.f === fuentePreguntas ? hay.n : 0
+  if (enPreguntas) return (
+    <div className="vt-content" style={{ padding: '0.5rem 0.75rem' }}>
+      <PreguntasJefe fuente={fuentePreguntas} area={p.area} volver="‹ Volver a las recetas" onSalir={() => setEnPreguntas(false)} />
+    </div>
+  )
   return (
     <div className="vt-content" style={{ padding: '0.5rem 0.75rem' }}>
       {puestos.length > 1 && (
@@ -34,6 +56,13 @@ export function PorRevisarSesion({ puestos, usuario }: { puestos: PuestoJefe[]; 
               {x.area === 'cocina' ? 'Cocina' : 'Barra'} · {x.nombreLocal}
             </button>
           ))}
+        </div>
+      )}
+      {n > 0 && (
+        <div className="cnt" style={{ marginBottom: '0.5rem' }}>
+          <button type="button" className="cnt-accion" style={{ width: '100%', minHeight: 56 }} data-testid="sesion-preguntas" onClick={() => setEnPreguntas(true)}>
+            Preguntas de gerencia ({n})
+          </button>
         </div>
       )}
       <RecetasRevisar key={`${p.local}:${p.area}:${vuelta}`} fuente={fuente} area={p.area} volver="‹ Volver a la lista" onSalir={() => setVuelta(v => v + 1)} />

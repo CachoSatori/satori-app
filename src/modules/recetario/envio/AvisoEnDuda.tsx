@@ -1,12 +1,12 @@
 import type { Duda } from './envioEnDuda'
 
 /** El aviso de un envío sin respuesta (`envioEnDuda.ts`), con el único paso que sigue. */
-export default function AvisoEnDuda({ cuantos, duda, comprobando, bloqueado, clase, claseBoton, onComprobar, onReintentar, onCancelar }: {
-  cuantos: number; duda: Duda; comprobando: boolean; bloqueado: boolean; clase: string; claseBoton: string
+export default function AvisoEnDuda({ cuantos, cual, duda, comprobando, bloqueado, clase, claseBoton, onComprobar, onReintentar, onCancelar }: {
+  cuantos: number; /** Cuando es uno solo, su nombre. */ cual?: string; duda: Duda; comprobando: boolean; bloqueado: boolean; clase: string; claseBoton: string
   onComprobar: () => void; onReintentar: () => void; onCancelar: () => void
 }) {
   const uno = cuantos === 1
-  const son = uno ? 'el que mandaste' : `los ${cuantos} que mandaste`
+  const son = uno ? cual ?? 'el que mandaste' : `los ${cuantos} que mandaste`
   const boton = (texto: string, f: () => void) => <button type="button" className={claseBoton} disabled={bloqueado} onClick={f}>{texto}</button>
   return (
     <div role="status" data-testid="envio-en-duda" className={clase}>

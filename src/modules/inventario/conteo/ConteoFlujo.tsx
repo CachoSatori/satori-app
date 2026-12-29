@@ -14,17 +14,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
-  NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
+  NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, porAutor, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
   pendienteDe, textoEstado, valorTexto, valoresIniciales, buscarEnLugar, buscarEnOtros,
   candidatosAgregar, conProductoAgregado, unidadTexto,
   type Area, type CatalogoConteo, type EstadoLugar, type LugarConteo, type Respuesta, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
-  confirmarEnCola, dejarParaEncargado, descartar, encolarSeguro, vaciar,
+  confirmarEnCola, dejarParaEncargado, descartar, encolarJuntos, vaciar,
   type AlmacenCola, type AvisoDescarte, type ItemCola, type ModoConteo, type ResultadoEnvio,
 } from './colaConteo'
 import {
-  borrarBorrador, guardarBorrador, marcarDistintoEnBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
+  autorDe, borrarBorrador, guardarBorrador, marcarDistintoEnBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
   leerDescartes, leerTerminada,
 } from './almacenAparato'
 import { Teclado } from './Teclado'
@@ -261,22 +261,39 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   }
 
   /**
+   * Todo lo que sale de esta tablet pasa por acá: cada respuesta, a nombre de quien la dio (lo tecleado y lo que esperaba en la cola), y
+   * el borrador se vacía SOLO si quedó en la cola. Una persona que ya no está en la lista la base no la acepta: sale a nombre de quien manda.
+   */
+  function encolarPorPersona(item: ItemCola): string[] | null {
+    const l = catalogo?.lugares.find(x => x.id === item.envio.lugar_id)
+    const b = l ? leerBorradorVigente(item.modo, item.local, l, item.fecha_catalogo) : null
+    const enCola = new Map(fuente.almacen.leer().filter(i => i.estado === 'pendiente' && i.local === item.local && i.envio.lugar_id === item.envio.lugar_id && i.fecha_catalogo === item.fecha_catalogo)
+      .flatMap(i => respuestasDe(i.envio).map(r => [r.producto_id, i.envio.empleado_id] as const)))
+    const autor = (p: string) => {
+      const a = (resuelto(b?.valores[p]) ? autorDe(b, p) : null) ?? enCola.get(p) ?? null
+      return a && catalogo?.empleados.some(e => e.id === a) ? a : null
+    }
+    const items = porAutor(item.envio, autor, fuente.nuevoId ?? uuid, !!l?.envio?.aprobado).map(envio => ({ ...item, id: envio.id, envio }))
+    if (!encolarJuntos(fuente.almacen, items)) return null
+    borrarBorrador(item.modo, item.local, item.envio.lugar_id, item.fecha_catalogo)
+    return items.map(i => i.id)
+  }
+
+  /**
    * B2: «Guardar y seguir»: el parcial a la cola (la base lo fusiona), el borrador se vacía y se pasa al siguiente.
    * 267: el borrador se vacía SOLO si la línea quedó en la cola (leída de vuelta). Si el aparato no la pudo guardar,
    * devuelve false: se queda en el lugar con lo tecleado y el aviso.
    */
   async function alGuardar(item: ItemCola | null, irA: string | null, aviso?: string): Promise<boolean> {
-    if (item) {
-      if (!encolarSeguro(fuente.almacen, item)) { leerCola(); return false }
-      borrarBorrador(fuente.modo, fuente.local, item.envio.lugar_id, item.fecha_catalogo)
-      leerCola()
-    }
+    const ids = item ? encolarPorPersona(item) : []
+    if (item) leerCola()
+    if (!ids) return false
     setAbrirEn(null)
     setLugarId(irA)
     setMensaje(aviso ? { tipo: 'atencion', texto: aviso } : null)
     if (!item) return true
     await mandarCola()
-    const queda = fuente.almacen.leer().find(i => i.id === item.id)
+    const queda = fuente.almacen.leer().find(i => ids.includes(i.id))
     if (!queda) setMensaje(m => m ?? { tipo: 'hecho', texto: 'Guardado.' })
     else if (queda.estado === 'confirmar') setMensaje({ tipo: 'atencion', texto: 'Guardado, pero hay números muy distintos a la vez pasada: confirmalos arriba.' })
     else if (queda.estado === 'pendiente') setMensaje({ tipo: 'atencion', texto: 'Sin señal: quedó guardado en este aparato y sale solo cuando vuelva la señal.' })
@@ -320,10 +337,11 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     }
     if (frenos.length > 0) { setFrenoTerminar(frenos); return }
     let fallo = false
+    const mandados: string[] = []
     for (const i of items) {
       // 267: el borrador se vacía solo si el lugar quedó en la cola; si no, el área NO queda terminada (se puede reintentar)
-      if (encolarSeguro(fuente.almacen, i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
-      else fallo = true
+      const ids = encolarPorPersona(i)
+      if (ids) mandados.push(...ids); else fallo = true
     }
     if (fallo) { leerCola(); setFrenoTerminar([NO_SE_GUARDO_EN_APARATO]); void mandarCola(); return }
     if (!aMedias) guardarTerminada(fuente.modo, catalogo.local, catalogo.area, fecha)
@@ -335,7 +353,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         : { tipo: 'hecho', texto: 'Guardado a medias. Falta responder algunos productos: seguí cuando puedas.' })
       return
     }
-    setMensaje(res.quedan > 0 && items.some(i => fuente.almacen.leer().some(x => x.id === i.id && x.estado === 'pendiente'))
+    setMensaje(res.quedan > 0 && mandados.some(id => fuente.almacen.leer().some(x => x.id === id && x.estado === 'pendiente'))
       ? { tipo: 'atencion', texto: `${NOMBRE_AREA[catalogo.area]} terminada en este aparato. Sin señal: sale sola cuando vuelva.` }
       : { tipo: 'hecho', texto: `Conteo de ${NOMBRE_AREA[catalogo.area]} terminado. ¡Gracias!` })
   }
@@ -355,7 +373,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     const noEntra = new Set(v?.ok ? v.data.resumen.lugares.filter(l => l.bloqueado).map(l => l.id) : [])
     for (const l of conAlgo) {
       const tecleado = borradorDe(l)?.valores
-      if (noEntra.has(l.id)) continue
+      // mientras se preguntaba, otra vuelta (salir y volver a entrar con red lenta) pudo haberlo mandado: no sale un envío vacío
+      if (noEntra.has(l.id) || !(completar.includes(l.id) || Object.values(tecleado ?? {}).some(resuelto))) continue
       const r = armarCierre({ id: (fuente.nuevoId ?? uuid)(), lugar: l, empleado_id: empleado, valores: valoresIniciales({ ...l, envio: null }, tecleado, enCamino(l.id, fecha, true)),
         enviado_en: (fuente.ahora ?? (() => new Date()))().toISOString() })
       if (!r.ok || !r.envio) continue
@@ -363,8 +382,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         if (l.envio?.aprobado) continue                                       // 256
         r.envio.tipo = 'parcial'
       }
-      if (encolarSeguro(fuente.almacen, { id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: fecha,
-        envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })) borrarBorrador(fuente.modo, catalogo.local, l.id, fecha)
+      encolarPorPersona({ id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: fecha,
+        envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
     }
     leerCola()
   }
@@ -487,7 +506,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {catalogo.lugares.length === 0 ? (
             <Aviso tipo="atencion" titulo="Todavía no hay lugares cargados para esta área.">El jefe del área o el gerente los arma en «Lugares».</Aviso>
           ) : cerrando && fuente.cierre ? (
-            <CerrarConteo key={cerrando} fecha={cerrando === catalogo.fecha_conteo ? undefined : cerrando} area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar}
+            <CerrarConteo key={cerrando} del={cerrando} cadaMs={fuente.cadaMs} fecha={cerrando === catalogo.fecha_conteo ? undefined : cerrando} area={catalogo.area} fuente={fuente.cierre} empleado={empleado} nuevoId={fuente.nuevoId ?? uuid} mandar={mandarParaCerrar}
               hoy={hoy} marcas={marcas} onMarcas={setMarcas} lugares={lugaresParaCerrar()} onResponder={responder}
               onContar={l => { setAbrirEn(null); setLugarId(l); setMensaje(null) }}   // al guardar vuelve a «Cerrar conteo»
               onVolver={contesto => { setCerrando(null); if (contesto) void mandarParaCerrar(); void leerCierre() }}

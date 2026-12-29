@@ -38,7 +38,11 @@ export function leerCatalogo(modo: ModoConteo, local: string, area: Area): Catal
 // pasa a la cola). Antes guardaba toda la pantalla: lo ya enviado quedaba «tecleado» y, si otro aparato lo corregía, este
 // lo volvía a mandar viejo (A1), o un borrador de las 13:42 salía de nuevo a las 14:30 (A3, prod 14-dic). `v: 2` marca el
 // formato nuevo; uno viejo (sin `v`) solo se usa si la base no tiene nada de ese lugar hoy (no puede tapar nada).
-export interface Borrador { empleado_id: string | null; valores: Record<string, ValorLinea>; actualizado: string; v?: 2 }
+// `quien`: de quién es cada respuesta. En una tablet cuentan varios: lo que tecleó uno no sale a nombre de quien vino después. Un borrador
+// de antes no lo trae: es de `empleado_id`.
+export interface Borrador { empleado_id: string | null; valores: Record<string, ValorLinea>; actualizado: string; v?: 2; quien?: Record<string, string> }
+export const autorDe = (b: Borrador | null, producto: string): string | null => b?.quien?.[producto] ?? b?.empleado_id ?? null
+const mismaRespuesta = (a: ValorLinea | undefined, b: ValorLinea) => resuelto(a) && a!.cantidad === b.cantidad && a!.fraccion === b.fraccion && !!a!.no_esta === !!b.no_esta
 const claveBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => `inv.conteo.borrador:${modo}:${local}:${lugar}:${fecha}`
 export function leerBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string): Borrador | null {
   const b = leerJson<Borrador>(claveBorrador(modo, local, lugar, fecha))
@@ -47,7 +51,13 @@ export function leerBorrador(modo: ModoConteo, local: string, lugar: string, fec
 export function guardarBorrador(modo: ModoConteo, local: string, lugar: string, fecha: string, b: Borrador): boolean {
   const algo = Object.values(b.valores).some(resuelto)
   if (!algo) { borrar(claveBorrador(modo, local, lugar, fecha)); return true }
-  return escribir(claveBorrador(modo, local, lugar, fecha), b)
+  // la respuesta que no cambió sigue siendo de quien la dio; la nueva o la corregida, de quien está contando
+  const previo = leerBorrador(modo, local, lugar, fecha)
+  const quien = Object.fromEntries(Object.entries(b.valores).filter(([, v]) => resuelto(v)).flatMap(([p, v]) => {
+    const autor = mismaRespuesta(previo?.valores[p], v) ? autorDe(previo, p) : b.empleado_id
+    return autor ? [[p, autor]] : []
+  }))
+  return escribir(claveBorrador(modo, local, lugar, fecha), { ...b, quien })
 }
 export const borrarBorrador = (modo: ModoConteo, local: string, lugar: string, fecha: string) => borrar(claveBorrador(modo, local, lugar, fecha))
 

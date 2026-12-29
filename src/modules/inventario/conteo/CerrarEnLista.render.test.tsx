@@ -22,6 +22,7 @@ function armar(lugares: [total: number, contados: number | null][], areas: Area[
   const srv = servidorFalso(crudo)
   lugares.forEach(([, n], i) => { if (n !== null) srv.vigentes.set(`L${i}`, { tipo: 'parcial', lineas: new Map(Array.from({ length: n }, (_, j) => [`p${i}-${j}`, linea(`p${i}-${j}`, 5)])) }) })
   const b = { cierre: null as Record<string, unknown> | null, raro: new Set<string>(), contable: true, bloqueado: new Set<string>(), hayRed: true, quedan: {} as Record<string, object[]> }
+  const pausa = { ver: null as Promise<void> | null }
   const crudoVer = () => {
     const ls = crudo.lugares.map(l => {
       const v = srv.vigentes.get(l.id)
@@ -39,13 +40,13 @@ function armar(lugares: [total: number, contados: number | null][], areas: Area[
     b.cierre = { id: p.id, tipo: p.aMedias ? 'a_medias' : 'completo', cerrado_en: '2026-12-28T16:05:00Z', quien: 'Jefa F.', contados: 1, total: 1, correo: { estado: 'enviado', contador: true } }
     return { ok: true as const, data: parsearVer({ cierre: b.cierre }).cierre as Cierre }
   })
-  const ver = vi.fn(async (a: Area) => (!b.hayRed ? { ok: false as const, red: true, error: 'Sin señal' } : a === 'barra' ? { ok: true as const, data: parsearVer({}) } : { ok: true as const, data: parsearVer(crudoVer()) }))
+  const ver = vi.fn(async (a: Area) => (await pausa.ver, !b.hayRed ? { ok: false as const, red: true, error: 'Sin señal' } : a === 'barra' ? { ok: true as const, data: parsearVer({}) } : { ok: true as const, data: parsearVer(crudoVer()) }))
   let n = 0
   const reloj = { en: '2026-12-28T21:00:00Z' }
   const fuente: FuenteConteo = { modo: 'aparato', local: 'l', areas, almacen: almacenMemoria(), cadaMs: 0, catalogo: srv.catalogo, enviar: srv.enviar,
     vezPasada: async () => ({ ok: true, data: { fuera: false, fecha: null, cantidad: null } }), nuevoId: () => `id-${++n}`, ahora: () => new Date(reloj.en), cierre: { ver, cerrar, correo: async () => true } }
   const senal = (hay: boolean) => { b.hayRed = hay; srv.senal(hay) }
-  return { srv, b, fuente, cerrar, ver, senal, reloj }
+  return { srv, b, fuente, cerrar, ver, senal, reloj, pausa }
 }
 async function abrir(s: ReturnType<typeof armar>, quien = 'Jefa F.') {
   const u = userEvent.setup()
@@ -117,8 +118,10 @@ describe('la lista de lo que falta', () => {
     expect(screen.getByTestId('cuantos-faltan').textContent).toBe('Faltan 3 productos')
     await u.click(screen.getByRole('button', { name: 'Poner número: Producto 0-1' }))
     await u.click(tecla('1')); await u.click(tecla('2')); await u.click(tecla(/^Listo/))
-    expect(screen.queryByTestId('numero-en-lista')).toBeNull()
     expect(screen.getByTestId('respuesta-p0-1').textContent).toMatch(/✓ 12/)
+    expect(screen.getByTestId('numero-en-lista').getAttribute('aria-label')).toBe('Producto 0-2, Lugar 0')      // pasó al que sigue
+    await u.click(tecla('Volver a la lista'))
+    expect(screen.queryByTestId('numero-en-lista')).toBeNull()
     await u.click(screen.getByTestId('no-hay-p0-2'))
     await u.click(screen.getByTestId('no-esta-p1-1')); await u.click(screen.getByRole('button', { name: 'Sí, no está acá' }))
     expect(screen.queryByTestId('cuantos-faltan')).toBeNull()
@@ -281,5 +284,109 @@ describe('sin señal y con otra tablet: no se pierde ni se pisa nada', () => {
     expect(await screen.findByText('El conteo cambió.')).toBeTruthy()
     expect(await screen.findByTestId('falta-p0-1')).toBeTruthy()
     expect(s.b.cierre).toBeNull()
+  })
+})
+
+describe('cada respuesta sale a nombre de quien la tecleó', () => {
+  const enviado = (s: ReturnType<typeof armar>) => s.srv.recibidos.map(i => [i.envio.empleado_id, i.envio.tipo, i.envio.lineas.map(l => l.producto_id)])
+  it('una persona contesta, «Cambiar», otra sigue y cierra: dos envíos, uno por persona, y queda completo', async () => {
+    const s = armar([[4, 1]])
+    const u = await abrir(s, 'Ana P.'); await revisar(u)
+    await u.click(await screen.findByTestId('no-hay-p0-1')); await u.click(screen.getByTestId('no-hay-p0-2'))
+    await u.click(screen.getByRole('button', { name: 'Cambiar' })); await u.click(screen.getByRole('button', { name: 'Jefa F.' }))
+    await screen.findByRole('button', { name: 'Cerrar a medias' })
+    expect(enviado(s)).toEqual([['e1', 'parcial', ['p0-1', 'p0-2']]])      // entrar a la lista manda lo de Ana, a nombre de Ana
+    await u.click(screen.getByTestId('no-hay-p0-3')); await u.click(screen.getByRole('button', { name: 'Cerrar conteo' }))
+    await u.click(await screen.findByRole('button', { name: 'Sí, cerrar' })); await screen.findByTestId('cierre-hecho')
+    expect(enviado(s)[1]).toEqual(['e2', 'completo', ['p0-3']])
+  })
+  it('se cerró la app en el medio, y las dos contestaron el mismo lugar antes de mandar', async () => {
+    const s = armar([[4, 1]]); s.srv.senal(false)
+    s.senal(true); let u = await abrir(s, 'Ana P.'); await revisar(u)
+    await u.click(await screen.findByTestId('no-hay-p0-1')); cleanup()
+    s.senal(false)                                      // sin señal: lo de Ana espera en la cola, lo de la jefa se suma
+    u = await abrir(s, 'Jefa F.'); await revisar(u)
+    await u.click(await screen.findByTestId('no-hay-p0-2')); await u.click(screen.getByTestId('no-hay-p0-3'))
+    s.srv.recibidos.length = 0; s.senal(true)
+    await u.click(screen.getByRole('button', { name: /Probar de nuevo|Seguir/ }))
+    await screen.findByRole('button', { name: 'Sí, cerrar' })
+    expect(enviado(s)).toEqual([['e1', 'parcial', ['p0-1']], ['e2', 'completo', ['p0-2', 'p0-3']]])
+    expect(s.srv.vigentes.get('L0')!.tipo).toBe('completo')
+  })
+  it('también con «Terminar conteo» (sin cierre del jefe) y al guardar un lugar', async () => {
+    const s = armar([[3, null], [1, null]]); s.fuente.cierre = undefined
+    const u = await abrir(s, 'Ana P.')
+    await u.click(await screen.findByRole('button', { name: /Lugar 0/ })); await u.click(screen.getByRole('button', { name: '3' })); await u.click(screen.getByRole('button', { name: /^Listo/ }))
+    await u.click(screen.getByRole('button', { name: '‹ Lugares' })); await u.click(screen.getByRole('button', { name: 'Cambiar' })); await u.click(screen.getByRole('button', { name: 'Jefa F.' }))
+    await u.click(screen.getByRole('button', { name: /Terminar conteo/ }))
+    await u.click(screen.getByTestId('no-hay-p0-1')); await u.click(screen.getByTestId('no-hay-p0-2')); await u.click(screen.getByRole('button', { name: 'Sí, terminé' }))
+    await waitFor(() => expect(enviado(s)).toEqual([['e1', 'parcial', ['p0-0']], ['e2', 'completo', ['p0-1', 'p0-2']]]))
+    cleanup(); localStorage.clear()
+    const t = armar([[3, null]]); const v = await abrir(t, 'Ana P.')
+    await v.click(await screen.findByRole('button', { name: /Lugar 0/ })); await v.click(screen.getByRole('button', { name: '3' })); await v.click(screen.getByRole('button', { name: '‹ Lugares' }))
+    await v.click(screen.getByRole('button', { name: 'Cambiar' })); await v.click(screen.getByRole('button', { name: 'Jefa F.' }))
+    await v.click(await screen.findByRole('button', { name: /Lugar 0/ })); await v.click(screen.getByTestId('no-hay-p0-1')); await v.click(screen.getByTestId('guardar-a-medias-ya'))
+    await waitFor(() => expect(enviado(t)).toEqual([['e1', 'parcial', ['p0-0']], ['e2', 'parcial', ['p0-1']]]))
+  })
+  it('quien corrige el número de otra persona es quien lo dice', async () => {
+    const s = armar([[3, 1]]); let u = await abrir(s, 'Ana P.'); await revisar(u)
+    await u.click(await screen.findByTestId('no-hay-p0-1')); cleanup()
+    s.pausa.ver = new Promise(() => {}); u = await abrir(s, 'Jefa F.')      // con la base sin contestar: sigue en el aparato
+    await u.click(await screen.findByRole('button', { name: /Lugar 0/ })); await u.click(screen.getByTestId('prod-p0-1')); await u.click(screen.getByRole('button', { name: '7' })); await u.click(screen.getByTestId('guardar-a-medias-ya'))
+    await waitFor(() => expect(enviado(s)).toEqual([['e2', 'parcial', ['p0-1']]]))
+  })
+})
+
+describe('lo que cambia mientras se contesta', () => {
+  it('otra tablet contestó lo mismo: la fila no se va ni entra otra hasta revisar de nuevo', async () => {
+    const s = armar([[3, 1], [2, 1]])
+    const u = await abrir(s); await revisar(u); await screen.findByTestId('falta-p0-1')
+    s.srv.corregirDesdeOtro('L0', 'p0-1', 6)
+    s.fuente.almacen.guardar([{ id: 'q', modo: 'aparato', local: 'l', area: 'cocina', fecha_catalogo: '2026-12-28', creado_en: 'x', intentos: 0, estado: 'pendiente',
+      envio: { id: 'q', lugar_id: 'L1', empleado_id: 'e1', tipo: 'parcial', enviado_en: '2026-12-28T15:00:00Z', lineas: [linea('p1-1', 2)] } }])
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(screen.getByTestId('respuesta-p0-1').textContent).toMatch(/✓ 6/))
+    expect(screen.getAllByTestId(/^falta-/).map(x => x.dataset.fila)).toEqual(['p0-1', 'p0-2', 'p1-1'])
+    await u.click(screen.getByRole('button', { name: 'Mirar de nuevo' }))
+    await waitFor(() => expect(screen.getAllByTestId(/^falta-/).map(x => x.dataset.fila)).toEqual(['p0-2']))
+  })
+  it('venció el plazo entre contestar y cerrar: no confirma callado, dice cuál y por qué', async () => {
+    const s = armar([[2, 1]])
+    const u = await abrir(s); await revisar(u)
+    await u.click(await screen.findByTestId('no-hay-p0-1')); s.b.contable = false; s.reloj.en = '2026-12-30T06:05:00Z'
+    await u.click(screen.getByRole('button', { name: 'Cerrar conteo' }))
+    expect((await screen.findByText('Hay números sin mandar que no entran: Lugar 0.')).closest('div')!.textContent).toMatch(/El plazo para contar venció \(martes 29 de diciembre, a la medianoche\) y no llegaron a mandarse/)
+    expect(screen.queryByRole('button', { name: 'Sí, cerrar a medias' })).toBeNull()
+    await u.click(screen.getByRole('button', { name: 'Cerrar a medias' }))
+    expect(screen.getByText('En esta tablet hay números que no entran: Lugar 0.')).toBeTruthy()
+    expect(localStorage.getItem('inv.conteo.borrador:aparato:l:L0:2026-12-28')).toContain('p0-1')
+  })
+  it('red lenta, «Volver» y entrar enseguida: sale un solo envío, ninguno vacío', async () => {
+    const s = armar([[3, 1]])
+    const u = await abrir(s); await revisar(u); await u.click(await screen.findByTestId('no-hay-p0-1'))
+    let soltar = () => {}; s.pausa.ver = new Promise<void>(x => { soltar = x })
+    await u.click(screen.getByRole('button', { name: 'Volver' })); await revisar(u)
+    soltar(); s.pausa.ver = null
+    await screen.findByTestId('falta-p0-2'); await new Promise(x => setTimeout(x, 30))
+    expect(s.srv.recibidos.map(i => i.envio.lineas.length)).toEqual([1])
+  })
+  it('vuelve la señal: lo dice solo, sin mover ni borrar lo que se está contestando', async () => {
+    const s = armar([[3, 1]])
+    const u = await abrir(s); await screen.findByTestId('por-cerrar-cocina'); s.senal(false); await revisar(u)
+    await screen.findByText('Sin señal: todavía no se puede cerrar.'); await u.click(screen.getByTestId('no-hay-p0-1'))
+    s.senal(true); window.dispatchEvent(new Event('online'))
+    expect(await screen.findByText('Volvió la señal.')).toBeTruthy()
+    expect(screen.queryByText(/Sin señal: todavía/)).toBeNull()
+    expect(screen.getByTestId('respuesta-p0-1').textContent).toMatch(/No hay \(0\)/)
+    await u.click(screen.getByRole('button', { name: 'Seguir' }))
+    expect(await screen.findByTestId('a-medias-detalle')).toBeTruthy()
+  })
+  it('«Listo» pasa al que sigue del mismo lugar; en el último, vuelve a la lista', async () => {
+    const s = armar([[3, 1], [2, 1]])
+    const u = await abrir(s); await revisar(u)
+    await u.click(await screen.findByRole('button', { name: 'Poner número: Producto 0-1' }))
+    await u.click(tecla('4')); await u.click(tecla(/^Listo/)); await u.click(tecla('5')); await u.click(tecla(/^Listo/))
+    expect(screen.queryByTestId('numero-en-lista')).toBeNull()
+    expect(['p0-1', 'p0-2', 'p1-1'].map(p => screen.getByTestId(`respuesta-${p}`).textContent!.replace(/ ?cambiar/, ''))).toEqual(['✓ 4', '✓ 5', 'Sin responder'])
   })
 })

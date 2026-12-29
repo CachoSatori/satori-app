@@ -1,4 +1,5 @@
 // Inventario C2 · lógica pura del conteo. Datos e ids ficticios.
+import { porAutor } from './conteoLogica'
 import { describe, expect, it } from 'vitest'
 import { candidatosAgregar, conProductoAgregado,
   NO_HAY, VACIO, ajustarALista, armarEnvio, conNuevoValor, estadoLugar, fechaLarga, leerTecleado, mover, textoEstado,
@@ -192,3 +193,16 @@ describe('265 · agregar el producto que falta', () => {
   })
 })
 
+
+describe('porAutor: un envío por persona', () => {
+  const linea = (producto_id: string) => ({ producto_id, cantidad: 1, cerradas: null, fraccion: null, gramos_confirmado: false, fuera_confirmado: false })
+  const envio = { id: 'x', lugar_id: 'L', empleado_id: 'yo', tipo: 'completo' as const, enviado_en: 'h', lineas: [linea('a'), linea('b'), linea('c')], no_esta: ['d'] }
+  const partir = (m: Record<string, string>, entero?: boolean) => porAutor(envio, p => m[p] ?? null, () => 'n', entero)
+  it('lo de otra persona sale antes, a medias y a su nombre; el completo cierra', () => {
+    const r = partir({ a: 'ana', d: 'ana' })
+    expect(r.map(e => [e.id, e.empleado_id, e.tipo, e.lineas.map(l => l.producto_id), e.no_esta])).toEqual([['n', 'ana', 'parcial', ['a'], ['d']], ['x', 'yo', 'completo', ['b', 'c'], undefined]])
+  })
+  it('todo de una persona: un envío, a su nombre', () => { expect(partir({ a: 'ana', b: 'ana', c: 'ana', d: 'ana' }).map(e => [e.id, e.empleado_id, e.tipo])).toEqual([['x', 'ana', 'completo']]) })
+  it('el reconteo de un aprobado no se parte: la base lo rechazaría', () => { expect(partir({ a: 'ana' }, true)).toEqual([envio]) })
+  it('sin respuestas queda como está', () => { const v = { ...envio, lineas: [], no_esta: undefined }; expect(porAutor(v, () => 'ana', () => 'n')).toEqual([v]) })
+})

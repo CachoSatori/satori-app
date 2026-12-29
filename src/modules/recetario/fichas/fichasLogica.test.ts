@@ -11,7 +11,7 @@ const receta = (id: string, o: Partial<RecetaFila> = {}): RecetaFila =>
   ({ id, nombre: `Plato ${id}`, area: 'cocina', tipo: 'plato', activa: true, id_origen: `drive-${id}`, categoria: null, ...o })
 const version = (id: string, receta_id: string, o: Partial<VersionFila> = {}): VersionFila => ({
   id, receta_id, location_id: null, numero: null, estado: 'borrador', vigente_desde: null, rinde_cantidad: 1,
-  rinde_unidad: 'porcion', porcion_texto: null, pasos: [], alergenos: null, actualizado_en: '2026-12-11T12:00:00Z', ...o,
+  rinde_unidad: 'porcion', porcion_texto: null, pasos: [], actualizado_en: '2026-12-11T12:00:00Z', ...o,
 })
 const linea = (version_id: string, orden: number, o: Partial<LineaFila> = {}): LineaFila =>
   ({ version_id, orden, insumo_id: 'ins-1', subreceta_id: null, cantidad: 120, unidad: 'g', nota: null, ...o })

@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { getFichas, puedeVerOrigen } from '../../../shared/api/recetarioFichas'
+import LoQueLleva from '../alergenos/LoQueLleva'
 import {
   cantidadTexto, contar, estadoTexto, filtrar,
   type Area, type FichaVista, type Filtro,
@@ -168,9 +169,10 @@ function Detalle({ f }: { f: FichaVista }) {
           <ol style={{ margin: '0.25rem 0 0 1.1rem', padding: 0 }}>{f.pasos.map((p, i) => <li key={i}>{p}</li>)}</ol>
         </details>
       )}
+      <div style={{ marginTop: '0.5rem', fontWeight: 600 }}>ALÉRGENOS</div>
+      <LoQueLleva x={f.alergenos} />
       <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>
-        {f.alergenosPorConfirmar ? 'Alérgenos: por confirmar' : 'Alérgenos: confirmados'}
-        {f.categoria ? ` · Categoría: ${f.categoria}` : ''}
+        {f.categoria ? `Categoría: ${f.categoria}` : ''}
         {f.estado === 'publicada' && f.vigenteDesde ? ` · vigente desde ${fechaCR(f.vigenteDesde)}` : ''}
       </div>
       <div data-testid="ficha-origen" style={{ marginTop: '0.25rem', fontSize: '0.75rem', color: 'var(--c-gris)' }}>

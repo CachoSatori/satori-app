@@ -19,6 +19,9 @@ import {
   motivoSacarDeUso, pideSacarDeUso, resultadoTexto, resumenCambios,
   type Eleccion, type ListaPropuestas, type Propuesta, type ResultadoLote, type TipoCambio,
 } from './publicarLogica'
+import { leerAlergenos } from '../../../shared/api/recetarioAlergenos'
+import LoQueLleva from '../alergenos/LoQueLleva'
+import type { ItemAlergenos } from '../alergenos/alergenosLogica'
 import './publicar.css'
 
 type Vista = 'enviada' | 'devuelta' | 'publicada'
@@ -129,6 +132,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   // El lote que se mandó y todavía no tuvo respuesta: el reintento de LO MISMO va con el mismo id (la 292 no repite).
   const pendiente = useRef<{ lote: string; firma: string } | null>(null)
   const vivo = useRef(true)
+  // 311: van con cada lectura de la lista, y se piden después: nunca más viejos que ella. Mientras llegan o si fallan, ninguno.
+  const [alergenos, setAlergenos] = useState<ItemAlergenos[]>([])
+  const lectura = useRef(0)
   const setOcupado = (o: boolean) => { setOcupadoAca(o); onOcupado(o) }
 
   const cargar = useCallback(async (): Promise<ListaPropuestas | null> => {
@@ -137,6 +143,9 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
     if (!r.ok) { setError(r.error); return null }
     setError(null)
     setDatos(r.dato)
+    setAlergenos([])
+    const esta = ++lectura.current
+    void leerAlergenos().then(a => { if (vivo.current && esta === lectura.current && a.ok) setAlergenos(a.dato.items) })
     onCantidad?.(r.dato.propuestas.filter(p => p.estado === 'enviada').length)
     return r.dato
   }, [localElegido, onCantidad])
@@ -342,7 +351,7 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
               </button>
             </div>
             {abierta === p.id && (
-              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal}
+              <Detalle p={p} puede={puede} ocupado={ocupado || sinSenal} alergenos={alergenos.find(a => a.id === p.recetaId) ?? null}
                 onPublicar={() => pedirPublicar([p.id])} onDevolver={m => void devolver(p, m)} onSacar={() => void sacar(p)} />
             )}
           </li>
@@ -383,8 +392,8 @@ function ListaDelLocal({ local: localElegido, onCantidad, onOcupado }: {
   )
 }
 
-function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
-  p: Propuesta; puede: boolean; ocupado: boolean
+function Detalle({ p, puede, ocupado, alergenos, onPublicar, onDevolver, onSacar }: {
+  p: Propuesta; puede: boolean; ocupado: boolean; alergenos: ItemAlergenos | null
   onPublicar: () => void; onDevolver: (motivo: string) => void; onSacar: () => void
 }) {
   const [devolviendo, setDevolviendo] = useState(false)
@@ -441,6 +450,9 @@ function Detalle({ p, puede, ocupado, onPublicar, onDevolver, onSacar }: {
           <ul style={{ margin: '0.15rem 0 0 1.1rem', padding: 0 }}>{p.avisos.map((a, i) => <li key={i}>{a.texto}</li>)}</ul>
         </div>
       )}
+
+      <div style={{ marginTop: '0.5rem', fontWeight: 600 }}>Alérgenos</div>
+      <LoQueLleva x={alergenos} />
 
       {puede && enviada && !devolviendo && !confirmarSacar && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>

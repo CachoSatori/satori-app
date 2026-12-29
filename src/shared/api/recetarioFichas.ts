@@ -8,6 +8,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { leerTodo } from './invCompras'
+import { leerAlergenos } from './recetarioAlergenos'
 import {
   armarFichas, clavesDePlata,
   type FichaVista, type ImportacionFila, type InsumoFila, type LineaFila, type RecetaFila, type VersionFila,
@@ -18,7 +19,7 @@ const sb = supabase as unknown as SupabaseClient
 export const COLS_RECETAS = 'id, nombre, area, tipo, activa, id_origen, categoria_id'
 export const COLS_CATEGORIAS = 'id, nombre'
 export const COLS_VERSIONES =
-  'id, receta_id, location_id, numero, estado, vigente_desde, rinde_cantidad, rinde_unidad, porcion_texto, pasos, alergenos, actualizado_en'
+  'id, receta_id, location_id, numero, estado, vigente_desde, rinde_cantidad, rinde_unidad, porcion_texto, pasos, actualizado_en'
 export const COLS_LINEAS = 'version_id, orden, insumo_id, subreceta_id, cantidad, unidad, nota'
 export const COLS_INSUMOS = 'id, nombre, unidad_base'
 // De la ficha de origen solo las líneas, la carpeta y el estado que decía la ficha (la cabecera no hace falta).
@@ -36,7 +37,7 @@ const ERROR = 'No se pudieron leer las fichas. Probá de nuevo en un rato.'
 
 export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
   try {
-    const [recetas, categorias, versiones, lineas, insumos, importacion] = await Promise.all([
+    const [recetas, categorias, versiones, lineas, insumos, importacion, alergenos] = await Promise.all([
       leerTodo((d, h) => sb.from('inv_recetas').select(COLS_RECETAS).order('id').range(d, h)),
       leerTodo((d, h) => sb.from('inv_receta_categorias').select(COLS_CATEGORIAS).order('id').range(d, h)),
       leerTodo((d, h) => sb.from('inv_receta_versiones').select(COLS_VERSIONES).is('location_id', null).order('id').range(d, h)),
@@ -45,6 +46,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
       puedeVerOrigen(rol)
         ? leerTodo((d, h) => sb.from('inv_receta_importacion').select(COLS_IMPORTACION).order('receta_id').range(d, h))
         : Promise.resolve(null),
+      leerAlergenos(),   // si falla, las fichas se ven igual y dicen que no se pudo leer
     ])
     if (!recetas || !categorias || !versiones || !lineas || !insumos || (puedeVerOrigen(rol) && !importacion)) {
       return { ok: false, error: ERROR }
@@ -66,6 +68,7 @@ export async function getFichas(rol: string): Promise<Resultado<FichaVista[]>> {
         lineas: lineas as unknown as LineaFila[],
         insumos: insumos as unknown as InsumoFila[],
         importacion: importacion as unknown as ImportacionFila[] | null,
+        alergenos: alergenos.ok ? alergenos.dato.items : null,
       }),
     }
   } catch {

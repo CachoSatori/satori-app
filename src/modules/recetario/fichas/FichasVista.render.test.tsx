@@ -21,9 +21,9 @@ H.entrada = {
   ],
   versiones: [
     { id: 'v-a', receta_id: 'a', location_id: null, numero: null, estado: 'borrador', vigente_desde: null, rinde_cantidad: 1, rinde_unidad: 'porcion',
-      porcion_texto: null, pasos: [{ texto: 'Primer paso' }], alergenos: null, actualizado_en: '2026-12-11T12:00:00Z' },
+      porcion_texto: null, pasos: [{ texto: 'Primer paso' }], actualizado_en: '2026-12-11T12:00:00Z' },
     { id: 'v-t', receta_id: 't', location_id: null, numero: null, estado: 'borrador', vigente_desde: null, rinde_cantidad: 1, rinde_unidad: 'porcion',
-      porcion_texto: null, pasos: [], alergenos: null, actualizado_en: '2026-12-11T12:00:00Z' },
+      porcion_texto: null, pasos: [], actualizado_en: '2026-12-11T12:00:00Z' },
   ],
   lineas: [
     { version_id: 'v-a', orden: 0, insumo_id: 'i1', subreceta_id: null, cantidad: 120, unidad: 'g', nota: null },
@@ -75,6 +75,19 @@ describe('Recetario → Fichas', () => {
     expect(screen.getByTestId('ficha-detalle').textContent).toContain('Ingrediente uno')
     expect(screen.queryByTestId('ficha-afuera')).toBeNull()
     expect(screen.queryByRole('button', { name: /Con líneas afuera/ })).toBeNull()
+  })
+
+  it('alérgenos: siempre lo conocido, lo que nombran los textos y el aviso; sin nada cargado o sin leer, también', async () => {
+    const base = H.entrada
+    const x = { tipo: 'ficha' as const, nombre: 'x', publicada: true, recetas: 0, sumados: [], huella: 'h' }
+    H.entrada = { ...base, alergenos: [{ ...x, id: 'a', lleva: ['soja'], nombran: ['sesamo'] }, { ...x, id: 't', lleva: null, nombran: null }] }
+    render(<FichasVista rol="owner" />)
+    await screen.findByTestId('cnt-total')
+    const ver = (id: string) => { fireEvent.click(screen.getByTestId(`ficha-${id}`)); return screen.getByTestId('alergenos').textContent }
+    expect(ver('a')).toBe('Lleva: soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
+    expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
+    expect(ver('p')).toBe('Ante una alergia, consultar con cocina.')
+    H.entrada = base
   })
 
   it('filtros: «Sin escribir» deja solo la preparación; «Barra», solo el trago', async () => {

@@ -1,0 +1,27 @@
+/* Recetario → «Alérgenos». Celular primero: todo lo que se toca mide 44 px o más. */
+.alg-vista { padding: 1rem 1.25rem; max-width: 720px; }
+.alg-nota { margin: 0 0 0.5rem; font-size: 0.78rem; color: var(--c-gris); }
+.alg-filtros { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.5rem 0; }
+.alg-filtros input { flex: 1 1 150px; min-width: 130px; min-height: 44px; padding: 0.35rem 0.6rem; font-size: 1rem; }
+.alg-chip { min-height: 44px; padding: 0.3rem 0.8rem; border-radius: 999px; border: 1px solid var(--c-linea); background: transparent;
+  color: inherit; font: inherit; font-size: 0.82rem; cursor: pointer; }
+.alg-chip[aria-pressed='true'] { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
+.alg-btn { min-height: 44px; padding: 0.5rem 0.9rem; border-radius: 8px; border: 1px solid var(--c-linea); background: transparent; color: inherit;
+  font: inherit; font-size: 0.88rem; cursor: pointer; }
+.alg-btn.fuerte { background: var(--c-oro); border-color: var(--c-oro); color: var(--c-fondo, #fff); }
+.alg-vista button:disabled { opacity: 0.45; cursor: default; }
+/* El aviso va al pie y se pega ARRIBA de la barra del celular (igual que .pub-pie). */
+.alg-aviso { position: sticky; bottom: 0.5rem; z-index: 5; display: flex; align-items: center; gap: 0.6rem; margin: 0.6rem 0 0; padding: 0.5rem 0.7rem;
+  border: 1px solid var(--c-oro); border-radius: 8px; background: var(--c-fondo, #fff); font-size: 0.85rem; box-shadow: 0 2px 10px rgba(31, 33, 32, 0.18); }
+@media (max-width: 1023px) {
+  .shell-contenido .alg-aviso { bottom: calc(var(--shell-barra-alto) + env(safe-area-inset-bottom, 0px) + 0.5rem); }
+}
+.alg-aviso.error { border-color: var(--c-laca, #b33); }
+.alg-lista { list-style: none; margin: 0; padding: 0; }
+.alg-lista li { padding: 0.8rem 0; border-bottom: 1px solid var(--c-linea); }
+.alg-lista .alg-nota { margin: 0; }
+.alg-nombre { font-weight: 600; overflow-wrap: anywhere; }
+.alg-acciones { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.55rem; }
+.alg-opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.55rem; }
+.alg-opciones .alg-chip { border-radius: 10px; text-align: left; }
+.alg-opciones small { display: block; font-size: 0.68rem; opacity: 0.8; }

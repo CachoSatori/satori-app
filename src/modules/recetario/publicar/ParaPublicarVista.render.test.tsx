@@ -32,6 +32,9 @@ vi.mock('../../../shared/api/recetarioPublicar', () => ({
   activarEnLocal: (...a: unknown[]) => H.activar(...a),
 }))
 
+const A = vi.hoisted(() => ({ items: [] as unknown[], leer: null as null | (() => Promise<unknown>) }))
+vi.mock('../../../shared/api/recetarioAlergenos', () => ({ leerAlergenos: async () => (A.leer ? A.leer() : { ok: true, dato: { puedeSumar: true, items: A.items } }) }))
+
 import ParaPublicarVista from './ParaPublicarVista'
 
 function armar(puede: boolean, extra: Record<string, unknown>[] = []) {
@@ -50,6 +53,31 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 describe('Para publicar · dueño o contador', () => {
+  it('al abrir una ficha muestra los alérgenos conocidos y el aviso; no desmarca ni frena', async () => {
+    H.lista = armar(true); A.items = [{ id: 'r0', lleva: ['mani'], nombran: null }]
+    render(<ParaPublicarVista />)
+    fireEvent.click(await screen.findByTestId('propuesta-p0'))
+    await waitFor(() => expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: maní.Ante una alergia, consultar con cocina.'))
+    expect(screen.getByTestId('publicar-marcadas').textContent).toBe('Publicar las 8 marcadas')
+  })
+  it('los alérgenos se releen con la lista: el jefe la reenvió con uno nuevo; mientras cargan o si fallan, solo «consultar con cocina»', async () => {
+    H.lista = armar(true); A.items = [{ id: 'r0', lleva: null, nombran: null }]
+    H.devolver.mockResolvedValue({ ok: true, dato: true })
+    render(<ParaPublicarVista />)
+    const abrir = async () => { fireEvent.click(await screen.findByTestId('propuesta-p0')); await act(async () => {}) }
+    const dice = () => screen.getByTestId('alergenos').textContent
+    await abrir(); expect(dice()).toContain('Todavía no hay')
+    let llega: (r: unknown) => void = () => {}
+    A.leer = () => new Promise(r => { llega = r })
+    fireEvent.click(screen.getByRole('button', { name: /^Devolver a/ })); await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Falta un ingrediente' })) })
+    await abrir(); expect(dice()).toBe('Ante una alergia, consultar con cocina.')
+    await act(async () => { llega({ ok: true, dato: { puedeSumar: true, items: [{ id: 'r0', lleva: null, nombran: ['crustaceos'] }] } }) })
+    expect(dice()).toContain('Los textos nombran: crustáceos.')
+    A.leer = async () => ({ ok: false, error: 'x' })
+    fireEvent.click(screen.getByRole('button', { name: /^Devolver a/ })); await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Falta un ingrediente' })) })
+    await abrir(); expect(dice()).toBe('Ante una alergia, consultar con cocina.')
+    A.leer = null
+  })
   it('vienen 8 marcadas; la del aviso no; un toque publica las 8 en UN lote y «Deshacer» manda ese lote', async () => {
     H.lista = armar(true)
     H.publicar.mockResolvedValue({ ok: true, dato: { lote: 'lote-ficticio-1', publicadas: 8, repetido: false,

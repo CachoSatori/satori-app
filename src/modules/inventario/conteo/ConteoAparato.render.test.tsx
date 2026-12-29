@@ -295,7 +295,7 @@ describe('ConteoAparato · Pendientes del jefe (recetas + ubicación en una entr
 
 describe('ConteoAparato · «Recetas por revisar» (Recetario PR 4) dentro de «Pendientes del jefe»', () => {
   const FICHA = { id: 'r1', nombre: 'Plato ficticio', tipo: 'plato', area: 'cocina', ventaPct: 4, estado: 'por_revisar', fuenteVersion: 'v1',
-    lineas: [], rinde: null, pasos: [], cuidado: [], pasosOcultos: 0, alergenosPorConfirmar: true, huecos: [], afuera: [], respuestas: [], revision: null }
+    lineas: [], rinde: null, pasos: [], cuidado: [], pasosOcultos: 0, huecos: [], afuera: [], respuestas: [], revision: null }
   beforeEach(() => {
     localStorage.setItem('inv.aparato.credencial.v1', JSON.stringify(VIEJA)); localStorage.removeItem(CLAVE_COLA)
     window.history.replaceState(null, '', '/conteo/')

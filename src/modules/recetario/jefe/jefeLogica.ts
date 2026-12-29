@@ -12,6 +12,7 @@
  *  · Solo se ofrecen unidades de la medida del ingrediente (peso, volumen o unidades): una línea no puede quedar con una
  *    unidad que después no costee (§2.1). La base lo vuelve a validar (22023).
  */
+import type { Conocidos } from '../alergenos/alergenosLogica'
 import { normalizar, similitud } from '../../../shared/fe/sugerencias'
 import { normalizarUnidad, UNIDAD_RECETA, type BaseInsumo, type UnidadReceta } from '../logica/unidades'
 
@@ -44,9 +45,10 @@ export interface FichaJefe {
   estado: EstadoFichaJefe; fuenteVersion: string | null
   lineas: LineaServidor[]; rinde: { cantidad: number; unidad: string } | null
   pasos: string[]; cuidado: string[]; pasosOcultos: number
-  alergenosPorConfirmar: boolean
   huecos: HuecoServidor[]; afuera: AfueraServidor[]; respuestas: RespuestaEncuesta[]
   revision: RevisionServidor | null
+  /** 311: los conocidos. Sin leer (sin señal, o una lista guardada de antes): null o ausente. */
+  alergenos?: Conocidos | null
 }
 export interface ResumenJefe { fichas: number; publicadas: number; enviadas: number; faltaPct: number }
 export interface DatosJefe {
@@ -114,7 +116,6 @@ export function parsearDatosJefe(d: unknown): DatosJefe | null {
         fuenteVersion: s(f.fuente_version),
         lineas: a(f.lineas).map(lineaServidor), rinde: rindeServidor(f.rinde),
         pasos, cuidado, pasosOcultos: pasosTodos.length - pasos.length + cuidadoTodos.length - cuidado.length,
-        alergenosPorConfirmar: f.alergenos === null || f.alergenos === undefined,
         huecos: a(f.huecos).map(x => ({ tipo: s(o(x).tipo) ?? '', linea: n(o(x).linea), detalle: sinMonto(s(o(x).detalle)) })),
         afuera: a(f.afuera).map(x => {
           const e = o(x)

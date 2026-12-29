@@ -14,7 +14,7 @@ import AlergenosReceta from '../alergenos/AlergenosReceta'
 import type { ItemAlergenos } from '../alergenos/alergenosLogica'
 import { EnviadasGerencia } from '../jefe/RevisarSesion'
 import {
-  cantidadTexto, contar, estadoTexto, filtrar,
+  buscar, cantidadTexto, contar, estadoTexto, filtrar,
   type Area, type FichaVista, type Filtro,
 } from './fichasLogica'
 
@@ -43,12 +43,13 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
   const [area, setArea] = useState<Area | 'todas'>('todas')
   const [texto, setTexto] = useState('')
   const [abierta, setAbierta] = useState<string | null>(abrir)
+  const [intento, setIntento] = useState(0)
 
   useEffect(() => {
     let vivo = true
     void getFichas(rol).then(r => { if (!vivo) return; if (r.ok) setFichas(r.dato); else setError(r.error) })
     return () => { vivo = false }
-  }, [rol])
+  }, [rol, intento])
 
   const leidas = fichas !== null
   useEffect(() => { if (leidas && abrir) document.getElementById(`ficha-${abrir}`)?.scrollIntoView?.({ block: 'start' }) }, [leidas, abrir])
@@ -56,12 +57,30 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
   const c = useMemo(() => (fichas ? contar(fichas) : null), [fichas])
   const lista = useMemo(() => (fichas && filtro !== 'con_jefe' ? filtrar(fichas, filtro, area, texto) : []), [fichas, filtro, area, texto])
 
+  // Por qué sale cada una, si no es por su nombre: «Lleva «Ajonjolí», en «Salsa X»».
+  const razones = useMemo(() => (fichas && texto.trim() ? buscar(fichas, texto) : new Map<string, string | null>()), [fichas, texto])
+
   const onLeido = useCallback((items: readonly ItemAlergenos[]) => {
     const m = new Map(items.map(x => [x.id, x]))
-    setFichas(fs => fs && fs.map(f => ({ ...f, alergenos: m.get(f.id) ?? null })))
+    setFichas(fs => fs && fs.map(f => ({ ...f, alergenos: m.get(f.id) ?? f.alergenos })))
   }, [])
 
-  if (error) return <p role="alert" className="field-error" style={{ padding: '1rem 1.5rem' }}>{error}</p>
+  const importar = rol === 'owner' && onImportar && <p style={{ margin: '0 0 0.75rem' }}><button type="button" className="alg-btn" onClick={onImportar}>Importar fichas</button></p>
+  // Que no se lea el catálogo no tapa lo que se lee por otro lado.
+  if (error) return (
+    <div className="vt-content" style={{ padding: '1rem 1.5rem', maxWidth: 900 }}>
+      {importar}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.5rem' }} role="group" aria-label="Estado">
+        {([['todas', 'Todas'], ['con_jefe', 'Con el jefe']] as const).map(([id, txt]) => (
+          <button key={id} type="button" style={chip((filtro === 'con_jefe') === (id === 'con_jefe'))} aria-pressed={(filtro === 'con_jefe') === (id === 'con_jefe')} onClick={() => setFiltro(id)}>{txt}</button>
+        ))}
+      </div>
+      {filtro === 'con_jefe' ? <EnviadasGerencia perfil={perfil} rol={rol} /> : (
+        <div role="alert"><p className="field-error">{error}</p>
+          <button type="button" className="alg-btn" onClick={() => { setError(null); setIntento(i => i + 1) }}>Reintentar</button></div>
+      )}
+    </div>
+  )
   if (!fichas || !c) return <div className="module-loading"><span className="loading-mark">譜</span></div>
 
   const verOrigen = puedeVerOrigen(rol)
@@ -89,7 +108,7 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
       <p style={{ fontSize: '0.75rem', color: 'var(--c-gris)', margin: '0 0 0.75rem' }}>
         Tocá una receta para ver qué lleva, cómo se hace y sus alérgenos. Los jefes las revisan en Satori Conteo y se publican en «Pendientes».
       </p>
-      {rol === 'owner' && onImportar && <p style={{ margin: '0 0 0.75rem' }}><button type="button" className="alg-btn" onClick={onImportar}>Importar fichas</button></p>}
+      {importar}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.5rem' }} role="group" aria-label="Estado">
         {filtros.map(f => (
@@ -105,8 +124,8 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
             </button>
           ))}
         </span>
-        <input type="search" placeholder="🔍 Buscar" aria-label="Buscar una receta" value={texto} onChange={e => setTexto(e.target.value)}
-          style={{ flex: '1 1 160px', minWidth: 140, padding: '0.35rem 0.6rem', fontSize: '0.85rem' }} />
+        <input type="search" placeholder="🔍 Buscar receta o ingrediente" aria-label="Buscar una receta o un ingrediente" value={texto} onChange={e => setTexto(e.target.value)}
+          style={{ flex: '1 1 230px', minWidth: 140, padding: '0.35rem 0.6rem', fontSize: '0.85rem' }} />
       </div>
 
       {lista.length === 0 && <p style={{ fontSize: '0.85rem', color: 'var(--c-gris)' }}>No hay recetas con ese filtro.</p>}
@@ -120,6 +139,7 @@ export default function FichasVista({ rol, perfil = null, abrir = null, conElJef
               <span>
                 <span style={{ fontWeight: 600 }}>{f.nombre}</span>
                 <span style={{ fontSize: '0.75rem', color: 'var(--c-gris)' }}> · {TIPO_TXT[f.tipo]} de {AREA_TXT[f.area]}{f.activa ? '' : ' · inactiva'}</span>
+                {razones.get(f.id) && <span data-testid="por-que-sale" style={{ display: 'block', fontSize: '0.75rem', color: 'var(--c-gris)' }}>{razones.get(f.id)}</span>}
               </span>
               <span data-testid="ficha-estado" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap',
                 color: (f.afuera?.length ?? 0) > 0 || f.estado === 'sin_escribir' ? 'var(--c-oro-texto)' : 'var(--c-gris)' }}>

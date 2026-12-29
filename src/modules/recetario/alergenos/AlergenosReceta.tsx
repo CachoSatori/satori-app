@@ -39,7 +39,7 @@ export default function AlergenosReceta({ f, rol, onLeido }: { f: FichaVista; ro
   // cada ingrediente una vez, aunque la receta lo lleve en dos líneas
   const partes = f.lineas.filter((l, i) => l.refId !== null && f.lineas.findIndex(y => y.refId === l.refId) === i)
   const fila = (id: string | null, nombre: string, nota: string | null) => {
-    const x = de(id)
+    const x = de(id) ?? (id === f.id ? f.alergenos : null)
     return (
       <li key={id ?? nombre} data-testid={`alg-${id}`}>
         <div className="alg-nombre">{nombre}</div>
@@ -55,10 +55,11 @@ export default function AlergenosReceta({ f, rol, onLeido }: { f: FichaVista; ro
   return (
     <div className="alg-receta">
       <div style={{ marginTop: '0.5rem', fontWeight: 600 }}>ALÉRGENOS</div>
-      {!viendo && <LoQueLleva x={f.alergenos} />}
+      {/* lo que ya se conocía no se va mientras se lee ni si la lectura falla */}
+      {(!viendo || !datos) && <LoQueLleva x={f.alergenos} />}
       {!viendo && <button type="button" className="alg-btn" onClick={ver}>{rol === 'owner' ? 'Sumar, sacar o ver por ingrediente' : 'Ver por ingrediente'}</button>}
       {viendo && !datos && (aviso
-        ? <div role="alert"><LoQueLleva x={null} /><p className="field-error">{aviso.texto}</p><button type="button" className="alg-btn" onClick={ver}>Reintentar</button></div>
+        ? <div role="alert"><p className="field-error">{aviso.texto}{f.alergenos && ' Arriba está lo último que se leyó de esta receta.'}</p><button type="button" className="alg-btn" onClick={ver}>Reintentar</button></div>
         : <p className="alg-nota">Leyendo…</p>)}
       {viendo && datos && (
         <>

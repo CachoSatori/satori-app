@@ -25,8 +25,8 @@ export default function RenglonesJefe({ puestos, usuario, onAbrir }: {
           const c = cuentas[de(p)], donde = `${AREA[p.area]}${varios ? ` · ${p.nombreLocal}` : ''}`
           return [
             <Renglon key={`${de(p)}:r`} id={`jefe-revisar-${de(p)}`} titulo={`Recetas por revisar · ${donde}`} cuantos={c ? c.revisar : 'leyendo'} onAbrir={() => onAbrir(p, false)} />,
-            // Sin preguntas no hay nada que abrir (como en la tablet); si no se pudieron contar, se dice.
-            c && c.preguntas !== 0 && <Renglon key={`${de(p)}:p`} id={`jefe-preguntas-${de(p)}`} titulo={`Preguntas de gerencia · ${donde}`} cuantos={c.preguntas} onAbrir={() => onAbrir(p, true)} />,
+            // Está siempre, aunque no haya ninguna: si apareciera al llegar la cuenta, empujaría la lista de abajo.
+            <Renglon key={`${de(p)}:p`} id={`jefe-preguntas-${de(p)}`} titulo={`Preguntas de gerencia · ${donde}`} cuantos={c ? c.preguntas : 'leyendo'} onAbrir={() => onAbrir(p, true)} />,
           ]
         })}
       </ul>

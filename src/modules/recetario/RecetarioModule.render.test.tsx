@@ -6,12 +6,12 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 
-const H = vi.hoisted(() => ({ rol: 'owner', puestos: [] as object[] }))
+const H = vi.hoisted(() => ({ rol: 'owner', puestos: [] as object[], guardados: [] as object[] | null, buscar: null as Promise<object[]> | null }))
 vi.mock('../../shared/hooks/useAuth', () => {
   const perfiles: Record<string, object> = {}   // mismo objeto por rol: el efecto depende del id
   return { useAuth: () => ({ profile: (perfiles[H.rol] ??= { id: `u-${H.rol}`, role: H.rol }) }) }
 })
-vi.mock('./jefe/puestosJefe', () => ({ buscarPuestosJefe: vi.fn(async () => H.puestos) }))
+vi.mock('./jefe/puestosJefe', () => ({ buscarPuestosJefe: vi.fn(() => H.buscar ?? Promise.resolve(H.puestos)), puestosGuardados: () => H.guardados }))
 vi.mock('./fichas/FichasVista', () => ({ default: ({ rol, perfil, abrir, conElJefe, onImportar }: { rol: string; perfil: string; abrir: string | null; conElJefe: boolean; onImportar: () => void }) =>
   <div data-testid="vista">recetas:{rol}:{perfil}{abrir ? `:abre-${abrir}` : ''}{conElJefe ? ':con-el-jefe' : ''}<button aria-label="importar" onClick={onImportar} /></div> }))
 vi.mock('./jefe/RevisarSesion', () => ({
@@ -21,14 +21,15 @@ vi.mock('./jefe/RenglonesJefe', () => ({
   default: ({ puestos, onAbrir }: { puestos: object[]; onAbrir: (p: object, q: boolean) => void }) => <>{puestos.map((p, i) => <span key={i}>
     <button aria-label="lo-del-jefe" onClick={() => onAbrir(p, false)} /><button aria-label="preguntas" onClick={() => onAbrir(p, true)} /></span>)}</>,
 }))
-vi.mock('./publicar/ParaPublicarVista', () => ({ default: ({ onVerFicha }: { onVerFicha: (id: string) => void }) => <div data-testid="vista">publicar<button aria-label="ver-ficha" onClick={() => onVerFicha('r1')} /></div> }))
-vi.mock('./costos/CostosVista', () => ({ default: () => <div data-testid="vista">costos</div> }))
+vi.mock('./publicar/ParaPublicarVista', () => ({ default: ({ onVerFicha, localInicial, onLocal }: { onVerFicha: (id: string) => void; localInicial: string | null; onLocal: (l: string) => void }) =>
+  <div data-testid="vista">publicar{localInicial ? `:${localInicial}` : ''}<button aria-label="ver-ficha" onClick={() => onVerFicha('r1')} /><button aria-label="otro-local" onClick={() => onLocal('local-n')} /></div> }))
+vi.mock('./costos/CostosVista', () => ({ default: ({ localInicial }: { localInicial: string | null }) => <div data-testid="vista">costos{localInicial ? `:${localInicial}` : ''}</div> }))
 vi.mock('../inventario/RecetarioImportar', () => ({ default: () => <div data-testid="vista">importar</div> }))
 vi.mock('./ingredientes/IngredientesVista', () => ({ default: ({ rol, localInicial, onVolver }: { rol: string; localInicial: string | null; onVolver: (l?: string) => void }) =>
   <div data-testid="vista">ingredientes:{rol}{localInicial ? `:${localInicial}` : ''}<button aria-label="volver" onClick={() => onVolver('local-m')} /></div> }))
 vi.mock('./salud/SaludRecetario', () => ({
-  default: ({ vista, rol, localInicial, vistas, onIr, arriba }: { vista: string; rol: string; localInicial: string | null; vistas: string[]; onIr: (v: string, local?: string) => void; arriba: ReactNode }) =>
-    <><div data-testid="vista">{vista === 'salud' ? 'pendientes' : vista}:{rol}{localInicial ? `:${localInicial}` : ''}</div>{arriba}
+  default: ({ vista, rol, localInicial, vistas, onIr, arriba, esperar }: { esperar: boolean; vista: string; rol: string; localInicial: string | null; vistas: string[]; onIr: (v: string, local?: string) => void; arriba: ReactNode }) =>
+    <><div data-testid="vista">{vista === 'salud' ? 'pendientes' : vista}:{rol}{localInicial ? `:${localInicial}` : ''}{esperar ? ':espera' : ''}</div>{arriba}
       {[...vistas, 'salud'].map(v => <button key={v} aria-label={`ir-${v}`} onClick={() => onIr(v, 'local-m')} />)}</>,
 }))
 import RecetarioModule from './RecetarioModule'
@@ -88,11 +89,25 @@ describe('Recetario · ir y volver', () => {
     await tocar('ir-ingredientes'); expect(vista()).toEqual(['ingredientes:owner:local-m']); expect(activa(nav)).toEqual(['Pendientes'])
     await tocar('volver'); expect(vista()).toEqual(['pendientes:owner:local-m'])
     await tocar('ir-venta'); expect(vista()).toEqual(['venta:owner:local-m']); await tocar('ir-salud'); expect(vista()).toEqual(['pendientes:owner:local-m'])
-    await tocar('ir-publicar'); expect(vista()).toEqual(['publicar']); fireEvent.click(screen.getByText('← Pendientes')); expect(vista()).toEqual(['pendientes:owner'])
+    await tocar('ir-publicar'); expect(vista()).toEqual(['publicar:local-m']); fireEvent.click(screen.getByText('← Pendientes')); expect(vista()).toEqual(['pendientes:owner:local-m'])
+    // y el que se elige ahí adentro también vuelve, y sigue en las otras pestañas
+    await tocar('ir-publicar'); await tocar('otro-local'); expect(vista()).toEqual(['publicar:local-n']); fireEvent.click(screen.getByText('← Pendientes')); expect(vista()).toEqual(['pendientes:owner:local-n'])
+    fireEvent.click(within(nav).getByText('Costos')); expect(vista()).toEqual(['costos:local-n']); fireEvent.click(within(nav).getByText('Pendientes')); expect(vista()).toEqual(['pendientes:owner:local-n'])
   })
   it('de «Publicar las recetas» a una receta que falta completar', async () => {
     const nav = await abrir('owner', false, '/recetario?vista=publicar')
     await tocar('ver-ficha'); expect(vista()).toEqual(['recetas:owner:u-owner:abre-r1']); expect(activa(nav)).toEqual(['Recetas'])
+  })
+  it('lo del jefe no llega tarde: sale lo guardado de la última vez; si nunca se supo, la lista espera, con tope', async () => {
+    H.buscar = new Promise(() => {}); H.guardados = [PUESTO]
+    await abrir('manager'); expect(screen.getAllByLabelText('lo-del-jefe')).toHaveLength(1); expect(vista()).toEqual(['pendientes:manager'])
+    H.guardados = []; await abrir('manager'); expect(screen.queryByLabelText('lo-del-jefe')).toBeNull(); expect(vista()).toEqual(['pendientes:manager'])
+    H.guardados = null
+    vi.useFakeTimers()
+    try {
+      await abrir('manager'); expect(vista()).toEqual(['pendientes:manager:espera'])
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000) }); expect(vista()).toEqual(['pendientes:manager'])
+    } finally { vi.useRealTimers(); H.buscar = null; H.guardados = [] }
   })
   it('lo del jefe abre en su puesto, y las preguntas van directo', async () => {
     await abrir('manager', true)

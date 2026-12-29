@@ -23,6 +23,15 @@ const abrir = async (cod: string) => { fireEvent.click(await screen.findByTestId
 const filas = () => within(screen.getByTestId('costos-lista')).getAllByTestId(/^costo-/).map(b => b.getAttribute('data-testid')!.slice(6))
 
 describe('Costos', () => {
+  it('sin la cobertura en la respuesta no dice 0 %', async () => {
+    H.leer.mockResolvedValue({ ok: true, dato: parsearCostos({ ...R.lista, cobertura: undefined }) }); render(<CostosVista />)
+    const c = (await screen.findByTestId('cobertura')).textContent; expect(c).toContain('Sin comprobar'); expect(c).not.toContain('0 % de la venta')
+  })
+  it('manda el local de la dirección, y el que se elige se avisa', async () => {
+    H.locales = ['santa-teresa', 'nosara']; const onLocal = vi.fn(); render(<CostosVista localInicial="nosara" onLocal={onLocal} />)
+    await screen.findByTestId('cobertura'); expect(H.leer).toHaveBeenLastCalledWith('nosara')
+    fireEvent.click(screen.getByRole('button', { name: 'Santa Teresa' })); expect(onLocal).toHaveBeenCalledWith('santa-teresa'); await screen.findByTestId('cobertura')
+  })
   it('la fila completa trae costo, % y margen; la incompleta «al menos» y nada más', async () => {
     render(<CostosVista />)
     const f01 = (await screen.findByTestId('costo-F01')).textContent!

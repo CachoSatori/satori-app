@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { armarFichas, type Entrada } from './fichasLogica'
 
-const H = vi.hoisted(() => ({ entrada: null as unknown as Entrada }))
+const H = vi.hoisted(() => ({ entrada: null as unknown as Entrada, falla: false }))
 vi.mock('../../../shared/api/recetarioFichas', () => ({
   puedeVerOrigen: (rol: string) => rol === 'owner' || rol === 'contador',
-  getFichas: async (rol: string) => ({ ok: true, dato: armarFichas({ ...H.entrada, importacion: rol === 'manager' ? null : H.entrada.importacion }) }),
+  getFichas: async (rol: string) => (H.falla ? { ok: false, error: 'No se pudieron leer las fichas.' } : { ok: true, dato: armarFichas({ ...H.entrada, importacion: rol === 'manager' ? null : H.entrada.importacion }) }),
 }))
 
 const A = vi.hoisted(() => ({ leer: vi.fn() }))
@@ -119,6 +119,24 @@ describe('Recetario → Recetas', () => {
     expect((await screen.findByTestId('alg-i1')).textContent).toContain('Lleva: apio.'); expect(screen.getByTestId('alg-p').textContent).not.toContain('Lleva')
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar alérgenos' }))
     expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: apio.Ante una alergia, consultar con cocina.')
+  })
+
+  it.each([['owner', 1], ['contador', 0], ['manager', 0]] as const)('si no se puede leer (%s): se reintenta, y «Con el jefe» e «Importar fichas» siguen a mano', async (rol, importa) => {
+    H.falla = true
+    try {
+      render(<FichasVista rol={rol} perfil="u1" onImportar={vi.fn()} />)
+      expect((await screen.findByRole('alert')).textContent).toContain('No se pudieron leer'); expect(screen.queryAllByRole('button', { name: 'Importar fichas' })).toHaveLength(importa)
+      fireEvent.click(screen.getByRole('button', { name: 'Con el jefe' })); expect(screen.getByTestId('con-jefe')).toBeTruthy(); expect(screen.queryByRole('alert')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Todas' })); H.falla = false; fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+      expect((await screen.findByTestId('cnt-total')).textContent).toBe('3')
+    } finally { H.falla = false }
+  })
+
+  it('«Buscar» encuentra por ingrediente y dice por qué sale cada una; por su nombre, no hace falta decirlo', async () => {
+    render(<FichasVista rol="owner" />); await screen.findByTestId('cnt-total')
+    const buscarTxt = (t: string) => { fireEvent.change(screen.getByRole('searchbox'), { target: { value: t } }); return [...screen.getByTestId('fichas-lista').children].map(x => x.id) }
+    expect(buscarTxt('ingrediente DOS')).toEqual(['ficha-t']); expect(screen.getByTestId('por-que-sale').textContent).toBe('Lleva «Ingrediente dos»')
+    expect(buscarTxt('plato a')).toEqual(['ficha-a']); expect(screen.queryByTestId('por-que-sale')).toBeNull()
   })
 
   it('filtros: «Sin escribir» deja solo la preparación; «Barra», solo el trago', async () => {

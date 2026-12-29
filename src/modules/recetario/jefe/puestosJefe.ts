@@ -6,7 +6,9 @@ import type { AreaJefe } from './jefeLogica'
 
 export interface PuestoJefe { local: string; nombreLocal: string; area: AreaJefe }
 
-const guardados = (usuario: string): PuestoJefe[] => { const p = leerPuestos(usuario); return Array.isArray(p) ? p as PuestoJefe[] : [] }
+/** Los de la última vez en este aparato; null = nunca se supo. Para dibujar ya lo del jefe, antes de que conteste la base. */
+export const puestosGuardados = (usuario: string): PuestoJefe[] | null => { const p = leerPuestos(usuario); return Array.isArray(p) ? p as PuestoJefe[] : null }
+const guardados = (usuario: string): PuestoJefe[] => puestosGuardados(usuario) ?? []
 
 /** ¿De qué (local, área) es jefe vigente quien entró? Vacío si de ninguno. Sin señal: los de la última vez (llega a lo guardado). */
 export async function buscarPuestosJefe(usuario: string): Promise<PuestoJefe[]> {

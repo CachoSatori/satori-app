@@ -21,16 +21,21 @@ import './salud.css'
 
 interface Local { id: string; nombre: string }
 
-export default function SaludRecetario({ vista, rol, usuario, localInicial = null, vistas, onIr, arriba }: {
+export default function SaludRecetario({ vista, rol, usuario, localInicial = null, vistas, onIr, arriba, esperar = false }: {
   vista: 'salud' | 'venta'; rol: string; usuario: string; /** El que estaba elegido al volver de los ingredientes. */ localInicial?: string | null
   /** Las vistas de Recetario que existen hoy: un grupo cuya vista no está no muestra un enlace roto. */
   vistas: readonly string[]; /** `local`: el elegido acá, para que la otra vista arranque en el mismo. */
   onIr: (vista: string, local?: string) => void
   /** Lo del jefe, arriba de todo: lo arma el módulo, que sabe si quien entró es jefe. */ arriba?: ReactNode
+  /** Todavía no se sabe si quien entró es jefe: se espera, para que sus renglones no empujen la lista cuando ya se está tocando. */ esperar?: boolean
 }) {
   const [locales, setLocales] = useState<Local[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [local, setLocal] = useState<string | null>(null)
+  // Manda el local de la dirección; `elegido` es el recién tocado, hasta que la dirección lo diga.
+  const [elegido, setElegido] = useState<string | null>(null)
+  const [delaDireccion, setDeLaDireccion] = useState(localInicial)
+  if (localInicial !== delaDireccion) { setDeLaDireccion(localInicial); setElegido(null) }
+  const local = (locales?.find(l => l.id === elegido) ?? locales?.find(l => l.id === localInicial) ?? locales?.find(l => l.id === 'santa-teresa') ?? locales?.[0])?.id ?? null
   const [ocupado, setOcupado] = useState(false)   // con algo en curso no se cambia de local: se perdería la respuesta
   const [intento, setIntento] = useState(0)
   const [decididos, setDecididos] = useState(false)   // «cambiaron de nombre» abre directo la lista de los ya decididos
@@ -41,29 +46,30 @@ export default function SaludRecetario({ vista, rol, usuario, localInicial = nul
       if (!vivo) return
       if (!r.ok) { setError(r.error); return }
       setError(null); setLocales(r.data)
-      setLocal(a => a ?? (r.data.find(l => l.id === localInicial) ?? r.data.find(l => l.id === 'santa-teresa') ?? r.data[0])?.id ?? null)
     })
     return () => { vivo = false }
-  }, [intento, localInicial])
+  }, [intento])
 
   if (error && !locales) return <div className="sal"><Fallo texto={error} onReintentar={() => { setError(null); setIntento(i => i + 1) }} /></div>
   if (!locales) return <Cargando />
   if (!local) return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>
-  return (
-    <div className="sal">
+  const tapado = esperar && vista === 'salud'
+  return (<>
+    {tapado && <Cargando />}
+    <div className="sal" hidden={tapado}>
       {vista === 'salud' && arriba}
       {locales.length > 1 && (
         <div role="group" aria-label="Local" className="sal-fila-botones" style={{ marginBottom: '0.6rem' }}>
           {locales.map(l => (
-            <button key={l.id} type="button" className="sal-chip" aria-pressed={l.id === local} disabled={ocupado} onClick={() => setLocal(l.id)}>{l.nombre}</button>
+            <button key={l.id} type="button" className="sal-chip" aria-pressed={l.id === local} disabled={ocupado} onClick={() => { setElegido(l.id); onIr(vista, l.id) }}>{l.nombre}</button>
           ))}
         </div>
       )}
       {vista === 'venta'
-        ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud') }} />
+        ? <LigarVenta key={local} local={local} rol={rol} usuario={usuario} empezarEn={decididos ? 'decididos' : 'sinDecidir'} onOcupado={setOcupado} onVolver={() => { setDecididos(false); onIr('salud', local) }} />
         : <SaludLocal key={local} local={local} rol={rol} vistas={vistas} onIr={(v, g) => { setDecididos(g === 'cambio_de_nombre'); onIr(v, local) }} />}
     </div>
-  )
+  </>)
 }
 
 const Cargando = () => <div className="module-loading"><span className="loading-mark">譜</span></div>
@@ -145,7 +151,10 @@ function SaludLocal({ local, rol, vistas, onIr }: { local: string; rol: string; 
   ) : <Cargando />
   const s = salud.dato
   const siguiente = elQueMasDestraba(s, vistas, rol)
-  const hechos = SIN_LEER.filter(g => puede(g) && !s.grupos.some(x => x.vista === g.vista))
+  const vacios = SIN_LEER.filter(g => puede(g) && !s.grupos.some(x => x.vista === g.vista))
+  // Sin ventas, «cero sin confirmar» no quiere decir nada: ese renglón se abre igual, pero no afirma que esté todo hecho.
+  const sinSaber = vacios.filter(g => g.clave === 'sin_decidir' && s.vendidos === 0)
+  const hechos = vacios.filter(g => !sinSaber.includes(g))
   // Los renglones (298) miran menos motivos que la barra (309): sin renglones y con la barra a medias, falta algo y se dice dónde.
   const sinRenglones = s.vendidos > 0 && s.grupos.length === 0 && (!conIngredientes || (cuenta !== null && cuenta !== 'leyendo' && cuenta.total > 0 && cuenta.sinProducto === 0))
   return (
@@ -164,6 +173,14 @@ function SaludLocal({ local, rol, vistas, onIr }: { local: string; rol: string; 
         : <p>No queda nada en esta lista, pero todavía hay platos sin el costo completo: están en «Costos», en «Incompletos».</p>)}
       <ul className="sal-lista" data-testid="grupos">
         {s.grupos.map(renglon)}
+        {sinSaber.map(g => (
+          <li key={g.clave} className="sal-grupo" data-testid={`grupo-${g.clave}`}>
+            <div className="sal-grupo-cab">
+              <div><div className="sal-que">{g.titulo}</div><div className="sal-gris">Sin ventas para comprobar si falta algo</div></div>
+              <button type="button" className="sal-btn" aria-label={`Abrir: ${g.titulo}`} onClick={() => onIr(g.vista!, 'cambio_de_nombre')}>Abrir</button>
+            </div>
+          </li>
+        ))}
         {!s.grupos.some(g => g.clave === 'ingredientes') && ingredientes(null)}
       </ul>
       {hechos.length > 0 && (

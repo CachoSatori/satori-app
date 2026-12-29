@@ -63,7 +63,11 @@ describe('los alérgenos dentro de la receta', () => {
     await abrir(); await tocar(/^Sumar o sacar/, 'b'); await tocar('Sacar maní (sumado a mano)', 'b')
     expect(screen.getByTestId('alg-aviso').textContent).toContain('miralo de nuevo'); cleanup()
     H.falla = true; await abrir()
-    expect(screen.getByRole('alert').textContent).toContain('Ante una alergia, consultar con cocina.No se pudieron leer los alérgenos.')
+    expect(screen.getByRole('alert').textContent).toContain('No se pudieron leer los alérgenos.')
+    // lo que ya se conocía de la receta no desaparece
+    expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: soja.Ante una alergia, consultar con cocina.')
+    // y si la lectura llega sin esta receta, tampoco
+    cleanup(); H.falla = false; H.items = H.items.filter(x => x.id !== 'r'); await abrir(); expect(screen.getByTestId('alg-r').textContent).toContain('Lleva: soja.')
   })
   it.each(['contador', 'manager'])('%s mira: ve lo de cada ingrediente y no puede tocar nada', async rol => {
     H.puede = false; await abrir(rol)

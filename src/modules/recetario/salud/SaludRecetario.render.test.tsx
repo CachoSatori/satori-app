@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GRUPOS_LLENOS, saludCruda } from './saludFicticia.testutil'
+import { parsearCostos } from '../costos/costosLogica'
 import { parsearSalud } from './saludLogica'
 
 const H = vi.hoisted(() => ({ costos: vi.fn(), salud: vi.fn(), contar: vi.fn(), contenido: vi.fn(), locales: vi.fn() }))
@@ -14,7 +15,7 @@ vi.mock('../../../shared/api/invCompras', () => ({ guardarContenido: (...a: unkn
 vi.mock('../../../shared/api/recetarioVinculos', () => ({ leerSalud: (l: string) => H.salud(l) }))
 vi.mock('../../../shared/api/recetarioCostos', () => ({ leerCostos: (l: string) => H.costos(l) }))
 vi.mock('../../../shared/api/recetarioIngredientes', () => ({ contarSinProducto: (l: string) => H.contar(l) }))
-vi.mock('../venta/LigarVenta', () => ({ default: ({ local, empezarEn }: { local: string; empezarEn: string }) => <div data-testid="ligar-venta">{local}:{empezarEn}</div> }))
+vi.mock('../venta/LigarVenta', () => ({ default: ({ local, empezarEn, onVolver }: { local: string; empezarEn: string; onVolver: () => void }) => <div data-testid="ligar-venta" onClick={onVolver}>{local}:{empezarEn}</div> }))
 import SaludRecetario from './SaludRecetario'
 
 const ok = (g = {}, m = {}) => ({ ok: true, dato: parsearSalud(saludCruda(g, m)) })
@@ -131,9 +132,33 @@ describe('Pendientes', () => {
       fireEvent.click(screen.getByRole('button', { name: /Seguir con lo que más destraba/ })); expect(onIr).toHaveBeenCalledWith(va, 'local-ficticio')
     }
   })
-  it('sin ventas en el período no hay barra: «0 %» no querría decir nada', async () => {
+  it('la barra: si la respuesta no trae la cobertura, «Sin comprobar» y no 0 %', async () => {
+    H.salud.mockResolvedValue(ok(GRUPOS_LLENOS)); H.costos.mockResolvedValue({ ok: true, dato: parsearCostos({ local: 'l', fecha: '2026-12-23', filas: [] }) }); await abrir()
+    expect(screen.getByTestId('metrica').textContent).toBe('Sin comprobar'); expect(screen.queryByRole('img')).toBeNull()
+  })
+  describe('el local de la dirección manda', () => {
+    const DOS = { ok: true, data: [{ id: 'santa-teresa', nombre: 'Uno' }, { id: 'local-n', nombre: 'Dos' }] }
+    const elegido = () => screen.getAllByRole('button', { pressed: true }).map(b => b.textContent)
+    it('al entrar, al cambiar y al volver de confirmar lo que se vende', async () => {
+      H.locales.mockResolvedValue(DOS); H.salud.mockResolvedValue(ok(GRUPOS_LLENOS)); const onIr = vi.fn()
+      const v = (vista: 'salud' | 'venta', l: string | null) => <SaludRecetario vista={vista} rol="owner" usuario="u" vistas={['venta']} localInicial={l} onIr={onIr} />
+      const { rerender } = render(v('salud', 'local-n')); await act(async () => {}); expect(elegido()).toEqual(['Dos']); expect(H.salud).toHaveBeenLastCalledWith('local-n')
+      fireEvent.click(screen.getByRole('button', { name: 'Uno' })); expect(elegido()).toEqual(['Uno']); expect(onIr).toHaveBeenLastCalledWith('salud', 'santa-teresa')
+      rerender(v('salud', 'santa-teresa')); await act(async () => {}); expect(elegido()).toEqual(['Uno'])
+      rerender(v('salud', 'local-n')); await act(async () => {}); expect(elegido()).toEqual(['Dos'])
+      rerender(v('venta', 'local-n')); fireEvent.click(screen.getByTestId('ligar-venta')); expect(onIr).toHaveBeenLastCalledWith('salud', 'local-n')
+    })
+  })
+  it('mientras se espera lo del jefe, la lista no se puede tocar; ya se está leyendo', async () => {
+    H.salud.mockResolvedValue(ok(GRUPOS_LLENOS)); const p = (e: boolean) => <SaludRecetario vista="salud" rol="owner" usuario="u" vistas={['venta']} esperar={e} onIr={vi.fn()} />
+    const { rerender } = render(p(true)); await act(async () => {}); expect(screen.queryAllByRole('button')).toEqual([]); expect(H.salud).toHaveBeenCalledTimes(1)
+    rerender(p(false)); expect(screen.getAllByRole('button').length).toBeGreaterThan(0); expect(H.salud).toHaveBeenCalledTimes(1)
+  })
+  it('sin ventas en el período no hay barra y no afirma que esté todo confirmado: ese renglón se abre igual', async () => {
     const cruda = saludCruda(); H.salud.mockResolvedValue({ ok: true, dato: parsearSalud({ ...cruda, codigos_vendidos: 0 }) }); await abrir()
     expect(screen.queryByTestId('metrica')).toBeNull(); expect(document.body.textContent).toContain('No hay ventas del PoS')
+    expect(document.body.textContent).not.toMatch(/Todo confirmado|No falta nada/); expect(screen.getByTestId('hechos').textContent).not.toContain('cosa que se vende')
+    expect(screen.getByTestId('grupo-sin_decidir').textContent).toContain('Sin ventas para comprobar'); expect(screen.getByRole('button', { name: 'Abrir: Confirmar qué receta es cada cosa que se vende' })).toBeTruthy()
   })
   it('«Seguir con lo que más destraba» abre lo primero que se puede trabajar, no lo que espera al jefe', async () => {
     H.salud.mockResolvedValue(ok({ sin_decidir: GRUPOS_LLENOS.sin_decidir, fichas_con_el_jefe: GRUPOS_LLENOS.fichas_con_el_jefe }))

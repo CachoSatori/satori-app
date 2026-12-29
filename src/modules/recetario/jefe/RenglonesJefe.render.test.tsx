@@ -29,9 +29,14 @@ describe('lo tuyo como jefe', () => {
     fireEvent.click(screen.getByRole('button', { name: /Abrir: Recetas/ })); fireEvent.click(screen.getByRole('button', { name: /Abrir: Preguntas/ }))
     expect(onAbrir.mock.calls).toEqual([[COCINA, false], [COCINA, true]])
   })
-  it('con puestos en dos locales dice cuál es cuál; sin preguntas, ese renglón no está', async () => {
+  it('con puestos en dos locales dice cuál es cuál; sin preguntas, el renglón queda y lo dice (si se fuera, movería la lista)', async () => {
     H.contar.mockResolvedValue({ ok: true, data: 0 }); await abrir([COCINA, BARRA])
-    expect(texto('jefe-revisar-l1:cocina')).toContain('Cocina · Local Uno'); expect(texto('jefe-revisar-l2:barra')).toContain('Barra · Local Dos'); expect(screen.queryByTestId(/^jefe-preguntas/)).toBeNull()
+    expect(texto('jefe-revisar-l1:cocina')).toContain('Cocina · Local Uno'); expect(texto('jefe-revisar-l2:barra')).toContain('Barra · Local Dos'); expect(texto('jefe-preguntas-l1:cocina')).toContain('No queda ninguna')
+  })
+  it('los renglones están desde el primer momento, contando: al llegar la cuenta no aparece ninguno nuevo', async () => {
+    render(<RenglonesJefe puestos={[COCINA]} usuario="u" onAbrir={onAbrir} />)
+    expect(screen.getAllByText('Contando…')).toHaveLength(2); const antes = screen.getAllByRole('listitem').length
+    await act(async () => {}); expect(screen.getAllByRole('listitem')).toHaveLength(antes); expect(screen.queryByText('Contando…')).toBeNull()
   })
   it('lo que no se pudo leer dice «Sin comprobar», nunca que no queda ninguna, y se abre igual', async () => {
     H.fichas.mockResolvedValue({ ok: false, red: false, error: 'x' }); H.contar.mockResolvedValue({ ok: false }); await abrir([COCINA])

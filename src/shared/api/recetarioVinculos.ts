@@ -55,8 +55,9 @@ async function pedir<T>(fn: string, args: Record<string, unknown>, porDefecto: s
   }
 }
 
-export const leerSalud = (local: string, dias = 30): Promise<Res<Salud>> =>
-  rpc('inv_recetas_salud', { p_local: local, p_dias: dias }, 'No se pudo leer la salud de las recetas. Probá de nuevo en un rato.', parsearSalud)
+/** `siFalla`: lo que la pantalla que pide estaba leyendo, en sus palabras. */
+export const leerSalud = (local: string, dias = 30, siFalla = 'No se pudo leer qué falta en las recetas. Probá de nuevo en un rato.'): Promise<Res<Salud>> =>
+  rpc('inv_recetas_salud', { p_local: local, p_dias: dias }, siFalla, parsearSalud)
 
 export const leerVinculos = (local: string): Promise<Res<Vinculos>> =>
   rpc('inv_vinculos', { p_local: local }, 'No se pudo leer lo que ya está ligado. Probá de nuevo en un rato.', parsearVinculos)

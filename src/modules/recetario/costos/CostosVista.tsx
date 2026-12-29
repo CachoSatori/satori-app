@@ -27,7 +27,7 @@ const VACIA: Record<Lista, string> = {
   sin_ligar: 'Todas las fichas publicadas están ligadas a algo que se vende.',
 }
 
-export default function CostosVista() {
+export default function CostosVista({ localInicial = null, onLocal }: { /** El de la dirección. */ localInicial?: string | null; onLocal?: (local: string) => void }) {
   const [locales, setLocales] = useState<string[] | 'fallo' | null>(null)
   const [local, setLocal] = useState<string | null>(null)
   const [intento, setIntento] = useState(0)
@@ -36,17 +36,17 @@ export default function CostosVista() {
     void misLocales().then(ls => {
       if (!vivo) return
       setLocales(ls ?? 'fallo')
-      if (ls && ls.length > 0) setLocal(a => a ?? (ls.includes('santa-teresa') ? 'santa-teresa' : ls[0]))
+      if (ls && ls.length > 0) setLocal(a => a ?? (localInicial && ls.includes(localInicial) ? localInicial : ls.includes('santa-teresa') ? 'santa-teresa' : ls[0]))
     })
     return () => { vivo = false }
-  }, [intento])
+  }, [intento, localInicial])
   if (locales === 'fallo') return <Fallo texto="No se pudieron leer tus locales: puede ser la señal. Probá de nuevo." onReintentar={() => { setLocales(null); setIntento(i => i + 1) }} />
   if (locales?.length === 0) return <p className="field-error" role="alert" style={{ padding: '1rem 1.5rem' }}>Tu usuario no tiene un local asignado: pedile al dueño que te asigne uno.</p>
   return (
     <div className="cos-vista" data-testid="costos">
       {locales && locales.length > 1 && (
         <div role="group" aria-label="Local" className="cos-chips">
-          {locales.map(l => <button key={l} type="button" className="cos-chip" aria-pressed={l === local} onClick={() => setLocal(l)}>{LOCAL_TXT[l] ?? l}</button>)}
+          {locales.map(l => <button key={l} type="button" className="cos-chip" aria-pressed={l === local} onClick={() => { setLocal(l); onLocal?.(l) }}>{LOCAL_TXT[l] ?? l}</button>)}
         </div>
       )}
       {local ? <CostosDelLocal key={local} local={local} /> : <Cargando />}
@@ -99,7 +99,7 @@ function CostosDelLocal({ local }: { local: string }) {
     <>
       {error && <Fallo texto={error} onReintentar={() => void releer()} />}
       <p className="cos-nota" data-testid="cobertura">
-        <b>{pct(datos.cobertura.confiable)} de la venta tiene el costo completo.</b>
+        <b>{datos.cobertura.confiable === null ? 'Sin comprobar: no se pudo leer qué parte de la venta tiene el costo completo.' : `${pct(datos.cobertura.confiable)} de la venta tiene el costo completo.`}</b>
         {datos.cobertura.sinDecidir > 0 && ` ${datos.cobertura.sinDecidir === 1 ? '1 cosa que se vende' : `${datos.cobertura.sinDecidir} cosas que se venden`} (${pct(datos.cobertura.sinDecidirPct)} de la venta) todavía no ${datos.cobertura.sinDecidir === 1 ? 'está ligada' : 'están ligadas'} a su ficha y no ${datos.cobertura.sinDecidir === 1 ? 'sale' : 'salen'} en esta lista.`}
         <br />Precio: lo cobrado de verdad del {diaTexto(datos.desde)} al {diaTexto(datos.hasta)}, con los descuentos. Costo: sin IVA, promedio de 90 días de las facturas.
         <br />No está completo un plato con una duda del jefe o una línea de Drive sin cerrar, sin nada para costear o que no dice cuántas porciones salen.

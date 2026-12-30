@@ -38,8 +38,10 @@ Mover, sacar o sumar un producto en un lugar no la mueve: valen los que tenía a
 
 **Una regla con fecha pasada sí puede moverla.** Solo entra por un script firmado (332); la app no la deja cargar:
 
-- **Corrección a «semanal»** (o a «mensual», si era día 1): si al recibir el conteo el producto no tocaba y quedó sin número, ahora falta, y esa fecha deja de anclar.
-- **A «mensual» o «no se cuenta»:** si en un lugar que nadie contó ya no tocaba nada, deja de frenar, y esa fecha puede pasar a anclar.
+- **Corrección a «semanal»** (o a «mensual», si era día 1): el producto pasa a tocar ese día, y esa fecha **deja de anclar** si ahora falta. Pasa en dos casos: el lugar se
+  guardó completo sin él porque no tocaba, o nadie contó el lugar porque ahí no tocaba nada.
+- **A «no se cuenta»** (o a «mensual», si no era día 1): esa fecha **puede pasar a anclar** si en un lugar sin conteo completo ya no toca nada: deja de frenar. Da igual que no lo
+  haya contado nadie o que haya quedado contado a medias.
 
 Antes de firmar un script así, correr la lectura de anclas de abajo antes y después.
 

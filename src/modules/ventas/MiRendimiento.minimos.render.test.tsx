@@ -83,6 +83,33 @@ describe('salonero', () => {
   })
 })
 
+describe('con lo que agrega la 313', () => {
+  const D = dias([['BOTELLA A', 3, 0]])
+  it('el líder con puntos de sobra pero sin unidades sale marcado; si califica o no se sabe, no', async () => {
+    const caso = async (lider_califica: boolean | null, lider_puntos = 90) => {
+      H.comp = base({ mis_puntos: 54, lider_nombre: 'BETO', lider_puntos, lider_califica })
+      const t = await ver(comp(), D); cleanup(); return t.includes('BETOtodavía no califica')
+    }
+    expect(await caso(false)).toBe(true)
+    expect(await caso(true)).toBe(false)
+    expect(await caso(null, 0)).toBe(false)
+  })
+  it.each([
+    [{ resultado: 'ganador', ganador_nombre: 'CARO' }, 'Ganó CARO.'],
+    [{ resultado: 'empate', ganador_nombre: null }, 'Empate entre los que calificaron: lo define gerencia.'],
+    [{ resultado: 'nadie', ganador_nombre: null }, 'Nadie calificó: no hay premio.'],
+  ])('terminada %j → %s', async (x, texto) => {
+    H.comp = base({ mis_puntos: 54, lider_califica: true, ...x })
+    const t = await ver(comp({ fin: '2027-01-05' }), D)
+    expect(t).toContain(texto)
+    expect(t).toContain('El resultado lo confirma gerencia.')
+  })
+  it('sin saberse el resultado, no se afirma ninguno', async () => {
+    H.comp = base({ mis_puntos: 54, lider_califica: true, resultado: null, ganador_nombre: null })
+    expect(await ver(comp({ fin: '2027-01-05' }), D)).not.toMatch(/Ganó|Empate|Nadie/)
+  })
+})
+
 it('manager: ve las unidades y si califica cada uno, y al líder que no califica', async () => {
   const t = await ver(comp({ prods: [{ name: 'BOTELLA A', pts: 18 }, { name: 'SHOT A', pts: 1 }] }),
     dias([['SHOT A', 31, 0]], { BETO: s([['BOTELLA A', 2, 0]]) }), 'manager')

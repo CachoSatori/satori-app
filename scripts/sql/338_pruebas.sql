@@ -362,6 +362,31 @@ create function pg_temp.s21() returns void language plpgsql as $f$ declare v jso
   perform pg_temp.en(h); perform pg_temp.base('v', false); perform pg_temp.frec('v', 'Q', 'nunca', h, now() - interval '10 seconds');
   v := pg_temp.env('v', '1', 'A', '{"P": 1, "Q": 2, "M": 2}', array['N'], null, 'NO', 'completo', '20 seconds'); perform pg_temp.a(v->>'tipo' = 'completo' and v->>'faltan' = '0', 'al volver a mirar, el «no está» sigue siendo una respuesta');
 end $f$;
+-- tres condiciones de _inv_envios_incompletos que ninguna prueba miraba. T está en B sin número; «nunca» lo libraba y una corrección lo vuelve semanal.
+-- Cada caso lleva su gemelo, que sí tiene un faltante: si no, un «no falta» por otra razón daría verde
+create function pg_temp.librado(p text, p_en timestamptz, p_origen text default 'app') returns void language plpgsql as $f$ declare d date := pg_temp.hoy() - 14; begin
+  if exists (select 1 from pg_constraint where conname = 'inv_conteo_frecuencia_desde_check') then alter table public.inv_conteo_frecuencia drop constraint inv_conteo_frecuencia_desde_check; end if;
+  perform pg_temp.base(p, false); perform pg_temp.antes(p, 14, 'A', '{"P": 1, "Q": 2, "M": 1, "N": 1}'), pg_temp.antes(p, 14, 'E', '{"ME": 1, "NE": 1}'), pg_temp.antes(p, 14, 'B', '{"S": 2}', p_origen);
+  update public.inv_conteo_envios set estado = 'vigente' where location_id = p and estado <> 'vigente';
+  perform pg_temp.prod(p, 'T', 'botella', 'B'); perform pg_temp.frec(p, 'T', 'nunca', d - 7, p_en), pg_temp.frec(p, 'T', 'semanal', d, now());
+end $f$;
+create function pg_temp.vieja(p text, l text) returns text language sql as $f$   -- cómo está ese lugar en la fecha de hace dos semanas
+  select x->>'estado' from jsonb_array_elements(public._inv_cierre_resumen(p, 'cocina', pg_temp.hoy() - 14)->'lugares') x where x->>'id' = pg_temp.k(p || l)::text $f$;
+create function pg_temp.s22() returns void language plpgsql as $f$ declare d date := pg_temp.hoy() - 14; begin
+  perform pg_temp.librado('z', now()); perform pg_temp.a(pg_temp.ancla('z', d) and pg_temp.vieja('z', 'B') = 'vale', 'el «no se cuenta» se cargó después de recibir el conteo, con fecha pasada: no lo libraba y sigue completo');
+  perform pg_temp.librado('y', '2026-01-02 10:00-06'); perform pg_temp.a(not pg_temp.ancla('y', d) and pg_temp.vieja('y', 'B') = 'vale_a_medias', 'gemelo: cargado antes, sí lo libraba y ahora falta');
+end $f$;
+create function pg_temp.s23() returns void language plpgsql as $f$ begin
+  perform pg_temp.librado('z', '2026-01-02 10:00-06', 'importado'); perform pg_temp.a(pg_temp.ancla('z', pg_temp.hoy() - 14) and pg_temp.vieja('z', 'B') = 'vale', 'lo importado no pasó por guardar: vale como estaba');
+  perform pg_temp.librado('y', '2026-01-02 10:00-06'); perform pg_temp.a(pg_temp.vieja('y', 'B') = 'vale_a_medias', 'gemelo: lo mismo, contado en la app, está a medias');
+end $f$;
+create function pg_temp.s24() returns void language plpgsql as $f$ declare d date := pg_temp.hoy() - 14; begin
+  perform pg_temp.librado('z', '2026-01-02 10:00-06');
+  insert into public.inv_conteo_no_esta (envio_id, producto_id, contado_en, empleado_id, dispositivo_id, estado, resuelto_por, resuelto_en)
+    select e.id, pg_temp.k('zT'), e.recibido_en, e.empleado_id, e.dispositivo_id, 'se_queda', pg_temp.k('OW'), e.aprobado_en from public.inv_conteo_envios e where e.lugar_id = pg_temp.k('zB');
+  perform pg_temp.a(pg_temp.ancla('z', d) and pg_temp.vieja('z', 'B') <> 'vale_a_medias', 'contestaron «no está»: es una respuesta, no falta');
+  delete from public.inv_conteo_no_esta where producto_id = pg_temp.k('zT'); perform pg_temp.a(not pg_temp.ancla('z', d), 'gemelo: sin esa respuesta, falta');
+end $f$;
 create function pg_temp.correr(p_s text) returns text language plpgsql as $f$ declare v text; begin
   begin execute 'select pg_temp.' || p_s || '()'; raise exception 'bien' using errcode = 'P0338';
   exception when sqlstate 'P0338' then v := 'bien'; when others then v := sqlstate || ' ' || sqlerrm; end;
@@ -419,6 +444,9 @@ select pg_temp.mutar('I6 una corrección posterior no se mira', 'public._inv_env
 select pg_temp.mutar('I2 lo puesto después de contar falta', 'public._inv_envios_incompletos(text,uuid[])', 'pl.en <= e.recibido_en and', '', 's19');
 select pg_temp.mutar('I3 lo sacado antes de aprobar falta', 'public._inv_envios_incompletos(text,uuid[])', 'q.baja_en > coalesce(e.aprobado_en, now())', 'true', 's19');
 select pg_temp.mutar('I4 sin mirar la regla de ahora, falta igual', 'public._inv_envios_incompletos(text,uuid[])', $$where public._inv_frecuencia_toca(coalesce(tr.frecuencia, 'semanal'), f.fecha_conteo)$$, 'where true', 's08');
+select pg_temp.mutar('I7 una decisión cargada después de contar cuenta como que libraba', 'public._inv_envios_incompletos(text,uuid[])', 'and f.en <= e.recibido_en', '', 's22');
+select pg_temp.mutar('I8 a lo importado le falta', 'public._inv_envios_incompletos(text,uuid[])', $$and e.origen <> 'importado'$$, '', 's23');
+select pg_temp.mutar('I9 un «no está» falta', 'public._inv_envios_incompletos(text,uuid[])', 'and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = e.id and x.producto_id = pl.producto_id)', '', 's24');
 select pg_temp.mg('G9 al volver a mirar, el «no está» falta', $$       and not exists (select 1 from public.inv_conteo_no_esta x where x.envio_id = v_id and x.producto_id = pl.producto_id and x.estado = 'propuesto');
     v_tipo$$, $$;
     v_tipo$$, 's21');

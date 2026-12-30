@@ -34,8 +34,16 @@ se arregla pidiendo el reconteo de V en B. «Ver conteos» lo sigue mostrando ap
 
 ## Lo que sí puede mover un ancla vieja
 
-Mover, sacar o sumar un producto en un lugar no la mueve: valen los que tenía al cerrar esa ventana. Tampoco cargar una regla nueva. **Activar o inactivar un producto sí**, porque
-la base no guarda desde cuándo está inactivo. Alcance: solo un lugar que ese día **nadie contó** y donde ese producto decide si algo tocaba. Inactivar hoy el único semanal de
+Mover, sacar o sumar un producto en un lugar no la mueve: valen los que tenía al cerrar esa ventana. Tampoco una regla cargada desde la app: rige de la próxima fecha en adelante.
+
+**Una regla con fecha pasada sí puede moverla.** Solo entra por un script firmado (332); la app no la deja cargar:
+
+- **Corrección a «semanal»** (o a «mensual», si era día 1): si al recibir el conteo el producto no tocaba y quedó sin número, ahora falta, y esa fecha deja de anclar.
+- **A «mensual» o «no se cuenta»:** si en un lugar que nadie contó ya no tocaba nada, deja de frenar, y esa fecha puede pasar a anclar.
+
+Antes de firmar un script así, correr la lectura de anclas de abajo antes y después.
+
+**Activar o inactivar un producto también**, porque la base no guarda desde cuándo está inactivo. Alcance: solo un lugar que ese día **nadie contó** y donde ese producto decide si algo tocaba. Inactivar hoy el único semanal de
 ese lugar puede hacer que una fecha vieja pase a anclar; reactivarlo, que deje de hacerlo. Un lugar contado completo no cambia por esto. Cerrarlo pide guardar esa fecha: otra migración.
 
 ## Huellas
@@ -62,14 +70,20 @@ sale el correo de siempre sin la línea de lo que no tocaba. Leer versión y `ve
 ## Pruebas (29-dic)
 
 - **Local, Postgres 16**, base armada desde las migraciones hasta la 337 con la 314, la 316 y la 323. `python3 scripts/sql/338_pruebas.py | psql …`:
-  **338-OK, 33 casos, caen las 49 mutaciones**, con la vuelta atrás. Sin filas, una secuencia de guardar, ver, cerrar, reconteo y stock contesta letra por letra lo
+  **338-OK, 36 casos, caen las 52 mutaciones**, con la vuelta atrás. Sin filas, una secuencia de guardar, ver, cerrar, reconteo y stock contesta letra por letra lo
   mismo, y 24 lecturas de volumen también (480 productos, 17 lugares, 27 fechas).
 - **Ronda 2, con las pruebas del verificador** (no se cambiaron): 400 secuencias al azar sin filas, idénticas; 250 con filas, ningún «completo» con faltante ni sin ancla.
   Lo único que marcan ya era así: un aprobado con reconteo pedido sigue valiendo hasta que llegue el nuevo (256).
+- **30-dic, tres casos más** (s22 a s24, mutaciones I7 a I9) para `_inv_envios_incompletos`: una decisión cargada después de recibir el conteo no lo libraba; lo importado
+  queda como estaba; un «no está» es una respuesta. Cada uno con su gemelo que sí tiene un faltante. La 338 no cambió.
 - **P2, local, lo más lento:** anclas 24 ms, resumen del cierre 35 ms y stock 47 ms con 256 reglas; con 36 decisiones más por producto y cuatro lugares siempre pendientes,
   325, 134 y 431 ms. Una versión anterior armaba los tramos por lugar y fecha y llevaba «Stock» a 18 s con ese volumen: quedó el caso T04.
-- **Baterías de la 307, 314 y 323** sobre la base sin y con la 338: contestan lo mismo. La mutación X29 de la 307 ya no encuentra su texto. En la 323, el caso s03
-  a veces da rojo solo, porque busca «50» en un texto con un identificador al azar (no es de la 338).
+- **Baterías de la 307, 314 y 323, 30-dic.** Cada una sobre la base de su momento: 307-OK 118 casos, 314-OK 127 y 323-OK 92 (en la 323, V01 compara permisos: pide que
+  `inv_conteo_pedir_reconteo` no traiga `service_role` de los permisos por defecto; su vuelta atrás no se lo devuelve).
+  Con todo puesto, sin volver a aplicar su migración ni su vuelta atrás: contestan lo mismo sin y con la 338. En las dos dan rojo los casos que miran la migración recién
+  aplicada, su vuelta atrás o el pedido de reconteo de antes de la 323 (307: R10, G11, X13, X14, V03 · 314: A02, A03 · 323: F01, F02, F04, V03, V06, V07, V09).
+  Con la 338 se suma una sola: la mutación X29 de la 307 ya no encuentra su texto. En la 323, el caso s03 a veces da rojo solo, porque busca «50» en un texto con un
+  identificador al azar (no es de la 338).
 - **Batería de la 337 sobre la 338:** cambian G03, V06 y M27, y es lo esperado: sus datos ponen a mano como «completo» un lugar al que le falta un producto que toca (G2, G7 y mensuales
   con una corrección hacia atrás). Dándoles ese número a G2 y sacando esos mensuales, G03 y V06 dan bien. Por `inv_conteo_guardar` ese «completo» habría quedado a medias.
 - **Vuelta atrás:** el volcado del esquema antes y después de ir y volver es idéntico.

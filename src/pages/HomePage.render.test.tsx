@@ -71,9 +71,9 @@ vi.mock('../shared/api/cash', () => ({
     if (cierresFalla) throw new Error('sin conexión')
     return []
   },
-  getAllCashMovements: async () => [],
   getCashSessions: async () => alertaDias.map((f, i) => ({ id: `s${i}`, status: 'open', session_date: f, cajero_name: null })),
 }))
+vi.mock('../shared/api/movimientosLivianos', () => ({ getMovimientosDeDias: async () => [] }))
 vi.mock('../shared/api/jornadasConVentas', () => ({
   getJornadasConVentas: async () => { if (jornadasFalla) throw new Error('sin conexión'); return [] },
 }))

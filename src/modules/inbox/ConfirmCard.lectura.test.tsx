@@ -14,7 +14,7 @@ vi.mock('../../shared/api/documents', async (orig) => {
   return { ...actual, signedUrl: async () => null, setDocEstado: vi.fn(async () => undefined), insertInboxMovement: vi.fn() }
 })
 vi.mock('../../shared/api/cash', () => ({
-  getSuppliers: vi.fn(), getAllCashMovements: vi.fn(), updateMovementStatus: vi.fn(),
+  getSuppliers: vi.fn(), updateMovementStatus: vi.fn(),
   getOpenCashSession: async () => ({ id: 's1', shift_type: 'PM' }), createCashMovement: m.createCash,
 }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [] }))

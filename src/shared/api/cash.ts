@@ -21,7 +21,7 @@ const isNetErr = (e: unknown) => isOffline() || NETWORK_ERR.test(e instanceof Er
 // Proyección local-first: aplica la cola pendiente sobre las filas leídas
 // (insert pendiente → aparece con _pending; update → se pisa; delete → se quita).
 // Así los ítems encolados se ven en las listas aun tras cerrar y reabrir la app.
-async function applyPendingCash(rows: CashMovement[]): Promise<CashMovement[]> {
+export async function applyPendingCash(rows: CashMovement[]): Promise<CashMovement[]> {
   let ops
   try { ops = await pendingOps() } catch { return rows }
   const cashOps = ops.filter(o => o.table === 'cash_movements')

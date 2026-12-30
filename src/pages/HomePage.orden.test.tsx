@@ -42,7 +42,8 @@ vi.mock('../shared/api/supabase', () => {
     return c()
   } } }
 })
-vi.mock('../shared/api/cash', () => ({ getCierresDia: async () => [], getAllCashMovements: () => leer('caja', []), getCashSessions: async () => [] }))
+vi.mock('../shared/api/cash', () => ({ getCierresDia: async () => [], getCashSessions: async () => [] }))
+vi.mock('../shared/api/movimientosLivianos', () => ({ getMovimientosDeDias: () => leer('caja', []) }))
 vi.mock('../shared/api/jornadasConVentas', () => ({ getJornadasConVentas: async () => [] }))
 vi.mock('../modules/ventas/ventasFuente', () => ({ restarDias: (f: string) => f, ventasDelRango: async () => ({ dias: {}, pm: {} }) }))
 vi.mock('../shared/api/club', () => ({

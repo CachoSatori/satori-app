@@ -38,7 +38,8 @@ vi.mock('../modules/ventas/ventasFuente', async orig => ({ ...(await orig<object
     const dia = (total: number) => ({ fileName: 'pos', uploadedAt: hasta, saloneros: { X: { pax: 8, total, com: 0, beb: 0, iCom: 0, iBeb: 0, iva: 0, serv: 0, promPax: 0, promPlato: 0, promBebida: 0, ratioCB: 0, ratioU: 0, bebPax: 0, prods: [] } } })
     return { pm: {}, dias: Object.fromEntries(Object.entries(H.ventas).filter(([f]) => f >= desde && f <= hasta).map(([f, n]) => [f, dia(n)])) }
   } }))
-vi.mock('../shared/api/cash', () => ({ getCierresDia: async () => { await H.trabada; return [] }, getAllCashMovements: async () => [], getCashSessions: async () => [] }))
+vi.mock('../shared/api/cash', () => ({ getCierresDia: async () => { await H.trabada; return [] }, getCashSessions: async () => [] }))
+vi.mock('../shared/api/movimientosLivianos', () => ({ getMovimientosDeDias: async () => [] }))
 vi.mock('../shared/api/jornadasConVentas', () => ({ getJornadasConVentas: async () => [] }))
 vi.mock('../shared/api/club', () => ({
   asegurarLocalParaRol: async () => {}, localActual: () => 'local-a', getCumpleProximos: async () => ({ activo: false, socios: [] }), getCumplesEnviados: async () => [],

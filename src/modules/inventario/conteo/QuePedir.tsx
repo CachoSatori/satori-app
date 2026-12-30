@@ -86,6 +86,7 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
   const [borrador, setBorrador] = useState<Borrador>(BORRADOR_VACIO)
   const [error, setError] = useState<string | null>(null)
   const [vuelta, setVuelta] = useState(0)
+  const [copiado, setCopiado] = useState<string | null>(null)   // lo último que se copió, para avisar si cambió
   const pedido = leido?.pedido ?? null
 
   // Primera lectura (sin «Hay»): trae los productos y el día; recién ahí se recupera lo que quedó escrito hoy en el aparato.
@@ -103,6 +104,9 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
   // Cada cambio de «Hay» vuelve a pedir la cuenta: la hace la base, una sola (nada se guarda ahí).
   const hayTexto = pedido ? JSON.stringify(hayParaBase(pedido.productos, borrador)) : null
   const hayLeido = leido ? JSON.stringify(leido.hay) : null
+  // Una falla vale solo para el «Hay» con el que falló: si cambia, se borra (al dibujar, para no mostrarla ni una vez de más).
+  const [hayVisto, setHayVisto] = useState(hayTexto)
+  if (hayVisto !== hayTexto) { setHayVisto(hayTexto); setError(null) }
   useEffect(() => {
     if (hayTexto === null || hayTexto === hayLeido) return
     let vivo = true                  // solo vale la última respuesta pedida
@@ -163,10 +167,10 @@ function PedidoProveedor({ local, usuario, proveedor, volver }: { local: string;
       {pedido.deOtro.length > 0 && <p className="cnt-nota">También le comprás, pero casi siempre a otro proveedor: {pedido.deOtro.join(', ')}.</p>}
       {error && <Aviso tipo="error" titulo={error}><button type="button" className="cnt-link" onClick={() => { setError(null); setVuelta(v => v + 1) }}>Volver a calcular</button></Aviso>}
       {falta ? <p className="cnt-nota" role="status" data-testid="qp-falta">{falta}</p>
-        : <Mensaje key={mensajeWhatsapp(pedido, rs)} texto={mensajeWhatsapp(pedido, rs)} />}
+        : <Mensaje key={mensajeWhatsapp(pedido, rs)} texto={mensajeWhatsapp(pedido, rs)} copiado={copiado} alCopiar={setCopiado} />}
       {!falta && nota && <p className="cnt-nota" data-testid="qp-sin-cantidad">{nota}</p>}
       {(Object.keys(borrador.hay).length > 0 || Object.keys(borrador.pedir).length > 0) && (
-        <button type="button" className="cnt-link" onClick={() => { if (window.confirm('¿Borrar lo que escribiste en este pedido?')) { borrarBorrador(clave); setBorrador(BORRADOR_VACIO) } }}>Empezar de nuevo</button>
+        <button type="button" className="cnt-link" onClick={() => { if (window.confirm('¿Borrar lo que escribiste en este pedido?')) { borrarBorrador(clave); setBorrador(BORRADOR_VACIO); setCopiado(null) } }}>Empezar de nuevo</button>
       )}
     </div>
   )
@@ -223,22 +227,23 @@ function Fila({ r, ped, hay, cambiar }: {
   )
 }
 
-function Mensaje({ texto }: { texto: string }) {
+function Mensaje({ texto, copiado, alCopiar }: { texto: string; copiado: string | null; alCopiar: (t: string) => void }) {
   const caja = useRef<HTMLTextAreaElement>(null)
-  const [estado, setEstado] = useState<'copiado' | 'a_mano' | null>(null)
+  const [valor, setValor] = useState(texto)
+  const [aMano, setAMano] = useState(false)
   const copiar = async () => {
-    try { await navigator.clipboard.writeText(caja.current?.value ?? texto); setEstado('copiado') }
-    catch { caja.current?.focus(); caja.current?.select(); setEstado('a_mano') }
+    try { await navigator.clipboard.writeText(valor); alCopiar(valor); setAMano(false) }
+    catch { caja.current?.focus(); caja.current?.select(); setAMano(true) }
   }
   return (
     <section className="qp-mensaje" aria-label="Texto para el proveedor">
       <h3 className="cnt-subtitulo">Texto para el proveedor</h3>
-      <textarea ref={caja} defaultValue={texto} rows={texto.split('\n').length + 1} aria-label="Texto del pedido" onChange={() => setEstado(null)} />
+      <textarea ref={caja} value={valor} rows={texto.split('\n').length + 1} aria-label="Texto del pedido" onChange={e => { setValor(e.target.value); setAMano(false) }} />
       <button type="button" className="cnt-accion primaria" onClick={() => void copiar()}>Copiar para WhatsApp</button>
-      <p className="cnt-nota" role="status">
-        {estado === 'copiado' ? '✓ Copiado. Pegalo en el chat del proveedor: la app no lo manda.'
-          : estado === 'a_mano' ? 'No se pudo copiar solo. El texto quedó seleccionado: mantenelo apretado y tocá «Copiar».'
-            : 'Revisalo antes de copiar. La app no lo manda ni lo guarda.'}
+      <p className="cnt-nota" role="status" data-testid="qp-copia">
+        {aMano ? 'No se pudo copiar solo. El texto quedó seleccionado: mantenelo apretado y tocá «Copiar».'
+          : copiado === null ? 'Revisalo antes de copiar. La app no lo manda ni lo guarda.'
+            : copiado === valor ? '✓ Copiado. Pegalo en el chat del proveedor: la app no lo manda.' : 'El texto cambió: copialo de nuevo.'}
       </p>
     </section>
   )

@@ -252,6 +252,52 @@ describe('nada es obligatorio', () => {
       expect(texto()).toContain('• 15 kg — PRODUCTO A FRESCO'); expect(screen.queryByText(/está tardando/)).toBeNull()
     } finally { vi.useRealTimers() }
   })
+  const avanzar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  const colgada = () => new Promise(() => {})
+  it('tras una falla, cambiar «Hay» borra el error y espera la cuenta nueva; volver al ya calculado, también', async () => {
+    productos = h => [A(h), Z]
+    await abrir(); escribir('Pedir de Producto Z', '3'); escribir('Hay de Producto A', '5')
+    await waitFor(() => expect(texto()).toContain('• 15 kg'), { timeout: 2000 })
+    rpc.mockRejectedValueOnce(new Error('fetch failed')); escribir('Hay de Producto A', '8')
+    expect(await screen.findByText(/^Sin señal/, {}, { timeout: 2000 })).toBeTruthy(); expect(texto()).not.toContain('PRODUCTO A')
+    escribir('Hay de Producto A', '9')
+    expect(screen.queryByText(/^Sin señal/)).toBeNull(); expect(screen.getByTestId('qp-falta').textContent).toBe('Calculando…'); expect(screen.queryByLabelText('Texto del pedido')).toBeNull()
+    await waitFor(() => expect(texto()).toContain('• 11 kg'), { timeout: 2000 })
+    rpc.mockRejectedValueOnce(new Error('fetch failed')); escribir('Hay de Producto A', '8'); await screen.findByText(/^Sin señal/, {}, { timeout: 2000 })
+    escribir('Hay de Producto A', '9'); expect(screen.queryByText(/^Sin señal/)).toBeNull(); expect(texto()).toContain('• 11 kg')
+  })
+  it('el tope de espera se corta al fallar: a los segundos no cambia el motivo', async () => {
+    productos = h => [A(h)]
+    await abrir(); vi.useFakeTimers()
+    try {
+      rpc.mockRejectedValueOnce(new Error('fetch failed')); escribir('Hay de Producto A', '5')
+      await avanzar(1000); expect(screen.getByText(/^Sin señal/)).toBeTruthy()
+      await avanzar(20000); expect(screen.getByText(/^Sin señal/)).toBeTruthy(); expect(screen.queryByText(/está tardando/)).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('el tope de espera arranca de nuevo con cada «Hay»: el del anterior no corta la cuenta nueva', async () => {
+    productos = h => [A(h)]
+    await abrir(); vi.useFakeTimers()
+    try {
+      rpc.mockImplementationOnce(colgada).mockImplementationOnce(colgada)
+      escribir('Hay de Producto A', '5'); await avanzar(5000)
+      escribir('Hay de Producto A', '8'); await avanzar(5000)
+      expect(screen.getByTestId('qp-falta').textContent).toBe('Calculando…'); expect(screen.queryByText(/está tardando/)).toBeNull()
+      await avanzar(4000); expect(screen.getByText(/está tardando/)).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+  it('si el texto cambia después de copiarlo, pide copiarlo de nuevo, sin rojo; sin haber copiado, no', async () => {
+    productos = () => [Z]
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(async () => {}) }, configurable: true })
+    await abrir(); const copia = () => screen.getByTestId('qp-copia'), copiar = () => fireEvent.click(screen.getByRole('button', { name: 'Copiar para WhatsApp' }))
+    escribir('Pedir de Producto Z', '3'); escribir('Pedir de Producto Z', '4'); escribir('Texto del pedido', `${texto()} `)
+    expect(copia().textContent).toContain('Revisalo antes de copiar')
+    copiar(); await waitFor(() => expect(copia().textContent).toContain('✓ Copiado'))
+    escribir('Pedir de Producto Z', '5')
+    expect(copia().textContent).toBe('El texto cambió: copialo de nuevo.'); expect(copia().className).toBe('cnt-nota')
+    copiar(); await waitFor(() => expect(copia().textContent).toContain('✓ Copiado'))
+    escribir('Texto del pedido', `${texto()} Sin hielo.`); expect(copia().textContent).toBe('El texto cambió: copialo de nuevo.')
+  })
   it('«Hay» mal escrito avisa en su renglón y no frena', async () => {
     productos = h => [A(h), Z]
     await abrir(); escribir('Hay de Producto A', '1.500'); escribir('Pedir de Producto Z', '3')
@@ -277,6 +323,13 @@ describe('los avisos hablan de la cantidad con la que se calcularon', () => {
     escribir('Pedir de Producto A', ''); expect(screen.queryByTestId('qp-aviso')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Volver a 5' }))
     expect(screen.getByTestId('qp-aviso').textContent).toMatch(re); expect(fila()).not.toContain('sugerido:'); expect(screen.getByTestId('qp-porque').textContent).not.toContain('que escribiste')
+  })
+  it('al cambiar «Hay» se van los dos avisos del anterior, mientras calcula y si falla', async () => {
+    await con({ pedir: 5, aviso: 'tope_corto', despues: { hasta: '2026-12-15', falta: 4000 }, antes: { hasta: null, falta: 1000 } })
+    expect(screen.getByTestId('qp-aviso')).toBeTruthy(); expect(screen.getByTestId('qp-antes')).toBeTruthy()
+    const sinAvisos = () => { expect(screen.queryByTestId('qp-aviso')).toBeNull(); expect(screen.queryByTestId('qp-antes')).toBeNull() }
+    rpc.mockRejectedValueOnce(new Error('fetch failed')); escribir('Hay de Producto A', '4'); sinAvisos()
+    await screen.findByText(/^Sin señal/, {}, { timeout: 2000 }); sinAvisos()
   })
   it('sugerido 0 y la persona pide igual: no le dice «no hace falta pedir»', async () => {
     await con({ pedir: 0 }); expect(fila()).toContain('no hace falta pedir')

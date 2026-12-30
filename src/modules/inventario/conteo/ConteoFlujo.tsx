@@ -10,7 +10,7 @@
 // señal, el envío sale y lo que el servidor devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
@@ -82,6 +82,9 @@ function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
   }
   return { catalogo: null, deGuardado: false, error: r.error }
 }
+
+/** 339: sin tocar un lugar abierto este rato (ms), ya no es la misma cuenta: el próximo toque mira si empezó otro conteo. */
+const LUGAR_QUIETO_MS = 60 * 60_000
 
 export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const [area, setArea] = useState<Area | null>(fuente.areas.length === 1 ? fuente.areas[0] : null)
@@ -276,7 +279,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       ...cola.filter(i => i.estado !== 'rechazado' && i.envio.reconteo && 'pedido' in i.envio.reconteo && i.envio.reconteo.pedido === id).map(i => respuestasDe(i.envio))]
     return porRecontar(l, new Set(suyos.flat().map(r => r.producto_id)))
   }
+  /** 339: último toque dentro del lugar abierto. */
+  const ultimoToque = useRef(0)
   const abrirLugar = (l: LugarConteo | null, producto: string | null = null, r: Recontar | null = null) => {
+    ultimoToque.current = Date.now()
     const falta = l && !r ? faltaRecontar(l) : null
     setRecontar(r ?? (falta ? { pedido: l!.envio!.pedido!.id, productos: falta } : null))
     setAbrirEn(producto); setLugarId(l?.id ?? null)
@@ -292,6 +298,22 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     window.clearTimeout(tarde)
     if (tardo) setSinComprobar(true)
     setPorAbrir(p => (p && p.id === id ? { ...p, listo: true } : p))
+  }
+  /**
+   * 339: el lugar quedó abierto desde otro conteo y la app no se refrescó. Lo que se tecleara iría a la fecha vieja y habría que teclearlo otra vez:
+   * el primer toque no entra, pasa la pantalla al conteo de hoy. Nada se copia de un conteo al otro: lo de antes queda en su fecha y se avisa en Lugares.
+   * Contando de corrido no cambia (pasar la medianoche tecleando). Un reconteo pedido es de su fecha: no se toca.
+   */
+  const pasarAlDeHoy = (e: MouseEvent): boolean => {
+    if (!catalogo || !lugar || recontar) return false
+    const quieto = Date.now() - ultimoToque.current > LUGAR_QUIETO_MS
+    ultimoToque.current = Date.now()
+    const hoy = quieto ? leerCatalogo(fuente.modo, catalogo.local, catalogo.area) : null
+    if (!hoy || hoy.fecha_conteo <= catalogo.fecha_conteo) return false
+    e.preventDefault(); e.stopPropagation()
+    aplicar({ catalogo: hoy, deGuardado: true, error: null })
+    void cargar(catalogo.area, true)      // con señal, manda lo que diga la base
+    return true
   }
   const sePuedeEntrar = (l: LugarConteo) => !!catalogo?.abierta && l.productos.length > 0 && faltaRecontar(l)?.length !== 0 && !(l.envio?.aprobado && !l.envio.reconteo)
     && (areaCerrada ? !!l.envio?.reconteo : !trabada || reabierto(l))
@@ -468,7 +490,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const mandarCorreo = async (id: string) => { if (fuente.cierre) { await fuente.cierre.correo(id); await leerCierre() } }
 
   return (
-    <div className="cnt est" {...toquesPantalla}>
+    <div className="cnt est" {...toquesPantalla} onClickCapture={e => { if (!pasarAlDeHoy(e)) toquesPantalla.onClickCapture(e) }}>
       {(pendientes.length > 0 || rechazados.length > 0 || porConfirmar.length > 0 || descartes.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
           {descartes.map(d => (

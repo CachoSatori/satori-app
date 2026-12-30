@@ -89,6 +89,17 @@ describe('la lista guardada, sin señal', () => {
     g('A', '2027-01-11', 5, 'b'); guardarBorrador('aparato', 'l', 'A', '2027-01-04', { ...b(3, 'a'), valores: { p: num(3), q: num(4) } }); traerBorradoresAdelantados('aparato', cat())
     expect(leerBorrador('aparato', 'l', 'A', '2027-01-04')?.valores).toMatchObject({ p: { cantidad: 5 }, q: { cantidad: 4 } }); expect(leerBorrador('aparato', 'l', 'A', '2027-01-11')).toBeNull()      // vale lo último que se tecleó
   })
+  it('reloj adelantado, al volver la señal: gana lo último tecleado, un reconteo no se mezcla con el lugar, y si no se pudo guardar no se borra', () => {
+    const de = (valores: Record<string, ReturnType<typeof num>>, actualizado: string) => ({ empleado_id: 'e', valores, actualizado, v: 2 as const }), HOY = '2027-01-04', TARDE = '2027-01-11', rec = claveRecontar('A', 'r')
+    guardarBorrador('aparato', 'l', 'A', TARDE, de({ p: num(5), q: num(6) }, 'a')); guardarBorrador('aparato', 'l', 'A', HOY, de({ p: num(3) }, 'b')); guardarBorrador('aparato', 'l', rec, TARDE, de({ p: num(9) }, 'c'))
+    guardarBorrador('aparato', 'otro', 'A', TARDE, de({ p: num(1) }, 'a')); guardarBorrador('sesion', 'l', 'A', TARDE, de({ p: num(2) }, 'a'))
+    const lleno = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('lleno') }); traerBorradoresAdelantados('aparato', cat()); lleno.mockRestore()
+    expect(leerBorrador('aparato', 'l', 'A', TARDE)?.valores).toMatchObject({ p: { cantidad: 5 }, q: { cantidad: 6 } }); expect(leerBorrador('aparato', 'l', rec, TARDE)).not.toBeNull()      // memoria llena: sigue donde estaba
+    traerBorradoresAdelantados('aparato', cat())
+    expect(leerBorrador('aparato', 'l', 'A', HOY)?.valores).toMatchObject({ p: { cantidad: 3 }, q: { cantidad: 6 } }); expect(leerBorrador('aparato', 'l', rec, HOY)?.valores.p.cantidad).toBe(9)
+    expect(leerBorrador('aparato', 'l', 'A', TARDE)).toBeNull(); expect(leerBorrador('aparato', 'l', rec, TARDE)).toBeNull()
+    expect(leerBorrador('aparato', 'otro', 'A', TARDE)).not.toBeNull(); expect(leerBorrador('sesion', 'l', 'A', TARDE)).not.toBeNull()      // ni otro local ni la sesión
+  })
   it('guardar y leer no cambia nada, y la marca no se cree de lo guardado', () => {
     vi.setSystemTime(new Date('2027-01-04T14:00:00Z')); guardarCatalogo('aparato', cat()); expect(leerCatalogo('aparato', 'l', 'cocina')).toEqual(cat())
     guardarCatalogo('aparato', { ...cat(), no_tocan: undefined }); expect(sinResponder(leerCatalogo('aparato', 'l', 'cocina')!.lugares[0], {})).toHaveLength(4)

@@ -1314,8 +1314,7 @@
       "nombre": "conteo_frecuencia_cierre",
       "bloque": "operacion4",
       "rama": "claude/conteo-frecuencia-cierre",
-      "estado": "reservada",
-      "destino": "Qué se cuenta y cada cuánto, parte 3: guardar, anclas, cierre y correo con la regla. Todavía sin .sql."
+      "destino": "Qué se cuenta y cada cuánto, parte 3: guardar, anclas, cierre y correo con la regla. Reemplaza con guarda md5 _inv_conteo_guardar (302), _inv_anclas (249), _inv_cierre_resumen (307) y, solo su cuenta, _inv_reconteo_tapar (323); internas nuevas _inv_envios_incompletos, _inv_lugar_no_tocan y _inv_lugar_no_toca, sin permiso para la app. Sin filas de frecuencia, contestan exactamente lo mismo. Lo que no tocaba no falta ni frena el ancla; un lugar sin productos sigue frenando. No escribe datos; sin cash_movements (I5) ni sagrados; sin pg_net ni cron. La Edge conteo-cierre-email cambia el texto del correo, en cualquier orden. Va después de la 323 y la 337. PR en borrador con firma."
     },
     "339": {
       "nombre": "conteo_frecuencia_dudas",

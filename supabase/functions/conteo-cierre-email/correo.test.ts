@@ -1,11 +1,12 @@
 // Correo del cierre del conteo (mig 307): contenido, escapado, una sola vez y falla visible. Sin red. Datos ficticios.
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { asunto, html, type Cierre, type LugarCierre } from './correo.ts'
 import { verificarCorreo } from './correo-estandar.verificar.ts'
 import { copiasDe, destinatarioDe, remitenteDe } from './destinatario.ts'
 import { pedidoResend } from './resend.ts'
 import { procesar, type Deps } from './proceso.ts'
-import { ejemploAMedias, ejemploCompleto } from './correo.ejemplo.ts'
+import { ejemploAMedias, ejemploCompleto, ejemploLunes } from './correo.ejemplo.ts'
 
 const ID = '00000000-0000-4000-8000-000000000307'
 const PIE = { pie: 'Satori, Conteo de Cocina' }
@@ -61,6 +62,29 @@ describe('contenido', () => {
   })
   it('el mismo cierre arma siempre el mismo correo (la clave de Resend lo exige)', () => {
     expect(html(ejemploAMedias)).toBe(html(structuredClone(ejemploAMedias)))
+  })
+})
+
+describe('qué se cuenta y cada cuánto (mig 338)', () => {
+  it('un cierre guardado antes de la 338 arma, letra por letra, el mismo correo (un reintento no puede cambiar)', () => {
+    const h = (c: Cierre) => createHash('sha256').update(html(c)).digest('hex').slice(0, 16)
+    expect([h(ejemploCompleto), h(ejemploAMedias)]).toEqual(['f69ce426ca14b515', '3621757284473cd7'])
+  })
+  it('un lunes: 66 de 66, y aparte lo que no tocaba, cuándo toca y lo que no se cuenta', () => {
+    const t = verificarCorreo(html(ejemploLunes), PIE)
+    for (const x of ['Conteo cerrado completo', '66 de 66', '118 productos se cuentan una vez al mes y en este conteo no tocaban: tocan el 1 de febrero de 2027.',
+      '67 productos no se cuentan: se gastan al comprar.', 'Lugar sin nada para contar en este conteo: Empaques ficticios.', 'Nada: están todos los productos que tocaba contar.']) expect(t).toContain(x)
+    expect(t).not.toContain('sin número')
+  })
+  it('de a uno, en singular; sin fecha no la inventa; los lugares van escapados', () => {
+    const t = html({ ...ejemploLunes, resumen: { ...ejemploLunes.resumen, no_tocaban: 1, proximo_mensual: undefined, no_se_cuentan: 1, lugares_no_tocan: ['A <b>', 'B'] } })
+    for (const x of ['1 producto se cuenta una vez al mes y en este conteo no tocaba.', '1 producto no se cuenta: se gasta al comprar.', 'Lugares sin nada para contar en este conteo: A &lt;b&gt;, B.']) expect(t).toContain(x)
+  })
+  it('«no está acá» de algo que no tocaba no es un pendiente; lo que sí tocaba y faltó se sigue diciendo', () => {
+    const r = { ...ejemploLunes.resumen, total: 3, contados: 1, lugares: [{ ...ejemploLunes.resumen.lugares[0], estado: 'reconteo', total: 3, contados: 1, faltan: ['Queso ficticio'],
+      salen: [{ nombre: 'Harina ficticia', no_tocaba: true }, { nombre: 'Salsa ficticia' }] }] }
+    const t = html({ ...ejemploLunes, tipo: 'a_medias', resumen: r })
+    expect(t).toContain('2 productos sin número'); expect(t).toContain('Queso ficticio'); expect(t).toContain('Salsa ficticia (dijeron que no está acá)'); expect(t).not.toContain('Harina ficticia')
   })
 })
 

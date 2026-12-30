@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **Cierre del conteo** (mig 338): lo que ese día no se cuenta («Se cuenta») no falta ni frena, y el correo lo dice aparte (6.16, Tarea 5 bis). Sin pantallas nuevas: la tablet sigue pidiendo todo. Verificada contra la rama `claude/conteo-frecuencia-cierre` (29/12/2026); `verificado_en_commit` = `15d87808` + este PR (en borrador, con firma).
 > Fila de Inventario, «🗂 Ver conteos» → **«Stock»** y **«Consumo»** usan «Se cuenta» (mig 337; 6.16, Tareas 7, 7 bis y 7 ter). La tablet sigue pidiendo todo. Verificada contra la rama `claude/conteo-frecuencia-calculos` (29/12/2026); `verificado_en_commit` = `69d60bc7` + este PR (en borrador, con firma).
 > Fila de Inventario, «🧮 Líneas y costos» → «Productos»: columna **«Se cuenta»** (mig 332; cambian owner y contador, el manager la ve; 6.16, Tarea 1 octies). La usan el stock y el consumo desde la 337. Verificada contra la rama `claude/conteo-frecuencia` (29/12/2026); `verificado_en_commit` = `fd35457f` + este PR (en borrador, con firma).
 > **Reconteo a ciegas** (mig 323; PR en borrador con firma): «↺ Volver a contar» en Satori Conteo abre solo lo pedido, sin el número anterior (6.16, Tareas 4 y 5 bis); «Pedir reconteo» elige productos y «Reconteos» muestra antes → después (6.16, Tarea 6). Verificada contra la rama `claude/reconteo-a-ciegas` (27/12/2026); `verificado_en_commit` = `6622b684`.

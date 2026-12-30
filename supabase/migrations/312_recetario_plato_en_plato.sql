@@ -17,9 +17,9 @@
 --     porciones, mayor que cero y hasta 100. El componente tiene que decir cuántas porciones rinde.
 --   · publicar un combo: cada plato que lleva tiene que seguir rindiendo en porciones. Un componente sin publicar NO frena: el
 --     combo queda «incompleto» en Salud y en el costo, nunca con un número final.
---   · alérgenos: acá NO hay regla propia. La única definición es la de la 311 (_recetario_alergenos_faltan), que baja por
---     `subreceta_id` y por eso ya incluye los platos: declarar los del combo exige que todo lo que lleva esté publicado y confirmado.
---     Orden fijo: 308, 309, 310, 311, 312. Sin la 311 se avisa y se sigue: cuando entre, cubre también los combos.
+--   · alérgenos: acá NO hay regla propia. La única definición es la de la 311 (_recetario_alergenos_estado), que baja por
+--     `subreceta_id` y por eso ya incluye los platos: lo que se conoce de cada plato se muestra también en el combo que lo lleva.
+--     Nada se declara ni se confirma. Orden fijo: 308, 309, 310, 311, 312. Sin la 311 se avisa y se sigue: cuando entre, cubre también los combos.
 --   · publicar un plato que otro lleva: tiene que rendir en porciones. Un plato que está dentro de otro, o que lleva otro, no
 --     cambia de tipo. Cuenta lo VIVO (_recetario_version_viva): borradores, la versión que vale hoy y la que empieza después. Si ya
 --     salió del combo, queda libre.
@@ -37,7 +37,7 @@
 -- número mayor (R16) y la prueba src/shared/api/recetarioCombos.contrato312.test.ts la rechaza en el Gate si no trae las dos reglas.
 -- Si está pero no es la esperada, se para.
 -- A propósito NO se tocan recetario_insumo_guardar, recetario_importar_lote, recetario_version_publicar ni
--- _recetario_alergenos_derivados (los cambia la 311): por eso las reglas de publicar van en un disparador.
+-- _recetario_alergenos_derivados: por eso las reglas de publicar van en un disparador.
 -- El importador de Drive sigue dejando afuera la línea que nombra otro plato: la resuelve una persona en la ficha.
 --
 -- No escribe datos. No toca Caja (cash_movements, I5), sagrados, permisos ni stock. Sin pg_net. No carga ningún combo.
@@ -70,8 +70,8 @@ begin
   elsif (select md5(p.prosrc) from pg_proc p where p.oid = to_regprocedure('public.inv_receta_costos(text,date,uuid)')) <> '4a94f6990b60bc85584f9a25cadbde80' then
     raise exception '312: inv_receta_costos no es la de la 309: se para sin tocar nada';
   end if;
-  if to_regprocedure('public._recetario_alergenos_faltan(uuid[],uuid[],text)') is null then
-    raise notice '312: no está la 311 (alérgenos sin confirmar): se sigue. Los de un combo se confirman recién con ella';
+  if to_regprocedure('public._recetario_alergenos_estado()') is null then
+    raise notice '312: no está la 311 (alérgenos conocidos): se sigue. Los de un combo se muestran recién con ella';
   end if;
   if to_regprocedure('public._recetario_plato_porciones(uuid,text)') is not null then
     raise exception '312: lo de la 312 ya existe: se para sin tocar nada';

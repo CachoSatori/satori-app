@@ -1,14 +1,34 @@
 import { useState } from 'react'
 import type { DiasMap, ProductMap, Comp } from '../../shared/types/ventas'
-import { aggSalonero, allSaloneros, datesInRange, allDates } from './ventasUtils'
+import { allSaloneros } from './ventasUtils'
 import { todayCR } from '../../shared/utils'
 import { estadoCompetencia, progresoCompetencia } from './rangosPorDefecto'
+import {
+  calificar, minimosDe, rankingCompetencia, resultadoCompetencia, textoFalta, textoMinimos, textoNoCalifica,
+  textoPuntos, textoUnidades, tieneMinimos, ventasDesdeElInicio,
+  type FilaCompetencia,
+} from './competenciaCalificacion'
 import { saveComp, deleteComp } from '../../shared/api/ventas'
 import { puedeEditarCompetencias } from '../../shared/permisosCompetencias'
 import { alEscribir, errorDeNumeros, leerCuadro, valorInput } from '../../shared/cuadrosNumericos'
 
 // Puntos del formulario: '' vacío, NaN ilegible («0-450», «5-»). Se guardan como número (Comp no cambia). R35.
-type FormComp = Omit<Comp, 'id' | 'prods'> & { prods: { name: string; pts: number | '' }[] }
+// Los mínimos son opcionales: '' = sin mínimo, y entonces no se guarda el campo.
+type FormComp = Omit<Comp, 'id' | 'prods' | 'minPuntos' | 'minUnidades' | 'nombreUnidad'> & {
+  prods: { name: string; pts: number | '' }[]
+  minPuntos: number | ''; minUnidades: number | ''; nombreUnidad: string
+}
+
+/** Del formulario a lo que se guarda: sin mínimos, el JSON queda igual que antes de que existieran. */
+function compDelForm({ minPuntos, minUnidades, nombreUnidad, prods, ...resto }: FormComp, id: string): Comp {
+  const conMinimo = minPuntos !== '' || minUnidades !== ''
+  return {
+    ...resto, id, prods: prods.map(p => ({ name: p.name, pts: Number(p.pts) })),
+    ...(minPuntos   !== '' ? { minPuntos }   : {}),
+    ...(minUnidades !== '' ? { minUnidades } : {}),
+    ...(conMinimo && nombreUnidad.trim() ? { nombreUnidad: nombreUnidad.trim() } : {}),
+  }
+}
 
 interface Props {
   dias:  DiasMap
@@ -38,19 +58,26 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
     premio: '',
     prods:  [{ name: '', pts: 1 }],
     parts:  [...sals],
+    minPuntos: '', minUnidades: '', nombreUnidad: '',
   })
   const [form, setForm] = useState(emptyComp())
 
   // Antes `Number(x) || 1` guardaba 1 punto con texto ilegible («0-450», «5-»), con «0» o con el cuadro vacío, sin aviso.
-  const avisoPts = errorDeNumeros(form.prods.map((p, i) => ({
-    nombre: `Puntos · ${p.name.trim() || `producto ${i + 1}`}`, valor: p.pts, entero: true, min: 1, ejemplo: '2',
-  })))
+  // Los mínimos, igual que los puntos (enteros de 1 en adelante), pero vacío vale: es «sin mínimo».
+  const avisoPts = errorDeNumeros([
+    { nombre: 'Mínimo de puntos', valor: form.minPuntos, entero: true, min: 1, vacioVale: true, ejemplo: '30' },
+    { nombre: 'Mínimo de productos vendidos', valor: form.minUnidades, entero: true, min: 1, vacioVale: true, ejemplo: '3' },
+    ...form.prods.map((p, i) => ({
+      nombre: `Puntos · ${p.name.trim() || `producto ${i + 1}`}`, valor: p.pts, entero: true, min: 1, ejemplo: '2',
+    })),
+  ])
+  const borrador = compDelForm(form, '')
 
   const handleSaveComp = async () => {
     if (!puedeEditar || !form.nombre.trim() || avisoPts) return
     setSaving(true)
     try {
-      await saveComp({ ...form, prods: form.prods.map(p => ({ name: p.name, pts: Number(p.pts) })), id: String(Date.now()) }, role)
+      await saveComp(compDelForm(form, String(Date.now())), role)
       setForm(emptyComp())
       setTab('active')
       onRefresh()
@@ -67,19 +94,6 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
   }
 
   const getStatus = (c: Comp): 'active' | 'upcoming' | 'ended' => estadoCompetencia(c, todayISO())
-
-  const getRanking = (c: Comp) => {
-    const dates = datesInRange(allDates(dias), c.inicio, c.fin)
-    return [...c.parts].map(sal => {
-      const agg = aggSalonero(sal, dates, dias, pm)
-      let pts = 0
-      for (const p of c.prods) {
-        const q = agg.prods[p.name.toUpperCase()]?.q ?? 0
-        pts += q * p.pts
-      }
-      return { sal, pts, days: agg.days }
-    }).sort((a, b) => b.pts - a.pts)
-  }
 
   const [expandedComp, setExpandedComp] = useState<string | null>(null)
 
@@ -110,7 +124,10 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
             })
             .map(c => {
               const status  = getStatus(c)
-              const ranking = expandedComp === c.id ? getRanking(c) : []
+              const minimos = minimosDe(c)
+              const conMinimos = tieneMinimos(minimos)
+              const terminada = status === 'ended'
+              const ranking = expandedComp === c.id || (conMinimos && terminada) ? rankingCompetencia(c, dias, pm) : []
               const { total, elapsed } = progresoCompetencia(c, todayISO())
 
               return (
@@ -152,6 +169,10 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                     ))}
                   </div>
 
+                  {conMinimos && (
+                    <div className="vt-comp-minimos">Para calificar: {textoMinimos(c, minimos)}</div>
+                  )}
+
                   {/* Progress bar */}
                   <div className="vt-progress-track">
                     <div className="vt-progress-fill" style={{ width: `${elapsed/total*100}%`, background: 'var(--vt-gold)' }} />
@@ -159,6 +180,8 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                   <div style={{ fontSize: '0.7rem', color: 'var(--c-gris)', marginTop: '0.25rem' }}>
                     {elapsed} / {total} días
                   </div>
+
+                  {conMinimos && terminada && <ResultadoFinal comp={c} filas={ranking} completas={ventasDesdeElInicio(c, dias)} />}
 
                   {/* Ranking */}
                   {expandedComp === c.id && (
@@ -168,7 +191,14 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                           <span className="vt-comp-rank-num" style={{
                             color: i === 0 ? '#f4d03f' : i === 1 ? 'var(--c-gris-claro)' : i === 2 ? '#cd7f32' : 'var(--c-gris)',
                           }}>{i + 1}</span>
-                          <span style={{ flex: 1, fontWeight: i < 3 ? 700 : 400 }}>{r.sal}</span>
+                          {conMinimos && status !== 'upcoming' ? (
+                            <span style={{ flex: 1, minWidth: 0 }}>
+                              <span style={{ fontWeight: i < 3 ? 700 : 400 }}>{r.sal}</span>
+                              <EstadoFila fila={r} comp={c} terminada={terminada} />
+                            </span>
+                          ) : (
+                            <span style={{ flex: 1, fontWeight: i < 3 ? 700 : 400 }}>{r.sal}</span>
+                          )}
                           <span style={{ color: 'var(--c-oro-texto)', fontWeight: 700 }}>{r.pts} pts</span>
                         </div>
                       ))}
@@ -214,6 +244,29 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
                 onChange={e => setForm(p => ({ ...p, premio: e.target.value }))}
                 placeholder="ej: Cena para dos, bono ₡25,000..." />
             </div>
+            <div className="tips-field">
+              <div className="tips-field-label">Mínimo de puntos (opcional)</div>
+              <input type="number" className="tips-input-dark" aria-label="Mínimo de puntos" placeholder="sin mínimo"
+                value={valorInput(form.minPuntos)} min={1}
+                {...alEscribir(el => { const minPuntos = leerCuadro(el); setForm(p => ({ ...p, minPuntos })) })} />
+            </div>
+            <div className="tips-field">
+              <div className="tips-field-label">Mínimo de productos vendidos (opcional)</div>
+              <input type="number" className="tips-input-dark" aria-label="Mínimo de productos vendidos" placeholder="sin mínimo"
+                value={valorInput(form.minUnidades)} min={1}
+                {...alEscribir(el => { const minUnidades = leerCuadro(el); setForm(p => ({ ...p, minUnidades })) })} />
+            </div>
+            <div className="tips-field">
+              <div className="tips-field-label">Cómo se llama lo que se vende (opcional)</div>
+              <input className="tips-input-dark" aria-label="Cómo se llama lo que se vende" value={form.nombreUnidad} maxLength={30}
+                onChange={e => setForm(p => ({ ...p, nombreUnidad: e.target.value }))}
+                placeholder="en singular, ej: sake" />
+            </div>
+          </div>
+          <div className="vt-comp-minimos">
+            {!avisoPts && tieneMinimos(minimosDe(borrador))
+              ? <>El equipo va a leer: «Para calificar: {textoMinimos(borrador)}». Gana quien tenga más puntos entre los que califican.</>
+              : 'Con un mínimo, solo gana quien llega. En productos vendidos se suman todos los que participan: un shot cuenta 1, igual que una botella.'}
           </div>
 
           {/* Productos con puntos */}
@@ -264,6 +317,43 @@ export default function VentasCompetencias({ dias, pm, comps, onRefresh, role }:
             {saving ? 'Guardando…' : '✓ Crear competencia'}
           </button>
         </div>
+      )}
+    </div>
+  )
+}
+
+/** Unidades y si califica, pegado al nombre. */
+function EstadoFila({ fila, comp, terminada }: { fila: FilaCompetencia; comp: Comp; terminada: boolean }) {
+  const cal = calificar(fila, minimosDe(comp))
+  return (
+    <>
+      <span className={`vt-comp-estado ${cal.califica ? 'si' : ''}`}>
+        {cal.califica ? (terminada ? '✓ calificó' : '✓ califica') : textoNoCalifica(terminada)}
+      </span>
+      <span className="vt-comp-detalle">
+        {textoUnidades(fila.uds, comp)}{cal.califica ? '' : ` · le ${textoFalta(cal, comp, terminada)}`}
+      </span>
+    </>
+  )
+}
+
+/** Terminada y con mínimos: ganador, empate (define gerencia) o nadie. */
+function ResultadoFinal({ comp, filas, completas }: { comp: Comp; filas: FilaCompetencia[]; completas: boolean }) {
+  if (!completas) {
+    return <div className="vt-comp-resultado" role="status">Todavía no están leídas las ventas de toda la competencia: el resultado sale cuando lleguen.</div>
+  }
+  const r = resultadoCompetencia(filas, minimosDe(comp))
+  if (!r) return null
+  const vendio = (f: FilaCompetencia) => `${textoPuntos(f.pts)} y ${textoUnidades(f.uds, comp)}`
+  return (
+    <div className="vt-comp-resultado" role="status">
+      {r.tipo === 'nadie' && <strong>Nadie calificó: no hay premio</strong>}
+      {r.tipo === 'ganador' && <><strong>Ganó {r.fila.sal}</strong> · {vendio(r.fila)}</>}
+      {r.tipo === 'empate' && (
+        <>
+          <strong>Empate</strong> · lo define gerencia
+          {r.filas.map(f => <div key={f.sal}>{f.sal}: {vendio(f)}</div>)}
+        </>
       )}
     </div>
   )

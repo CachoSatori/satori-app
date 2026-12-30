@@ -84,7 +84,7 @@ describe('Recetario → Fichas', () => {
     render(<FichasVista rol="owner" />)
     await screen.findByTestId('cnt-total')
     const ver = (id: string) => { fireEvent.click(screen.getByTestId(`ficha-${id}`)); return screen.getByTestId('alergenos').textContent }
-    expect(ver('a')).toBe('Lleva: soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
+    expect(ver('a')).toBe('Lleva: soja.Los textos nombran: sésamo.Puede faltar alguno: consultar con cocina.')
     expect(ver('t')).toBe('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
     expect(ver('p')).toBe('Ante una alergia, consultar con cocina.')
     H.entrada = base

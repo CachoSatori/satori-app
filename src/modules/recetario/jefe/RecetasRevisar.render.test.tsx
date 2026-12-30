@@ -41,7 +41,7 @@ async function abrirFicha(u: ReturnType<typeof userEvent.setup>, nombre: RegExp)
 }
 
 describe('alérgenos (mig 311)', () => {
-  it('la ficha muestra los conocidos, sin abrir nada, y pide anotar el que falte; sin leer, solo eso', async () => {
+  it('la ficha muestra los conocidos, sin abrir nada, y pide anotar el que falte; sin leer, manda a cocina', async () => {
     const fu = fuenteFalsa(), leer = fu.leer.getMockImplementation()!
     fu.leer.mockImplementation(async (...a: Parameters<typeof leer>) => {
       const r = await leer(...a)
@@ -51,10 +51,10 @@ describe('alérgenos (mig 311)', () => {
     render(<RecetasRevisar fuente={fu} area="cocina" onSalir={() => {}} />)
     await abrirFicha(u, /Plato B/)
     const x = screen.getByTestId('alergenos')
-    expect(x.textContent).toBe('Lleva: soja.Los textos nombran: sésamo.Si falta algún alérgeno, anotalo.')
+    expect(x.textContent).toBe('Lleva: soja.Los textos nombran: sésamo.Puede faltar alguno: si sabés de otro, anotalo. Si dudás, consultá con cocina.')
     expect(x.closest('details')).toBeNull()
     await u.click(screen.getByText('‹ Recetas')); await abrirFicha(u, /Plato A/)
-    expect(screen.getByTestId('alergenos').textContent).toBe('Si falta algún alérgeno, anotalo.')
+    expect(screen.getByTestId('alergenos').textContent).toBe('Ante una alergia, consultar con cocina.')
   })
 })
 

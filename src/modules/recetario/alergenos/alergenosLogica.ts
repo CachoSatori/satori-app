@@ -7,8 +7,10 @@ export const ALERGENOS = [
   ['frutos_de_cascara', 'Frutos de cáscara'], ['apio', 'Apio'], ['mostaza', 'Mostaza'], ['sesamo', 'Sésamo'], ['sulfitos', 'Sulfitos'], ['altramuces', 'Altramuces'], ['moluscos', 'Moluscos'],
 ] as const
 export const CONSULTAR = 'Ante una alergia, consultar con cocina.'
-/** En la tablet del jefe: cocina es él. */
-export const ANOTAR = 'Si falta algún alérgeno, anotalo.'
+/** Con algún alérgeno conocido (dueño, 24-dic): la lista nunca se lee como completa, porque a otro ingrediente le puede faltar el dato. */
+export const PUEDE_FALTAR = 'Puede faltar alguno: consultar con cocina.'
+/** En la tablet del jefe, de Cocina o de Barra. */
+export const ANOTAR = 'Puede faltar alguno: si sabés de otro, anotalo. Si dudás, consultá con cocina.'
 
 const orden = (a: string) => { const i = ALERGENOS.findIndex(([id]) => id === a); return i < 0 ? 99 : i }
 export const nombreAlergeno = (a: string) => ALERGENOS.find(([id]) => id === a)?.[1] ?? a
@@ -60,10 +62,11 @@ export function parsearDelJefe(d: unknown): Map<string, Conocidos> {
   }))
 }
 
-/** Los renglones que se muestran siempre, en todas las pantallas. null = cargando o no se pudo leer: solo el pie. */
-export function renglones(x: Conocidos | null | undefined, pie = CONSULTAR): string[] {
-  if (!x) return [pie]
-  return [x.lleva ? `Lleva: ${listaTexto(x.lleva)}.` : 'Todavía no hay alérgenos cargados.', ...(x.nombran ? [`Los textos nombran: ${listaTexto(x.nombran)}.`] : []), pie]
+/** Los renglones que se muestran siempre, en todas las pantallas. null = cargando o no se pudo leer: solo «consultar con cocina», también en la tablet. */
+export function renglones(x: Conocidos | null | undefined, pie?: string): string[] {
+  if (!x) return [CONSULTAR]
+  return [x.lleva ? `Lleva: ${listaTexto(x.lleva)}.` : 'Todavía no hay alérgenos cargados.', ...(x.nombran ? [`Los textos nombran: ${listaTexto(x.nombran)}.`] : []),
+    pie ?? (x.lleva ? PUEDE_FALTAR : CONSULTAR)]
 }
 
 const plano = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()

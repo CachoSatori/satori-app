@@ -23,7 +23,7 @@ describe('Recetario → Alérgenos', () => {
   it('cada fila muestra lo conocido y el aviso, también sin nada cargado', async () => {
     render(<AlergenosVista />)
     expect((await screen.findByTestId('alg-a')).textContent).toContain('Todavía no hay alérgenos cargados.Ante una alergia, consultar con cocina.')
-    expect(screen.getByTestId('alg-b').textContent).toContain('Lleva: maní, soja.Los textos nombran: sésamo.Ante una alergia, consultar con cocina.')
+    expect(screen.getByTestId('alg-b').textContent).toContain('Lleva: maní, soja.Los textos nombran: sésamo.Puede faltar alguno: consultar con cocina.')
     expect(screen.queryByTestId('alg-r')).toBeNull()
   })
   it('suma los marcados; sin marcar nada no hay qué guardar', async () => {

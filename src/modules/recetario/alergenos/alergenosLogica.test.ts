@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { ALERGENOS, ANOTAR, CONSULTAR, parsearDelJefe, filtrarItems, parsearAlergenos, renglones } from './alergenosLogica'
+import { ALERGENOS, ANOTAR, CONSULTAR, PUEDE_FALTAR, parsearDelJefe, filtrarItems, parsearAlergenos, renglones } from './alergenosLogica'
 
 const item = (id: string, mas: object = {}) => ({ tipo: 'ficha', id, nombre: `Plato ${id}`, publicada: true, recetas: null, lleva: null, nombran: null, sumados: null, huella: 'h', ...mas })
 // Afirmar que algo no tiene alérgenos: decisión del dueño del 23-dic, no existe en la app ni en lo que se le dice al personal.
@@ -15,14 +15,18 @@ const afirma = (t: string) => /al[eé]rgen|allergen|ninguno/i.test(t) && (AFIRMA
 
 describe('alérgenos · nunca se afirma que algo no tiene', () => {
   it('siempre va el aviso; sin nada conocido (null o lista vacía) dice que no hay nada cargado', () => {
-    for (const x of [null, undefined, { lleva: null, nombran: null }, { lleva: ['soja'], nombran: null }, { lleva: null, nombran: ['mani'] }]) expect(renglones(x).at(-1)).toBe(CONSULTAR)
-    expect(renglones({ lleva: ['soja', 'gluten'], nombran: ['sesamo'] })).toEqual(['Lleva: gluten, soja.', 'Los textos nombran: sésamo.', CONSULTAR])
+    for (const x of [null, undefined, { lleva: null, nombran: null }, { lleva: null, nombran: ['mani'] }]) expect(renglones(x).at(-1)).toBe(CONSULTAR)
+    // con algo conocido, la lista nunca queda sola: siempre dice que puede faltar alguno y manda a cocina
+    for (const x of [{ lleva: ['soja'], nombran: null }, { lleva: ['soja'], nombran: ['mani'] }]) for (const pie of [undefined, ANOTAR]) {
+      expect(renglones(x, pie).at(-1)).toMatch(/^Puede faltar alguno: .*cocina\.$/)
+    }
+    expect(renglones({ lleva: ['soja', 'gluten'], nombran: ['sesamo'] })).toEqual(['Lleva: gluten, soja.', 'Los textos nombran: sésamo.', PUEDE_FALTAR])
     const vacio = parsearAlergenos({ items: [item('a', { lleva: [], nombran: [] })] })!.items[0]
     expect(renglones(vacio)).toEqual(['Todavía no hay alérgenos cargados.', CONSULTAR])
   })
-  it('cargando o sin leer: solo el pie, nunca «todavía no hay»; en la tablet, el suyo', () => {
+  it('cargando o sin leer: solo «consultar con cocina», nunca «todavía no hay»; en la tablet también', () => {
     expect(renglones(null)).toEqual([CONSULTAR])
-    expect(renglones(undefined, ANOTAR)).toEqual([ANOTAR])
+    expect(renglones(undefined, ANOTAR)).toEqual([CONSULTAR])
     expect(renglones({ lleva: ['soja'], nombran: null }, ANOTAR)).toEqual(['Lleva: soja.', ANOTAR])
     const m = parsearDelJefe([{ id: 'a', lleva: ['soja'], nombran: null }, { id: 'b', lleva: 'mal', nombran: null }])
     expect([m.get('a'), m.get('b')]).toEqual([{ lleva: ['soja'], nombran: null }, undefined])
@@ -44,7 +48,7 @@ describe('alérgenos · nunca se afirma que algo no tiene', () => {
   })
   it('la búsqueda reconoce lo que no puede volver', () => {
     for (const t of ['no tiene alérgenos', 'Sin alérgenos', 'libre de alérgenos', 'No contiene ningún alérgeno', 'Alérgenos: ninguno', 'No tiene ninguno', 'ninguno de los 14 alérgenos', 'allergen-free']) expect(afirma(t), t).toBe(true)
-    for (const t of ['Todavía no hay alérgenos cargados.', ANOTAR, CONSULTAR, 'Alérgenos: por confirmar']) expect(afirma(t), t).toBe(false)
+    for (const t of ['Todavía no hay alérgenos cargados.', ANOTAR, CONSULTAR, PUEDE_FALTAR, 'Alérgenos: por confirmar']) expect(afirma(t), t).toBe(false)
   })
   it('recorre el repo: ningún texto de la app, la base (desde la 311) ni las guías lo afirma', () => {
     const archivos = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z', 'src', 'club-web', 'supabase', 'docs/sop-app', 'docs/pases', 'index.html', 'public'], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\0')

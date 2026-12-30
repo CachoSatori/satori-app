@@ -57,7 +57,7 @@ describe('Para publicar · dueño o contador', () => {
     H.lista = armar(true); A.items = [{ id: 'r0', lleva: ['mani'], nombran: null }]
     render(<ParaPublicarVista />)
     fireEvent.click(await screen.findByTestId('propuesta-p0'))
-    await waitFor(() => expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: maní.Ante una alergia, consultar con cocina.'))
+    await waitFor(() => expect(screen.getByTestId('alergenos').textContent).toBe('Lleva: maní.Puede faltar alguno: consultar con cocina.'))
     expect(screen.getByTestId('publicar-marcadas').textContent).toBe('Publicar las 8 marcadas')
   })
   it('los alérgenos se releen con la lista: el jefe la reenvió con uno nuevo; mientras cargan o si fallan, solo «consultar con cocina»', async () => {

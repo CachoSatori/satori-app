@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
-// 339 · un lugar o «Terminar conteo» que quedó abierto de un conteo anterior. Con el freno de doble toque de verdad y el reloj corriendo. Datos ficticios.
+// 339 · un lugar, «Terminar conteo» o «Cerrar conteo» que quedó abierto de un conteo anterior. Con el freno de doble toque de verdad y el reloj corriendo. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ConteoFlujo, type FuenteConteo } from './ConteoFlujo'
 import { almacenMemoria } from './colaConteo'
 import { leerBorrador } from './almacenAparato'
 import { servidorFalso } from './servidorFalso.testutil'
+import { parsearVer } from './cierreLogica'
+import { parsearDudas } from './dudasLogica'
 
 const V = '2027-05-24', H = '2027-05-31', AYER = `${V}T14:00:00Z`, HOY = `${H}T13:00:00Z`      // dos lunes
 const P = (id: string, orden: number) => ({ id, nombre: `Prod ${id}`, unidad: 'botella', orden })
@@ -107,6 +109,37 @@ it('un clic sin dedo (teclado o lector de pantalla) tampoco entra', async () => 
 })
 it('recién aparecido, un toque que venía de antes no lo contesta', async () => {
   const { otroLunes } = montar(); await abrir(); otroLunes(false); await pasa(15_000); await clic(boton('Contar el de hoy'), 700); expect(aviso()).toBeTruthy(); await contarHoy(); expect(aviso()).toBeNull()
+})
+
+describe.each([['sin señal', false], ['con señal', true]])('«Cerrar conteo» abierto de antes, %s', (_n, senal) => {
+  const cierre: FuenteConteo['cierre'] = { cerrar: async () => ({ ok: false, error: 'x' }), correo: async () => true,
+    ver: async () => ({ ok: true, data: parsearVer({ disponible: true, fecha: V, huella: 'h', se_puede_contar: true, jefes: [{ id: 'e', nombre: 'Ana P.' }], resumen: { total: 4, contados: 0, lugares_total: 2, lugares_contados: 0, aparte: [], lugares: [{ id: 'A', nombre: 'Mesada', estado: 'sin_contar', total: 3, contados: 0, faltan: ['Prod q'] }] } }) }),
+    dudas: async () => ({ ok: true, data: parsearDudas({ disponible: true, fecha: V, anterior: '2027-05-17', ceros: 0, dudas: [{ id: 'd', clase: 'lugar_sin_numero', huella: 'h', producto_id: 'q', nombre: 'Prod q', unidad: 'botella', lugar_id: 'A', lugar: 'Mesada', en_lugar: true, habia: 4, entro: 0 }] }) }) }
+  const aCerrar = async () => { const m = montar({ cierre }); await abrir(); await clic(boton('8')); await clic(boton('Listo ›')); await clic(boton('‹ Lugares')); await clic(screen.getByTestId('cerrar-conteo-boton')); return m }
+  it('se tapa solo; «Contar el de hoy» lleva a Lugares y «Terminar» desde ahí no manda lo viejo', async () => {
+    const { otroLunes, srv, almacen } = await aCerrar(); otroLunes(senal); await pasa(15_000); expect(aviso()!.textContent).toContain('Cerrar conteoEsta pantalla quedó abierta del conteo del lunes 24 de mayo.'); expect(t('quedo-sin-guardar')).toBeTruthy()
+    await contarHoy(); expect(screen.getByText('Conteo de apertura · Lunes 31 de mayo')).toBeTruthy(); await clic(boton(/^Terminar conteo/)); await clic(boton('Sí, terminé')); expect([srv.recibidos, almacen.leer(), borrador(V)]).toEqual([[], [], { p: 8 }])
+  })
+  it('«Volver» no lleva a la lista vieja', async () => {
+    const { otroLunes } = await aCerrar(); const volver = boton('Volver'); otroLunes(senal); await clic(volver); expect(aviso()).toBeTruthy()
+  })
+  it.each(['Hay cero', 'No está acá'])('«%s» de una duda no sale con hora de hoy', async texto => {
+    const { otroLunes, srv, almacen } = await aCerrar(); const b = boton(texto); otroLunes(senal); await clic(b); expect(aviso()).toBeTruthy(); expect([srv.recibidos, almacen.leer()]).toEqual([[], []])
+  })
+})
+it('el control de lo de arriba: el mismo día, «Hay cero» sí sale', async () => {
+  // con la misma pantalla y sin que empiece otro conteo; si no, los «no sale» podrían dar verde por otra cosa
+  const { srv } = montar({ cierre: { cerrar: async () => ({ ok: false, error: 'x' }), correo: async () => true, ver: async () => ({ ok: true, data: parsearVer({ disponible: true, fecha: V, huella: 'h', se_puede_contar: true, jefes: [{ id: 'e', nombre: 'Ana P.' }], resumen: { total: 4, lugares: [{ id: 'A', nombre: 'Mesada', estado: 'sin_contar', total: 3, faltan: ['Prod q'] }] } }) }),
+    dudas: async () => ({ ok: true, data: parsearDudas({ disponible: true, fecha: V, anterior: '2027-05-17', dudas: [{ id: 'd', clase: 'lugar_sin_numero', huella: 'h', producto_id: 'q', nombre: 'Prod q', unidad: 'botella', lugar_id: 'A', lugar: 'Mesada', en_lugar: true, habia: 4, entro: 0 }] }) }) } })
+  await aLugares(); await clic(screen.getByTestId('cerrar-conteo-boton')); await clic(boton('Hay cero')); expect(srv.recibidos.map(i => i.envio.lineas.map(l => [l.producto_id, l.cantidad]))).toEqual([[['q', 0]]])
+})
+it('la regla vive en el envío: una revisión que termina cuando la tablet se despierta, sin ningún toque, no manda lo de antes', async () => {
+  const { otroLunes, srv, almacen } = montar({ esperaVezMs: 2500, vezPasada: () => new Promise(() => {}) }); await abrir(/Bodega/); await clic(boton('8')); await clic(screen.getByTestId('guardar-seguir')); expect(screen.getByText('Revisando…')).toBeTruthy(); otroLunes(false)
+  await pasa(2000); expect([srv.recibidos, almacen.leer(), borrador(V, 'B'), borrador(H, 'B')]).toEqual([[], [], { b: 8 }, null]); expect(aviso()).toBeTruthy()
+})
+it('la tablet se durmió mientras abría el lugar: se abre el de hoy, no el de antes', async () => {
+  let cuelga = false; const m = montar({ esperaListaMs: 2500, catalogo: async () => (cuelga ? new Promise(() => {}) : m.srv.catalogo()) }); await aLugares(); cuelga = true; await clic(boton(/Mesada/)); expect(screen.getByTestId('abriendo')).toBeTruthy()
+  m.otroLunes(true); act(() => { document.dispatchEvent(new Event('visibilitychange')) }); await pasa(2500); expect(screen.getByText('Cocina · Lunes 31 de mayo')).toBeTruthy(); expect(aviso()).toBeNull()
 })
 
 describe('cuándo no', () => {

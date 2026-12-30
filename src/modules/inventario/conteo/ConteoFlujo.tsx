@@ -301,18 +301,23 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     setPorAbrir(p => (p && p.id === id ? { ...p, listo: true } : p))
   }
   /**
-   * 339: el lugar o «Terminar conteo» quedó abierto de un conteo anterior y hace más de una hora que nadie toca. Lo que se anotara o se mandara desde ahí
-   * se mezclaría con el de hoy: se tapa la pantalla (que se desmonta: nada queda a medias) hasta tocar «Contar el de hoy». Lo no guardado sigue en el
-   * borrador de su fecha. Contando de corrido no aparece, tampoco al pasar la medianoche.
+   * 339: la lista en pantalla es de un conteo anterior y hace más de una hora que nadie toca. Lo que se anotara o se mandara desde ahí se mezclaría con
+   * el de hoy: se tapa la pantalla (que se desmonta: nada queda a medias) hasta tocar «Contar el de hoy». Lo no guardado sigue en el borrador de su
+   * fecha. Contando de corrido no aparece, tampoco al pasar la medianoche.
    */
   const ultimoToque = useRef(0), nacioAntes = useRef(false)
-  const taparSiEsViejo = (): boolean => {
-    if (viejo || !catalogo || cerrando && !lugar || porAbrir || Date.now() - ultimoToque.current <= QUIETA_MS) return false
+  const deHoySiVencio = (): CatalogoConteo | null => {
+    if (!catalogo || Date.now() - ultimoToque.current <= QUIETA_MS) return null
     const hoy = leerCatalogo(fuente.modo, catalogo.local, catalogo.area)
-    if (!hoy || hoy.fecha_conteo <= catalogo.fecha_conteo) return false
-    if (!lugar && !confirmando) { aplicar({ catalogo: hoy, deGuardado: true, error: null }); void cargar(catalogo.area, true); return true }      // en Lugares no hay nada a medio contestar: pasa sola, y no se entra con la de antes
+    return hoy && hoy.fecha_conteo > catalogo.fecha_conteo ? hoy : null
+  }
+  const taparSiEsViejo = (): boolean => {
+    const hoy = viejo ? null : deHoySiVencio()
+    if (!hoy || !catalogo) return false
+    if (!lugar && !confirmando && !cerrando) { aplicar({ catalogo: hoy, deGuardado: true, error: null }); void cargar(catalogo.area, true); return true }      // en Lugares no hay nada a medio contestar: pasa sola, y no se entra con la de antes
     const partes = lugar ? [lugar.id, ...(recontar?.pedido ? [claveRecontar(lugar.id, recontar.pedido)] : [])] : catalogo.lugares.map(l => l.id)
-    setViejo({ lugar: lugar ? { id: lugar.id, nombre: lugar.nombre } : null, fecha: catalogo.fecha_conteo, sinGuardar: partes.some(x => leerBorrador(fuente.modo, catalogo.local, x, catalogo.fecha_conteo) !== null) })
+    setViejo({ lugar: lugar ? { id: lugar.id, nombre: lugar.nombre } : null, pantalla: cerrando ? 'Cerrar conteo' : 'Terminar conteo', fecha: catalogo.fecha_conteo,
+      sinGuardar: partes.some(x => leerBorrador(fuente.modo, catalogo.local, x, catalogo.fecha_conteo) !== null) })
     return true
   }
   /** Por si el reloj de la app venía dormido: el toque o la tecla que llega antes que el aviso lo muestra, y no hace nada más. */
@@ -329,8 +334,14 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     },
     onKeyDownCapture: tragar, onChangeCapture: tragar,
   }
-  const taparRef = useRef(taparSiEsViejo)
-  useEffect(() => { taparRef.current = taparSiEsViejo })
+  const taparRef = useRef(taparSiEsViejo), fechaRef = useRef<() => string>(() => '')
+  useEffect(() => { taparRef.current = taparSiEsViejo; fechaRef.current = () => (deHoySiVencio() ?? catalogo)?.fecha_conteo ?? '' })
+  /** Todo envío nuevo entra a la cola por acá: uno armado con una lista vencida no sale con hora de hoy, venga de donde venga (una revisión que termina
+   *  cuando la tablet se despierta, por ejemplo, no trae ningún toque). No se pierde: el borrador se borra solo si entró. */
+  const encolar = (item: ItemCola): boolean => {
+    if (item.fecha_catalogo < fechaRef.current()) { taparRef.current(); return false }
+    return encolarSeguro(fuente.almacen, item)
+  }
   useEffect(() => {
     const mirar = () => { if (document.visibilityState !== 'hidden') taparRef.current() }
     const t = window.setInterval(mirar, MIRAR_QUIETA_MS)
@@ -341,8 +352,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const contarElDeHoy = () => {
     const hoy = catalogo && leerCatalogo(fuente.modo, catalogo.local, catalogo.area), id = viejo?.lugar?.id
     if (hoy && hoy.fecha_conteo > catalogo.fecha_conteo) aplicar({ catalogo: hoy, deGuardado: true, error: null })      // si la base tarda, igual es la de hoy
-    setViejo(null); setConfirmando(false); setFrenoTerminar([]); setCerrando(null); setRecontar(null); setMensaje(null)
-    if (id) void irALugar(id); else if (area) void cargar(area, true)
+    setViejo(null); setPorAbrir(null); setLugarId(null); setConfirmando(false); setFrenoTerminar([]); setCerrando(null); setRecontar(null); setMensaje(null)
+    if (id) void irALugar(id); else if (area) { void cargar(area, true); void leerCierre() }      // si quedó sin cerrar, Lugares ofrece cerrar el anterior
   }
   const sePuedeEntrar = (l: LugarConteo) => !!catalogo?.abierta && l.productos.length > 0 && faltaRecontar(l)?.length !== 0 && !(l.envio?.aprobado && !l.envio.reconteo)
     && (areaCerrada ? !!l.envio?.reconteo : !trabada || reabierto(l))
@@ -402,7 +413,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
    */
   async function alGuardar(item: ItemCola | null, irA: string | null, aviso?: string): Promise<boolean> {
     if (item) {
-      if (!encolarSeguro(fuente.almacen, item)) { leerCola(); return false }
+      if (!encolar(item)) { leerCola(); return false }
       const rec = item.envio.reconteo
       if (!rec) borrarBorrador(fuente.modo, fuente.local, item.envio.lugar_id, item.fecha_catalogo)
       else {
@@ -465,7 +476,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     let fallo = false
     for (const i of items) {
       // 267: el borrador se vacía solo si el lugar quedó en la cola; si no, el área NO queda terminada (se puede reintentar)
-      if (encolarSeguro(fuente.almacen, i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
+      if (encolar(i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
       else fallo = true
     }
     if (fallo) { leerCola(); setFrenoTerminar([NO_SE_GUARDO_EN_APARATO]); void mandarCola(); return }
@@ -506,7 +517,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     if (!l || !catalogo) return false
     const r = armarEnvio({ id: (fuente.nuevoId ?? uuid)(), lugar: l, empleado_id: jefe, tipo: 'parcial', enviado_en: (fuente.ahora ?? (() => new Date()))().toISOString(),
       valores: { [producto]: que === 'cero' ? { ...NO_HAY, fuera_confirmado: true } : NO_ESTA } })   // vio cuánto había: ya lo confirmó
-    const quedo = r.ok && encolarSeguro(fuente.almacen, { id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: catalogo.fecha_conteo,
+    const quedo = r.ok && encolar({ id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: catalogo.fecha_conteo,
       envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
     leerCola()
     return quedo

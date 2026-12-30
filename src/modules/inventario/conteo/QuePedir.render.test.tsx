@@ -3,12 +3,13 @@
 // Reglas duras: sin «Hay» no hay número; «A ojo» y «Sin datos», casillero vacío; el número vale solo con el «Hay» que se ve;
 // nada se guarda en la base y la app no manda nada. Datos ficticios.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
 const rpc = vi.hoisted(() => vi.fn())
 vi.mock('../../../shared/api/supabase', () => ({ supabase: { rpc } }))
 import { QuePedir } from './QuePedir'
+import { faltaParaCopiar, notaSinCantidad, parsearPedido, renglon, type Borrador } from './quePedirLogica'
 import { CASOS, cuentaBase, pedidoBase, productoBase } from './quePedir.testutil'
 
 const LISTA = { local: 'local-ficticio', hoy: '2026-12-14', semanas: 13, proveedores: [
@@ -161,13 +162,11 @@ describe('el pedido', () => {
     expect(screen.getByTestId('qp-ultima').textContent).toBe('La última vez: 6 × 2 kg, el viernes 11 de diciembre.')
     expect(screen.getByTestId('qp-reciente').textContent).toContain('Facturado hace poco, confirmá si llegó: 4 kg el sábado 12')
   })
-  it('no deja copiar sin contestar «Hay»; el texto va con el nombre y la presentación del proveedor, sin precios', async () => {
+  it('el texto va con el nombre y la presentación del proveedor, sin precios', async () => {
     productos = h => [A(h), Z]
     await abrir()
-    expect(screen.getByTestId('qp-falta').textContent).toContain('Falta contestar «Hay» (o «No sé») en: Producto A')
     escribir('Hay de Producto A', '5'); await waitFor(() => expect(campo('Pedir de Producto A').value).toBe('15'), { timeout: 2000 })
-    escribir('Pedir de Producto Z', '3'); expect(screen.getByTestId('qp-falta').textContent).toContain('Producto Z')
-    fireEvent.click(campo('No sé cuánto hay de Producto Z'))
+    escribir('Pedir de Producto Z', '3')
     expect(campo('Texto del pedido').value).toBe('Hola, buen día. Pedido de Satori Local Ficticio\npara mañana martes 15:\n\n• 15 kg — PRODUCTO A FRESCO\n• 3 × 2 kg — Z POR CAJA\n\nGracias.')
   })
   it('copia; si el portapapeles falla, deja el texto seleccionado', async () => {
@@ -195,14 +194,117 @@ describe('el pedido', () => {
     cleanup(); extra = { hoy: '2026-12-15' }; await abrir(); expect(campo('Hay de Producto A').value).toBe('')
     expect(new Set(rpc.mock.calls.map(c => c[0]))).toEqual(new Set(['inv_que_pedir']))
   })
-  it('número ambiguo («1.500») no se usa y se avisa', async () => {
-    productos = h => [A(h)]
-    await abrir(); escribir('Hay de Producto A', '1.500')
-    expect(screen.getByTestId('qp-falta').textContent).toContain('No se entiende el número en: Producto A')
+  it('número ambiguo («1.500») en «Pedir»: es lo único escrito que frena', async () => {
+    productos = h => [A(h), Z]
+    await abrir(); escribir('Pedir de Producto Z', '3'); escribir('Pedir de Producto A', '1.500')
+    expect(screen.getByTestId('qp-falta').textContent).toBe('No se entiende el número de «Pedir» en: Producto A. Escribilo así: 1,5.')
+    expect(screen.queryByLabelText('Texto del pedido')).toBeNull()
   })
   it('PoS atrasado y vinos afuera: se dicen', async () => {
     productos = () => [Z]; extra = { ventas_al_dia: false, vinos_afuera: 3, de_otro: ['Producto M'] }
     await abrir()
     expect(screen.getByText('Faltan ventas del PoS de estos días.')).toBeTruthy(); expect(screen.getByText(/Vinos y sakes todavía no salen acá \(3\)/)).toBeTruthy(); expect(screen.getByText(/a otro proveedor: Producto M/)).toBeTruthy()
+  })
+})
+
+// Criterio del dueño (29-dic): son sugerencias, nada es obligatorio ni traba a quien no las siga.
+describe('nada es obligatorio', () => {
+  const B = productoBase({ producto_id: 'p-b', nombre: 'Producto B', nombre_proveedor: 'PRODUCTO B' })
+  const texto = () => campo('Texto del pedido').value
+  it('con algo escrito y lo demás sin contestar, el texto sale; lo que quedó va en una nota neutra', async () => {
+    productos = h => [A(h), B, Z]
+    await abrir()
+    expect(screen.getByTestId('qp-falta').textContent).toBe('Todavía no hay nada para pedir.')
+    escribir('Pedir de Producto Z', '3')
+    expect(texto()).toContain('• 3 × 2 kg — Z POR CAJA'); expect(screen.queryByTestId('qp-falta')).toBeNull()
+    const nota = screen.getByTestId('qp-sin-cantidad')
+    expect(nota.textContent).toBe('Sin cantidad, no van en el texto: Producto A, Producto B.'); expect(nota.className).toBe('cnt-nota')
+    expect(screen.getByTestId('que-pedir-pedido').textContent).not.toMatch(/obligatori|falta contestar/i)
+  })
+  it('con el cálculo fallado, lo escrito a mano se copia igual y no queda «calculando»', async () => {
+    productos = h => [A(h), Z]
+    await abrir(); rpc.mockRejectedValue(new Error('fetch failed'))
+    escribir('Hay de Producto A', '5'); escribir('Pedir de Producto Z', '3')
+    expect(screen.getByTestId('qp-falta').textContent).toBe('Calculando…')      // mientras calcula, se espera
+    expect(await screen.findByText('Sin señal: probá de nuevo en un rato.', {}, { timeout: 2000 })).toBeTruthy()
+    expect(texto()).toContain('• 3 × 2 kg — Z POR CAJA'); expect(texto()).not.toContain('PRODUCTO A')
+    expect(within(screen.getByTestId('qp-p-a')).getByTestId('qp-palabra').textContent).toContain('no se pudo calcular')
+    escribir('Pedir de Producto A', '7'); expect(texto()).toContain('• 7 kg — PRODUCTO A FRESCO')
+  })
+  it('si falla, no queda a la vista la cuenta del «Hay» anterior', async () => {
+    productos = h => [A(h)]
+    await abrir(); escribir('Hay de Producto A', '5'); await screen.findByRole('button', { name: 'El porqué' }, { timeout: 2000 })
+    rpc.mockRejectedValue(new Error('fetch failed')); escribir('Hay de Producto A', '8')
+    await screen.findByText('Sin señal: probá de nuevo en un rato.', {}, { timeout: 2000 })
+    expect(screen.queryByRole('button', { name: 'El porqué' })).toBeNull(); expect(screen.getByTestId('qp-palabra').textContent).not.toContain('15 kg')
+  })
+  it('con la señal colgada, a los segundos deja copiar; si la cuenta llega tarde, entra', async () => {
+    productos = h => [A(h), Z]
+    await abrir()
+    let llega: (v: unknown) => void = () => {}
+    rpc.mockImplementationOnce(() => new Promise(r => { llega = r }))
+    vi.useFakeTimers()
+    try {
+      escribir('Hay de Producto A', '5'); escribir('Pedir de Producto Z', '3')
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) }); expect(screen.getByTestId('qp-falta').textContent).toBe('Calculando…')
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000) }); expect(texto()).toContain('Z POR CAJA'); expect(screen.getByText(/está tardando/)).toBeTruthy()
+      await act(async () => { llega({ data: pedidoBase(productos({ 'p-a': 5000 })), error: null }) })
+      expect(texto()).toContain('• 15 kg — PRODUCTO A FRESCO'); expect(screen.queryByText(/está tardando/)).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+  it('«Hay» mal escrito avisa en su renglón y no frena', async () => {
+    productos = h => [A(h), Z]
+    await abrir(); escribir('Hay de Producto A', '1.500'); escribir('Pedir de Producto Z', '3')
+    expect(within(screen.getByTestId('qp-p-a')).getByTestId('qp-hay-mal').textContent).toBe('No se entiende el número de «Hay». Escribilo así: 1,5.')
+    expect(within(screen.getByTestId('qp-p-z')).queryByTestId('qp-hay-mal')).toBeNull()
+    expect(texto()).toContain('• 3 × 2 kg — Z POR CAJA')
+  })
+})
+
+describe('los avisos hablan de la cantidad con la que se calcularon', () => {
+  const con = async (x: Record<string, unknown>) => {
+    productos = h => [h['p-a'] === undefined ? productoBase() : productoBase({ ...x, cuenta: cuentaBase(h['p-a'], { tope: 3000, queda: 0 }) })]
+    await abrir(); escribir('Hay de Producto A', '2'); await screen.findByRole('button', { name: 'El porqué' }, { timeout: 2000 })
+  }
+  const fila = () => screen.getByTestId('qp-palabra').textContent
+  it.each([['tope_corto', /^Con este pedido alcanza/], ['hacia_abajo', /^Redondeado hacia abajo/], ['tope', /^Sin todo el colchón/]])('%s se va al cambiar la cantidad y vuelve con «Volver a 5»', async (aviso, re) => {
+    await con({ pedir: 5, aviso, despues: aviso === 'tope_corto' ? { hasta: '2026-12-15', falta: 4000 } : null })
+    expect(screen.getByTestId('qp-aviso').textContent).toMatch(re)
+    escribir('Pedir de Producto A', '3')
+    expect(screen.queryByTestId('qp-aviso')).toBeNull(); expect(fila()).toContain('sugerido: 5 kg')
+    fireEvent.click(screen.getByRole('button', { name: 'El porqué' })); expect(screen.getByTestId('qp-porque').textContent).toContain('no toma en cuenta la cantidad que escribiste')
+    escribir('Pedir de Producto A', '5'); expect(screen.getByTestId('qp-aviso')).toBeTruthy()      // la misma, a mano: vale
+    escribir('Pedir de Producto A', ''); expect(screen.queryByTestId('qp-aviso')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a 5' }))
+    expect(screen.getByTestId('qp-aviso').textContent).toMatch(re); expect(fila()).not.toContain('sugerido:'); expect(screen.getByTestId('qp-porque').textContent).not.toContain('que escribiste')
+  })
+  it('sugerido 0 y la persona pide igual: no le dice «no hace falta pedir»', async () => {
+    await con({ pedir: 0 }); expect(fila()).toContain('no hace falta pedir')
+    escribir('Pedir de Producto A', '3'); expect(fila()).not.toContain('no hace falta pedir'); expect(fila()).toContain('sugerido: 0 kg')
+  })
+  it('lo que no depende de la cantidad se queda: lo que falta antes de que llegue y el mínimo que no entra (sin rojo si ya decidió)', async () => {
+    await con({ pedir: null, aviso: 'no_entra', antes: { hasta: null, falta: 1000 } })
+    expect(screen.getByTestId('qp-aviso').className).toContain('qp-aviso')
+    escribir('Pedir de Producto A', '1')
+    expect(screen.getByTestId('qp-antes')).toBeTruthy(); expect(screen.getByTestId('qp-aviso').className).not.toContain('qp-aviso')
+  })
+})
+
+describe('faltaParaCopiar', () => {
+  const ps = parsearPedido(pedidoBase([productoBase(), Z])).productos
+  const rs = (b: Partial<Borrador>, fallo = false) => ps.map(p => renglon(p, { hay: {}, pedir: {}, ...b }, {}, fallo))
+  it.each<[string, Partial<Borrador>, boolean, string | null]>([
+    ['nada escrito', {}, false, 'Todavía no hay nada para pedir.'],
+    ['algo con cantidad, sin ningún «Hay»', { pedir: { 'p-z': '3' } }, false, null],
+    ['«Hay» ilegible', { hay: { 'p-a': 'x' }, pedir: { 'p-z': '3' } }, false, null],
+    ['calculando', { hay: { 'p-a': '5' }, pedir: { 'p-z': '3' } }, false, 'Calculando…'],
+    ['calculando, pero todo escrito a mano', { hay: { 'p-a': '5' }, pedir: { 'p-a': '7' } }, false, null],
+    ['falló', { hay: { 'p-a': '5' }, pedir: { 'p-z': '3' } }, true, null],
+    ['falló y nada a mano', { hay: { 'p-a': '5' } }, true, 'Todavía no hay nada para pedir.'],
+    ['cero no es pedir', { pedir: { 'p-z': '0' } }, false, 'Todavía no hay nada para pedir.'],
+    ['«Pedir» ilegible', { pedir: { 'p-a': '1.500', 'p-z': '3' } }, true, 'No se entiende el número de «Pedir» en: Producto A. Escribilo así: 1,5.'],
+  ])('%s', (_n, b, fallo, espera) => expect(faltaParaCopiar(rs(b, fallo))).toBe(espera))
+  it('la nota nombra solo lo «Aproximado» sin cantidad', () => {
+    expect(notaSinCantidad(rs({}))).toBe('Sin cantidad, no van en el texto: Producto A.'); expect(notaSinCantidad(rs({ pedir: { 'p-a': '1' } }))).toBeNull()
   })
 })

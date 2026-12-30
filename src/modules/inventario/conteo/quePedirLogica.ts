@@ -226,30 +226,43 @@ export interface Renglon {
   p: ProductoPedido
   /** El número de la base vale solo si se calculó con el «Hay» que está en pantalla. */
   sugerido: number | null; calculando: boolean
+  /** La cuenta de la base es la del «Hay» que está en pantalla. */
+  alDia: boolean
   /** Lo que se ve en el casillero «Pedir» y su número (NaN = no se entiende). */
   texto: string; cantidad: number | null; aMano: boolean
+  /** La persona dejó otra cantidad que la sugerida: lo calculado con la sugerida no habla de este pedido. */
+  otraCantidad: boolean
   contestado: boolean; hayMal: boolean
 }
-export function renglon(p: ProductoPedido, b: Borrador, enviado: Readonly<Record<string, number>>): Renglon {
+/** `fallo`: la última cuenta no salió; no hay nada que esperar. */
+export function renglon(p: ProductoPedido, b: Borrador, enviado: Readonly<Record<string, number>>, fallo = false): Renglon {
   const h = b.hay[p.id], base = hayBase(p, b)
   const alDia = base !== null && enviado[p.id] === base
   const sugerido = p.palabra === 'aproximado' && alDia && p.cuenta ? p.pedir : null
   const mano = b.pedir[p.id]
   const texto = mano ?? (sugerido === null ? '' : numeroTexto(sugerido))
-  return { p, sugerido, calculando: p.palabra === 'aproximado' && base !== null && !alDia, texto, cantidad: leerCantidad(texto), aMano: mano !== undefined,
+  const cantidad = leerCantidad(texto)
+  return { p, sugerido, calculando: p.palabra === 'aproximado' && base !== null && !alDia && !fallo, alDia, texto, cantidad, aMano: mano !== undefined,
+    otraCantidad: mano !== undefined && cantidad !== sugerido,
     contestado: h === NO_SE || base !== null, hayMal: h !== undefined && h !== NO_SE && Number.isNaN(leerCantidad(h) ?? 0) }
 }
 
-/** Qué falta para poder copiar; null = listo. «Hay» es obligatorio en lo que se pide y en todo lo «Aproximado». */
+const nombresDe = (l: readonly Renglon[]) => `${l.slice(0, 3).map(r => r.p.nombre).join(', ')}${l.length > 3 ? ` y ${l.length - 3} más` : ''}`
+
+/** Qué frena el texto; null = listo. Son sugerencias (dueño, 29-dic): dejar «Hay» sin contestar, o escribirlo mal, no frena.
+ *  Se espera la cuenta solo si de ella depende una cantidad; si falló, `calculando` ya es false y sale lo escrito a mano. */
 export function faltaParaCopiar(rs: readonly Renglon[]): string | null {
-  const nombres = (l: readonly Renglon[]) => `${l.slice(0, 3).map(r => r.p.nombre).join(', ')}${l.length > 3 ? ` y ${l.length - 3} más` : ''}`
-  const mal = rs.filter(r => r.hayMal || Number.isNaN(r.cantidad ?? 0))
-  if (mal.length) return `No se entiende el número en: ${nombres(mal)}. Escribilo así: 1,5.`
-  const sinHay = rs.filter(r => !r.contestado && (r.p.palabra === 'aproximado' || (r.cantidad ?? 0) > 0))
-  if (sinHay.length) return `Falta contestar «Hay» (o «No sé») en: ${nombres(sinHay)}.`
-  if (rs.some(r => r.calculando)) return 'Calculando…'
+  const mal = rs.filter(r => Number.isNaN(r.cantidad ?? 0))
+  if (mal.length) return `No se entiende el número de «Pedir» en: ${nombresDe(mal)}. Escribilo así: 1,5.`
+  if (rs.some(r => r.calculando && !r.aMano)) return 'Calculando…'
   if (!rs.some(r => (r.cantidad ?? 0) > 0)) return 'Todavía no hay nada para pedir.'
   return null
+}
+
+/** Lo «Aproximado» que quedó sin cantidad: una nota para no olvidarlo, nunca un freno. */
+export function notaSinCantidad(rs: readonly Renglon[]): string | null {
+  const l = rs.filter(r => r.p.palabra === 'aproximado' && r.cantidad === null)
+  return l.length ? `Sin cantidad, no van en el texto: ${l.map(r => r.p.nombre).join(', ')}.` : null
 }
 
 /** El mensaje (spec §5.3): el nombre de la factura del proveedor, en su presentación, sin precios y en «usted». */

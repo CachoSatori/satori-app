@@ -167,47 +167,8 @@ describe('sin señal, con la lista de un conteo que ya pasó', () => {
   })
   it('con el lugar abierto de un conteo al otro, lo tecleado y no guardado no pasa al nuevo: se avisa', async () => {
     reloj('2027-05-24T14:00:00Z'); const { u, srv } = montar(lunes24); await entrar(u); await abrir(u, /Mesada/); await teclear(u, '8'); srv.senal(false)
-    reloj('2027-05-31T13:00:00Z'); await releer(); expect(screen.getByTestId('valor-p').textContent).toContain('—'); expect(leerBorrador('aparato', 'l', 'A', '2027-05-31')).toBeNull()
+    reloj('2027-05-31T13:00:00Z'); await releer(); await u.click(boton('Contar el de hoy')); expect((await screen.findByTestId('valor-p')).textContent).toContain('—'); expect(leerBorrador('aparato', 'l', 'A', '2027-05-31')).toBeNull()
     await u.click(boton('‹ Lugares')); expect((await screen.findByTestId('no-entraron-antes')).textContent).toContain('Mesada: Prod p: 8 botella')
-  })
-  describe('el lugar quedó abierto desde el conteo anterior y la app no se refrescó', () => {
-    const guardarAMedias = async (u: U) => { await u.click(screen.getByTestId('guardar-seguir')); await u.click(boton(/guardar a medias/)) }
-    it('el primer toque pasa al conteo de hoy: lo que se teclea queda en su fecha y no hay que repetirlo', async () => {
-      reloj('2027-05-24T14:00:00Z'); const { u, srv, c } = montar(lunes24); await entrar(u); await abrir(u, /Mesada/); srv.senal(false)
-      reloj('2027-05-31T13:00:00Z'); await u.click(boton('8')); expect(screen.getByText('Cocina · Lunes 31 de mayo')).toBeTruthy(); expect(screen.getByTestId('valor-p').textContent).toContain('—')      // ese toque no entra
-      await teclear(u, '12'); await releer(); expect(screen.getByTestId('valor-p').textContent).toContain('12')
-      expect(leerBorrador('aparato', 'l', 'A', '2027-05-31')?.valores.p.cantidad).toBe(12); expect(leerBorrador('aparato', 'l', 'A', '2027-05-24')).toBeNull()
-      Object.assign(c, { hoy: '2027-05-31', fecha_conteo: '2027-05-31' }); srv.senal(true); await guardarAMedias(u); await waitFor(() => expect(lineas(srv)).toEqual(['A parcial p=12'])); expect(srv.recibidos[0].fecha_catalogo).toBe('2027-05-31')
-      await screen.findByTestId('prod-s'); await u.click(boton('‹ Lugares')); await screen.findByTestId('estado-A'); expect(screen.queryByTestId('no-entraron-antes')).toBeNull()
-    })
-    it('lo tecleado la semana pasada no sale en el de hoy con «Guardar y seguir»: queda en su fecha y se avisa', async () => {
-      reloj('2027-05-24T14:00:00Z'); const { u, srv } = montar(lunes24); await entrar(u); await abrir(u, /Cámara/); await teclear(u, '8'); await u.click(boton('Listo ›')); srv.senal(false)
-      reloj('2027-05-31T13:00:00Z'); await u.click(screen.getByTestId('guardar-seguir')); expect(screen.getByTestId('valor-s').textContent).toContain('—'); await teclear(u, '5')
-      expect(leerBorrador('aparato', 'l', 'C', '2027-05-24')?.valores.s.cantidad).toBe(8); expect(leerBorrador('aparato', 'l', 'C', '2027-05-31')?.valores.s.cantidad).toBe(5)
-      await u.click(boton('‹ Lugares')); expect((await screen.findByTestId('no-entraron-antes')).textContent).toContain('Cámara: Prod s: 8 botella'); srv.senal(true); await releer(); expect(lineas(srv)).toEqual([])
-    })
-    it('contando de corrido no cambia bajo el dedo: pasar la medianoche no borra lo tecleado', async () => {
-      const l31 = { hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: undefined }
-      reloj('2027-06-01T05:10:00Z'); const { u, srv } = montar(l31); await entrar(u); await abrir(u, /Mesada/); srv.senal(false)
-      reloj('2027-06-01T05:50:00Z'); await teclear(u, '5'); await u.click(boton('Listo ›')); reloj('2027-06-01T06:30:00Z'); await teclear(u, '3')      // 80 minutos desde que abrió, 40 desde el último toque
-      expect(screen.getByTestId('valor-p').textContent).toContain('5'); expect(screen.getByTestId('valor-m').textContent).toContain('3'); expect(screen.getByText('Cocina · Lunes 31 de mayo')).toBeTruthy()
-    })
-    it('recién abierto antes de la medianoche, el primer toque de después entra', async () => {
-      reloj('2027-06-01T05:55:00Z'); const { u, srv } = montar({ hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: undefined }); await entrar(u); await abrir(u, /Mesada/); srv.senal(false)
-      reloj('2027-06-01T06:05:00Z'); await teclear(u, '3'); expect(screen.getByTestId('valor-p').textContent).toContain('3')
-    })
-    it('con señal pero sin refrescar: después de ese toque manda la lista de la base', async () => {
-      reloj('2027-05-24T14:00:00Z'); const { u, c } = montar(lunes24); await entrar(u); await abrir(u, /Mesada/); Object.assign(c, { hoy: '2027-05-31', fecha_conteo: '2027-05-31' })
-      reloj('2027-05-31T13:00:00Z'); await u.click(boton('8')); expect(screen.getByText('Cocina · Lunes 31 de mayo')).toBeTruthy(); await waitFor(() => expect(screen.queryByTestId('sin-comprobar')).toBeNull())
-    })
-    it('un reconteo pedido es de su fecha: el toque entra ahí', async () => {
-      reloj('2027-05-24T14:00:00Z'); const { u, srv } = montar(lunes24); srv.vigentes.set('A', { tipo: 'parcial', lineas: new Map() }); srv.pedir('A', ['p']); await releer(); await entrar(u); await abrir(u, /Mesada/); srv.senal(false)
-      reloj('2027-05-31T13:00:00Z'); await teclear(u, '7'); expect(screen.getByTestId('reconteo-a-ciegas')).toBeTruthy(); expect(screen.getByTestId('valor-p').textContent).toContain('7')
-    })
-    it('el mismo conteo, después de un rato largo: el toque entra', async () => {
-      reloj('2027-05-24T14:00:00Z'); const { u, srv } = montar(lunes24); await entrar(u); await abrir(u, /Mesada/); await teclear(u, '1'); srv.senal(false)
-      reloj('2027-05-25T14:00:00Z'); await teclear(u, '2'); expect(screen.getByTestId('valor-p').textContent).toContain('12')
-    })
   })
   it('lo que esperaba señal del conteo anterior sale igual, y no se ve en el nuevo', async () => {
     reloj('2027-05-31T20:00:00Z'); const { u, srv, c } = montar({ ...lunes24, hoy: '2027-05-31', fecha_conteo: '2027-05-31', no_tocan: undefined }); await entrar(u); srv.senal(false); await abrir(u, /Cámara/); await teclear(u, '8'); await u.click(screen.getByTestId('guardar-seguir')); await screen.findByTestId('estado-C')

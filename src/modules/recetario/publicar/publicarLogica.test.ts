@@ -140,3 +140,18 @@ describe('textos (nunca el error crudo)', () => {
     expect(fraseDeshacer(parsearDeshacer({ deshechos: 0, cambiados_despues: 0, ya_deshecho: true })!)).toBe('Ese lote ya estaba deshecho.')
   })
 })
+
+describe('publicar un combo (312): el motivo se entiende y se puede reintentar', () => {
+  const fila = (resultado: string, detalle: string | null) => parsearResultadoLote({ lote: 'l1', publicadas: 0, filas: [{ propuesta: 'p1', resultado, detalle }] })!.filas[0]
+  it('dos personas a la vez: «tocá Publicar de nuevo»', () => {
+    const f = fila('ocupado', '40P01: deadlock detected')
+    expect(resultadoTexto(f.resultado, f.detalle)).toEqual({ ok: false, texto: expect.stringMatching(/al mismo tiempo.*de nuevo/) })
+  })
+  it('un motivo de la base escrito para leer se muestra; uno crudo, no', () => {
+    const a = fila('error', '22023: Sub-recetas: ciclo (máximo 4 niveles, sin ciclos)')
+    expect(resultadoTexto(a.resultado, a.detalle).texto).toBe('No se publicó: Sub-recetas: ciclo (máximo 4 niveles, sin ciclos)')
+    const b = fila('error', '23505: duplicate key value')
+    expect(b.detalle).toBeUndefined()
+    expect(resultadoTexto(b.resultado, b.detalle).texto).not.toMatch(/duplicate/)
+  })
+})

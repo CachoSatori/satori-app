@@ -212,7 +212,7 @@ export function resumenCambios(p: Pick<Propuesta, 'antes' | 'ahora' | 'sinAntes'
 export type TipoCambio = 'corrige_error' | 'cambia_desde'
 
 /** Por fila del lote: qué pasó, en palabras (nunca el error crudo de la base). */
-export function resultadoTexto(r: string): { ok: boolean; texto: string } {
+export function resultadoTexto(r: string, detalle: string | null = null): { ok: boolean; texto: string } {
   switch (r) {
     case 'publicada': return { ok: true, texto: 'Publicada.' }
     case 'sin_cambios': return { ok: true, texto: 'Era igual a la última publicada: vuelve a valer esa.' }
@@ -225,11 +225,15 @@ export function resultadoTexto(r: string): { ok: boolean; texto: string } {
     case 'no_es_contenido': return { ok: false, texto: 'El jefe no mandó una receta para publicar: sacala de uso o devolvésela.' }
     case 'no_enviada': return { ok: false, texto: 'El jefe la volvió a abrir: todavía no está enviada.' }
     case 'no_existe': return { ok: false, texto: 'Esa revisión ya no está.' }
-    default: return { ok: false, texto: 'La base no aceptó esta ficha. Devolvésela al jefe o avisá al coordinador.' }
+    case 'ocupado': return { ok: false, texto: 'Otra persona estaba publicando recetas al mismo tiempo: esta no se publicó. Tocá «Publicar» de nuevo.' }
+    default: if (detalle) return { ok: false, texto: `No se publicó: ${detalle}` }
+      return { ok: false, texto: 'La base no aceptó esta ficha. Devolvésela al jefe o avisá al coordinador.' }
   }
 }
 
-export interface FilaResultado { propuesta: string; resultado: string }
+/** `detalle`: el motivo de la base, solo si es un texto pensado para leer (22023); cualquier otro error no se muestra crudo. */
+export interface FilaResultado { propuesta: string; resultado: string; detalle?: string }
+const motivo = (d: unknown) => { const m = str(d); return m?.startsWith('22023: ') ? { detalle: m.slice(7) } : {} }
 export interface ResultadoLote { lote: string; publicadas: number; repetido: boolean; filas: FilaResultado[] }
 
 export function parsearResultadoLote(d: unknown): ResultadoLote | null {
@@ -237,7 +241,7 @@ export function parsearResultadoLote(d: unknown): ResultadoLote | null {
   if (!str(r.lote) || !Array.isArray(r.filas)) return null
   return {
     lote: String(r.lote), publicadas: num(r.publicadas) ?? 0, repetido: r.repetido === true,
-    filas: r.filas.map(f => ({ propuesta: String(o(f).propuesta ?? ''), resultado: String(o(f).resultado ?? 'error') })),
+    filas: r.filas.map(f => ({ propuesta: String(o(f).propuesta ?? ''), resultado: String(o(f).resultado ?? 'error'), ...motivo(o(f).detalle) })),
   }
 }
 

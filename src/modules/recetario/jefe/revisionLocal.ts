@@ -83,7 +83,7 @@ export const TEXTO_ACCION: Record<AccionJefe, string> = {
 }
 export const textoCantidad = (l: LineaRev): string =>
   (l.noLleva ? 'no lleva' : l.noSe ? 'no sé' : l.unidad === 'a_gusto' ? 'a gusto'
-    : l.cantidad !== null && l.unidad ? `${String(l.cantidad).replace('.', ',')} ${NOMBRE_U[l.unidad]}` : '')
+    : l.cantidad !== null && l.unidad ? `${String(l.cantidad).replace('.', ',')} ${l.unidad === 'porcion' && l.cantidad > 1 ? 'porciones' : NOMBRE_U[l.unidad]}` : '')
 export const nombreLinea = (l: LineaRev): string => l.ref?.nombre ?? (l.dicho ? `«${l.dicho}»` : 'Línea sin completar')
 export function renglones(accion: AccionJefe, rev: Revision): string[] {
   if (accion === 'no_se_hace_mas' || accion === 'pasar_al_dueno') return [`«${TEXTO_ACCION[accion]}»`]

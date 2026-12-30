@@ -1273,6 +1273,12 @@
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
+    },
+    "312": {
+      "nombre": "recetario_plato_en_plato",
+      "bloque": "operacion4",
+      "rama": "claude/recetario-combos",
+      "destino": "Un plato puede llevar otros platos (combos), con cantidad en porciones. Sin tablas ni columnas: tres disparadores (línea, publicar, tipo), un candado para publicar de a uno por vez y ocho funciones editadas con guarda md5 (recetario_version_guardar y _recetario_arbol_error de la 246; _recetario_contenido_normalizar, _recetario_lineas_json, _recetario_contenido_json y recetario_jefe_fichas de la 292; inv_recetas_salud de la 298; recetario_propuestas_publicar de la 299). Edita también inv_receta_costos (309) si está; si no, avisa y sigue, y lo exige recetarioCombos.contrato312.test.ts. No toca recetario_insumo_guardar, recetario_importar_lote, recetario_version_publicar ni _recetario_alergenos_derivados (los trabaja la 311). No carga combos. Sin datos, cash_movements (I5) ni sagrados; sin pg_net. 308 = #634, 309 = #648, 310 = #651, 311 = alérgenos: si alguna de menor número entra después, se renumera esa (R16). PR en borrador con firma."
     }
   },
   "omitidas": {

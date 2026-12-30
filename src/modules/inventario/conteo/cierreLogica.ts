@@ -1,7 +1,7 @@
 // Cierre del conteo por el jefe del área (mig 307) · lógica pura: leer lo que manda la base y decir qué falta. La base decide
 // todo (quién cierra, qué vale, qué sale); acá solo se muestra. Nunca stock, costo ni proveedor.
 import { horaCR, dateCR } from '../../../shared/utils'
-import { fechaLarga, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
+import { fechaLarga, listaY, numeroTexto, resuelto, valorTexto, type Area, type LugarConteo } from './conteoLogica'
 import { esDeAntesDelPedido, type ItemCola } from './colaConteo'
 import type { Borrador } from './almacenAparato'
 
@@ -23,10 +23,14 @@ export interface LugarCierre {
   recontar: string[]
   /** Ya vale completo y sin reconteo pedido: la base no acepta contarlo de nuevo. */
   bloqueado: boolean
+  /** 338: de `salen`, los que ese día no tocaban: si el lugar no vale, no faltan. */
+  salenSinFaltar?: string[]
 }
 /** Lugar que no deja arrancar el stock: no tiene productos, o lo dieron de baja ese día sin contarlo. */
 export interface LugarAparte { nombre: string; motivo: 'sin_productos' | 'de_baja' }
-export interface ResumenCierre { total: number; contados: number; lugaresTotal: number; lugaresContados: number; lugares: LugarCierre[]; aparte: LugarAparte[] }
+export interface ResumenCierre { total: number; contados: number; lugaresTotal: number; lugaresContados: number; lugares: LugarCierre[]; aparte: LugarAparte[]
+  /** 338: lo que ese día no tocaba (cuántos, cuándo tocan) y los lugares donde no tocaba nada. Sin nada que decir, no viene. */
+  noTocaba?: { cuantos: number; cuando: string | null; lugares: string[] } }
 export type EstadoCorreo = 'pendiente' | 'enviando' | 'enviado' | 'fallo'
 export interface Cierre {
   id: string; n: number; tipo: 'completo' | 'a_medias'; tardio: boolean; cerradoEn: string; quien: string; aparato: string | null
@@ -46,17 +50,19 @@ export interface VerCierre {
 
 export function parsearResumen(d: unknown): ResumenCierre {
   const r = o(d)
-  return { total: n(r.total), contados: n(r.contados), lugaresTotal: n(r.lugares_total), lugaresContados: n(r.lugares_contados),
+  const libres = a(r.lugares_no_tocan).map(s).filter(Boolean)
+  return { ...(n(r.no_tocaban) > 0 || libres.length > 0 ? { noTocaba: { cuantos: n(r.no_tocaban), cuando: sn(r.proximo_mensual), lugares: libres } } : {}), total: n(r.total), contados: n(r.contados), lugaresTotal: n(r.lugares_total), lugaresContados: n(r.lugares_contados),
     aparte: a(r.aparte).map(x => ({ nombre: s(o(x).nombre), motivo: o(x).motivo === 'de_baja' ? 'de_baja' as const : 'sin_productos' as const })),
     lugares: a(r.lugares).map(x => {
       const l = o(x)
+      const sinFaltar = a(l.salen).filter(y => o(y).no_tocaba === true).map(y => s(o(y).nombre)).filter(Boolean)
       // un estado que esta app no conoce se trata como «a medias»: nunca como listo
       return { id: s(l.id), nombre: s(l.nombre), estado: (ESTADOS.includes(s(l.estado)) ? s(l.estado) : 'a_medias') as EstadoLugarCierre, total: n(l.total), contados: n(l.contados),
         faltan: a(l.faltan).map(s).filter(Boolean), salen: a(l.salen).map(y => s(o(y).nombre)).filter(Boolean),
         quedan: a(l.quedan).map(y => ({ nombre: s(o(y).nombre), antes: nn(o(y).antes) })),
         distintos: a(l.distintos).map(y => { const v = o(y); return { producto_id: s(v.producto_id), nombre: s(v.nombre), unidad: s(v.unidad), cantidad: n(v.cantidad),
           confirmado: v.confirmado === true, fecha: sn(v.fecha), vezPasada: nn(v.vez_pasada) } }),
-        motivoReconteo: sn(l.reconteo_motivo), recontar: a(l.recontar).map(s).filter(Boolean), bloqueado: l.bloqueado === true }
+        motivoReconteo: sn(l.reconteo_motivo), recontar: a(l.recontar).map(s).filter(Boolean), bloqueado: l.bloqueado === true, ...(sinFaltar.length > 0 ? { salenSinFaltar: sinFaltar } : {}) }
     }) }
 }
 export function parsearCierre(d: unknown): Cierre | null {
@@ -89,10 +95,14 @@ export const valeAlCerrar = (l: LugarCierre, confirmados: ReadonlySet<string> = 
   || (l.estado === 'a_confirmar' && l.contados > 0 && l.distintos.every(d => d.confirmado || confirmados.has(claveDistinto(l, d))))
 /** Lo que queda sin número: lo que falta y, si el lugar no vale, también los que dijeron que no están (no salen). */
 export const pendientesDe = (l: LugarCierre, confirmados?: ReadonlySet<string>): string[] =>
-  [...l.faltan, ...(valeAlCerrar(l, confirmados) ? [] : l.salen.map(n => `${n} (dijeron que no está acá)`))]
+  [...l.faltan, ...(valeAlCerrar(l, confirmados) ? [] : l.salen.filter(n => !l.salenSinFaltar?.includes(n)).map(n => `${n} (dijeron que no está acá)`))]
 export const textoAparte = (x: LugarAparte): string => (x.motivo === 'sin_productos'
   ? `Lugar sin productos: ${x.nombre}. Mientras esté así, el stock no arranca. Si no se usa, dalo de baja en «Lugares y orden»: el próximo conteo ya no lo pide.`
   : `Lugar dado de baja sin conteo: ${x.nombre}. Por eso el stock no arranca de este conteo; el próximo ya no lo pide.`)
+/** 338 · lo que ese día no tocaba, en una frase por renglón. */
+export const textosNoTocaba = (r: ResumenCierre): string[] => (!r.noTocaba ? [] : [
+  ...(r.noTocaba.cuantos > 0 ? [`${r.noTocaba.cuantos === 1 ? '1 producto no tocaba y no falta' : `${r.noTocaba.cuantos} productos no tocaban y no faltan`}${r.noTocaba.cuando ? `: ${r.noTocaba.cuantos === 1 ? 'se cuenta' : 'se cuentan'} el ${fechaLarga(r.noTocaba.cuando).toLowerCase()}` : ''}.`] : []),
+  ...(r.noTocaba.lugares.length > 0 ? [`No había nada que contar en ${listaY(r.noTocaba.lugares)}.`] : [])])
 export const claveDistinto = (l: LugarCierre, d: Distinto): string => `${l.id}:${d.producto_id}`
 /** 314 · la marca «está bien» del jefe vale para ESE número de ese conteo: sigue puesta al recargar o al ir a contar otra cosa y volver; si el número cambió, se pide de nuevo. */
 export const claveMarca = (fecha: string, l: LugarCierre, d: Distinto): string => `${fecha}|${claveDistinto(l, d)}|${d.cantidad}`

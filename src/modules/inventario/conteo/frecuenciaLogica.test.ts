@@ -20,9 +20,9 @@ describe('frecuenciaLogica', () => {
   it('después de guardar dice cuántos y desde cuándo; con dos fechas o dos locales, junta', () => {
     const uno = parsearFijado({ cambiados: 1, ya_estaban: 0, desde: [{ fecha: '2027-01-01', productos: 1 }] })
     const dos = parsearFijado({ cambiados: 3, ya_estaban: 2, desde: [{ fecha: '2027-01-04', productos: 1 }, { fecha: '2027-01-01', productos: 2 }] })
-    expect(textoFijado('mensual', [uno])).toBe('Listo, quedó anotado: 1 producto en «Mensual», desde el viernes 1 de enero. Todavía hay que contar todo: la tablet lo sigue pidiendo.')
-    expect(textoFijado('nunca', [uno, dos])).toBe('Listo, quedó anotado: 4 productos en «No se cuenta», 3 desde el viernes 1 de enero y 1 desde el lunes 4 de enero. 2 ya estaban así. Todavía hay que contar todo: la tablet lo sigue pidiendo.')
-    expect(textoFijado('semanal', [parsearFijado({ cambiados: 0, ya_estaban: 5, desde: [] })])).toBe('Nada que cambiar: los 5 ya estaban en «Semanal». Todavía hay que contar todo: la tablet lo sigue pidiendo.')
+    expect(textoFijado('mensual', [uno])).toBe('Listo, quedó anotado: 1 producto en «Mensual», desde el viernes 1 de enero.')
+    expect(textoFijado('nunca', [uno, dos])).toBe('Listo, quedó anotado: 4 productos en «No se cuenta», 3 desde el viernes 1 de enero y 1 desde el lunes 4 de enero. 2 ya estaban así.')
+    expect(textoFijado('semanal', [parsearFijado({ cambiados: 0, ya_estaban: 5, desde: [] })])).toBe('Nada que cambiar: los 5 ya estaban en «Semanal».')
   })
   it('el motivo va de 3 a 200 letras, sin contar los espacios de los costados (igual que la base)', () => {
     expect(['  ab ', 'abc', 'x'.repeat(200), 'x'.repeat(201), ''].map(motivoValido)).toEqual([false, true, true, false, false])

@@ -62,7 +62,7 @@ describe('Productos · «Se cuenta»', () => {
     expect(boton('Guardar').disabled).toBe(true)   // falta el motivo
     fireEvent.change(screen.getByLabelText('Motivo del cambio'), { target: { value: ' secos ' } })
     fireEvent.click(boton('Guardar'))
-    expect((await screen.findByRole('status')).textContent).toBe('Listo, quedó anotado: 4 productos en «Mensual», desde el viernes 1 de enero. Todavía hay que contar todo: la tablet lo sigue pidiendo.')
+    expect((await screen.findByRole('status')).textContent).toBe('Listo, quedó anotado: 4 productos en «Mensual», desde el viernes 1 de enero.')
     expect(K.frecuenciaFijar.mock.calls).toEqual([['local-a', ['ar', 'hi', 'sa'], 'mensual', 'secos'], ['local-b', ['ot'], 'mensual', 'secos']])
     await waitFor(() => expect(K.frecuenciasLeer).toHaveBeenCalledTimes(4))
     expect(screen.queryByText(/elegidos?$/)).toBeNull()
@@ -79,10 +79,11 @@ describe('Productos · «Se cuenta»', () => {
     expect(screen.getByText('1 producto elegido')).toBeTruthy()
     expect(screen.queryByRole('status')).toBeNull()
   })
-  it.each([['contador', true], ['manager', false]])('%s, sin elegir nada: ya se lee que todavía hay que contar todo', async (rol, puede) => {
+  it.each([['contador', true], ['manager', false]])('%s, sin elegir nada: ya no dice que la tablet pide todo (339)', async (rol, puede) => {
     K.frecuenciasLeer.mockImplementation(leido(puede))
     montar(lista, rol)
-    expect((await screen.findByRole('note')).textContent).toMatch(/^Todavía hay que contar todo: la tablet lo sigue pidiendo\..*El stock y el consumo sí usan «Se cuenta»/)
+    await screen.findByLabelText('Filtrar por cada cuánto se cuenta')
+    expect(document.body.textContent).not.toMatch(/contar todo|lo sigue pidiendo/)
   })
   it('al elegir, avisa del conteo sin señal que llega después; no promete que lo contado no cambia', async () => {
     montar()

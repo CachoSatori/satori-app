@@ -10,12 +10,12 @@
 // señal, el envío sale y lo que el servidor devuelva «a confirmar» se pregunta acá arriba, sin perderse.
 // Nunca stock, costo ni proveedor: el catálogo no los trae y esta pantalla no los pide.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { Aviso } from '../../../shared/ui/estandar'
 import {
   NOMBRE_AREA, NO_ESTA, NO_HAY, VACIO, resuelto, respuestasDe, sinResponder, armarCierre, armarEnvio, conNuevoValor, contadosDe, estadoLugar, fechaLarga, numeroTexto,
   admiteFraccion, eranKilos, pendienteDe, textoEstado, valorDesde, valorTexto, valoresIniciales, buscarEnLugar, buscarEnOtros,
-  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, lugarACiegas, marcaReconteo, porRecontar, listaCorta, nombresDe, type Recontar,
+  candidatosAgregar, conProductoAgregado, unidadTexto, textoPaquete, lugarACiegas, marcaReconteo, porRecontar, listaCorta, listaY, nombresDe, type Recontar,
   type Area, type CatalogoConteo, type EstadoLugar, type LugarConteo, type Respuesta, type ProductoConteo, type ValorLinea,
 } from './conteoLogica'
 import {
@@ -24,9 +24,12 @@ import {
 } from './colaConteo'
 import {
   borrarBorrador, claveRecontar, guardarBorrador, leerBorrador, soltarBorrador, guardarCatalogo, guardarDescartes, guardarTerminada, hayStorage, leerBorradorVigente, leerCatalogo,
-  leerDescartes, leerTerminada,
+  leerDescartes, leerTerminada, borradorAnterior, borrarBorradorAnterior, traerBorradoresAdelantados,
 } from './almacenAparato'
 import { avisosSinLoPedido, loPedido, marcasSinLoPedido, olvidarLoPedido, sinLoPedido } from './loPedido'
+import { gruposDe, textoTitulo, toca, totalDe } from './tocaLogica'
+import { HoyNoSeCuentan, LugaresQueNoTocan, SobranConNumero } from './HoyNoToca'
+import { QuedoAbierto, type Viejo } from './QuedoAbierto'
 import { Teclado } from './Teclado'
 import { alAbrir, conFraccion, conTecla, numeroQueSeVe, type Tecleo } from './tecleo'
 import { useFrenoToques } from './frenoToques'
@@ -72,7 +75,7 @@ const uuid = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID
 interface Leido { catalogo: CatalogoConteo | null; deGuardado: boolean; error: string | null }
 /** Respuesta del catálogo → qué mostrar. Sin señal: la última lista guardada en el aparato, si hay. */
 function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
-  if (r.ok) { guardarCatalogo(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data); return { catalogo: r.data, deGuardado: false, error: null } }
+  if (r.ok) { guardarCatalogo(fuente.modo, r.data); traerBorradoresAdelantados(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data); return { catalogo: r.data, deGuardado: false, error: null } }
   if (r.red) {
     const g = leerCatalogo(fuente.modo, fuente.local, a)
     return g ? { catalogo: g, deGuardado: true, error: null }
@@ -80,6 +83,11 @@ function leido(fuente: FuenteConteo, a: Area, r: R<CatalogoConteo>): Leido {
   }
   return { catalogo: null, deGuardado: false, error: r.error }
 }
+
+/** 339: más de este rato (ms) sin tocar la pantalla ya no es contar de corrido: si empezó otro conteo, se avisa antes de seguir. */
+const QUIETA_MS = 60 * 60_000
+/** 339: cada cuánto se mira eso solo, sin esperar un toque (ms). */
+const MIRAR_QUIETA_MS = 15_000
 
 export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const [area, setArea] = useState<Area | null>(fuente.areas.length === 1 ? fuente.areas[0] : null)
@@ -168,7 +176,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       const r = await fuente.catalogo(item.area, item.local)       // la lista del local DEL ENVÍO
       if (!r.ok) return r.red ? 'red' : undefined
       if (r.data.local !== item.local) return undefined
-      guardarCatalogo(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data)
+      guardarCatalogo(fuente.modo, r.data); traerBorradoresAdelantados(fuente.modo, r.data); olvidarLoPedido(fuente.almacen, fuente.modo, r.data)
       return r.data.lugares.find(l => l.id === item.envio.lugar_id)
     }, fuente.ahora)
     sumarDescartes(res.descartes)
@@ -223,9 +231,10 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
 
   // 302 · ronda 3: el freno de toques también entre pantallas (elegir quién cuenta, lugares, «Terminar conteo» y su lista,
   // volver de un lugar): el segundo toque de un doble toque no abre un lugar ni contesta lo que apareció bajo el dedo.
+  const [viejo, setViejo] = useState<Viejo | null>(null)      // 339: lo abierto es de un conteo anterior: tapa la pantalla
   const { toques: toquesPantalla } = useFrenoToques({
     revisando: false, producto: null,
-    forma: !area ? 'area' : !catalogo ? `cargando:${area}` : !empleado ? `quien:${area}` : porAbrir ? `abriendo:${porAbrir.id}` : lugarId ? `lugar:${lugarId}` : cerrando ? 'cerrar' : confirmando ? 'terminar' : `lugares:${area}`,
+    forma: viejo ? 'viejo' : !area ? 'area' : !catalogo ? `cargando:${area}` : !empleado ? `quien:${area}` : porAbrir ? `abriendo:${porAbrir.id}` : lugarId ? `lugar:${lugarId}` : cerrando ? 'cerrar' : confirmando ? 'terminar' : `lugares:${area}`,
   })
 
   const pendientes = cola.filter(i => i.estado === 'pendiente')
@@ -239,7 +248,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   const terminada = !!catalogo && leerTerminada(fuente.modo, catalogo.local, catalogo.area, catalogo.fecha_conteo)
   // 307: donde hay cierre del jefe, lo que traba el área es el CIERRE (de la base, para todos los aparatos), no «terminada»
   // (solo de este aparato): hasta que el jefe cierre, se puede entrar a lo que falta.
-  const cierre = verCierre?.disponible && verCierre.fecha === catalogo?.fecha_conteo ? verCierre : null
+  // 339: sin señal y ya en otro conteo, lo que se sabía del cierre es del anterior: este todavía no lo cerró nadie que sepamos
+  const cierre = !verCierre?.disponible || !catalogo ? null : verCierre.fecha === catalogo.fecha_conteo ? verCierre
+    : deGuardado && verCierre.fecha < catalogo.fecha_conteo ? { ...verCierre, fecha: catalogo.fecha_conteo, cierre: null, anterior: null } : null
   const areaCerrada = !!cierre && cerrado(cierre.cierre)
   const trabada = cierre ? areaCerrada : terminada
   // se cerró o se reabrió (acá o en otra tablet): la lista que se tenía es de antes; se vuelve a pedir para no hablar de lo viejo
@@ -289,6 +300,61 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     if (tardo) setSinComprobar(true)
     setPorAbrir(p => (p && p.id === id ? { ...p, listo: true } : p))
   }
+  /**
+   * 339: la lista en pantalla es de un conteo anterior y hace más de una hora que nadie toca. Lo que se anotara o se mandara desde ahí se mezclaría con
+   * el de hoy: se tapa la pantalla (que se desmonta: nada queda a medias) hasta tocar «Contar el de hoy». Lo no guardado sigue en el borrador de su
+   * fecha. Contando de corrido no aparece, tampoco al pasar la medianoche.
+   */
+  const ultimoToque = useRef(0), nacioAntes = useRef(false)
+  const deHoySiVencio = (): CatalogoConteo | null => {
+    if (!catalogo || Date.now() - ultimoToque.current <= QUIETA_MS) return null
+    const hoy = leerCatalogo(fuente.modo, catalogo.local, catalogo.area)
+    return hoy && hoy.fecha_conteo > catalogo.fecha_conteo ? hoy : null
+  }
+  const taparSiEsViejo = (): boolean => {
+    const hoy = viejo ? null : deHoySiVencio()
+    if (!hoy || !catalogo) return false
+    if (!lugar && !confirmando && !cerrando) { aplicar({ catalogo: hoy, deGuardado: true, error: null }); void cargar(catalogo.area, true); return true }      // en Lugares no hay nada a medio contestar: pasa sola, y no se entra con la de antes
+    const partes = lugar ? [lugar.id, ...(recontar?.pedido ? [claveRecontar(lugar.id, recontar.pedido)] : [])] : catalogo.lugares.map(l => l.id)
+    setViejo({ lugar: lugar ? { id: lugar.id, nombre: lugar.nombre } : null, pantalla: cerrando ? 'Cerrar conteo' : 'Terminar conteo', fecha: catalogo.fecha_conteo,
+      sinGuardar: partes.some(x => leerBorrador(fuente.modo, catalogo.local, x, catalogo.fecha_conteo) !== null) })
+    return true
+  }
+  /** Por si el reloj de la app venía dormido: el toque o la tecla que llega antes que el aviso lo muestra, y no hace nada más. */
+  const tragar = (e: SyntheticEvent): boolean => {
+    if (!taparSiEsViejo()) { ultimoToque.current = Date.now(); return false }
+    e.preventDefault(); e.stopPropagation()
+    return true
+  }
+  const toquesDeHoy: typeof toquesPantalla & Record<'onKeyDownCapture' | 'onChangeCapture', (e: SyntheticEvent) => void> = {
+    onPointerDownCapture: e => { nacioAntes.current = tragar(e); if (!nacioAntes.current) toquesPantalla.onPointerDownCapture(e) },
+    onPointerCancelCapture: () => { nacioAntes.current = false; toquesPantalla.onPointerCancelCapture() },
+    onClickCapture: e => {      // el dedo bajó en la pantalla de antes: al soltarlo no contesta el aviso
+      if (nacioAntes.current) { nacioAntes.current = false; e.preventDefault(); e.stopPropagation() } else if (!tragar(e)) toquesPantalla.onClickCapture(e)
+    },
+    onKeyDownCapture: tragar, onChangeCapture: tragar,
+  }
+  const taparRef = useRef(taparSiEsViejo), fechaRef = useRef<() => string>(() => '')
+  useEffect(() => { taparRef.current = taparSiEsViejo; fechaRef.current = () => (deHoySiVencio() ?? catalogo)?.fecha_conteo ?? '' })
+  /** Todo envío nuevo entra a la cola por acá: uno armado con una lista vencida no sale con hora de hoy, venga de donde venga (una revisión que termina
+   *  cuando la tablet se despierta, por ejemplo, no trae ningún toque). No se pierde: el borrador se borra solo si entró. */
+  const encolar = (item: ItemCola): boolean => {
+    if (item.fecha_catalogo < fechaRef.current()) { taparRef.current(); return false }
+    return encolarSeguro(fuente.almacen, item)
+  }
+  useEffect(() => {
+    const mirar = () => { if (document.visibilityState !== 'hidden') taparRef.current() }
+    const t = window.setInterval(mirar, MIRAR_QUIETA_MS)
+    window.addEventListener('online', mirar); window.addEventListener('focus', mirar); window.addEventListener('pageshow', mirar); document.addEventListener('visibilitychange', mirar)
+    return () => { window.clearInterval(t); window.removeEventListener('online', mirar); window.removeEventListener('focus', mirar); window.removeEventListener('pageshow', mirar); document.removeEventListener('visibilitychange', mirar) }
+  }, [])
+  /** «Contar el de hoy»: la lista del conteo de hoy, y el lugar se abre como desde Lugares (lee la base: se ve lo que otra persona ya contó). */
+  const contarElDeHoy = () => {
+    const hoy = catalogo && leerCatalogo(fuente.modo, catalogo.local, catalogo.area), id = viejo?.lugar?.id
+    if (hoy && hoy.fecha_conteo > catalogo.fecha_conteo) aplicar({ catalogo: hoy, deGuardado: true, error: null })      // si la base tarda, igual es la de hoy
+    setViejo(null); setPorAbrir(null); setLugarId(null); setConfirmando(false); setFrenoTerminar([]); setCerrando(null); setRecontar(null); setMensaje(null)
+    if (id) void irALugar(id); else if (area) { void cargar(area, true); void leerCierre() }      // si quedó sin cerrar, Lugares ofrece cerrar el anterior
+  }
   const sePuedeEntrar = (l: LugarConteo) => !!catalogo?.abierta && l.productos.length > 0 && faltaRecontar(l)?.length !== 0 && !(l.envio?.aprobado && !l.envio.reconteo)
     && (areaCerrada ? !!l.envio?.reconteo : !trabada || reabierto(l))
   // lo tecleado acá en un lugar que ya no se abre: se avisa, no se pierde callado. Solo si se SABE por qué no se abre: el lugar figura
@@ -298,6 +364,14 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   // borrar, solo con lo que dice la base ahora: sin señal, lo guardado puede ser viejo (quizá ya lo reabrieron)
   const puedeBorrar = !deGuardado && (cierreFresco || !verCierre)
   const borrarPerdidos = () => { for (const l of perdidos) borrarBorrador(fuente.modo, fuente.local, l.id, catalogo?.fecha_conteo ?? ''); setTick(t => t + 1) }
+  // 339: lo tecleado y no guardado del conteo anterior. No pasa al de hoy ni se borra solo
+  const anteriores = catalogo && !cerrando && !confirmando ? catalogo.lugares.flatMap(l => { const x = borradorAnterior(fuente.modo, catalogo.local, l.id, catalogo.fecha_conteo); return x ? [{ l, ...x }] : [] }) : []
+  const fechaAnterior = anteriores.map(x => x.fecha).sort().pop()
+  const deAnterior = anteriores.filter(x => x.fecha === fechaAnterior)
+  const sinMandarAntes = noEntraron(deAnterior.map(x => ({ ...x.l, envio: null })), l => {
+    const b = deAnterior.find(x => x.l.id === l.id)?.b, ped = loPedido(catalogo?.lugares.find(x => x.id === l.id))      // 323: de lo que piden recontar no se muestra ningún número
+    return b ? { ...b, valores: Object.fromEntries(Object.entries(b.valores).filter(([p]) => !ped.has(p))) } : null
+  }, () => true)
   // la lista ya llegó (o no hay): se abre con lo que ella dice, o se queda en Lugares si ya no se puede entrar
   const abrirYa = useRef(() => {})
   useEffect(() => {
@@ -313,7 +387,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   })
   useEffect(() => { if (porAbrir?.listo) void Promise.resolve().then(() => abrirYa.current()) }, [porAbrir])
   const deAntes = (l: LugarConteo) => { const p = loPedido(l); return mandadas.some(m => m.lugar === l.id && m.fecha === catalogo?.fecha_conteo && m.productos.some(x => p.has(x))) }
-  const resumen = (l: LugarConteo): { est: EstadoLugar; contados: number; esperando: boolean } => {
+  /** `total`: lo que hoy se cuenta ahí. `volvio`: estaba terminado y ahora falta algo, porque cambió lo que toca. `libre`: hoy no toca nada y nadie anotó nada. */
+  const resumen = (l: LugarConteo): { est: EstadoLugar; contados: number; total: number; volvio: string[]; libre: boolean; esperando: boolean } => {
     const fecha = catalogo?.fecha_conteo ?? ''
     const deL = cola.filter(i => i.envio.lugar_id === l.id && i.fecha_catalogo === fecha)
     const b = borradorDe(l)
@@ -324,7 +399,11 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
       || deL.some(i => i.estado === 'pendiente' && i.envio.tipo === 'parcial')
     const est = estadoLugar(l, { porRecontar: faltaRecontar(l)?.length ?? null, rechazado: deL.some(i => i.estado === 'rechazado' && !esDeAntesDelPedido(i)), aConfirmar: deL.some(i => i.estado === 'confirmar'),
       contados, pendiente, terminadoEnCola: deL.some(i => i.estado !== 'rechazado' && i.envio.tipo === 'completo') })
-    return { est, contados, esperando }
+    const total = totalDe(l, valores)
+    // 339: un lugar terminado al que ahora le falta algo (la base volvió a pedir un producto): el cierre lo da a medias, y acá se dice cuál
+    const faltan = catalogo?.no_tocan && est === 'terminado' && !deL.some(i => i.estado !== 'rechazado' && i.envio.tipo === 'completo') ? sinResponder(l, valores).map(p => p.nombre) : []
+    return { est: faltan.length > 0 ? 'guardado' : est, contados, total, volvio: faltan, esperando,
+      libre: !!catalogo?.no_tocan && l.productos.length > 0 && total === 0 && !l.envio && deL.length === 0 && !(b && Object.values(b.valores).some(resuelto)) }
   }
 
   /**
@@ -334,7 +413,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
    */
   async function alGuardar(item: ItemCola | null, irA: string | null, aviso?: string): Promise<boolean> {
     if (item) {
-      if (!encolarSeguro(fuente.almacen, item)) { leerCola(); return false }
+      if (!encolar(item)) { leerCola(); return false }
       const rec = item.envio.reconteo
       if (!rec) borrarBorrador(fuente.modo, fuente.local, item.envio.lugar_id, item.fecha_catalogo)
       else {
@@ -384,7 +463,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         if (r.envio.lineas.length === 0 && !r.envio.no_esta || l.envio.aprobado) continue
         r.envio.tipo = 'parcial'
       }
-      if (r.envio && aMedias && resumen(l).contados < l.productos.length) {
+      const van = resumen(l)
+      if (r.envio && aMedias && van.contados < van.total) {
         if (l.envio?.aprobado) continue                                       // 256: el reconteo de un aprobado sale solo completo; queda en el aparato
         if (r.envio.lineas.length === 0 && !r.envio.no_esta) continue      // ya está guardado: nada nuevo que mandar
         r.envio.tipo = 'parcial'
@@ -396,7 +476,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     let fallo = false
     for (const i of items) {
       // 267: el borrador se vacía solo si el lugar quedó en la cola; si no, el área NO queda terminada (se puede reintentar)
-      if (encolarSeguro(fuente.almacen, i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
+      if (encolar(i)) borrarBorrador(fuente.modo, catalogo.local, i.envio.lugar_id, fecha)
       else fallo = true
     }
     if (fallo) { leerCola(); setFrenoTerminar([NO_SE_GUARDO_EN_APARATO]); void mandarCola(); return }
@@ -437,15 +517,21 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
     if (!l || !catalogo) return false
     const r = armarEnvio({ id: (fuente.nuevoId ?? uuid)(), lugar: l, empleado_id: jefe, tipo: 'parcial', enviado_en: (fuente.ahora ?? (() => new Date()))().toISOString(),
       valores: { [producto]: que === 'cero' ? { ...NO_HAY, fuera_confirmado: true } : NO_ESTA } })   // vio cuánto había: ya lo confirmó
-    const quedo = r.ok && encolarSeguro(fuente.almacen, { id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: catalogo.fecha_conteo,
+    const quedo = r.ok && encolar({ id: r.envio.id, modo: fuente.modo, local: catalogo.local, area: catalogo.area, fecha_catalogo: catalogo.fecha_conteo,
       envio: r.envio, creado_en: new Date().toISOString(), intentos: 0, estado: 'pendiente' })
     leerCola()
     return quedo
   }
+  // 339: donde hoy no toca nada no se pide: se nombra aparte. Sin reglas no hay ninguno y el título es el de siempre
+  const libres = new Set((catalogo?.lugares ?? []).filter(l => resumen(l).libre).map(l => l.id))
+  const titulo = catalogo?.fecha_que_toca ? { fecha: catalogo.fecha_que_toca, 
+    // de un lugar aprobado la lista no trae los números (302): no se sabe si alguien contó de más, y el total podría no ser el del cierre
+    total: catalogo.lugares.some(l => l.envio?.aprobado) ? null : catalogo.lugares.reduce((n, l) => n + resumen(l).total, 0) } : null
   const mandarCorreo = async (id: string) => { if (fuente.cierre) { await fuente.cierre.correo(id); await leerCierre() } }
 
+  if (viejo) return <div className="cnt est" {...toquesDeHoy}><QuedoAbierto viejo={viejo} onHoy={contarElDeHoy} /></div>
   return (
-    <div className="cnt est" {...toquesPantalla}>
+    <div className="cnt est" {...toquesDeHoy}>
       {(pendientes.length > 0 || rechazados.length > 0 || porConfirmar.length > 0 || descartes.length > 0) && (
         <div className="cnt-cola" data-testid="cola">
           {descartes.map(d => (
@@ -501,7 +587,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         </section>
       ) : !catalogo ? null : !empleado ? (
         <section className="cnt-paso">
-          <Encabezado catalogo={catalogo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
+          <Encabezado catalogo={catalogo} titulo={titulo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
           <h2 className="cnt-titulo">¿Quién cuenta?</h2>
           {catalogo.empleados.length === 0 ? (
             <Aviso tipo="atencion" titulo="No hay nombres para este local.">Avisá al gerente.</Aviso>
@@ -517,7 +603,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
         <p className="cnt-nota" role="status" data-testid="abriendo">Abriendo {catalogo.lugares.find(l => l.id === porAbrir.id)?.nombre ?? 'el lugar'}…</p>
       ) : !lugar ? (
         <section className="cnt-paso">
-          <Encabezado catalogo={catalogo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
+          <Encabezado catalogo={catalogo} titulo={titulo} deGuardado={deGuardado} areas={fuente.areas} onArea={irArea} />
           <p className="cnt-quien">Cuenta: <strong>{nombreEmpleado}</strong>{' '}
             <button type="button" className="cnt-link" onClick={() => { setEmpleado(null); setMarcas(new Set()); setMensaje(null) }}>Cambiar</button></p>
           {!catalogo.abierta && (
@@ -528,6 +614,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           {cierre?.cierre && !cerrando && <EstadoCierreArea cierre={cierre.cierre} area={catalogo.area} onReenviar={() => mandarCorreo(cierre.cierre!.id)}
             onActualizar={() => { void leerCierre(); void cargar(catalogo.area, true) }} />}
           {perdidos.length > 0 && <NumerosQueNoEntraron key={`${catalogo.area}:${JSON.stringify(perdidos)}`} lugares={perdidos} cerrada={areaCerrada} abierta={catalogo.abierta} onDescartar={puedeBorrar ? borrarPerdidos : undefined} />}
+          {fechaAnterior && sinMandarAntes.length > 0 && <NumerosQueNoEntraron key={`antes:${catalogo.area}:${JSON.stringify(sinMandarAntes)}`} lugares={sinMandarAntes} cerrada={false} abierta deFecha={fechaAnterior}
+            onDescartar={deAnterior.some(x => loPedido(x.l).size > 0) ? undefined : () => { for (const x of deAnterior) borrarBorradorAnterior(fuente.modo, catalogo.local, x.l.id, x.fecha); setTick(t => t + 1) }} />}
           {cierre?.anterior?.yaVale && !cerrando && (
             <p className="cnt-nota" data-testid="cierre-anterior">El conteo del {fechaLarga(cierre.anterior.fecha)} ya está aprobado: no hay que hacer nada.{' '}
               <button type="button" className="cnt-link" onClick={() => { setCerrando(cierre.anterior!.fecha); setMensaje(null) }}>Cerrarlo igual (jefe)</button> le manda el resumen al contador.</p>
@@ -570,7 +658,7 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                 leerCola(); void cargar(catalogo.area, true); void mandarCorreo(c.id)
               }} />
           ) : confirmando ? (
-            <ConfirmarTerminar conCierre={!!cierre} area={catalogo.area} lugares={catalogo.lugares.map(l => {
+            <ConfirmarTerminar conCierre={!!cierre} area={catalogo.area} libres={catalogo.lugares.filter(l => libres.has(l.id)).map(l => l.nombre)} lugares={catalogo.lugares.filter(l => !libres.has(l.id)).map(l => {
               const valores = valoresIniciales(l, borradorDe(l)?.valores, enCamino(l.id, catalogo.fecha_conteo))
               return { lugar: l, ...resumen(l), valores, faltan: catalogo.acepta_no_esta && !l.envio?.pedido && sePuedeEntrar(l) ? sinResponder(l, valores) : [], porRecontar: nombresDe(l, faltaRecontar(l) ?? []) }
             })}
@@ -580,15 +668,16 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           ) : (
             <>
               <ul className="cnt-lugares">
-                {catalogo.lugares.map(l => {
-                  const { est, contados, esperando } = resumen(l)
+                {catalogo.lugares.filter(l => !libres.has(l.id)).map(l => {
+                  const { est, contados, total, volvio, esperando } = resumen(l)
                   return (
                     <li key={l.id}>
                       <button type="button" className="cnt-lugar" disabled={!sePuedeEntrar(l)}
                         onClick={() => { void irALugar(l.id); setMensaje(null) }}>
                         <span className="cnt-lugar-nombre">{l.nombre}</span>
-                        <span className="cnt-lugar-detalle">{l.productos.length} productos</span>
-                        <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{perdidos.some(x => x.id === l.id) ? 'Sin mandar' : textoEstado(est, contados, l.productos.length)}</span>
+                        {!(catalogo.no_tocan && l.envio?.aprobado) && <span className="cnt-lugar-detalle">{total} {total === 1 && catalogo.no_tocan ? 'producto' : 'productos'}</span>}
+                        <span className={`cnt-estado ${est}`} data-testid={`estado-${l.id}`}>{perdidos.some(x => x.id === l.id) ? 'Sin mandar' : total === 0 && l.productos.length > 0 && (est === 'sin_contar' || est === 'guardado') ? 'Hoy no toca nada' : textoEstado(est, contados, total)}</span>
+                        {volvio.length > 0 && <span className="cnt-lugar-detalle cnt-motivo-reconteo" data-testid={`volvio-${l.id}`}>Cambió lo que se cuenta hoy: falta contar <strong>{listaCorta(volvio)}</strong>.</span>}
                         {esperando && <span className="cnt-lugar-detalle" data-testid={`esperando-${l.id}`}>Esperando señal para salir</span>}
                         {est === 'reconteo' && l.envio?.pedido && <span className="cnt-lugar-detalle cnt-motivo-reconteo" data-testid={`por-recontar-${l.id}`}>Falta volver a contar: <strong>{listaCorta(nombresDe(l, faltaRecontar(l) ?? []))}</strong></span>}
                         {est === 'reconteo' && deAntes(l) && <span className="cnt-lugar-detalle cnt-motivo-reconteo" data-testid={`de-antes-${l.id}`}>Lo que mandaste entró, pero era de antes del pedido: hay que contarlo de nuevo.</span>}
@@ -600,6 +689,8 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
                   )
                 })}
               </ul>
+              {libres.size > 0 && <LugaresQueNoTocan lugares={catalogo.lugares.filter(l => libres.has(l.id))} todos={libres.size === catalogo.lugares.length} area={NOMBRE_AREA[catalogo.area]}
+                sePuede={sePuedeEntrar} onAbrir={l => { void irALugar(l.id); setMensaje(null) }} />}
               {catalogo.abierta && !(areaCerrada && !catalogo.lugares.some(sePuedeEntrar)) && (!terminada || catalogo.lugares.some(l => sePuedeEntrar(l))) && (
                 <div className="cnt-pie cnt-terminar">
                   <button type="button" className={`cnt-accion${cierre && terminada ? '' : ' primaria'}`} onClick={() => { setConfirmando(true); setFrenoTerminar([]); setMensaje(null) }}>
@@ -618,12 +709,12 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
           )}
         </section>
       ) : (
-        <PantallaLugar key={`${lugar.id}:${recontar ? recontar.pedido ?? 'propio' : ''}`} fuente={fuente} catalogo={catalogo} lugar={recontar ? lugarACiegas(lugar, recontar) : sinLoPedido(lugar)} pedidos={recontar ? [] : nombresDe(lugar, [...loPedido(lugar)])} recontar={recontar} motivo={lugar.envio?.reconteo_motivo ?? null} empleado={empleado}
+        <PantallaLugar key={`${lugar.id}:${catalogo.fecha_conteo}:${recontar ? recontar.pedido ?? 'propio' : ''}`} fuente={fuente} catalogo={catalogo} lugar={recontar ? lugarACiegas(lugar, recontar) : sinLoPedido(lugar)} pedidos={recontar ? [] : nombresDe(lugar, [...loPedido(lugar)])} recontar={recontar} motivo={lugar.envio?.reconteo_motivo ?? null} empleado={empleado}
           nuevoId={fuente.nuevoId ?? uuid} ahora={fuente.ahora ?? (() => new Date())}
           enCamino={recontar ? [] : enCamino(lugar.id, catalogo.fecha_conteo)}
           borrador={(!recontar ? borradorDe(lugar) : recontar.pedido ? leerBorrador(fuente.modo, catalogo.local, claveRecontar(lugar.id, recontar.pedido), catalogo.fecha_conteo) : null)?.valores ?? null}
           aCerrar={!!cerrando} proximo={cerrando ? null : recontar ? catalogo.lugares.find(l => l.id !== lugar.id && sePuedeEntrar(l) && faltaRecontar(l) !== null) ?? null   // 323: al siguiente que pidieron recontar
-            : catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(sePuedeEntrar) ?? null}
+            : catalogo.lugares.slice(catalogo.lugares.indexOf(lugar) + 1).find(l => sePuedeEntrar(l) && !libres.has(l.id)) ?? null}
           abrirEn={abrirEn} sinComprobar={deGuardado || sinComprobar} onVolver={() => { abrirLugar(null); void leerCierre(); refrescarRef.current() }} onGuardar={alGuardar}
           onAgregado={p => { aplicada.current = ++pedida.current; setCatalogo(c => {      // una lista que venía en camino no lo trae: no se usa
             if (!c) return c
@@ -637,7 +728,9 @@ export function ConteoFlujo({ fuente }: { fuente: FuenteConteo }) {
   )
 }
 
-function Encabezado({ catalogo, deGuardado, areas, onArea }: {
+function Encabezado({ catalogo, titulo, deGuardado, areas, onArea }: {
+  /** 339: qué conteo es y cuántos productos tocan. Sin reglas, null: el encabezado de siempre. */
+  titulo: { fecha: string; total: number | null } | null
   catalogo: CatalogoConteo; deGuardado: boolean; areas: Area[]; onArea: (a: Area) => void
 }) {
   return (
@@ -652,7 +745,8 @@ function Encabezado({ catalogo, deGuardado, areas, onArea }: {
       )}
       <div>
         <div className="cnt-area">{NOMBRE_AREA[catalogo.area]}</div>
-        <div className="cnt-fecha">Conteo de apertura · {fechaLarga(catalogo.fecha_conteo)}</div>
+        {titulo ? <><div className="cnt-que-conteo" data-testid="titulo-conteo">{textoTitulo(titulo.fecha, titulo.total)}</div><div className="cnt-fecha">{fechaLarga(titulo.fecha)}</div></>
+          : <div className="cnt-fecha">Conteo de apertura · {fechaLarga(catalogo.fecha_conteo)}</div>}
       </div>
       {deGuardado && <p className="cnt-nota">Sin señal: estás usando la última lista guardada en este aparato.</p>}
     </header>
@@ -660,35 +754,38 @@ function Encabezado({ catalogo, deGuardado, areas, onArea }: {
 }
 
 /** B3 · confirmación de «Terminar conteo»: qué se contó, qué queda sin dato (nunca 0) y «Sí, terminé» / «Volver». */
-function ConfirmarTerminar({ conCierre, area, lugares, frenos, onSi, onVolver, onResponder, onNumero, onAMedias }: {
+function ConfirmarTerminar({ conCierre, area, libres, lugares, frenos, onSi, onVolver, onResponder, onNumero, onAMedias }: {
   /** 307: después lo cierra el jefe del área. */
   conCierre: boolean
-  area: Area; lugares: { lugar: LugarConteo; est: EstadoLugar; contados: number; faltan: ProductoConteo[]; porRecontar: string[]; valores: Readonly<Record<string, ValorLinea>> }[]; frenos: string[]
+  /** 339: donde hoy no toca nada (nombres): no se piden ni frenan. */
+  libres: readonly string[]
+  area: Area; lugares: { lugar: LugarConteo; est: EstadoLugar; contados: number; total: number; faltan: ProductoConteo[]; porRecontar: string[]; valores: Readonly<Record<string, ValorLinea>> }[]; frenos: string[]
   onResponder: (l: LugarConteo, producto: string, v: ValorLinea) => void; onNumero: (l: LugarConteo, producto: string) => void; onAMedias: () => void
   onSi: () => void; onVolver: () => void
 }) {
-  const conAlgo = lugares.filter(x => x.contados > 0 || x.est === 'terminado' || x.est === 'aprobado')
+  const conAlgo = lugares.filter(x => x.contados > 0 || x.est === 'terminado' || x.est === 'aprobado' || x.total === 0 && x.lugar.productos.length > 0)
   const sinContar = lugares.filter(x => !conAlgo.includes(x) && !x.lugar.envio?.pedido)      // 323: lo pedido tiene su propio aviso
   // 302: en los lugares que se empezaron a contar, cada producto pide una respuesta. Un lugar que nadie tocó sigue como antes.
   const porResponder = conAlgo.filter(x => x.faltan.length > 0)
   // lo que faltaba al abrir: las filas contestadas no se van de la lista (nada se mueve bajo el dedo)
   const [alAbrir] = useState(() => new Map(porResponder.map(x => [x.lugar.id, new Set(x.faltan.map(p => p.id))])))
-  const sinDato = porResponder.length > 0 ? 0 : lugares.reduce((n, x) => n + (conAlgo.includes(x) && x.est !== 'aprobado' && !x.lugar.envio?.pedido ? x.lugar.productos.length - x.contados : 0), 0)
+  const sinDato = porResponder.length > 0 ? 0 : lugares.reduce((n, x) => n + (conAlgo.includes(x) && x.est !== 'aprobado' && !x.lugar.envio?.pedido ? x.total - x.contados : 0), 0)
   return (
     <div className="cnt-terminar-confirmar" role="dialog" aria-label={`Terminar conteo de ${NOMBRE_AREA[area]}`} data-testid="confirmar-terminar">
       <h2 className="cnt-titulo">¿Terminaste el conteo de {NOMBRE_AREA[area]}?</h2>
       <p className="cnt-nota" data-testid="terminar-resumen">Contados {conAlgo.length} de {lugares.length} lugares.</p>
+      {libres.length > 0 && <p className="cnt-nota" data-testid="terminar-libres">Hoy no toca nada en {listaY(libres)}: no {libres.length === 1 ? 'falta' : 'faltan'}.</p>}
       {lugares.filter(x => alAbrir.has(x.lugar.id)).map(x => (
         <SinResponder key={x.lugar.id} lugar={x.lugar.nombre} valores={x.valores}
-          productos={x.lugar.productos.filter(p => alAbrir.get(x.lugar.id)?.has(p.id) || !resuelto(x.valores[p.id]))}
+          productos={x.lugar.productos.filter(p => alAbrir.get(x.lugar.id)?.has(p.id) || toca(p) && !resuelto(x.valores[p.id]))}
           onResponder={(p, v) => onResponder(x.lugar, p, v)} onNumero={p => onNumero(x.lugar, p)} />
       ))}
       <ul className="cnt-candidatos">
         {lugares.map(x => (
           <li key={x.lugar.id} data-testid={`terminar-${x.lugar.id}`}>
-            <strong>{x.lugar.nombre}</strong>: {textoEstado(x.est, x.contados, x.lugar.productos.length)}
-            {x.contados > 0 && x.est === 'guardado' && x.contados < x.lugar.productos.length
-              && <> · {x.lugar.productos.length - x.contados} sin cantidad</>}
+            <strong>{x.lugar.nombre}</strong>: {x.total === 0 && x.lugar.productos.length > 0 && x.est !== 'terminado' && x.est !== 'aprobado' ? 'Hoy no toca nada' : textoEstado(x.est, x.contados, x.total)}
+            {x.contados > 0 && x.est === 'guardado' && x.contados < x.total
+              && <> · {x.total - x.contados} sin cantidad</>}
           </li>
         ))}
       </ul>
@@ -899,7 +996,7 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
    * el número que se ve: cambiar de fila, contestar otra, salir o guardar no lo pierde ni lo cambia.
    */
   const [teclado, setTeclado] = useState<Tecleo | null>(() => {
-    const p = lugar.productos.find(x => x.id === abrirEn) ?? lugar.productos[0]
+    const p = lugar.productos.find(x => x.id === abrirEn) ?? lugar.productos.find(toca)      // 339: arranca en lo primero que toca hoy
     return p ? alAbrir(p, valores[p.id]) : null
   })
   const activo = teclado?.producto ?? null
@@ -911,6 +1008,8 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
   const aceptaNoEsta = catalogo.acepta_no_esta === true
   const [preguntando, setPreguntando] = useState<ReadonlySet<string> | null>(null)
   const faltan = aceptaNoEsta ? sinResponder(lugar, valores) : []
+  // 339: lo que toca hoy, y aparte lo de otro día. Lo ya anotado nunca se esconde. Sin reglas, `tocan` es todo
+  const { tocan, otroDia, sobran, nunca } = gruposDe(lugar, id => resuelto(valores[id]) || id === activo)
   const [sinGuardar] = useState(() => !hayStorage())
   /** Turno de la consulta de «la vez pasada»: una respuesta vieja (o tardía) no mueve la pantalla. */
   const revision = useRef(0)
@@ -971,8 +1070,9 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
     setTeclado(alAbrir(p, valores[p.id], sumando))
   }
   const siguiente = (desde: string) => {
-    const i = lugar.productos.findIndex(p => p.id === desde)
-    const prox = lugar.productos.slice(i + 1).find(p => !resuelto(valores[p.id])) ?? lugar.productos[i + 1]
+    const grupo = tocan.some(p => p.id === desde) ? tocan : otroDia      // 339: de lo que toca no se pasa a lo que hoy no toca
+    const i = grupo.findIndex(p => p.id === desde)
+    const prox = i < 0 ? undefined : grupo.slice(i + 1).find(p => !resuelto(valores[p.id])) ?? grupo[i + 1]
     if (prox) abrir(prox); else setTeclado(null)
   }
 
@@ -994,8 +1094,10 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
   /** Tocar un resultado = tocarlo en la lista (mismo `abrir`); se cierra el buscador y la lista completa lo muestra. */
   const elegir = (p: ProductoConteo) => { abrir(p); cerrarBusqueda(); setSaltar(n => n + 1) }
   const hayBusqueda = buscando && buscado.trim() !== ''
-  const resultados = hayBusqueda ? buscarEnLugar(lugar, buscado) : lugar.productos
-  const enOtros = hayBusqueda ? buscarEnOtros(catalogo, lugar.id, buscado) : []
+  const resultados = hayBusqueda ? buscarEnLugar({ ...lugar, productos: lugar.productos.filter(p => !nunca.includes(p)) }, buscado)
+    : buscando ? lugar.productos.filter(p => toca(p) || resuelto(valores[p.id])) : tocan      // sin escribir nada: lo que toca y lo ya anotado
+  const noSeCuentan = hayBusqueda ? buscarEnLugar({ ...lugar, productos: nunca }, buscado) : []
+  const enOtros = hayBusqueda ? buscarEnOtros({ ...catalogo, lugares: catalogo.lugares.map(l => (l.id === lugar.id ? l : { ...l, productos: l.productos.filter(p => !p.no_toca?.nunca) })) }, lugar.id, buscado) : []
 
   const fijar = (p: ProductoConteo, v: ValorLinea) => {
     setValores(prev => ({ ...prev, [p.id]: v }))
@@ -1096,7 +1198,7 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
   async function guardarLugar(aMedias: boolean) {
     const irA = proximo?.id ?? null
     // 302: con el lugar empezado y productos sin respuesta, primero se pide elegir uno por uno. Un lugar sin nada, solo pasa.
-    if (!aMedias && faltan.length > 0 && faltan.length < lugar.productos.length) { setAviso(null); setPreguntando(new Set(faltan.map(p => p.id))); return }
+    if (!aMedias && faltan.length > 0 && faltan.length < totalDe(lugar, valores)) { setAviso(null); setPreguntando(new Set(faltan.map(p => p.id))); return }
     if (reconteoDeAprobado) {
       if (sinGuardar) { setAviso({ texto: 'Un reconteo se manda completo y este navegador no guarda lo tecleado: no cierres la app hasta «Terminar conteo».', productos: [] }); return }
       await onGuardar(null, irA, irA ? undefined : RECONTEO_A_MEDIAS)
@@ -1119,6 +1221,31 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
   }
 
   const marcados = new Set(aviso?.productos ?? [])
+  /** El renglón de un producto. 339: el que hoy no toca no ofrece «No hay» ni «No está»: vacío, no falta. */
+  const fila = (p: ProductoConteo) => {
+      const v = valores[p.id] ?? VACIO
+      const pend = p.id === activo && teclado?.tecleado && !pregunta ? null : pendienteDe(v, p)   // mientras teclea, todavía no
+      return (
+        <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
+          <button type="button" data-testid={`prod-${p.id}`}
+            className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
+            onClick={() => { if (buscando) elegir(p); else abrir(p) }}>
+            <span className="cnt-producto-nombre">{p.nombre}{buscando && !toca(p) && <small className="cnt-nota"> · hoy no toca</small>}</span>
+            <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{v.no_esta ? '· cambiar' : unidadTexto(p)}</small></span>
+            {pend && <span className="cnt-revisar">Revisar</span>}
+          </button>
+          {puedeSumar && !buscando && v.cantidad !== null && (
+            <button type="button" className="cnt-sumar" data-testid={`sumar-${p.id}`} aria-label={`Sumar a ${p.nombre}`}
+              onClick={() => abrir(p, true)}>+</button>
+          )}
+          {toca(p) && aceptaNoEsta && !buscando && (v.cantidad === null || v.cantidad === 0) && (
+            <span className="cnt-salidas">
+              <Salidas p={p} valor={v} onResponder={responderAca} />
+            </span>
+          )}
+        </li>
+      )
+  }
   if (preguntando) {
     const seguir = proximo ? `Guardar y seguir → ${proximo.nombre}` : aCerrar ? 'Guardar y volver a Cerrar conteo' : 'Guardar y volver a Lugares'
     return (
@@ -1185,36 +1312,17 @@ function PantallaLugar({ fuente, catalogo, lugar, pedidos, sinComprobar, reconta
       </div>}
       {hayBusqueda && (
         <p className="cnt-nota" role="status" data-testid="buscador-resumen">
-          {resultados.length === 0 ? `Ningún producto de ${lugar.nombre} coincide con «${buscado.trim()}».`
+          {resultados.length === 0 && noSeCuentan.length > 0 ? `${listaY(noSeCuentan.map(p => p.nombre))}: no se ${noSeCuentan.length === 1 ? 'cuenta' : 'cuentan'}.`
+            : resultados.length === 0 ? `Ningún producto de ${lugar.nombre} coincide con «${buscado.trim()}».`
             : resultados.length === 1 ? 'Un producto coincide: tocalo para contarlo.' : `${resultados.length} productos coinciden: tocá el que buscás.`}
         </p>
       )}
       <ol className="cnt-productos">
-        {resultados.map(p => {
-          const v = valores[p.id] ?? VACIO
-          const pend = p.id === activo && teclado?.tecleado && !pregunta ? null : pendienteDe(v, p)   // mientras teclea, todavía no
-          return (
-            <li key={p.id} className="cnt-producto-fila" data-testid={`renglon-${p.id}`} ref={el => { if (el) filas.current.set(p.id, el); else filas.current.delete(p.id) }}>
-              <button type="button" data-testid={`prod-${p.id}`}
-                className={`cnt-producto${p.id === activo ? ' activo' : ''}${pend ? ' revisar' : ''}${marcados.has(p.id) ? ' marcado' : ''}`}
-                onClick={() => { if (buscando) elegir(p); else abrir(p) }}>
-                <span className="cnt-producto-nombre">{p.nombre}</span>
-                <span className="cnt-producto-valor" data-testid={`valor-${p.id}`}>{valorTexto(v)} <small>{v.no_esta ? '· cambiar' : unidadTexto(p)}</small></span>
-                {pend && <span className="cnt-revisar">Revisar</span>}
-              </button>
-              {puedeSumar && !buscando && v.cantidad !== null && (
-                <button type="button" className="cnt-sumar" data-testid={`sumar-${p.id}`} aria-label={`Sumar a ${p.nombre}`}
-                  onClick={() => abrir(p, true)}>+</button>
-              )}
-              {aceptaNoEsta && !buscando && (v.cantidad === null || v.cantidad === 0) && (
-                <span className="cnt-salidas">
-                  <Salidas p={p} valor={v} onResponder={responderAca} />
-                </span>
-              )}
-            </li>
-          )
-        })}
+        {resultados.map(p => fila(p))}
       </ol>
+      {!buscando && tocan.length === 0 && otroDia.length > 0 && <p className="cnt-quien" data-testid="nada-hoy">Hoy no toca contar nada acá. Si querés, contá igual lo de abajo.</p>}
+      {!buscando && sobran.length > 0 && <SobranConNumero>{sobran.map(fila)}</SobranConNumero>}
+      {!buscando && otroDia.length > 0 && <HoyNoSeCuentan productos={otroDia} valores={valores} abrir={tocan.length === 0 || otroDia.some(p => p.id === activo)}>{otroDia.map(fila)}</HoyNoSeCuentan>}
       {hayBusqueda && puedeAgregar && (
         <div className="cnt-agregar" data-testid="agregar">
           {!agregarAbierto ? (

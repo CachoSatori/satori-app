@@ -85,7 +85,7 @@ describe('CashPendientes — pendientes generados por la FE (mig 272)', () => {
     pintar()
     expect(screen.getAllByText(/250,50|250\.50/).length).toBeGreaterThan(0)
     const fila = screen.getByText(/Vence en 41 días/).closest('tr')!
-    fireEvent.click(fila.querySelector('button')!)
+    fireEvent.click([...fila.querySelectorAll('button')].find(b => b.textContent === '✓ Pagado')!)
     await waitFor(() => expect(api.updateMovementStatus).toHaveBeenCalledWith('fe1', 'aprobado'))
     expect(api.updateCashMovement).not.toHaveBeenCalled()
   })

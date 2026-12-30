@@ -35,6 +35,9 @@ export function textoVence(i: InfoPendienteFe): string {
 // (estado «borrado»), o una NOTA DE DÉBITO de un servicio marcado (mig 289: estado «revisar» SIN movimiento; la base no crea
 // pendiente para la ND): se avisa arriba de Pendientes. Sin la 272, sin rol o sin red: vacío (la pantalla queda como antes).
 export interface FeCubierta { consecutivo: string | null; vence: string | null }
+/** La línea de la fila (y del detalle) de un pago a mano que ya cubre la factura de un servicio. */
+export const textoFeCubierta = (c: FeCubierta): string =>
+  `🧾 Este pago ya cubre la factura electrónica${c.consecutivo ? ` FE ${c.consecutivo}` : ''}${c.vence ? ` (vence ${c.vence})` : ''}: no se creó otro pendiente`
 export interface FeSinPago { comprobante_id: string; supplier_id: string | null; consecutivo: string | null; vence: string | null; motivo: string | null; nd?: boolean }
 export interface FeServicios { cubiertas: Map<string, FeCubierta>; sinPago: FeSinPago[] }
 

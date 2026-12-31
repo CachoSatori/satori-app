@@ -37,6 +37,12 @@
       "desde": 300,
       "hasta": 349,
       "que": "Caja / operación y puente del PoS, cuarto bloque (el 250–299 se llena con la 299). Abierto el 21-dic por el coordinador; lo ratifica el dueño con la firma del PR de la 299"
+    },
+    "operacion5": {
+      "tipo": "creacion",
+      "desde": 350,
+      "hasta": 399,
+      "que": "Caja / operación, quinto bloque. Ratificado por el dueño"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -1285,6 +1291,12 @@
       "bloque": "operacion4",
       "rama": "claude/personal-ficha",
       "destino": "Personal, PR 1 «Ficha interna» (spec v2 del 28-dic): una ficha por persona, ligada a una o varias filas de employees. Tablas nuevas (RLS sin políticas ni grants, todas con local): per_fichas, per_ficha_empleados, per_contratos, per_tarifas (solo inserta), per_banco, per_bajas_pedidas, salarios_minimos (solo inserta) y per_cambios (solo inserta). Diecisiete funciones per_* para authenticated; anon nada. Owner y contador ven todo; el manager, su local, sin banco, documentos ni relación; los demás, nada. Una cuenta la confirma el dueño o el contador, nunca quien la cargó. El encargado pide la baja (también con el último día futuro), la confirma el dueño o el contador, y pasado ese día alguien la cierra con un toque; sin cron. Ningún error lleva datos de la ficha. El alta inserta en employees y la baja o la vuelta cambian is_active. No reemplaza ninguna función ni altera tablas; no toca cash_movements (I5), propinas ni sagrados; no siembra datos ni valores de decreto; sin pg_net. Va después de la 326 y necesita la 324. PR en borrador con firma."
+    },
+    "351": {
+      "nombre": "personal_diez_servicio",
+      "bloque": "operacion5",
+      "rama": "claude/personal-diez-servicio",
+      "destino": "Personal, PR 6 (primera parte): el reparto del 10 % de servicio calculado en la base, con la regla firmada el 17-ago (por jornada y local, por horas de quienes participan). Tablas nuevas (RLS sin políticas ni grants, solo insertan): per_reglas_servicio y per_servicio_participa. Cinco funciones per_servicio_* para authenticated; anon nada. Owner todo; contador lee y calcula; los demás, 42501. Fuente: pos_ndf_tickets.servicio_crc (estado C). Las horas entran como parámetro; la vista previa usa las de Propinas (_per_servicio_horas, que se reemplaza cuando haya marcas). No aprueba, congela ni paga. No reemplaza ninguna función ni altera tablas; no toca cash_movements (I5), propinas ni sagrados; no siembra datos; sin pg_net. Necesita la 324 y la 327. La 350 la toma otro PR. PR en borrador con firma."
     }
   },
   "omitidas": {

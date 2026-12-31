@@ -10,7 +10,7 @@ export type Detalle = 'cambio' | 'falta_motivo' | 'de_baja' | 'ya_pedida' | 'act
 export type Res<T> = { ok: true; dato: T } | { ok: false; error: string; red: boolean; detalle?: Detalle }
 const TOPE_MS = 20_000
 
-async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string): Promise<Res<T>> {
+export async function rpc<T>(fn: string, args: Record<string, unknown>, porDefecto: string): Promise<Res<T>> {
   const corte = new AbortController()
   const reloj = setTimeout(() => corte.abort(), TOPE_MS)
   try {

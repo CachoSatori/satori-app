@@ -98,7 +98,7 @@ describe('piezas', () => {
     expect(corteDelBatch('270010001')).toEqual({ dia: '2027-01-01', corte_en: '2027-01-01T00:01:00-06:00' })
     expect(corteDelBatch('273652301')?.dia).toBe('2027-12-31')
     expect(corteDelBatch('283662301')?.dia).toBe('2028-12-31')
-    for (const b of ['273662301', '270002301', '270012401', '270010060', '27001230']) expect(corteDelBatch(b), b).toBeNull()
+    for (const b of ['273662301', '270002301', '270012401', '270010060', '2700123']) expect(corteDelBatch(b), b).toBeNull()
   })
   it('fechaIso: día/mes/año', () => {
     expect(fechaIso('05/01/2027')).toBe('2027-01-05')

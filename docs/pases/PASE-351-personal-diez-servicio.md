@@ -11,7 +11,7 @@
 - **No pasa:** no aprueba, congela ni paga la quincena. No siembra la regla ni quién participa. No toca caja (I5), propinas, sagrados ni Edge. Sin `pg_net`, sin cron.
 - **Cocina** va en Propinas en una sola fila: no entra en la vista previa, y la pantalla lo dice. Hasta que haya marcas, los montos de la vista previa **no sirven para pagar**.
 
-`sha256` de `supabase/migrations/351_personal_diez_servicio.sql`: `509e1cbf8f0de8eceb44af079066c6720c2754b1e8207bf491956e3fa96e4335`
+`sha256` de `supabase/migrations/351_personal_diez_servicio.sql`: `27266c59c2626ba34161ca03cf646a61c5ebc612692d849820299729a0d5aa76`
 
 `sha256` de `scripts/sql/351_rollback.sql`: `d89959c37917d5ca69b68813fa23a9b43f30ceb9ed2a9094b817834f65d66b75`
 
@@ -30,6 +30,7 @@ select proname, right(md5(regexp_replace(prosrc, '\s', '', 'g')), 12), has_funct
   from pg_proc where pronamespace = 'public'::regnamespace and (proname like 'per\_servicio\_%' or proname like '\_per\_servicio\_%') order by 1;   -- anon siempre false; auth solo en las 5 per_servicio_*
 select relname, relrowsecurity, has_table_privilege('authenticated', oid, 'select') from pg_class where relnamespace = 'public'::regnamespace and relname in ('per_reglas_servicio', 'per_servicio_participa');   -- true, false
 -- la fila única de Cocina: tiene que dar 1 por local. Con 0 (le cambiaron el nombre) sus horas entrarían como las de una persona si tiene ficha
+-- (puede haber más personas activas con rol cocina: el 31-dic en prod había otra, sin horas en Propinas)
 select location_id, count(*) from public.employees where role::text = 'cocina' and upper(btrim(full_name)) = 'COCINA' and is_active group by 1;
 -- servicio sin dato en facturas cerradas: 0
 select count(*) from public.pos_ndf_tickets where estado = 'C' and servicio_crc is null;
@@ -51,13 +52,13 @@ commit;
 | `_per_servicio_version` | `…3dc89d0a81ee` |
 | `per_servicio_calcular` | `…5d77831886be` |
 | `per_servicio_participa_guardar` | `…6423e3b362a4` |
-| `per_servicio_regla` | `…21c27bbf897b` |
+| `per_servicio_regla` | `…f7ff710bcc47` |
 | `per_servicio_regla_guardar` | `…cd7050ecaa4b` |
 | `per_servicio_vista` | `…b2cef3dbe3b6` |
 
 ## Pruebas (31-dic)
 
-- **Postgres 16 local, base con la 327** (`python3 scripts/sql/351_pruebas.py | psql …`): «351-OK 75 casos (31 mutaciones caen)», con la vuelta atrás, y con la sesión en hora
+- **Postgres 16 local, base con la 327** (`python3 scripts/sql/351_pruebas.py | psql …`): «351-OK 79 casos (33 mutaciones caen)», con la vuelta atrás, y con la sesión en hora
   de Costa Rica y en UTC. Cada pedido va con el JWT de una cuenta del rol: encargado, cajero, salonero, barman, barback, runner, cocina, cuenta inactiva y `anon` reciben 42501.
 - **47 quincenas al azar** contra otra cuenta escrita aparte: suma exacta y nadie se mueve ₡1.
 - **Dos conexiones** (`scripts/sql/351_concurrencia.sh`): dos cambios a la vez, entra uno y el otro se entera. **Ida, vuelta e ida:** OK.

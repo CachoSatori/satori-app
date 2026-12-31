@@ -2,7 +2,8 @@
 import { fechaTxt, sumarDias } from './logica'
 
 export interface Participacion { ficha: string; participa: boolean }
-export interface PersonaRegla { ficha: string; nombre: string; rol: string; activa: boolean; /** null = nadie lo definió todavía: no cobra y se avisa. */ participa: boolean | null; desde: string | null; despues: { desde: string; participa: boolean }[] | null }
+export interface Tramo { desde: string; participa: boolean }
+export interface PersonaRegla { ficha: string; nombre: string; rol: string; activa: boolean; /** Lo que vale hoy. null = sin definir: no cobra y se avisa. */ participa: boolean | null; desde: string | null; /** Todos, por fecha. */ tramos: Tramo[] }
 export interface CambioRegla { en: string; por: string | null; desde: string; /** null = la regla misma. */ nombre: string | null; participa: boolean | null }
 export interface ReglaServicio { local: string; hoy: string; puede_cambiar: boolean; version: number; regla_desde: string | null; personas: PersonaRegla[]; cambios: CambioRegla[] }
 
@@ -34,27 +35,51 @@ export const quincenaAnterior = (hoy: string): Periodo => quincenaDe(sumarDias(q
 export const errorPeriodo = (p: Periodo): string | null =>
   !p.desde || !p.hasta ? 'Elegí desde y hasta qué día.' : p.hasta < p.desde ? 'El «hasta» no puede ser antes del «desde».' : p.hasta > sumarDias(p.desde, 61) ? 'Elegí hasta 62 días.' : null
 
-/**
- * Qué se le pide a la base que pruebe. Si lo nuevo rige después del período que se mira, se prueba como si rigiera desde su primer día
- * (`simulado`): si no, la vista previa de una quincena ya cerrada nunca mostraría ninguna diferencia. La pantalla lo dice.
- */
-export function armarPrueba(r: Pick<ReglaServicio, 'regla_desde'>, cambios: readonly Participacion[], desde: string, reglaDesde: string, p: Periodo): { prueba: Prueba | null; simulado: boolean } {
-  const prueba: Prueba = {}
-  let simulado = false
-  const enPeriodo = (d: string) => { if (d && d <= p.hasta) return d; simulado = true; return p.desde }
-  if (!r.regla_desde || r.regla_desde > p.hasta) prueba.regla_desde = enPeriodo(r.regla_desde ?? reglaDesde)
-  if (cambios.length > 0) { prueba.desde = enPeriodo(desde); prueba.participan = [...cambios] }
-  return { prueba: Object.keys(prueba).length > 0 ? prueba : null, simulado }
+/** Qué se prueba como si rigiera desde el primer día de los que se miran: solo la regla, o lo último de cada persona. */
+export type Simulado = null | 'regla' | 'personas'
+/** Los tramos de una persona con el cambio puesto, como van a quedar al guardar: con la misma fecha vale el último. */
+export function conCambio(tramos: readonly Tramo[], cambio: Tramo | null): Tramo[] {
+  return (cambio ? [...tramos.filter(t => t.desde !== cambio.desde), cambio] : [...tramos]).sort((a, b) => a.desde.localeCompare(b.desde))
 }
 
-export interface FilaVista { ficha: string; nombre: string; minutos: number; participa: PersonaReparto['participa']; ahora: number | null; nuevo: number; diferencia: number | null }
+/**
+ * Qué se le pide a la base que pruebe. Lo decide cómo quedan los tramos (lo guardado más lo elegido), nunca si ya se guardó: así la vista previa da
+ * lo mismo antes y después de guardar.
+ *  · Si algo empieza después de los días que se miran, se prueba lo último de cada persona como si rigiera desde el primer día (`simulado`): si no, una
+ *    quincena ya cerrada nunca mostraría lo nuevo.
+ *  · Si alguien cambia adentro de esos días, van las fechas de verdad de todos, y se avisa que hay algo que empieza después (`despues`).
+ * La regla, igual: si empieza después, se prueba desde el primer día.
+ */
+export function armarPrueba(r: { regla_desde: string | null; personas: readonly Pick<PersonaRegla, 'ficha' | 'tramos'>[] }, cambios: readonly Participacion[], desde: string, reglaDesde: string, p: Periodo): { prueba: Prueba | null; simulado: Simulado; despues: boolean } {
+  const prueba: Prueba = {}
+  let simulado: Simulado = null, despues = false
+  const regla = [r.regla_desde, reglaDesde].filter(Boolean).sort()[0] ?? null
+  if (!regla || regla > p.hasta) { prueba.regla_desde = p.desde; simulado = 'regla' } else if (regla !== r.regla_desde) prueba.regla_desde = regla
+
+  const nuevo = new Map(cambios.map(c => [c.ficha, { desde, participa: c.participa }]))
+  const quedan = r.personas.map(x => ({ ficha: x.ficha, tramos: conCambio(x.tramos, nuevo.get(x.ficha) ?? null) })).filter(x => x.tramos.length > 0)
+  const hay = (f: (d: string) => boolean) => quedan.some(x => x.tramos.some(t => f(t.desde)))
+  const empiezaDespues = hay(d => d > p.hasta), cambiaAdentro = hay(d => d > p.desde && d <= p.hasta)
+  if (empiezaDespues && !cambiaAdentro) { simulado = 'personas'; prueba.desde = p.desde; prueba.participan = quedan.map(x => ({ ficha: x.ficha, participa: x.tramos.at(-1)!.participa })) }
+  else {
+    despues = empiezaDespues
+    if (cambios.length > 0) { prueba.desde = desde; prueba.participan = [...cambios] }
+  }
+  return { prueba: Object.keys(prueba).length > 0 ? prueba : null, simulado, despues }
+}
+
+export interface FilaVista { ficha: string; nombre: string; minutos: number; participa: PersonaReparto['participa']; algunos: boolean; ahora: number | null; nuevo: number; diferencia: number | null }
+/** Sin definir solo en una parte de sus días: los otros sí cuentan. */
+export const algunosDias = (p: PersonaReparto) => p.participa === 'sin_definir' && p.dias.some(d => d.participa !== null)
 export function filasVista(v: VistaServicio): FilaVista[] {
   const antes = new Map((v.ahora?.personas ?? []).map(p => [p.ficha, p.total]))
-  return v.nuevo.personas.map(p => { const ahora = v.ahora ? antes.get(p.ficha) ?? 0 : null; return { ficha: p.ficha, nombre: p.nombre, minutos: p.minutos, participa: p.participa, ahora, nuevo: p.total, diferencia: ahora === null ? null : p.total - ahora } })
+  return v.nuevo.personas.map(p => { const ahora = v.ahora ? antes.get(p.ficha) ?? 0 : null; return { ficha: p.ficha, nombre: p.nombre, minutos: p.minutos, participa: p.participa, algunos: algunosDias(p), ahora, nuevo: p.total, diferencia: ahora === null ? null : p.total - ahora } })
 }
 
 // ── Palabras ──
 export const horasTxt = (min: number) => `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`
+/** «Sí desde el 1 dic 2026 · No desde el 1 ene 2027». Repetir lo mismo no es un tramo nuevo. */
+export const tramosTxt = (ts: readonly Tramo[]) => ts.filter((t, i) => i === 0 || ts[i - 1].participa !== t.participa).map(t => `${t.participa ? 'Sí' : 'No'} desde el ${fechaTxt(t.desde)}`).join(' · ')
 export const PARTICIPA: Record<PersonaReparto['participa'], string> = { si: 'participa', no: 'no participa', cambia: 'cambia en el período', sin_definir: 'sin definir' }
 export const MOTIVO = { sin_horas: 'no hay horas de nadie que participe', sin_regla: 'la regla todavía no regía' } as const
 export const diasTxt = (ds: readonly string[]) => ds.map(fechaTxt).join(', ')

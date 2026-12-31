@@ -193,6 +193,17 @@ create function pg_temp.suelto(p_f text) returns boolean language plpgsql as $f$
 select pg_temp.r('U01 al juntar dos fichas no se pierde que participaba, y las horas de las dos se suman', pg_temp.suelto('pg_temp.u01()'));
 select pg_temp.r('U02 si las dos tenían algo cargado, manda la ficha que quedó', pg_temp.suelto('pg_temp.u02()'));
 
+-- la lista muestra todos los tramos: cargar uno anterior a otro no se pierde de vista, y con la misma fecha vale el último
+create function pg_temp.tramos(p_f text) returns jsonb language sql as $f$ select x->'tramos' from jsonb_array_elements(pg_temp.como('OW', $$public.per_servicio_regla('p351a')$$)->'personas') x where x->>'ficha' = pg_temp.k(p_f)::text $f$;
+create function pg_temp.t01() returns boolean language plpgsql as $f$ begin
+  perform pg_temp.part('OW', '2026-12-16', pg_temp.lista('E:si')); perform pg_temp.part('OW', '2026-12-01', pg_temp.lista('E:no'));
+  perform pg_temp.part('OW', public._per_hoy() + 30, pg_temp.lista('E:no')); perform pg_temp.part('OW', public._per_hoy() + 30, pg_temp.lista('E:si'));
+  return pg_temp.tramos('E') = jsonb_build_array(jsonb_build_object('desde', '2026-12-01', 'participa', false), jsonb_build_object('desde', '2026-12-16', 'participa', true), jsonb_build_object('desde', public._per_hoy() + 30, 'participa', true)); end $f$;
+create function pg_temp.t02() returns boolean language plpgsql as $f$ begin perform pg_temp.part('OW', '2026-12-20', pg_temp.lista('G:no')); perform pg_temp.part('OW', '2026-12-10', pg_temp.lista('E:no')); if not pg_temp.u01_junta() then return null; end if;
+  return pg_temp.tramos('E') = '[{"desde": "2026-12-01", "participa": true}, {"desde": "2026-12-10", "participa": false}]'; end $f$;
+select pg_temp.r('T01 todos los tramos, en orden; con la misma fecha, el último', pg_temp.suelto('pg_temp.t01()'));
+select pg_temp.r('T02 dos fichas juntas: los tramos son los que usa la cuenta', pg_temp.suelto('pg_temp.t02()'));
+
 -- ── X · mutaciones: cada una rompe una regla y su chequeo tiene que caer ──
 create temp table _m351 (mut text, cae boolean) on commit drop;
 create function pg_temp.mutar(p_nombre text, p_fn text, p_de text, p_a text, p_chequeo text) returns void language plpgsql as $f$
@@ -239,6 +250,8 @@ select pg_temp.mutar('X29 las horas se redondean a la hora', 'public._per_servic
 select pg_temp.mutar('X30 al juntar fichas se pierde quién participaba', 'public._per_servicio_ficha(uuid)', 'select id from r where sigue is null', 'select p_ficha', $$pg_temp.suelto('pg_temp.u01()')$$);
 select pg_temp.mc('X31 más de 24 horas en un día pasan', 'q.m > 1440', 'false', $$pg_temp.err(pg_temp.calc('OW', '2026-12-01', '2026-12-01', pg_temp.h('A:800:2026-12-01', 'A:700:2026-12-01'))) = '22023'$$);
 select pg_temp.mc('X32 al juntar, manda la otra ficha', '(s.cargada_en = q.ficha) desc, s.desde desc, s.n desc limit 1) pa', '(s.cargada_en = q.ficha), s.desde desc, s.n desc limit 1) pa', $$pg_temp.suelto('pg_temp.u02()')$$);
+select pg_temp.mutar('X33 con la misma fecha muestra el primero', 'public.per_servicio_regla(text)', 'order by s.desde, s.n desc) s)', 'order by s.desde, s.n) s)', $$pg_temp.suelto('pg_temp.t01()')$$);
+select pg_temp.mutar('X34 muestra tramos de la ficha vieja que la cuenta no usa', 'public.per_servicio_regla(text)', $$and (s.ficha_id = f.ficha_id or s.desde < coalesce((select min(o.desde) from sp o where o.ficha_id = f.ficha_id), 'infinity'))$$, '', $$pg_temp.suelto('pg_temp.t02()')$$);
 insert into _r351 (caso, ok) select 'MUT ' || mut || ' → cae', cae from _m351;
 
 -- ── vuelta atrás ──

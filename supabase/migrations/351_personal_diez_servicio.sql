@@ -231,11 +231,13 @@ begin
     select jsonb_build_object('local', p_local, 'hoy', v_hoy, 'puede_cambiar', (select public.get_my_role())::text = 'owner', 'version', public._per_servicio_version(p_local),
     'regla_desde', (select min(r.desde) from public.per_reglas_servicio r where r.location_id = p_local),   -- rige desde la fecha más vieja que se cargó
     'personas', coalesce((select jsonb_agg(jsonb_build_object('ficha', f.ficha_id, 'nombre', e.full_name, 'rol', e.role, 'activa', f.activa, 'participa', hoy.participa, 'desde', hoy.desde,
-           'despues', (select jsonb_agg(jsonb_build_object('desde', s.desde, 'participa', s.participa) order by s.desde)
-                         from (select distinct on (s.desde) s.desde, s.participa from sp s where s.ficha_id = coalesce(hoy.de, f.ficha_id) and s.desde > v_hoy order by s.desde, s.n desc) s)) order by e.full_name, f.ficha_id)
+           -- todos sus tramos, los mismos que usa la cuenta: con la misma fecha, el último; y de una ficha que se juntó, solo lo de antes de lo propio
+           'tramos', coalesce((select jsonb_agg(jsonb_build_object('desde', s.desde, 'participa', s.participa) order by s.desde)
+                         from (select distinct on (s.desde) s.desde, s.participa from sp s where s.en_uso = f.ficha_id
+                                  and (s.ficha_id = f.ficha_id or s.desde < coalesce((select min(o.desde) from sp o where o.ficha_id = f.ficha_id), 'infinity')) order by s.desde, s.n desc) s), '[]'::jsonb)) order by e.full_name, f.ficha_id)
         from (select c.ficha_id, bool_or(c.salida is null) as activa from public.per_contratos c where c.location_id = p_local group by 1 having bool_or(c.salida is null) or max(c.salida) >= v_hoy - 62) f
         join public.per_ficha_empleados x on x.ficha_id = f.ficha_id and x.principal join public.employees e on e.id = x.empleado_id
-        left join lateral (select s.participa, s.desde, s.ficha_id as de from sp s where s.en_uso = f.ficha_id and s.desde <= v_hoy
+        left join lateral (select s.participa, s.desde from sp s where s.en_uso = f.ficha_id and s.desde <= v_hoy
                             order by (s.ficha_id = f.ficha_id) desc, s.desde desc, s.n desc limit 1) hoy on true
        where public._per_servicio_vale(f.ficha_id, p_local)), '[]'::jsonb),
     'cambios', coalesce((select jsonb_agg(z.j order by z.en desc, z.n desc) from (

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { textoDelPdf, VERSION_UNPDF, type AbrirPdf } from './extraerPdf'
 import { procesarSobreLiq, type DepsLiq } from './ingestaLiq'
 import { parseLiquidacion, VERSION_PARSER } from './parseLiquidacion'
-import { BASE, pdfFicticio } from './pdfFicticio.testutil'
+import { BASE, pdfFicticio, pdfResumen } from './pdfFicticio.testutil'
 import { TOPE_PDF_BYTES, validarSobreLiq, type SobreLiq } from './sobreLiq'
 
 const RAIZ = join(__dirname, '../../..')
@@ -30,6 +30,7 @@ function falsas(o: { falla?: Record<string, string | undefined>; guardados?: Rec
       llamadas.push([fn, args])
       if (o.falla && fn in o.falla) return { data: null, error: { code: o.falla[fn], message: 'x' } }
       if (fn === 'datafono_por_releer') return { data: Object.keys(o.guardados ?? {}), error: null }
+      if (fn === 'datafono_resumen_anotar') return { data: 'resumen', error: null }
       return { data: fn === 'datafono_ingestar' ? { resultado: 'nuevo' } : null, error: null }
     },
   }
@@ -83,6 +84,18 @@ describe('procesarSobreLiq', () => {
     expect(r.status).toBe(200)
     expect(f.ingestados()[0]).toMatchObject({ estado: 'revisar', lineas: [], motivos: ['las filas no suman el subtotal y los totales'] })
     expect(f.ingestados()[0].cabecera).not.toHaveProperty('neto')
+  })
+  it('resumen del mes, de varias páginas → 200: se guarda y se anota, sin liquidación ni error', async () => {
+    const f = falsas()
+    expect(await procesarSobreLiq(sobre(pdfResumen(4)), f.deps)).toEqual({ status: 200, cuerpo: { ok: true, resultados: [{ i: 0, resultado: 'resumen' }] } })
+    expect(f.llamadas.map(l => l[0])).toEqual(['datafono_latido', 'datafono_resumen_anotar'])
+    expect(f.llamadas[1][1]).toEqual({ p_fuente: 'prueba', p_envio: 'envio-0001', p_sha: f.subidos[0].slice(0, 64), p_desde: '2027-08-01', p_hasta: '2027-08-31' })
+    expect((await procesarSobreLiq(sobre(pdfResumen()), falsas({ falla: { datafono_resumen_anotar: '57014' } }).deps)).status).toBe(500)
+  })
+  it('cualquier otro PDF de varias páginas sigue en «revisar»', async () => {
+    const f = falsas()
+    expect((await procesarSobreLiq(sobre(pdfFicticio({}, 3)), f.deps)).status).toBe(200)
+    expect(f.ingestados()[0]).toMatchObject({ estado: 'revisar', motivos: ['el PDF no es de una sola página'] })
   })
   it('no abre → 422, pero queda guardado y en «revisar»; lo bueno del mismo correo entra', async () => {
     const f = falsas()

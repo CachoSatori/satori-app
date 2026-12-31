@@ -19,11 +19,13 @@ bloque `operacion5` (350–399).
 - **Mismo lote con otro PDF:** una leída bien reemplaza a una sin leer (el PDF viejo queda como rastro). Entre dos leídas bien queda la primera y se avisa.
 - **«Dar por vista»** (owner y contador, con motivo): una «sin leer» que no era una liquidación, o una versión repetida. No suma; el mes dice cuántas
   descartadas tiene y por qué. Se puede deshacer.
+- **Resumen del mes** (el banco lo manda el día 1, de varias páginas): se guarda el PDF y queda en la bitácora. No suma, no es «sin leer» y no deja
+  incompleto ningún mes. Cualquier otro PDF de varias páginas sigue «sin leer».
 - **Retención ISR vacía:** hay liquidaciones viejas donde el banco dejó la columna en blanco en todo el documento. Si la cuenta cierra con 0, entra con
   0 y `ret_isr_informada = false`: «no informado» no es «0». Vacía solo en algunos renglones, queda «sin leer».
 - **No pasa todavía:** ver los montos (resumen del mes, fase 2), cruzar con el PoS (fase 3), bajar el PDF desde la app (fase 2).
 - **No toca:** la 067, `pos_ndf_*`, Caja, Propinas, Ventas, `cash_movements` (I5), sagrados. Sin cron ni `pg_net`. No cambia la Edge `fe-ingesta`.
-- **Esquema:** siete tablas `datafono_*` (RLS; nadie escribe por la API), bucket privado `liq-pdf`, ocho funciones. Carga una fila de tasas
+- **Esquema:** siete tablas `datafono_*` (RLS; nadie escribe por la API), bucket privado `liq-pdf`, nueve funciones. Carga una fila de tasas
   esperadas (D6) para Santa Teresa; la usa la fase 2, que según la spec no lleva migración.
 
 ## Pasos del dueño (de a uno)
@@ -86,6 +88,7 @@ commit;
 | `datafono_ingestar` | `85a65db3b7e14ed7ce024d1ed00281ce` |
 | `datafono_latido` | `9604a2ba26cfca4e79b809510b505923` |
 | `datafono_por_releer` | `3d7eec45a94393e6ac9d31f4751769ba` |
+| `datafono_resumen_anotar` | `5c1c20b343fd4f4a8c18d36871754638` |
 | `datafono_terminal_guardar` | `8262782295c6915e07e91400cf4ffd22` |
 
 **Edge, después:** existe, `verify_jwt = false`, contenido igual a `main`, y un POST sin secreto da 401.
@@ -93,7 +96,7 @@ commit;
 
 ## Prueba (31-dic)
 
-- **Batería** (`scripts/sql/350_pruebas.py`, Postgres 16 local, base con las migraciones hasta la 307): 63 de 63 casos, 46 de 46 mutaciones muerden,
+- **Batería** (`scripts/sql/350_pruebas.py`, Postgres 16 local, base con las migraciones hasta la 307): 67 de 67 casos, 49 de 49 mutaciones muerden,
   con la vuelta atrás. Incluye las tablas leídas con el JWT de cada rol: cajero, salonero y owner inactivo, cero filas.
 - **La base local no es prod:** varias migraciones viejas no corren en ese Postgres (deriva conocida). Las que usa la 350 (091 y las funciones de local de la 244) sí están.
 - **Dos sesiones a la vez** (alta abierta mientras entra una liquidación, y al revés): las dos terminan «ok».
@@ -101,10 +104,9 @@ commit;
   pedido: una fila. Alterado en un céntimo: «revisar»; el bueno que llega después lo reemplaza y suma. Roto: 422 y guardado; una falla
   pasajera al abrirlo se arregla con `reprocesar`. Sin secreto 401, muy grande 413, mal armado 400.
 - **Biblioteca de PDF** (`unpdf` 3.1.1, `scripts/edge/liq-pdf-deno.ts`): anda en Deno 2.1.4 y 2.9.10, unos 10 ms por PDF después del primero (~100 ms).
-  El verificador corrió la ronda 2 contra diez liquidaciones reales (abril, septiembre y diciembre), fuera del repo: siete «ok» con todos los campos
-  iguales; las tres de abril traen la retención ISR vacía. **La ronda 3 (ISR vacía y texto después del mensaje) solo se probó con PDF ficticios:**
-  volver a correrlo contra esas diez antes de la firma.
-- **Lector:** 36 mutaciones; todas muerden.
+  El verificador corrió la ronda 3 contra ocho liquidaciones reales, fuera del repo: las ocho bien. **El reconocimiento del resumen del mes y el freno
+  a montos con símbolo de moneda** (posteriores) solo se probaron con PDF ficticios.
+- **Lector:** 42 mutaciones; todas muerden.
 - **P2** (local, 13 mil liquidaciones ≈ 3 años con 12 por día): control 14 ms, ingestar 3 ms.
 - **No probado:** el runtime de Supabase (se probó Deno, no su edge-runtime), Storage real, el script en Gmail real, la pantalla en staging. En
   staging no se aplicó nada (tiene puestas las del 6-ene). **Antes de la firma:** aplicarla en staging, medir ahí y recorrer la pantalla por rol.

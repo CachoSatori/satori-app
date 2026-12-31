@@ -1,7 +1,7 @@
 // Lector de liquidaciones de datáfono. TODO ficticio. Cada comprobación de la spec §3.3 tiene su caso que cae si se saca.
 import { describe, expect, it } from 'vitest'
-import { centimos, corteDelBatch, fechaIso, parseLiquidacion, type Liquidacion } from './parseLiquidacion'
-import { BASE, itemsFicticios, type Ficticio } from './pdfFicticio.testutil'
+import { centimos, corteDelBatch, fechaIso, parseLiquidacion, resumenDelMes, type Liquidacion } from './parseLiquidacion'
+import { BASE, itemsFicticios, itemsResumen, type Ficticio } from './pdfFicticio.testutil'
 
 const leer = (c: Partial<Ficticio> = {}): Liquidacion => parseLiquidacion({ paginas: 1, items: itemsFicticios(c) })
 const motivos = (c: Partial<Ficticio>) => { const r = leer(c); expect(r.estado).toBe('revisar'); expect(r.lineas).toEqual([]); expect(r.cabecera).not.toHaveProperty('monto'); return r.motivos.join(' · ') }
@@ -120,6 +120,9 @@ describe('lo que no se entiende queda «revisar»', () => {
     ['un rótulo solo después del mensaje', { extra: [[420, 24, 'Ajustes']] }, /bloque no previsto/],
     ['un subtotal nuevo después del mensaje', { mensaje: ['Hola', 'SubTotal Devoluciones'] }, /bloque no previsto/],
     ['un negativo sin decimales después del mensaje', { mensaje: ['Hola', '-1000'] }, /bloque no previsto/],
+    ['un monto con ₡ y sin decimales', { mensaje: ['Cargo por el equipo de ₡5,000 en enero'] }, /bloque no previsto/],
+    ['un monto en dólares sin decimales', { mensaje: ['Hola', 'Se cobran 50 USD por equipo nuevo'] }, /bloque no previsto/],
+    ['el símbolo en un texto y el número en otro', { extra: [[420, 24, '₡'], [420, 40, '5,000']] }, /bloque no previsto/],
     ['un monto con decimales en medio del texto', { mensaje: ['Se le descuentan 1,000.00 colones por el equipo'] }, /bloque no previsto/],
     ['un monto en el renglón del mensaje', { extra: [[439, 500, '1,000.00']] }, /bloque no previsto/],
     ['depósito de otro año', { deposito: '29/09/2028' }, /lejos del corte/],
@@ -143,6 +146,21 @@ describe('lo que no se entiende queda «revisar»', () => {
     const f = una(['Rotulo Raro', '-123.45', '1', '0.00', '0.00', '0.00', '-123.45'])
     expect(motivos({ ...f, terminal: '80000009' })).not.toMatch(/Raro|123|80000009/i)
   })
+})
+
+describe('resumen del mes', () => {
+  const r = (t?: string, p?: string) => resumenDelMes({ paginas: 3, items: itemsResumen(t, p) })
+  it('título y período al arrancar la página', () => { expect(r()).toEqual({ estado: 'resumen', desde: '2027-08-01', hasta: '2027-08-31' }) })
+  it.each<[string, ReturnType<typeof itemsResumen>]>([
+    ['otro título', itemsResumen('Reporte de Liquidación Resumen Anual')],
+    ['sin período', itemsResumen(undefined, 'Todos los comercios')],
+    ['fecha que no existe', itemsResumen(undefined, 'Periodo Desde 01/08/2027 Hasta 32/08/2027')],
+    ['período al revés', itemsResumen(undefined, 'Periodo Desde 31/08/2027 Hasta 01/08/2027')],
+    ['algo antes del título', [{ texto: 'Ajustes', x: 24, y: 770, ancho: 30 }, ...itemsResumen()]],
+    ['algo entre el título y el período', [{ texto: 'Ajustes', x: 24, y: 742, ancho: 30 }, ...itemsResumen()]],
+    ['una liquidación', itemsFicticios()],
+    ['sin texto', []],
+  ])('%s: no es el resumen', (_, items) => { expect(resumenDelMes({ paginas: 3, items })).toBeNull() })
 })
 
 describe('piezas', () => {

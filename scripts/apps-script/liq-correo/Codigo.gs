@@ -5,7 +5,7 @@
  * etiqueta «liq-*» y manda SOLO el PDF a la Edge `liq-ingesta`. Nunca el asunto, el remitente, el cuerpo ni el nombre.
  *
  * Etiquetas (por MENSAJE; independientes de las «fe-*»):
- *   liq-procesada       · la Edge respondió 200: guardada, repetida o «sin leer» (eso se ve en Finanzas → Datáfonos)
+ *   liq-procesada       · la Edge respondió 200: guardada, repetida, resumen del mes o «sin leer» (eso se ve en Finanzas → Datáfonos)
  *   liq-error           · 4xx, PDF de más de 500 KB o PDF que no abre: lo mira el contador
  *   liq-otro-remitente  · Gmail lo encontró pero la dirección no es exactamente una de la lista: no se manda nada
  *   (sin etiqueta)      · error de red o 5xx: vuelve en la próxima corrida (la ingesta es idempotente)

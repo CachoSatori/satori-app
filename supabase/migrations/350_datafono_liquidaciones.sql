@@ -15,7 +15,8 @@
 --   5. datafono_tasas                tasas esperadas con vigencia (D6). Las usa la fase 2, que no lleva migración.
 --   6. datafono_ingesta_bitacora / datafono_ingesta_latido   qué pasó con cada PDF y última corrida del script.
 --   7. Bucket privado liq-pdf (sin políticas: solo service_role).
---   8. Funciones de la Edge (solo service_role): datafono_ingestar, datafono_bitacora_error, datafono_latido, datafono_por_releer.
+--   8. Funciones de la Edge (solo service_role): datafono_ingestar, datafono_resumen_anotar, datafono_bitacora_error,
+--      datafono_latido, datafono_por_releer.
 --   9. datafono_terminal_guardar (owner), datafono_dar_por_vista (owner y contador) y datafono_control (owner y contador, solo lectura).
 --
 -- Reglas que sostiene la base, no solo el parser:
@@ -167,10 +168,11 @@ create table public.datafono_ingesta_bitacora (
   ts          timestamptz not null default now(),
   fuente      text        not null,
   envio       text,
-  resultado   text        not null check (resultado in ('nuevo', 'duplicado', 'revisar', 'sin_local', 'version', 'reemplaza', 'releida', 'error')),
+  resultado   text        not null check (resultado in ('nuevo', 'duplicado', 'revisar', 'sin_local', 'version', 'reemplaza', 'releida', 'resumen', 'error')),
   pdf_sha256  text,
   motivo      text
 );
+create unique index datafono_bitacora_resumen_uq on public.datafono_ingesta_bitacora (pdf_sha256) where resultado = 'resumen';
 create index datafono_bitacora_ts_idx on public.datafono_ingesta_bitacora (ts desc);
 comment on table public.datafono_ingesta_bitacora is
   '350: qué pasó con cada PDF recibido. Sin remitente, asunto, nombre del adjunto ni montos.';
@@ -335,6 +337,20 @@ returns void language sql volatile security definer set search_path = public, pg
   values (p_fuente, p_envio, 'error', p_sha, left(p_motivo, 300))
 $$;
 
+-- El resumen del mes anterior que el banco manda el día 1: queda el PDF y esta fila de bitácora, NINGUNA liquidación (sus lotes ya
+-- llegaron uno por uno). Si antes no se había podido abrir y estaba «sin leer», sale de ahí. Devuelve 'resumen' o 'duplicado'.
+create function public.datafono_resumen_anotar(p_fuente text, p_envio text, p_sha text, p_desde date, p_hasta date)
+returns text language plpgsql volatile security definer set search_path = public, pg_temp as $$
+begin
+  delete from public.datafono_liquidaciones where pdf_sha256 = p_sha and estado = 'revisar';
+  insert into public.datafono_ingesta_bitacora (fuente, envio, resultado, pdf_sha256, motivo)
+  values (p_fuente, p_envio, 'resumen', p_sha, 'resumen del banco del ' || p_desde || ' al ' || p_hasta)
+  on conflict (pdf_sha256) where resultado = 'resumen' do nothing;
+  if found then return 'resumen'; end if;
+  insert into public.datafono_ingesta_bitacora (fuente, envio, resultado, pdf_sha256) values (p_fuente, p_envio, 'duplicado', p_sha);
+  return 'duplicado';
+end $$;
+
 create function public.datafono_latido(p_fuente text)
 returns void language sql volatile security definer set search_path = public, pg_temp as $$
   insert into public.datafono_ingesta_latido (fuente, ultimo_en) values (p_fuente, now())
@@ -466,10 +482,10 @@ begin
 end $$;
 
 -- ── 8. Quién ejecuta qué ──
-revoke all on function public._datafono_candado(text), public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
+revoke all on function public._datafono_candado(text), public.datafono_ingestar(jsonb), public.datafono_resumen_anotar(text, text, text, date, date), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer), public.datafono_terminal_guardar(text, text, text, boolean),
   public.datafono_dar_por_vista(uuid, text), public.datafono_control() from public, anon, authenticated;
-grant execute on function public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
+grant execute on function public.datafono_ingestar(jsonb), public.datafono_resumen_anotar(text, text, text, date, date), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer) to service_role;
 grant execute on function public.datafono_terminal_guardar(text, text, text, boolean), public.datafono_dar_por_vista(uuid, text),
   public.datafono_control() to authenticated;

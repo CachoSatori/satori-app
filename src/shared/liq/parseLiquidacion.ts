@@ -27,6 +27,8 @@ export interface CabeceraLiq {
 export type Liquidacion =
   | { estado: 'ok'; motivos: []; cabecera: CabeceraLiq & Montos & { remisiones: number; ret_isr_informada: boolean }; lineas: LineaLiq[] }
   | { estado: 'revisar'; motivos: string[]; cabecera: CabeceraLiq; lineas: [] }
+/** El resumen del mes anterior que el mismo remitente manda el día 1: no es una liquidación y no suma (sus lotes ya llegaron). */
+export interface ResumenMes { estado: 'resumen'; desde: string; hasta: string }
 
 const MONEDAS: Record<string, 'CRC' | 'USD'> = { '188': 'CRC', '840': 'USD' }
 const COLUMNAS = ['monto', 'vouchers', 'comision', 'retencion iva', 'retencion isr', 'neto']
@@ -78,13 +80,15 @@ export function corteDelBatch(batch: string): { dia: string; corte_en: string } 
 
 const conMonto = (t: string) => /\d[.,]\d{2}(?!\d)/.test(t)
 
-/** Después del mensaje final el banco escribe lo que quiera: frena solo lo que parece plata (monto con decimales, negativo o un
+/** Después del mensaje final el banco escribe lo que quiera: frena solo lo que parece plata (monto con decimales o con moneda, negativo o un
  *  rótulo de columna o de bloque, que es corto y arranca con la palabra). Una fecha o un teléfono no son montos. */
 const ROTULO_DE_PLATA = /^(?:sub ?total|total(?:es)?|detalle de|remision(?:es)?|monto|vouchers?|comision(?:es)?|retencion(?:es)?|neto|devolucion(?:es)?|contracargos?|ajustes?|reversos?|reversion(?:es)?|anulacion(?:es)?|cargos?|creditos?|debitos?)\b/
 const pareceDePlata = (t: string) => {
   const s = normal(t).replace(/\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b/g, '')
   return conMonto(s) || /(?:^|\s)[-−]\d/.test(s) || (ROTULO_DE_PLATA.test(s) && s.split(' ').length <= 3)
 }
+
+const CON_MONEDA = /(?:[₡¢$€]|\b(?:crc|usd))\s*\d|\d\s*(?:[₡¢$€]|(?:crc|usd)\b)/i
 
 const ISR = 4   // la única columna que el banco a veces deja vacía entera
 interface Fila { rotulo: string; celdas: number[]; sinIsr: boolean }   // celdas: monto, vouchers, comisión, ret. IVA, ret. ISR, neto (en céntimos; vouchers entero)
@@ -97,6 +101,15 @@ function renglones(items: ItemTexto[]): ItemTexto[][] {
     else filas.push([i])
   }
   return filas.map(f => f.sort((a, b) => a.x - b.x))
+}
+
+/** Solo si la primera página ARRANCA con el título del resumen y su período; cualquier otra cosa, null (y va a parseLiquidacion). */
+export function resumenDelMes(pdf: TextoPdf): ResumenMes | null {
+  const [titulo, periodo] = renglones(pdf.items.filter(i => i.texto.trim())).map(f => normal(f.map(i => i.texto).join(' ')))
+  if (titulo !== 'reporte de liquidacion resumen') return null
+  const m = /^periodo desde (\S+) hasta (\S+)$/.exec(periodo ?? '')
+  const desde = fechaIso(m?.[1] ?? ''), hasta = fechaIso(m?.[2] ?? '')
+  return desde && hasta && desde <= hasta ? { estado: 'resumen', desde, hasta } : null
 }
 
 export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
@@ -185,7 +198,9 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
   const iFin = textos.findIndex((f, i) => i > iDetalle && f[0] === 'mensaje de interes')
   const fin = iFin < 0 ? filas.length : iFin
   // Entre el detalle y el mensaje no puede haber NADA más: un bloque nuevo (devoluciones, ajustes) cambia la cuenta.
-  if (iFin >= 0 && filas.slice(iFin).flat().slice(1).some(i => pareceDePlata(i.texto))) {
+  const despues = iFin < 0 ? [] : filas.slice(iFin)
+  // El símbolo puede venir en un texto aparte del número: la moneda se busca en el renglón entero.
+  if (despues.flat().slice(1).some(i => pareceDePlata(i.texto)) || despues.some(f => CON_MONEDA.test(f.map(i => i.texto).join(' ')))) {
     anotar('fila o bloque no previsto')
     return revisar()
   }

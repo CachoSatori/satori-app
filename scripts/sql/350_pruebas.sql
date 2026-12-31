@@ -177,6 +177,20 @@ select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000008', 'l6')));
 select pg_temp.r('L07 y al reenviarlo entra, una sola vez', pg_temp.res() = 'releida' and pg_temp.cuantas('80000008') = 1 and (select monto = 110000.00 and parser_version = 1 from public.datafono_liquidaciones where terminal = '80000008'));
 delete from public.datafono_liquidaciones where terminal = '80000008';
 
+-- ── M · resumen del mes ──
+create function pg_temp.resumen(p_sello text) returns jsonb language sql as $f$
+  select pg_temp.como('service', format('public.datafono_resumen_anotar(%L, %L, %L, %L, %L)', 'prueba', 'envio-0001', encode(sha256(p_sello::bytea), 'hex'), '2027-08-01', '2027-08-31')) $f$;
+create temp table _m350 on commit drop as select count(*) n, sum(monto) plata, count(*) filter (where estado = 'revisar') sin from public.datafono_liquidaciones;
+select pg_temp.ing(pg_temp.sin_leer('80000008', 'm1', 0));     -- la primera vez no se pudo abrir
+select pg_temp.haz(pg_temp.resumen('m1'));
+select pg_temp.r('M01 el resumen queda en la bitácora con su período, sin fila, sin plata y fuera de «sin leer»', v = '"resumen"' and (select count(*) = m.n and sum(monto) = m.plata and count(*) filter (where estado = 'revisar') = m.sin from public.datafono_liquidaciones, _m350 m group by m.n, m.plata, m.sin)
+  and (select motivo = 'resumen del banco del 2027-08-01 al 2027-08-31' from public.datafono_ingesta_bitacora where resultado = 'resumen'), v::text) from _v350;
+select pg_temp.haz(pg_temp.resumen('m1'));
+select pg_temp.r('M02 el mismo, otra vez: duplicado', v = '"duplicado"' and (select count(*) = 1 from public.datafono_ingesta_bitacora where resultado = 'resumen'), v::text) from _v350;
+select pg_temp.haz(pg_temp.resumen('uno'));
+select pg_temp.r('M03 nunca borra una leída bien', pg_temp.cuantas('80000001') = 1 and pg_temp.mes('p350a') = 220000.00);
+select pg_temp.r('M04 no es un error ni toca un mes en el control', c::text not like '%2027-08%' and c -> 'errores' = '[]', c ->> 'meses') from (select pg_temp.como('CO', 'public.datafono_control()') c) q;
+
 -- ── J · jornada ──
 select pg_temp.ing(pg_temp.pdf('80000001', 'j1', '{"corte_en": "2027-10-01T00:01:00-06:00", "fecha_cierre": "2027-10-01", "fecha_deposito": "2027-10-01"}', '{}', '272740001', '0110')), pg_temp.ing(pg_temp.pdf('80000001', 'j2', '{"corte_en": "2027-10-02T05:00:00-06:00", "fecha_cierre": "2027-10-02", "fecha_deposito": "2027-10-02"}', '{}', '272750500', '0210'));
 select pg_temp.r('J01 00:01 es de la jornada anterior; 05:00 y 23:01, del mismo día', (select array_agg(jornada order by corte_en) from public.datafono_liquidaciones where terminal = '80000001') = array[date '2027-09-28', '2027-09-30', '2027-10-02']);
@@ -195,7 +209,7 @@ select pg_temp.r('P04 manager: solo liquidaciones, líneas y tasas de SU local',
 select pg_temp.r('P05 manager sin local asignado: nada', bool_and(pg_temp.ve('MS', t) = '0')) from _t350;
 select pg_temp.r('P06 nadie escribe por la API, ni el owner', bool_and(not has_table_privilege(r, 'public.' || t, p))) from _t350, unnest(array['anon', 'authenticated']) r, unnest(array['insert', 'update', 'delete', 'truncate']) p;
 select pg_temp.r('P07 las funciones de la Edge no las ejecuta ningún usuario', bool_and(not has_function_privilege(r, f, 'execute')) and bool_and(has_function_privilege('service_role', f, 'execute'))) from unnest(array['anon', 'authenticated']) r,
-  unnest(array['public.datafono_ingestar(jsonb)', 'public.datafono_bitacora_error(text,text,text,text)', 'public.datafono_latido(text)', 'public.datafono_por_releer(integer,integer)']) f;
+  unnest(array['public.datafono_ingestar(jsonb)', 'public.datafono_resumen_anotar(text,text,text,date,date)', 'public.datafono_bitacora_error(text,text,text,text)', 'public.datafono_latido(text)', 'public.datafono_por_releer(integer,integer)']) f;
 select pg_temp.r('P08 el control: owner y contador; al resto, 42501', pg_temp.como('OW', 'public.datafono_control()') = pg_temp.como('CO', 'public.datafono_control()') and pg_temp.err(pg_temp.como('OW', 'public.datafono_control()')) = '-'
   and (select bool_and(pg_temp.err(pg_temp.como(q, 'public.datafono_control()')) = '42501') from unnest(array['MA', 'CA', 'SA', 'IN', null]) q));
 select pg_temp.r('P09 el bucket es privado y sin políticas que lo nombren', (select not public and file_size_limit = 512000 from storage.buckets where id = 'liq-pdf') and not exists (select 1 from pg_policies where schemaname = 'storage' and coalesce(qual, '') || coalesce(with_check, '') like '%liq-pdf%'));

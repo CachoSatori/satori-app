@@ -6,11 +6,12 @@
 //   no se puede abrir (clave, roto) → se guarda, queda «revisar» con lector 0                           (422: que alguien lo mire)
 //                                     (puede ser una falla pasajera: reenviarlo o reprocesarlo lo relee SIEMPRE)
 //   no pasa alguna comprobación     → se guarda, queda «revisar», no suma                               (200)
+//   resumen del mes del banco       → se guarda y va a la bitácora: resumen · duplicado; sin fila          (200)
 //   leído bien                      → nuevo · sin_local · duplicado · version                           (200)
 //   la base lo rechaza (22xxx/23xxx)→ bitácora «error»                                                  (422)
 //   red, Storage o base caídos      → 500: el script no etiqueta y reintenta (todo es idempotente)
 import { esErrorDeDato, type ErrorRpc } from '../fe/ingestaFe.ts'
-import { parseLiquidacion, VERSION_PARSER, type Liquidacion, type TextoPdf } from './parseLiquidacion.ts'
+import { parseLiquidacion, resumenDelMes, VERSION_PARSER, type Liquidacion, type TextoPdf } from './parseLiquidacion.ts'
 import type { SobreLiq } from './sobreLiq.ts'
 
 export interface DepsLiq {
@@ -41,11 +42,19 @@ export async function procesarSobreLiq(s: SobreLiq, deps: DepsLiq): Promise<Resp
     if ((await deps.rpc('datafono_bitacora_error', { p_fuente: s.fuente, p_envio: envio, p_sha: sha, p_motivo: motivo })).error) caida = true
     resultados.push({ i, resultado: 'error', motivo })
   }
+  const anotarResumen = async (i: number, sha: string, r: { desde: string; hasta: string }) => {
+    const { data, error: e } = await deps.rpc('datafono_resumen_anotar', { p_fuente: s.fuente, p_envio: envio, p_sha: sha, p_desde: r.desde, p_hasta: r.hasta })
+    if (e || !data) caida = true
+    else resultados.push({ i, resultado: String(data) })
+  }
   const guardar = async (i: number, sha: string, ruta: string, bytes: Uint8Array) => {
     let liq: Liquidacion
     let lector = VERSION_PARSER
     try {
-      liq = parseLiquidacion(await deps.leerPdf(bytes))
+      const texto = await deps.leerPdf(bytes)
+      const resumen = resumenDelMes(texto)
+      if (resumen) { await anotarResumen(i, sha, resumen); return }
+      liq = parseLiquidacion(texto)
     } catch {
       mirar = true
       lector = LECTOR_NO_ABRIO

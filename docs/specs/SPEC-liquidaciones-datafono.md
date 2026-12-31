@@ -16,7 +16,8 @@ manager usa `puede_ver_local_estricto` (sin local asignado, ninguno); (6) el scr
 (7) mismo lote con otro PDF (§5): una leída bien **reemplaza** a una sin leer, que queda de rastro; (8) cierre y depósito tienen que caer de 0 a 10
 días después del corte, y un renglón desconocido hasta el mensaje final deja «revisar» (después, solo si parece plata: un saludo no frena); (9) una «sin leer» se puede dar por vista,
 sin sumar; (10) en liquidaciones viejas
-la retención ISR viene vacía en todo el documento: vale 0 si la cuenta cierra, con `ret_isr_informada = false`; (11) elegir entre dos versiones leídas bien de un lote (§5) y bajar el PDF (D7) quedan para la fase 2; hoy la versión solo se avisa.
+la retención ISR viene vacía en todo el documento: vale 0 si la cuenta cierra, con `ret_isr_informada = false`; (11) el mismo remitente manda el día 1 un **resumen del mes anterior**, que esta spec no conocía: se guarda y se anota en la
+bitácora, sin fila ni suma; (12) elegir entre dos versiones leídas bien de un lote (§5) y bajar el PDF (D7) quedan para la fase 2; hoy la versión solo se avisa.
 
 Ejemplos: **todos ficticios** (terminal `80000001`, montos inventados). El nombre del banco, el remitente, los números de
 terminal, de afiliado y de cuenta y los montos reales no van a este repo (público).
@@ -335,6 +336,9 @@ ata dos pases a prod) y leer montos con IA (no determinista para plata).
 | **2 · Resumen del contador** | Pestaña «Datáfonos» en Finanzas: mes por concepto, por datáfono y moneda; exportar | Owner, manager, contador | Validación física |
 | **3 · Cruce** | Función `datafono_cruce` (migración aparte) y vista por día y turno | Owner, manager, contador | 🖊️ migración + validación |
 | **4 · Historia y avisos** | Carga hacia atrás (`LIQ_DESDE`), nota por diferencia («explicada»), tarjeta en Pulso | Gerencia | Según toque esquema |
+
+**Idea para la fase 4 (31-dic, sin construir).** El resumen del mes anterior que el banco manda el día 1 (PDF de 3 a 5 páginas) trae **todos los lotes del mes en una tabla**: fecha, cuenta, comercio, terminal, lote, monto, comisión, IVA, tasa, ISR, tasa, neto y moneda. Sirve para cargar la historia de una vez y como control del total del mes contra lo leído lote por lote. El PDF ya queda guardado en `liq-pdf`, con su período en la
+bitácora (`resultado = 'resumen'`).
 
 Cada fase es un PR. La guía de uso (`docs/sop-app/`, módulo Finanzas) se escribe en el PR de la fase 2.
 

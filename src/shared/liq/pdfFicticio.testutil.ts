@@ -51,9 +51,18 @@ export function itemsFicticios(cambios: Partial<Ficticio> = {}): ItemTexto[] {
 }
 
 /** Un PDF de verdad (Helvetica, WinAnsi), con las páginas que se pidan. */
-export function pdfFicticio(cambios: Partial<Ficticio> = {}, paginas = 1): Uint8Array {
+export const pdfFicticio = (cambios: Partial<Ficticio> = {}, paginas = 1) => armarPdf(itemsFicticios(cambios), paginas)
+
+/** El resumen del mes anterior que el banco manda el día 1 (todo inventado). */
+export function itemsResumen(titulo = 'Reporte de Liquidación Resumen', periodo = 'Periodo Desde 01/08/2027 Hasta 31/08/2027'): ItemTexto[] {
+  const t: [number, number, string][] = [[750, 200, titulo], [735, 200, periodo], [700, 24, 'Terminal'], [700, 120, 'Monto'], [685, 24, '80000001'], [685, 120, '1,000.00']]
+  return t.map(([y, x, texto]) => ({ texto, x, y, ancho: ancho(texto) }))
+}
+export const pdfResumen = (paginas = 3) => armarPdf(itemsResumen(), paginas)
+
+function armarPdf(items: ItemTexto[], paginas: number): Uint8Array {
   const esc = (s: string) => s.replace(/[\\()]/g, '\\$&')
-  const texto = `BT\n${itemsFicticios(cambios).map(i => `/F1 9 Tf 1 0 0 1 ${i.x} ${i.y} Tm (${esc(i.texto)}) Tj`).join('\n')}\nET`
+  const texto = `BT\n${items.map(i => `/F1 9 Tf 1 0 0 1 ${i.x} ${i.y} Tm (${esc(i.texto)}) Tj`).join('\n')}\nET`
   const objetos = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${Array.from({ length: paginas }, (_, i) => `${5 + i} 0 R`).join(' ')}] /Count ${paginas} >>`,

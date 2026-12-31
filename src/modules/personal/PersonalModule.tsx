@@ -7,6 +7,7 @@ import { localesDeHorarios, type LocalHorario } from '../../shared/api/horarios'
 import { crearFicha, leerLista, resolverBaja, type Alta } from '../../shared/api/personal'
 import { localPorDefecto } from '../../shared/utils/ordenLocales'
 import { Aviso, Boton, ErrorLectura, Pildora } from '../../shared/ui/estandar'
+import Diez from './Diez'
 import Ficha from './Ficha'
 import Formulario, { type Campo } from './Formulario'
 import Minimos from './Minimos'
@@ -24,12 +25,12 @@ export default function PersonalModule() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- lectura al entrar
   useEffect(() => { void cargar() }, [cargar])
   const local = locales && localPorDefecto(locales, params.get('local'))
-  const ficha = params.get('ficha'), minimos = params.get('vista') === 'minimos'
+  const ficha = params.get('ficha'), minimos = params.get('vista') === 'minimos', diez = params.get('vista') === 'diez'
   const ir = (x: Record<string, string>) => setParams({ ...(local ? { local } : {}), ...x })
   return (
     <div className="est hor per">
       <header className="hor-cab">
-        <button type="button" className="hor-volver" aria-label={ficha || minimos ? 'Volver al equipo' : 'Volver al Inicio'} onClick={() => (ficha || minimos ? ir({}) : navigate('/'))}>‹</button>
+        <button type="button" className="hor-volver" aria-label={ficha || minimos || diez ? 'Volver al equipo' : 'Volver al Inicio'} onClick={() => (ficha || minimos || diez ? ir({}) : navigate('/'))}>‹</button>
         <h1 className="est-titulo">Empleados</h1>
         {!ficha && locales && locales.length > 1
           ? <select aria-label="Local" value={local ?? ''} onChange={e => setParams({ local: e.target.value })}>{locales.map(l => <option key={l.id} value={l.id}>{l.nombre}</option>)}</select>
@@ -39,13 +40,13 @@ export default function PersonalModule() {
       {locales && !local && <Aviso tipo="atencion" titulo="No tenés un local asignado.">Pedile a la gerencia que te lo asigne.</Aviso>}
       {!locales && !fallo && <p className="est-nota" role="status">Abriendo…</p>}
       {local && (ficha ? <Ficha key={`${ficha}|${local}`} id={ficha} local={local} onAbrir={f => ir({ ficha: f })} onVolver={() => ir({})} />
-        : minimos ? <Minimos key={local} local={local} />
-          : <Equipo key={local} local={local} onAbrir={f => ir({ ficha: f })} onMinimos={() => ir({ vista: 'minimos' })} />)}
+        : minimos ? <Minimos key={local} local={local} /> : diez ? <Diez key={local} local={local} />
+          : <Equipo key={local} local={local} onAbrir={f => ir({ ficha: f })} onMinimos={() => ir({ vista: 'minimos' })} onDiez={() => ir({ vista: 'diez' })} />)}
     </div>
   )
 }
 
-function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha: string) => void; onMinimos: () => void }) {
+function Equipo({ local, onAbrir, onMinimos, onDiez }: { local: string; onAbrir: (ficha: string) => void; onMinimos: () => void; onDiez: () => void }) {
   const [d, setD] = useState<Lista | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cerrando, setCerrando] = useState(false)
@@ -83,6 +84,7 @@ function Equipo({ local, onAbrir, onMinimos }: { local: string; onAbrir: (ficha:
       <div className="per-acciones">
         <Boton variante="primario" onClick={() => setAlta({ id: crypto.randomUUID(), de: null })}>Agregar persona</Boton>
         {d.acceso === 'todo' && <Boton variante="texto" onClick={onMinimos}>Salarios mínimos</Boton>}
+        {d.acceso === 'todo' && <Boton variante="texto" onClick={onDiez}>Regla del 10 %</Boton>}
       </div>
       {error && <Aviso tipo="error" titulo={error} />}
       {vencidas.map(p => <Aviso key={p.ficha} tipo="atencion" titulo={`${p.nombre} trabajó hasta ${trabajoHasta(p.baja!.salida, d.hoy)}.`}>La baja está confirmada, pero sigue activa en Propinas, Horarios y Conteo hasta que {p.es_mia ? 'la cierre otra persona' : 'la cierres'}.

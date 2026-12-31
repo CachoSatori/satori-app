@@ -1,6 +1,7 @@
 # Inventario de módulos — App Satori (área 6)
 
 > Verificado contra el código de `main` en `c20e688` (06/11/2026), más el merge `d192549`.
+> **«Regla del 10 %»** en «Empleados» (`/empleados?vista=diez`, mig 351; Personal, PR 6, primera parte; PR en borrador con firma): verificada contra la rama `claude/personal-diez-servicio` sobre `claude/personal-ficha` en `2c88e763` (31/12/2026). Guía 6.19, Tarea 7. Recorrida en Chrome a 390 y 1280 px por rol contra una base local; sin recorrer en staging.
 > Módulo nuevo **«Empleados»** (`/empleados`, mig 327; Personal, PR 1; PR en borrador con firma): verificada contra la rama `claude/personal-ficha` sobre `claude/horarios-semana` en `cda281a5` (28/12/2026). Guía nueva: 6.19. Recorrida en Chrome a 390 y 1280 px por rol contra una base local; sin recorrer en staging.
 > Módulo nuevo **«Horarios»** (`/horarios`, mig 324; PR 1 de SPEC-horarios-personal; PR en borrador con firma): verificada contra la rama `claude/horarios-semana` sobre `main` en `2596eb41` (27/12/2026); `verificado_en_commit` = `2596eb41` + ese PR. Guía nueva: 6.18. Recorrida en Chrome a 390 px y en compu contra una base local; sin recorrer en staging.
 > **Menores del cierre del conteo** (solo pantalla, sin migración; PR en borrador): en Satori Conteo, aviso con los números de la tablet que no se mandaron porque el conteo ya se cerró, y el conteo anterior ya aprobado no pide nada (6.16, Tarea 5 bis). Verificada contra la rama `claude/conteo-menores-635` (22/12/2026); `verificado_en_commit` = `c0a0d401`.

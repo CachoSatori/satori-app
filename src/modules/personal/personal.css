@@ -38,3 +38,24 @@ details.per-seccion { margin-top: var(--e-4); }
 .per-cuenta b { display: block; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .per-pie { border-top: 1px solid var(--c-linea); margin-top: var(--e-5); padding: var(--e-3) 0; }
 .per-campo { padding: var(--e-2) 0; }
+/* Regla del 10 % */
+.per-diez-linea { display: flex; flex-wrap: wrap; align-items: end; gap: var(--e-2) var(--e-4); padding: var(--e-3) 0; }
+.per-diez-linea label { display: grid; gap: 4px; font-size: 14px; color: var(--c-gris); }
+.per-diez-linea .est-nota { flex-basis: 100%; margin: 0; }
+.per-diez-persona { display: flex; align-items: center; gap: var(--e-3); min-height: 56px; padding: var(--e-1) 0; border-bottom: 1px solid var(--c-linea); font-size: 16px; }
+.per-diez-persona > span:first-child { flex: 1; min-width: 0; }
+.per-diez-persona b { font-weight: 600; }
+.per-diez-persona em { font-style: normal; font-size: 14px; color: var(--c-gris); }
+.per-diez-si { display: flex; }
+.per-diez-si button { min-width: 48px; min-height: 44px; border: 1px solid var(--c-linea); background: none; color: var(--c-tinta); font: 500 16px var(--font-sans); }
+.per-diez-si button:first-child { border-radius: var(--radio) 0 0 var(--radio); }
+.per-diez-si button:last-child { border-radius: 0 var(--radio) var(--radio) 0; border-left: 0; }
+.per-diez-si button[aria-pressed='true'] { background: var(--c-tinta); color: var(--c-papel, #fff); }
+.per-diez-tabla { width: 100%; border-collapse: collapse; margin: var(--e-3) 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.per-diez-tabla th, .per-diez-tabla td { padding: var(--e-2) 0 var(--e-2) var(--e-2); text-align: right; border-bottom: 1px solid var(--c-linea); vertical-align: top; font-weight: 400; white-space: nowrap; }
+.per-diez-tabla th:first-child { text-align: left; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+.per-diez-tabla thead th { font-size: 13px; color: var(--c-gris); }
+.per-diez-tabla tbody th { font-weight: 600; }
+.per-diez-tabla small { font-weight: 400; }
+.per-diez-tabla tfoot > tr > * { border-bottom: 0; font-weight: 600; }
+.per-diez-res .est-aviso { margin-top: var(--e-3); }

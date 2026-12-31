@@ -1,0 +1,107 @@
+// Lector de liquidaciones de datáfono. TODO ficticio. Cada comprobación de la spec §3.3 tiene su caso que cae si se saca.
+import { describe, expect, it } from 'vitest'
+import { centimos, corteDelBatch, fechaIso, parseLiquidacion, type Liquidacion } from './parseLiquidacion'
+import { BASE, itemsFicticios, type Ficticio } from './pdfFicticio.testutil'
+
+const leer = (c: Partial<Ficticio> = {}): Liquidacion => parseLiquidacion({ paginas: 1, items: itemsFicticios(c) })
+const motivos = (c: Partial<Ficticio>) => { const r = leer(c); expect(r.estado).toBe('revisar'); expect(r.lineas).toEqual([]); expect(r.cabecera).not.toHaveProperty('monto'); return r.motivos.join(' · ') }
+const una = (fila: string[]) => ({ filas: [fila], subtotal: fila.slice(1), totales: ['1', ...fila.slice(1)] })
+
+describe('lo que se lee bien', () => {
+  it('cabecera, montos como texto y líneas', () => {
+    expect(leer()).toEqual({
+      estado: 'ok', motivos: [],
+      cabecera: {
+        lote: BASE.lote, terminal: '80000001', batch: '272712301', moneda: 'CRC', corte_en: '2027-09-28T23:01:00-06:00',
+        fecha_cierre: '2027-09-29', fecha_deposito: '2027-09-29', cuenta_ult4: '0304', remisiones: 1,
+        monto: '110000.00', vouchers: 5, comision: '1980.00', ret_iva: '5840.98', ret_isr: '1935.99', neto: '100243.03',
+      },
+      lineas: [
+        { n: 1, detalle: 'No definida', monto: '100000.00', vouchers: 4, comision: '1800.00', ret_iva: '5309.98', ret_isr: '1759.99', neto: '91130.03' },
+        { n: 2, detalle: 'No definida', monto: '10000.00', vouchers: 1, comision: '180.00', ret_iva: '531.00', ret_isr: '176.00', neto: '9113.00' },
+      ],
+    })
+  })
+  it('dólares: misma lectura, otra moneda', () => {
+    const r = leer({ lote: BASE.lote.replace('1882809', '8402809') })
+    expect([r.estado, r.cabecera.moneda]).toEqual(['ok', 'USD'])
+  })
+  it('el orden en que el PDF escribe los textos no importa', () => {
+    expect(parseLiquidacion({ paginas: 1, items: itemsFicticios().reverse() })).toEqual(leer())
+  })
+  it('un voucher de ₡0,10 con retenciones en cero, y una fila en cero', () => {
+    expect(leer(una(['No definida', '0.10', '1', '0.00', '0.00', '0.00', '0.10'])).estado).toBe('ok')
+    expect(leer(una(['No definida', '0.00', '0', '0.00', '0.00', '0.00', '0.00'])).estado).toBe('ok')
+  })
+})
+
+describe('un céntimo alterado en CUALQUIER monto queda «revisar» y sin montos', () => {
+  const masUno = (t: string) => (/\./.test(t) ? t.replace(/(\d)$/, d => String((Number(d) + 1) % 10)) : String(Number(t) + 1))
+  const casos: [string, Partial<Ficticio>][] = [
+    ...BASE.filas.flatMap((f, i) => f.slice(1).map((_, k): [string, Partial<Ficticio>] =>
+      [`fila ${i + 1}, columna ${k + 1}`, { filas: BASE.filas.map((g, j) => (j === i ? g.map((t, q) => (q === k + 1 ? masUno(t) : t)) : g)) }])),
+    ...BASE.subtotal.map((_, k): [string, Partial<Ficticio>] => [`subtotal, columna ${k + 1}`, { subtotal: BASE.subtotal.map((t, q) => (q === k ? masUno(t) : t)) }]),
+    ...BASE.subtotal.map((_, k): [string, Partial<Ficticio>] => [`totales, columna ${k + 1}`, { totales: BASE.totales.map((t, q) => (q === k + 1 ? masUno(t) : t)) }]),
+  ]
+  it.each(casos)('%s', (_, c) => { expect(motivos(c)).toMatch(/no cierra|no suman/) })
+  it('dos columnas compensadas en la misma fila: la suma lo agarra', () => {
+    const f = [...BASE.filas[1]]; f[3] = '180.01'; f[6] = '9,112.99'
+    expect(motivos({ filas: [BASE.filas[0], f] })).toBe('las filas no suman el subtotal y los totales')
+  })
+  it('la suma cierra pero el neto de la fila no: lo agarra la fila', () => {
+    expect(motivos(una(['No definida', '100.00', '1', '1.80', '5.31', '1.76', '91.14']))).toBe('fila 1: el neto no cierra')
+  })
+})
+
+describe('lo que no se entiende queda «revisar»', () => {
+  it.each<[string, Partial<Ficticio>, RegExp]>([
+    ['datáfono distinto al del lote', { terminal: '80000002' }, /el lote no coincide/],
+    ['batch distinto al del lote', { batch: 'FICT_272712201' }, /el lote no coincide/],
+    ['lote de 23 dígitos', { lote: BASE.lote.slice(1) }, /el lote no coincide/],
+    ['moneda desconocida', { lote: BASE.lote.replace('1882809', '9782809') }, /el lote no coincide/],
+    ['el ddmm no es el día del batch', { lote: BASE.lote.replace(/2809$/, '2909') }, /el día del batch/],
+    ['fecha que no existe', { deposito: '31/02/2027' }, /fecha de cierre o de depósito/],
+    ['fecha de cierre vacía', { cierre: '' }, /fecha de cierre o de depósito/],
+    ['fila con otro rótulo', { filas: [['Devolución', ...BASE.filas[0].slice(1)], BASE.filas[1]] }, /fila 1: fila no prevista/],
+    ['monto negativo', una(['No definida', '-100.00', '1', '0.00', '0.00', '0.00', '-100.00']), /monto negativo/],
+    ['monto entre paréntesis', una(['No definida', '(100.00)', '1', '0.00', '0.00', '0.00', '(100.00)']), /monto negativo/],
+    ['monto sin vouchers', una(['No definida', '100.00', '0', '1.80', '5.31', '1.76', '91.13']), /monto sin vouchers/],
+    ['coma decimal', una(['No definida', '100,00', '1', '1.80', '5.31', '1.76', '91.13']), /columnas que no se entienden/],
+    ['falta una columna', { filas: [BASE.filas[0].slice(0, 6), BASE.filas[1]] }, /fila 1: columnas/],
+    ['sin filas', { filas: [], subtotal: Array(6).fill('0.00').with(1, '0'), totales: ['0', '0.00', '0', ...Array(4).fill('0.00')] }, /sin filas/],
+    ['un bloque nuevo entre el subtotal y los totales', { extra: [[520, 24, 'SubTotal Devoluciones']] }, /bloque no previsto/],
+    ['un renglón nuevo después de los totales', { extra: [[455, 24, 'Ajuste']] }, /bloque no previsto/],
+    ['otro título', { extra: [[737, 450, 'COPIA']] }, /formato desconocido/],
+    ['rótulo repetido', { extra: [[675, 440, 'Terminal']] }, /formato desconocido/],
+  ])('%s', (_, c, m) => { expect(motivos(c)).toMatch(m) })
+
+  it('más de una página, o sin texto', () => {
+    expect(parseLiquidacion({ paginas: 2, items: itemsFicticios() }).motivos).toEqual(['el PDF no es de una sola página'])
+    expect(parseLiquidacion({ paginas: 1, items: [] }).motivos).toEqual(['el PDF no tiene texto (¿escaneado?)'])
+  })
+  it('un lote que no cierra no se usa como llave: no le ocupa el lugar al verdadero', () => {
+    expect(leer({ terminal: '80000002' }).cabecera.lote).toBeNull()
+    expect(leer({ subtotal: BASE.subtotal.with(0, '110,000.01') }).cabecera.lote).toBe(BASE.lote)
+  })
+  it('los motivos no llevan datos del PDF', () => {
+    const f = una(['Rotulo Raro', '-123.45', '1', '0.00', '0.00', '0.00', '-123.45'])
+    expect(motivos({ ...f, terminal: '80000009' })).not.toMatch(/Raro|123|80000009/i)
+  })
+})
+
+describe('piezas', () => {
+  it('centimos: solo coma de miles y punto decimal', () => {
+    expect(['1,234.50', '0.10', '12.00', '1,234,567.89'].map(centimos)).toEqual([123450, 10, 1200, 123456789])
+    for (const t of ['1234.50', '1.234,50', '12,34.50', '1,234.5', '1,234', '', '-1.00', '1 234.50']) expect(centimos(t), t).toBeNull()
+  })
+  it('corteDelBatch: madrugada, fin de año, bisiesto', () => {
+    expect(corteDelBatch('270010001')).toEqual({ dia: '2027-01-01', corte_en: '2027-01-01T00:01:00-06:00' })
+    expect(corteDelBatch('273652301')?.dia).toBe('2027-12-31')
+    expect(corteDelBatch('283662301')?.dia).toBe('2028-12-31')
+    for (const b of ['273662301', '270002301', '270012401', '270010060', '27001230']) expect(corteDelBatch(b), b).toBeNull()
+  })
+  it('fechaIso: día/mes/año', () => {
+    expect(fechaIso('05/01/2027')).toBe('2027-01-05')
+    for (const t of ['2027-01-05', '01/13/2027', '30/02/2027', '']) expect(fechaIso(t), t).toBeNull()
+  })
+})

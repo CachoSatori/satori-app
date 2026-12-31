@@ -10,7 +10,7 @@ anterior, tal cual, y el detalle número a número: [histórico](historico/ESTAD
 
 1. **Bloques por rama:** CAJA / operación 087–99 (**lleno**; un número nuevo se pide al dueño) · CLUB + puente 100–149 · PASE A
    PROD 150–199 (solo renumeraciones; la 196 no se usa) · CAJA / operación, segundo bloque 200–249 (ratificado el 25-nov) · tercero 250–299 (se llenó con la 299)
-   · cuarto, `operacion4`, 300–349.
+   · cuarto, `operacion4`, 300–349 · quinto, `operacion5`, 350–399 (31-dic, desde la 350). Cuando la 350 esté en prod, ningún número menor entra (R16).
    Próximo libre de cada bloque: el siguiente al mayor registrado en el JSON. Reservadas, descartadas, no usadas y omitidas
    (hoy 213, 219, 223, 225, 234, 196, 293, 303, 305) llevan `estado` en el JSON o van en «omitidas» y la prueba falla si un `.sql` usa su número; cuando el PR
    que la reservó la usa de verdad, quita el `estado` en el mismo PR. La 189 se omite solo en staging (cron con URL de prod).
@@ -49,7 +49,7 @@ La 293 no se usa: el Recetario PR 6 entró como la 298 (R16). La 303 no se usa (
   **off** solo donde se llama sin JWT de usuario (`ingest-ndf` con `x-ingest-secret`, `club-pase` con portón `x-club-web`,
   `fe-ingesta` con `x-fe-secret`; `ingest-ndf-horas` —mig 253, modo «solo horas», entra con su firma— con el mismo
   `x-ingest-secret`; `conteo-cierre-email` —mig 307, en prod— con la credencial del aparato o la sesión de gerencia,
-  que valida la base); el resto **on**. `ingest-punches` no existe en prod.
+  que valida la base; `liq-ingesta` —mig 350, entra con su firma— con `x-liq-secret`); el resto **on**. `ingest-punches` no existe en prod.
 - Branching despliega desde `main` (regla 2) y reempaqueta todas en cada push: `ezbr_sha256` y versión cambian solos. Código:
   por contenido (`get_edge_function` contra `main`). Secretos: por su lista (nombre + huella).
 - **Cloudflare:** Pages `satori-club` y Worker `satori-club-api` (Workers Builds desde `main`; secretos a mano).

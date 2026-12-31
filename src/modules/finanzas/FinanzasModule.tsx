@@ -13,6 +13,7 @@ import {
 import { getAllCashMovements } from '../../shared/api/cash'
 import { listLinkedDocs, type DocumentRow } from '../../shared/api/documents'
 import FacturaVerify from '../../shared/FacturaVerify'
+import DatafonosControl from './DatafonosControl'
 import type { CashMovement } from '../../shared/types/database'
 import { todayCR } from '../../shared/utils'
 import {
@@ -55,6 +56,8 @@ export default function FinanzasModule() {
   const [loading, setLoading]   = useState(true)
   const [needsMigration, setNeedsMigration] = useState(false)
   const [error, setError]       = useState<string | null>(null)
+  const [vista, setVista]       = useState<'resultados' | 'datafonos'>('resultados')
+  const veDatafonos = profile?.role === 'owner' || profile?.role === 'contador'
   /** Falló la lectura de ventas o de Caja: el real no se sabe (no es cero). */
   const [realCaido, setRealCaido] = useState(false)
   // Gastos con factura enlazada → verificado de factura (feat/bandeja-fusion)
@@ -205,6 +208,15 @@ export default function FinanzasModule() {
           onClick={() => navigate('/')}>← Inicio</button>
       </div>
 
+      {veDatafonos && (
+        <div style={{ display: 'flex', gap: '0.5rem', padding: '0.75rem 1rem 0' }}>
+          {([['resultados', 'Resultados'], ['datafonos', '💳 Datáfonos']] as const).map(([v, t]) => (
+            <button key={v} className={`date-filter ${vista === v ? 'active' : ''}`} aria-pressed={vista === v} onClick={() => setVista(v)}>{t}</button>
+          ))}
+        </div>
+      )}
+
+      {vista === 'datafonos' && veDatafonos ? <div className="tips-body"><DatafonosControl esOwner={profile?.role === 'owner'} /></div> : <>
       {error && <div className="tips-error" role="alert"><span>No se pudo leer Finanzas {year}: {error}</span><button onClick={() => void load()}>Reintentar</button></div>}
 
       {needsMigration ? (
@@ -331,6 +343,7 @@ export default function FinanzasModule() {
           )}
         </div>
       )}
+      </>}
     </div>
   )
 }

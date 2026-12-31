@@ -33,6 +33,8 @@ const PROD: Record<string, boolean> = {
   'ingest-ndf-horas': false,
   // Mig 307 (PR con firma): la llama la tablet del conteo, sin JWT de usuario. Todavía NO está en prod: entra con el merge.
   'conteo-cierre-email': false,
+  // Mig 350 (PR con firma): la llama el script de Apps Script sin JWT (x-liq-secret). Todavía NO está en prod: entra con el merge.
+  'liq-ingesta': false,
 }
 
 describe('supabase/config.toml', () => {
@@ -53,6 +55,7 @@ describe('supabase/config.toml', () => {
     expect(mal(texto.replace(/(\[functions\.fe-ingesta\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/fe-ingesta/)
     expect(mal(texto.replace(/(\[functions\.ingest-ndf-horas\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/ingest-ndf-horas/)
     expect(mal(texto.replace(/(\[functions\.conteo-cierre-email\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/conteo-cierre-email/)
+    expect(mal(texto.replace(/(\[functions\.liq-ingesta\]\nverify_jwt = )false/, '$1true')).join()).toMatch(/liq-ingesta/)
     expect(mal(texto.replace(/\[functions\.alta-empleado\]\nverify_jwt = true\n/, '')).join()).toMatch(/alta-empleado/)
     expect(mal(texto.replace(/\[functions\.proveedor-consulta-cedula\]\nverify_jwt = true\n?/, '')).join()).toMatch(/proveedor-consulta-cedula/)
     expect(mal(texto + '\n[remotes.x]\nproject_id = "ficticio"\n').join()).toMatch(/remotes/)

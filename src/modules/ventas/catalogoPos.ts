@@ -77,8 +77,8 @@ export function precioPorItemCts(montoCts: number, vendidas: number): number | n
   return vendidas > 0 ? Math.round(montoCts / vendidas) : null
 }
 
-const claveProducto = (f: Pick<VentaProductoRpc, 'codigo' | 'nombre'>): string =>
-  f.codigo !== null ? `c:${f.codigo}` : `n:${(f.nombre ?? '').toUpperCase()}`
+const claveProducto = (f: Pick<VentaProductoRpc, 'codigo' | 'nombre' | 'vigencia'>): string =>
+  f.codigo !== null ? `c:${f.codigo}${f.vigencia ? `@${f.vigencia}` : ''}` : `n:${(f.nombre ?? '').toUpperCase()}`
 
 /**
  * El mix del período: una fila por (producto, categoría), con el nombre y la familia vigentes del catálogo, ordenado
@@ -95,7 +95,7 @@ export function armarProductos(rpc: VentasProductosRpc, opciones: { canal?: stri
     if (!p) {
       const familia = cat ? cat.familia : f.familia
       p = {
-        codigo: f.codigo, nombre: cat?.nombre ?? f.nombre ?? f.codigo ?? '', familia,
+        codigo: f.codigo, nombre: (f.vigencia ? f.nombre : null) ?? cat?.nombre ?? f.nombre ?? f.codigo ?? '', familia,
         familiaNombre: nombreFamilia(familia, rpc.familias), categoria: f.categoria,
         unidades: 0, unidadesCero: 0, unidadesVendidas: 0, montoCts: 0, facturas: 0, precioPorItemCts: null,
         rinde: cat?.rinde ?? 1,

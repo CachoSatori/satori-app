@@ -10,7 +10,7 @@ const lee = (r: string) => readFileSync(join(__dirname, '../../..', r), 'utf8').
 const sql = lee('supabase/migrations/350_datafono_liquidaciones.sql'), atras = lee('scripts/sql/350_rollback.sql')
 
 it('datafono_ingestar lee cada campo de la cabecera y de las líneas', () => {
-  const r = parseLiquidacion({ paginas: 1, items: itemsFicticios() })
+  const r = parseLiquidacion({ paginas: 1, items: itemsFicticios(), resto: [] })
   for (const k of Object.keys(r.cabecera)) expect(sql, k).toContain(`c ->> '${k}'`)
   for (const k of Object.keys(r.lineas[0])) expect(sql, k).toContain(`l ->> '${k}'`)
 })

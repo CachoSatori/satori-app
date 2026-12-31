@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { textoDelPdf, VERSION_UNPDF, type AbrirPdf } from './extraerPdf'
 import { procesarSobreLiq, type DepsLiq } from './ingestaLiq'
 import { parseLiquidacion, VERSION_PARSER } from './parseLiquidacion'
-import { BASE, pdfFicticio, pdfResumen } from './pdfFicticio.testutil'
+import { BASE, itemsFicticios, pdfFicticio, pdfResumen } from './pdfFicticio.testutil'
 import { TOPE_PDF_BYTES, validarSobreLiq, type SobreLiq } from './sobreLiq'
 
 const RAIZ = join(__dirname, '../../..')
@@ -96,6 +96,14 @@ describe('procesarSobreLiq', () => {
     const f = falsas()
     expect((await procesarSobreLiq(sobre(pdfFicticio({}, 3)), f.deps)).status).toBe(200)
     expect(f.ingestados()[0]).toMatchObject({ estado: 'revisar', motivos: ['el PDF no es de una sola página'] })
+  })
+  it('un resumen con una liquidación en la última página (o con más páginas de las que se leen) → «revisar», no se pierde', async () => {
+    for (const pdf of [pdfResumen(3, itemsFicticios()), pdfResumen(21)]) {
+      const f = falsas()
+      await procesarSobreLiq(sobre(pdf), f.deps)
+      expect(f.ingestados().map(p => p.estado)).toEqual(['revisar'])
+      expect(f.llamadas.map(l => l[0])).not.toContain('datafono_resumen_anotar')
+    }
   })
   it('no abre → 422, pero queda guardado y en «revisar»; lo bueno del mismo correo entra', async () => {
     const f = falsas()

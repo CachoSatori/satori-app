@@ -20,7 +20,7 @@ bloque `operacion5` (350–399).
 - **«Dar por vista»** (owner y contador, con motivo): una «sin leer» que no era una liquidación, o una versión repetida. No suma; el mes dice cuántas
   descartadas tiene y por qué. Se puede deshacer.
 - **Resumen del mes** (el banco lo manda el día 1, de varias páginas): se guarda el PDF y queda en la bitácora. No suma, no es «sin leer» y no deja
-  incompleto ningún mes. Cualquier otro PDF de varias páginas sigue «sin leer».
+  incompleto ningún mes. Si alguna página trae una liquidación, no se toma por resumen: queda «sin leer». Cualquier otro PDF de varias páginas sigue «sin leer».
 - **Retención ISR vacía:** hay liquidaciones viejas donde el banco dejó la columna en blanco en todo el documento. Si la cuenta cierra con 0, entra con
   0 y `ret_isr_informada = false`: «no informado» no es «0». Vacía solo en algunos renglones, queda «sin leer».
 - **No pasa todavía:** ver los montos (resumen del mes, fase 2), cruzar con el PoS (fase 3), bajar el PDF desde la app (fase 2).
@@ -104,9 +104,9 @@ commit;
   pedido: una fila. Alterado en un céntimo: «revisar»; el bueno que llega después lo reemplaza y suma. Roto: 422 y guardado; una falla
   pasajera al abrirlo se arregla con `reprocesar`. Sin secreto 401, muy grande 413, mal armado 400.
 - **Biblioteca de PDF** (`unpdf` 3.1.1, `scripts/edge/liq-pdf-deno.ts`): anda en Deno 2.1.4 y 2.9.10, unos 10 ms por PDF después del primero (~100 ms).
-  El verificador corrió la ronda 3 contra ocho liquidaciones reales, fuera del repo: las ocho bien. **El reconocimiento del resumen del mes y el freno
-  a montos con símbolo de moneda** (posteriores) solo se probaron con PDF ficticios.
-- **Lector:** 42 mutaciones; todas muerden.
+  El verificador corrió la ronda 3 contra ocho liquidaciones reales, fuera del repo, y después tres resúmenes del mes y cinco liquidaciones: todas bien.
+  El freno a una liquidación escondida en un resumen es posterior y se probó con PDF ficticios.
+- **Lector:** 47 mutaciones; todas muerden.
 - **P2** (local, 13 mil liquidaciones ≈ 3 años con 12 por día): control 14 ms, ingestar 3 ms.
 - **No probado:** el runtime de Supabase (se probó Deno, no su edge-runtime), Storage real, el script en Gmail real, la pantalla en staging. En
   staging no se aplicó nada (tiene puestas las del 6-ene). **Antes de la firma:** aplicarla en staging, medir ahí y recorrer la pantalla por rol.

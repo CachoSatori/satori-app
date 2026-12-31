@@ -11,7 +11,8 @@ export const VERSION_PARSER = 1
 
 /** Un pedazo de texto del PDF: `x` desde la izquierda, `y` desde ABAJO (como el PDF), en puntos. */
 export interface ItemTexto { texto: string; x: number; y: number; ancho: number }
-export interface TextoPdf { paginas: number; items: ItemTexto[] }
+/** `items`: la primera página. `resto`: las demás; si falta alguna, el PDF nunca se toma por resumen. */
+export interface TextoPdf { paginas: number; items: ItemTexto[]; resto: ItemTexto[][] }
 
 /** Montos como texto con dos decimales («1234.50»): la base los pasa a numeric sin tocar un flotante. */
 export interface Montos { monto: string; vouchers: number; comision: string; ret_iva: string; ret_isr: string; neto: string }
@@ -103,8 +104,16 @@ function renglones(items: ItemTexto[]): ItemTexto[][] {
   return filas.map(f => f.sort((a, b) => a.x - b.x))
 }
 
-/** Solo si la primera página ARRANCA con el título del resumen y su período; cualquier otra cosa, null (y va a parseLiquidacion). */
+/**
+ * Solo si la primera página ARRANCA con el título del resumen y su período, y NINGUNA página trae una liquidación: esa no se puede
+ * perder callada. Cualquier otra cosa, null (y va a parseLiquidacion, que la deja «revisar»).
+ */
 export function resumenDelMes(pdf: TextoPdf): ResumenMes | null {
+  const paginas = [pdf.items, ...pdf.resto]
+  if (paginas.length !== pdf.paginas) return null
+  // Sin espacios: el título puede venir partido en varios textos.
+  const deLiquidacion = (f: ItemTexto[]) => /liquidaciondelcomercio|detalledecompras/.test(normal(f.map(i => i.texto).join('')).replace(/ /g, ''))
+  if (paginas.some(p => renglones(p).some(deLiquidacion))) return null
   const [titulo, periodo] = renglones(pdf.items.filter(i => i.texto.trim())).map(f => normal(f.map(i => i.texto).join(' ')))
   if (titulo !== 'reporte de liquidacion resumen') return null
   const m = /^periodo desde (\S+) hasta (\S+)$/.exec(periodo ?? '')

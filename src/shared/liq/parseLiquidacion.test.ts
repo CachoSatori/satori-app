@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { centimos, corteDelBatch, fechaIso, parseLiquidacion, resumenDelMes, type Liquidacion } from './parseLiquidacion'
 import { BASE, itemsFicticios, itemsResumen, type Ficticio } from './pdfFicticio.testutil'
 
-const leer = (c: Partial<Ficticio> = {}): Liquidacion => parseLiquidacion({ paginas: 1, items: itemsFicticios(c) })
+const leer = (c: Partial<Ficticio> = {}): Liquidacion => parseLiquidacion({ paginas: 1, items: itemsFicticios(c), resto: [] })
 const motivos = (c: Partial<Ficticio>) => { const r = leer(c); expect(r.estado).toBe('revisar'); expect(r.lineas).toEqual([]); expect(r.cabecera).not.toHaveProperty('monto'); return r.motivos.join(' · ') }
 const una = (fila: string[]) => ({ filas: [fila], subtotal: fila.slice(1), totales: ['1', ...fila.slice(1)] })
 
@@ -27,7 +27,7 @@ describe('lo que se lee bien', () => {
     expect([r.estado, r.cabecera.moneda]).toEqual(['ok', 'USD'])
   })
   it('el orden en que el PDF escribe los textos no importa', () => {
-    expect(parseLiquidacion({ paginas: 1, items: itemsFicticios().reverse() })).toEqual(leer())
+    expect(parseLiquidacion({ paginas: 1, items: itemsFicticios().reverse(), resto: [] })).toEqual(leer())
   })
   it('un voucher de ₡0,10 con retenciones en cero, y una fila en cero', () => {
     expect(leer(una(['No definida', '0.10', '1', '0.00', '0.00', '0.00', '0.10'])).estado).toBe('ok')
@@ -135,8 +135,8 @@ describe('lo que no se entiende queda «revisar»', () => {
     expect(leer({ deposito: '29/09/2028' }).cabecera.fecha_deposito).toBeNull()
   })
   it('más de una página, o sin texto', () => {
-    expect(parseLiquidacion({ paginas: 2, items: itemsFicticios() }).motivos).toEqual(['el PDF no es de una sola página'])
-    expect(parseLiquidacion({ paginas: 1, items: [] }).motivos).toEqual(['el PDF no tiene texto (¿escaneado?)'])
+    expect(parseLiquidacion({ paginas: 2, items: itemsFicticios(), resto: [[]] }).motivos).toEqual(['el PDF no es de una sola página'])
+    expect(parseLiquidacion({ paginas: 1, items: [], resto: [] }).motivos).toEqual(['el PDF no tiene texto (¿escaneado?)'])
   })
   it('un lote que no cierra no se usa como llave: no le ocupa el lugar al verdadero', () => {
     expect(leer({ terminal: '80000002' }).cabecera.lote).toBeNull()
@@ -149,7 +149,7 @@ describe('lo que no se entiende queda «revisar»', () => {
 })
 
 describe('resumen del mes', () => {
-  const r = (t?: string, p?: string) => resumenDelMes({ paginas: 3, items: itemsResumen(t, p) })
+  const r = (t?: string, p?: string) => resumenDelMes({ paginas: 2, items: itemsResumen(t, p), resto: [itemsResumen()] })
   it('título y período al arrancar la página', () => { expect(r()).toEqual({ estado: 'resumen', desde: '2027-08-01', hasta: '2027-08-31' }) })
   it.each<[string, ReturnType<typeof itemsResumen>]>([
     ['otro título', itemsResumen('Reporte de Liquidación Resumen Anual')],
@@ -160,7 +160,17 @@ describe('resumen del mes', () => {
     ['algo entre el título y el período', [{ texto: 'Ajustes', x: 24, y: 742, ancho: 30 }, ...itemsResumen()]],
     ['una liquidación', itemsFicticios()],
     ['sin texto', []],
-  ])('%s: no es el resumen', (_, items) => { expect(resumenDelMes({ paginas: 3, items })).toBeNull() })
+    ['el título de liquidación más abajo', [...itemsResumen(), { texto: 'LIQUIDACION DEL COMERCIO', x: 285, y: 400, ancho: 130 }]],
+  ])('%s: no es el resumen', (_, items) => { expect(resumenDelMes({ paginas: 2, items, resto: [[]] })).toBeNull() })
+})
+
+describe('una liquidación escondida en otra página del resumen no se pierde', () => {
+  const con = (...textos: string[]) => resumenDelMes({ paginas: 3, items: itemsResumen(), resto: [itemsResumen(), textos.map((texto, k) => ({ texto, x: 100 + 90 * k, y: 500, ancho: 80 }))] })
+  it('control: otra tabla del resumen no frena', () => { expect(con('Comercio', 'Liquidación', 'Compras')).not.toBeNull() })
+  it('por el título', () => { expect(con('LIQUIDACION DEL COMERCIO')).toBeNull() })
+  it('por el título partido en varios textos', () => { expect(con('Liquidación', 'del', 'Comercio')).toBeNull() })
+  it('por «Detalle de Compras»', () => { expect(con('Detalle de Compras', 'Monto')).toBeNull() })
+  it('si faltó leer una página', () => { expect(resumenDelMes({ paginas: 3, items: itemsResumen(), resto: [itemsResumen()] })).toBeNull() })
 })
 
 describe('piezas', () => {

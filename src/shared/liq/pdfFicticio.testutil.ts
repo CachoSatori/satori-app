@@ -51,24 +51,28 @@ export function itemsFicticios(cambios: Partial<Ficticio> = {}): ItemTexto[] {
 }
 
 /** Un PDF de verdad (Helvetica, WinAnsi), con las páginas que se pidan. */
-export const pdfFicticio = (cambios: Partial<Ficticio> = {}, paginas = 1) => armarPdf(itemsFicticios(cambios), paginas)
+export const pdfFicticio = (cambios: Partial<Ficticio> = {}, paginas = 1) => armarPdf(Array(paginas).fill(itemsFicticios(cambios)))
 
 /** El resumen del mes anterior que el banco manda el día 1 (todo inventado). */
 export function itemsResumen(titulo = 'Reporte de Liquidación Resumen', periodo = 'Periodo Desde 01/08/2027 Hasta 31/08/2027'): ItemTexto[] {
   const t: [number, number, string][] = [[750, 200, titulo], [735, 200, periodo], [700, 24, 'Terminal'], [700, 120, 'Monto'], [685, 24, '80000001'], [685, 120, '1,000.00']]
   return t.map(([y, x, texto]) => ({ texto, x, y, ancho: ancho(texto) }))
 }
-export const pdfResumen = (paginas = 3) => armarPdf(itemsResumen(), paginas)
+/** `otra`: página que se agrega al final. */
+export const pdfResumen = (paginas = 3, ...otra: ItemTexto[][]) => armarPdf([...Array(paginas).fill(itemsResumen()), ...otra])
 
-function armarPdf(items: ItemTexto[], paginas: number): Uint8Array {
+function armarPdf(paginas: ItemTexto[][]): Uint8Array {
   const esc = (s: string) => s.replace(/[\\()]/g, '\\$&')
-  const texto = `BT\n${items.map(i => `/F1 9 Tf 1 0 0 1 ${i.x} ${i.y} Tm (${esc(i.texto)}) Tj`).join('\n')}\nET`
+  const flujo = (items: ItemTexto[]) => {
+    const t = `BT\n${items.map(i => `/F1 9 Tf 1 0 0 1 ${i.x} ${i.y} Tm (${esc(i.texto)}) Tj`).join('\n')}\nET`
+    return `<< /Length ${t.length} >>\nstream\n${t}\nendstream`
+  }
   const objetos = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Kids [${Array.from({ length: paginas }, (_, i) => `${5 + i} 0 R`).join(' ')}] /Count ${paginas} >>`,
+    `<< /Type /Pages /Kids [${paginas.map((_, i) => `${4 + 2 * i} 0 R`).join(' ')}] /Count ${paginas.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    `<< /Length ${texto.length} >>\nstream\n${texto}\nendstream`,
-    ...Array.from({ length: paginas }, () => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>'),
+    ...paginas.flatMap((p, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`, flujo(p)]),
   ]
   let s = '%PDF-1.7\n'
   const desde = objetos.map((o, i) => { const d = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return d })

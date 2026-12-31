@@ -8,6 +8,13 @@ igual. Las funciones de la 067 no se tocan (ESTADO regla 6, §6).
 **Verificado contra:** `main` = `749d615` · prod en solo lectura (`SELECT`) · 6 liquidaciones reales del buzón (leídas,
 no copiadas).
 
+**Construido (31-dic, fases 0 y 1, PR en borrador con firma):** migración 350, [PASE-350](../pases/PASE-350-datafono-liquidaciones.md). Donde la
+realidad o la aceptación mandaron otra cosa que este texto: (1) las cuentas cierran **exactas**, no ± 0,01 (§3.3, §4): con esa tolerancia un PDF
+alterado en un céntimo pasaba; (2) `FE_EXCLUIR_REMITENTES` (§3.1) **ya existía** como `FE_NO_PROVEEDOR` desde la 209: no se agregó otra;
+(3) una liquidación «revisar» **no guarda montos** y puede no tener lote ni local; (4) el batch del PDF trae un prefijo de letras; (5) el permiso del
+manager usa `puede_ver_local_estricto` (sin local asignado, ninguno); (6) el script corre cada 30 min, porque la cuota se comparte con `fe-correo`;
+(7) elegir entre dos versiones de un lote (§5) y bajar el PDF (D7) quedan para la fase 2; hoy la versión solo se avisa.
+
 Ejemplos: **todos ficticios** (terminal `80000001`, montos inventados). El nombre del banco, el remitente, los números de
 terminal, de afiliado y de cuenta y los montos reales no van a este repo (público).
 

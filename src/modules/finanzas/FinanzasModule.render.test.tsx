@@ -12,6 +12,7 @@ vi.mock('../../shared/api/finance', () => ({
 vi.mock('../../shared/api/cash', () => ({ getAllCashMovements: async () => [] }))
 vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: async () => [] }))
 vi.mock('../../shared/FacturaVerify', () => ({ default: () => null }))
+vi.mock('./DatafonosControl', () => ({ default: () => null }))
 import FinanzasModule from './FinanzasModule'
 
 const cuenta = (id: string, name: string, section: string, sort: number) => ({ id, code: null, name, parent_id: null, section, sort, is_leaf: true })

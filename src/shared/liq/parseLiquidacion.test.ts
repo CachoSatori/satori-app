@@ -72,7 +72,7 @@ describe('lo que no se entiende queda «revisar»', () => {
     ['un bloque nuevo entre el subtotal y los totales', { extra: [[520, 24, 'SubTotal Devoluciones']] }, /bloque no previsto/],
     ['un renglón nuevo después de los totales', { extra: [[455, 24, 'Ajuste']] }, /bloque no previsto/],
     ['otro título', { extra: [[737, 450, 'COPIA']] }, /formato desconocido/],
-    ['rótulo repetido', { extra: [[675, 440, 'Terminal']] }, /formato desconocido/],
+    ['rótulo repetido', { extra: [[639, 590, 'Terminal']] }, /formato desconocido/],
   ])('%s', (_, c, m) => { expect(motivos(c)).toMatch(m) })
 
   it('más de una página, o sin texto', () => {

@@ -15,6 +15,7 @@ export interface TextoPdf { paginas: number; items: ItemTexto[] }
 
 /** Montos como texto con dos decimales («1234.50»): la base los pasa a numeric sin tocar un flotante. */
 export interface Montos { monto: string; vouchers: number; comision: string; ret_iva: string; ret_isr: string; neto: string }
+/** `ret_isr_informada` en la cabecera: false = la columna vino VACÍA en todo el documento y se tomó 0 («no informado», no «0»). */
 export interface LineaLiq extends Montos { n: number; detalle: string }
 export interface CabeceraLiq {
   lote: string | null; terminal: string | null; batch: string | null; moneda: 'CRC' | 'USD' | null
@@ -24,7 +25,7 @@ export interface CabeceraLiq {
   cuenta_ult4: string | null
 }
 export type Liquidacion =
-  | { estado: 'ok'; motivos: []; cabecera: CabeceraLiq & Montos & { remisiones: number }; lineas: LineaLiq[] }
+  | { estado: 'ok'; motivos: []; cabecera: CabeceraLiq & Montos & { remisiones: number; ret_isr_informada: boolean }; lineas: LineaLiq[] }
   | { estado: 'revisar'; motivos: string[]; cabecera: CabeceraLiq; lineas: [] }
 
 const MONEDAS: Record<string, 'CRC' | 'USD'> = { '188': 'CRC', '840': 'USD' }
@@ -77,7 +78,16 @@ export function corteDelBatch(batch: string): { dia: string; corte_en: string } 
 
 const conMonto = (t: string) => /\d[.,]\d{2}(?!\d)/.test(t)
 
-interface Fila { rotulo: string; celdas: number[] }   // celdas: monto, vouchers, comisión, ret. IVA, ret. ISR, neto (en céntimos; vouchers entero)
+/** Después del mensaje final el banco escribe lo que quiera: frena solo lo que parece plata (monto con decimales, negativo o un
+ *  rótulo de columna o de bloque, que es corto y arranca con la palabra). Una fecha o un teléfono no son montos. */
+const ROTULO_DE_PLATA = /^(?:sub ?total|total(?:es)?|detalle de|remision(?:es)?|monto|vouchers?|comision(?:es)?|retencion(?:es)?|neto|devolucion(?:es)?|contracargos?|ajustes?|reversos?|reversion(?:es)?|anulacion(?:es)?|cargos?|creditos?|debitos?)\b/
+const pareceDePlata = (t: string) => {
+  const s = normal(t).replace(/\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b/g, '')
+  return conMonto(s) || /(?:^|\s)[-−]\d/.test(s) || (ROTULO_DE_PLATA.test(s) && s.split(' ').length <= 3)
+}
+
+const ISR = 4   // la única columna que el banco a veces deja vacía entera
+interface Fila { rotulo: string; celdas: number[]; sinIsr: boolean }   // celdas: monto, vouchers, comisión, ret. IVA, ret. ISR, neto (en céntimos; vouchers entero)
 
 function renglones(items: ItemTexto[]): ItemTexto[][] {
   const filas: ItemTexto[][] = []
@@ -156,22 +166,26 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
   cab.cuenta_ult4 = /^[\d -]{4,}$/.test(valor('no cuenta') ?? '') ? valor('no cuenta')!.replace(/\D/g, '').slice(-4).padStart(4, '0') : null
 
   // ── 3, 4 y 6. Filas, subtotal y totales ──
-  const leerFila = (r: ItemTexto[], que: string): Fila | null => {
+  /** Montos alineados a la derecha: su columna es la última cuyo rótulo empieza antes de donde termina el monto. */
+  const columnaDe = (i: ItemTexto, titulos: ItemTexto[]) => titulos.findLastIndex(t => t.x <= i.x + i.ancho)
+  const leerFila = (r: ItemTexto[], titulos: ItemTexto[], que: string): Fila | null => {
     const corteNum = r.findIndex(i => esNumero(i.texto))
-    const nums = corteNum < 0 ? [] : r.slice(corteNum).map(i => i.texto)
+    const items = corteNum < 0 ? [] : r.slice(corteNum)
+    const nums = items.map(i => i.texto)
     if (nums.some(esNegativo)) { anotar(`${que}: fila no prevista (monto negativo)`); return null }
+    // Falta un monto: solo vale si, por POSICIÓN, los otros cinco están bajo su rótulo y el hueco es el de la retención ISR.
+    const sinIsr = nums.length === 5 && items.map(i => columnaDe(i, titulos)).join() === '0,1,2,3,5'
+    if (sinIsr) nums.splice(ISR, 0, '0.00')
     const celdas = nums.map((t, k) => (k === 1 ? entero(t) : centimos(t)))
     if (celdas.length !== 6 || celdas.some(c => c === null)) { anotar(`${que}: columnas que no se entienden`); return null }
-    return { rotulo: normal(r.slice(0, corteNum).map(i => i.texto).join(' ')), celdas: celdas as number[] }
+    return { rotulo: normal(r.slice(0, corteNum).map(i => i.texto).join(' ')), celdas: celdas as number[], sinIsr }
   }
   const iSub = textos.findIndex((f, i) => i > iDetalle && f[0] === 'subtotal compras')
   const iTot = textos.findIndex((f, i) => i > iDetalle && f.join('|') === ['remisiones', ...COLUMNAS].join('|'))
-  const iFin = textos.findIndex((f, i) => i > iDetalle && f.join('|') === 'mensaje de interes')
+  const iFin = textos.findIndex((f, i) => i > iDetalle && f[0] === 'mensaje de interes')
   const fin = iFin < 0 ? filas.length : iFin
   // Entre el detalle y el mensaje no puede haber NADA más: un bloque nuevo (devoluciones, ajustes) cambia la cuenta.
-  // Y el mensaje es UN renglón de texto corrido, sin más número que un teléfono.
-  const despues = iFin < 0 ? [] : filas.slice(iFin + 1)
-  if (despues.length > 1 || despues.some(f => f.length > 1 || /\d/.test(f[0].texto.replace(/\b\d{4}-\d{4}\b/g, '')))) {
+  if (iFin >= 0 && filas.slice(iFin).flat().slice(1).some(i => pareceDePlata(i.texto))) {
     anotar('fila o bloque no previsto')
     return revisar()
   }
@@ -187,7 +201,7 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
   })
   for (let i = iDetalle + 1; i < iSub; i++) {
     const n = i - iDetalle
-    const f = leerFila(filas[i], `fila ${n}`)
+    const f = leerFila(filas[i], filas[iDetalle].slice(1), `fila ${n}`)
     if (!f) continue
     if (!FILAS_CONOCIDAS.has(f.rotulo)) anotar(`fila ${n}: fila no prevista`)
     if (f.celdas[5] !== f.celdas[0] - f.celdas[2] - f.celdas[3] - f.celdas[4]) anotar(`fila ${n}: el neto no cierra`)
@@ -196,18 +210,19 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
     lineas.push({ n, detalle: filas[i].find(x => !esNumero(x.texto))?.texto ?? '', ...comoMontos(f.celdas) })
   }
   if (iSub === iDetalle + 1) anotar('sin filas de compras')
-  const sub = leerFila(filas[iSub], 'subtotal')
+  const sub = leerFila(filas[iSub], filas[iDetalle].slice(1), 'subtotal')
   const remisiones = entero(filas[iTot + 1][0].texto)
   if (remisiones === null) anotar('totales: columnas que no se entienden')
-  const tot = leerFila(filas[iTot + 1].slice(1), 'totales')
+  const tot = leerFila(filas[iTot + 1].slice(1), filas[iTot].slice(1), 'totales')
   if (sub && tot && detalle.length === iSub - iDetalle - 1) {
     const cierra = COLUMNAS.every((_, k) => {
       const suma = detalle.reduce((a, f) => a + f.celdas[k], 0)
       return suma === sub.celdas[k] && suma === tot.celdas[k]
     })
+    if ([...detalle, sub].some(f => f.sinIsr !== tot.sinIsr)) anotar('la retención ISR vino vacía solo en algunos renglones')
     if (!cierra) anotar('las filas no suman el subtotal y los totales')
   }
 
   if (motivos.length || !tot || remisiones === null) return revisar()
-  return { estado: 'ok', motivos: [], cabecera: { ...cab, remisiones, ...comoMontos(tot.celdas) }, lineas }
+  return { estado: 'ok', motivos: [], cabecera: { ...cab, remisiones, ...comoMontos(tot.celdas), ret_isr_informada: !tot.sinIsr }, lineas }
 }

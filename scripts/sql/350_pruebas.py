@@ -30,9 +30,15 @@ MUT = {
     'fechas_sin_tope': ([("  constraint datafono_liq_fechas_chk check (estado = 'revisar' or (", "  constraint datafono_liq_fechas_chk check (true or (")], ['C07']),
     'vista_cualquiera': ([("  if ((select public.get_my_role())::text in ('owner', 'contador')) is not true then\n    raise exception 'Solo owner y contador' using errcode = '42501';\n  end if;\n  if length", "  if length")], ['W01']),
     'vista_sin_motivo': ([("  if length(v_motivo) not between 3 and 200 then", "  if false then")], ['W02']),
+    'isr_vacia_con_monto': ([("  constraint datafono_liq_isr_chk check (ret_isr_informada or ret_isr = 0),\n", "")], ['N01']),
+    'isr_sin_decir': ([("ret_iva, ret_isr, neto, ret_isr_informada) = 0 end),", "ret_iva, ret_isr, neto) = 0 end),")], ['N01']),
+    'isr_no_guardada': ([("r.ret_isr_informada := (c ->> 'ret_isr_informada')::boolean;", "r.ret_isr_informada := coalesce((c ->> 'ret_isr_informada')::boolean, true) or true;")], ['N02']),
+    'reabre_el_rastro': ([("where id = p_id and (resuelta_en is null or resuelta_por is not null);", "where id = p_id;")], ['W07']),
+    'vista_sin_versiones': ([("where id = p_id and (resuelta_en is null or resuelta_por is not null);", "where false;")], ['W05']),
+    'vista_sin_mes': ([("count(*) filter (where l.vista_en is not null) as vistas,", "0 as vistas,")], ['W03']),
     'vista_no_saca_del_rojo': ([("where l.estado = 'revisar' and l.vista_en is null),", "where l.estado = 'revisar'),")], ['W03']),
     'revisar_guarda_montos': ([("  if v_estado = 'ok' then\n    r.remisiones", "  if true then\n    r.remisiones")], ['R02']),
-    'montos_sin_restriccion': ([("    then num_nonnulls(remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto) = 0", "    then true")], ['R04']),
+    'montos_sin_restriccion': ([("    then num_nonnulls(remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, ret_isr_informada) = 0", "    then true")], ['R04']),
     'neto_con_tolerancia': ([(OK_NETO, OK_NETO.replace('neto = monto - comision - ret_iva - ret_isr', 'abs(neto - (monto - comision - ret_iva - ret_isr)) <= 0.01')),
                              ("       is distinct from row(r.monto, r.vouchers::bigint, r.comision, r.ret_iva, r.ret_isr, r.neto) then", "       is null then")], ['C01', 'C02']),
     'linea_sin_cuenta': ([(OK_LIN, '')], ['C03']),
@@ -60,7 +66,7 @@ MUT = {
     'control_manager': ([("stable security definer set search_path = public, pg_temp as $$\nbegin\n  if ((select public.get_my_role())::text in ('owner', 'contador')) is not true then", "stable security definer set search_path = public, pg_temp as $$\nbegin\n  " + "if ((select public.get_my_role())::text in ('owner', 'contador', 'manager')) is not true then")], ['P08']),
     'control_rol_nulo': ([("stable security definer set search_path = public, pg_temp as $$\nbegin\n  if ((select public.get_my_role())::text in ('owner', 'contador')) is not true then", "stable security definer set search_path = public, pg_temp as $$\nbegin\n  " + "if (select public.get_my_role())::text not in ('owner', 'contador') then")], ['P08']),
     'bucket_publico': ([("values ('liq-pdf', 'liq-pdf', false,", "values ('liq-pdf', 'liq-pdf', true,")], ['P09']),
-    'mes_por_llegada': ([("coalesce(l.fecha_deposito, (l.recibido_en", "coalesce(null, (l.recibido_en")], ['S02']),
+    'mes_por_llegada': ([("coalesce(l.fecha_deposito, (l.recibido_en at time zone 'America/Costa_Rica')::date), 'YYYY-MM') as mes,\n                                    count", "coalesce(null, (l.recibido_en at time zone 'America/Costa_Rica')::date), 'YYYY-MM') as mes,\n                                    count")], ['S02']),
 }
 
 

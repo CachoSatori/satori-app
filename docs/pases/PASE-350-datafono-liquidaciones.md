@@ -14,10 +14,13 @@ bloque `operacion5` (350–399).
 
 - **Pasa:** el script del buzón manda a la Edge cada PDF de liquidación; se guarda el original, se lee y queda una fila por lote. En
   Finanzas → «💳 Datáfonos» (owner y contador) se ve la última corrida, lo que quedó sin leer y los datáfonos sin local, con su alta (owner).
-- **Si algo no cierra al céntimo**, o el PDF trae un renglón que no se conoce, o la fecha de cierre o de depósito cae fuera de los 10 días después
+- **Si algo no cierra al céntimo**, o el PDF trae un renglón que no se conoce (después del mensaje final, solo si parece plata), o la fecha de cierre o de depósito cae fuera de los 10 días después
   del corte, queda «sin leer», sin montos, y el mes sale incompleto. Nunca un total parcial.
 - **Mismo lote con otro PDF:** una leída bien reemplaza a una sin leer (el PDF viejo queda como rastro). Entre dos leídas bien queda la primera y se avisa.
-- **«Dar por vista»** (owner y contador, con motivo): saca del rojo lo que no era una liquidación. No la hace sumar, y se puede deshacer.
+- **«Dar por vista»** (owner y contador, con motivo): una «sin leer» que no era una liquidación, o una versión repetida. No suma; el mes dice cuántas
+  descartadas tiene y por qué. Se puede deshacer.
+- **Retención ISR vacía:** hay liquidaciones viejas donde el banco dejó la columna en blanco en todo el documento. Si la cuenta cierra con 0, entra con
+  0 y `ret_isr_informada = false`: «no informado» no es «0». Vacía solo en algunos renglones, queda «sin leer».
 - **No pasa todavía:** ver los montos (resumen del mes, fase 2), cruzar con el PoS (fase 3), bajar el PDF desde la app (fase 2).
 - **No toca:** la 067, `pos_ndf_*`, Caja, Propinas, Ventas, `cash_movements` (I5), sagrados. Sin cron ni `pg_net`. No cambia la Edge `fe-ingesta`.
 - **Esquema:** siete tablas `datafono_*` (RLS; nadie escribe por la API), bucket privado `liq-pdf`, ocho funciones. Carga una fila de tasas
@@ -78,11 +81,11 @@ commit;
 |---|---|
 | `_datafono_candado` | `6f5370333fa636977a9307f2e215cab0` |
 | `datafono_bitacora_error` | `4ce148eee74953342d6e1f2f566bac27` |
-| `datafono_control` | `c141b917f937cde716f185d2d9f0c4a1` |
-| `datafono_ingestar` | `ce6768002c078d138d43e80335acf9c0` |
+| `datafono_control` | `bb50cd0b99062194dbb2fc868edcd1d6` |
+| `datafono_dar_por_vista` | `8aa3056e2dc53cba8fc097c541b235ef` |
+| `datafono_ingestar` | `85a65db3b7e14ed7ce024d1ed00281ce` |
 | `datafono_latido` | `9604a2ba26cfca4e79b809510b505923` |
 | `datafono_por_releer` | `3d7eec45a94393e6ac9d31f4751769ba` |
-| `datafono_sin_leer_vista` | `1ffaa60befd10a3811eac89446e08637` |
 | `datafono_terminal_guardar` | `8262782295c6915e07e91400cf4ffd22` |
 
 **Edge, después:** existe, `verify_jwt = false`, contenido igual a `main`, y un POST sin secreto da 401.
@@ -90,7 +93,7 @@ commit;
 
 ## Prueba (31-dic)
 
-- **Batería** (`scripts/sql/350_pruebas.py`, Postgres 16 local, base con las migraciones hasta la 307): 58 de 58 casos, 40 de 40 mutaciones muerden,
+- **Batería** (`scripts/sql/350_pruebas.py`, Postgres 16 local, base con las migraciones hasta la 307): 63 de 63 casos, 46 de 46 mutaciones muerden,
   con la vuelta atrás. Incluye las tablas leídas con el JWT de cada rol: cajero, salonero y owner inactivo, cero filas.
 - **La base local no es prod:** varias migraciones viejas no corren en ese Postgres (deriva conocida). Las que usa la 350 (091 y las funciones de local de la 244) sí están.
 - **Dos sesiones a la vez** (alta abierta mientras entra una liquidación, y al revés): las dos terminan «ok».
@@ -98,9 +101,10 @@ commit;
   pedido: una fila. Alterado en un céntimo: «revisar»; el bueno que llega después lo reemplaza y suma. Roto: 422 y guardado; una falla
   pasajera al abrirlo se arregla con `reprocesar`. Sin secreto 401, muy grande 413, mal armado 400.
 - **Biblioteca de PDF** (`unpdf` 3.1.1, `scripts/edge/liq-pdf-deno.ts`): anda en Deno 2.1.4 y 2.9.10, unos 10 ms por PDF después del primero (~100 ms).
-  Con la primera versión del lector se leyeron bien, fuera del repo, dos liquidaciones reales y otras seis del verificador. **El lector se endureció
-  después** (renglones desconocidos y fechas) y las reales ya no estaban: volver a correrlo contra algunas antes de la firma.
-- **Lector:** 28 mutaciones; todas muerden.
+  El verificador corrió la ronda 2 contra diez liquidaciones reales (abril, septiembre y diciembre), fuera del repo: siete «ok» con todos los campos
+  iguales; las tres de abril traen la retención ISR vacía. **La ronda 3 (ISR vacía y texto después del mensaje) solo se probó con PDF ficticios:**
+  volver a correrlo contra esas diez antes de la firma.
+- **Lector:** 36 mutaciones; todas muerden.
 - **P2** (local, 13 mil liquidaciones ≈ 3 años con 12 por día): control 14 ms, ingestar 3 ms.
 - **No probado:** el runtime de Supabase (se probó Deno, no su edge-runtime), Storage real, el script en Gmail real, la pantalla en staging. En
   staging no se aplicó nada (tiene puestas las del 6-ene). **Antes de la firma:** aplicarla en staging, medir ahí y recorrer la pantalla por rol.

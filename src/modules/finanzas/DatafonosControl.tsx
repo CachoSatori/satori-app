@@ -77,7 +77,7 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
   const vista = async (id: string, motivo: string | null) => {
     setOcupado(true); setAviso(null)
     const r = await marcarVista(id, motivo)
-    setAviso(r.ok ? { ok: true, texto: motivo ? 'Dada por vista. Sigue sin sumar.' : 'Volvió a «Sin leer».' } : { ok: false, texto: r.error })
+    setAviso(r.ok ? { ok: true, texto: motivo ? 'Dada por vista. No suma.' : 'Volvió a la lista.' } : { ok: false, texto: r.error })
     await cargar()
   }
 
@@ -91,6 +91,19 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
   const lotesSinLocal = c.sin_local.reduce((a, t) => a + t.lotes, 0)
   const nombre = (terminal: string | null) => c.terminales.find(t => t.terminal === terminal)?.alias ?? terminal ?? 'No se sabe'
   const nombreLocal = (id: string) => locales.find(l => l.id === id)?.name ?? id
+
+  const nombreMes = (mes: string) => `${MESES[Number(mes.slice(5)) - 1]} ${mes.slice(0, 4)}`
+  const descartadas = (mes: string | null, titulo: string) => (
+    <details key={mes ?? 'versiones'} style={{ fontSize: '0.82rem', margin: '0 0 1rem' }}>
+      <summary style={{ cursor: 'pointer' }}>{titulo} · ver por qué</summary>
+      {c.vistas.filter(v => v.mes === mes).map(v => (
+        <div key={v.id} style={{ ...RENGLON, margin: '0.6rem 0' }}>
+          <span>{cuando(v.recibido_en)} · {nombre(v.terminal)} · {v.vista_motivo}</span>
+          <button className="vt-range-btn" disabled={ocupado} onClick={() => void vista(v.id, null)}>Deshacer</button>
+        </div>
+      ))}
+    </details>
+  )
 
   return (
     <div className="vt-section">
@@ -120,9 +133,13 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
 
       {incompletos.map(m => (
         <p key={m.mes} style={ALERTA}>
-          {MESES[Number(m.mes.slice(5)) - 1]} {m.mes.slice(0, 4)} está incompleto: {[m.sin_leer && `${m.sin_leer} sin leer`, m.sin_local && `${m.sin_local} sin local`].filter(Boolean).join(' y ')}.
+          {nombreMes(m.mes)} está incompleto: {[m.sin_leer && `${m.sin_leer} sin leer`, m.sin_local && `${m.sin_local} sin local`].filter(Boolean).join(' y ')}.
         </p>
       ))}
+
+      {/* Un mes con descartadas nunca se ve como completo: su total va sin ellas. */}
+      {c.meses.filter(m => m.vistas > 0).map(m => descartadas(m.mes, `${nombreMes(m.mes)}: ${plural(m.vistas, 'descartada, no suma', 'descartadas, no suman')}`))}
+      {c.vistas.some(v => v.mes === null) && descartadas(null, 'Otras versiones ya vistas')}
 
       {c.sin_local.length > 0 && <>
         <div className="vt-sl">Datáfonos sin local</div>
@@ -153,20 +170,11 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
 
       {c.versiones.length > 0 && <>
         <div className="vt-sl">El banco mandó otra versión</div>
-        <p style={NOTA}>Mismo lote con otro contenido. Si la que está guardada se leyó bien, cuenta esa y no se cambia sola. Comparalas en el correo y avisale al dueño si la buena es la nueva.</p>
-        <div className="vt-tbl-wrap"><table className="vt-tbl">
-          <thead><tr><th>Llegó</th><th>Datáfono</th><th>Lote (final)</th></tr></thead>
-          <tbody>{c.versiones.map(v => <tr key={v.id}><td>{cuando(v.recibido_en)}</td><td>{nombre(v.terminal)}</td><td>…{v.lote_fin}</td></tr>)}</tbody>
-        </table></div>
-      </>}
-
-      {c.vistas.length > 0 && <>
-        <div className="vt-sl">Dadas por vistas</div>
-        <p style={NOTA}>No suman. Por mes: {c.meses.filter(m => m.vistas > 0).map(m => `${MESES[Number(m.mes.slice(5)) - 1]} ${m.mes.slice(0, 4)}, ${m.vistas}`).join(' · ')}.</p>
-        {c.vistas.map(l => (
-          <div key={l.id} style={RENGLON}>
-            <span>{cuando(l.recibido_en)} · {nombre(l.terminal)} · {l.vista_motivo}</span>
-            <button className="vt-range-btn" disabled={ocupado} onClick={() => void vista(l.id, null)}>Deshacer</button>
+        <p style={NOTA}>Mismo lote con otro contenido. Si la que está guardada se leyó bien, cuenta esa y no se cambia sola. Comparalas en el correo: si la buena es la nueva, avisale al dueño; si no, dala por vista.</p>
+        {c.versiones.map(v => (
+          <div key={v.id} style={RENGLON}>
+            <span><strong>{cuando(v.recibido_en)}</strong> · {nombre(v.terminal)} · lote …{v.lote_fin}</span>
+            <DarPorVista guardando={ocupado} guardar={m => void vista(v.id, m)} />
           </div>
         ))}
       </>}

@@ -5,6 +5,7 @@ import type { ItemTexto } from './parseLiquidacion.ts'
 export interface Ficticio {
   terminal: string; batch: string; lote: string; cierre: string; deposito: string; cuenta: string
   filas: string[][]; subtotal: string[]; totales: string[]
+  mensaje: string[]
   /** Renglones sueltos [y, x, texto] para ensuciar el formato. */
   extra: [number, number, string][]
 }
@@ -17,9 +18,11 @@ export const BASE: Ficticio = {
   ],
   subtotal: ['110,000.00', '5', '1,980.00', '5,840.98', '1,935.99', '100,243.03'],
   totales: ['1', '110,000.00', '5', '1,980.00', '5,840.98', '1,935.99', '100,243.03'],
-  extra: [],
+  mensaje: ['Texto libre del banco, teléfono 8000-0001'], extra: [],
 }
-const X = [182, 271, 308, 385, 471, 548]
+const DERECHA = [222, 276, 336, 420, 498, 588]   // los montos van alineados a la derecha
+const ancho = (s: string) => (/^[\d.,()-]+$/.test(s) ? [...s].reduce((a, c) => a + (/\d/.test(c) ? 5 : 2.5), 0) : s.length * 4.5)
+const enColumna = (y: number, c: string, k: number): [number, number, string] => [y, DERECHA[k] - ancho(c), c]
 const X_TITULO = [164, 229, 289, 351, 435, 536]
 const COLUMNAS = ['Monto', 'Vouchers', 'Comisión', 'Retención IVA', 'Retención ISR', 'Neto']
 
@@ -35,14 +38,16 @@ export function itemsFicticios(cambios: Partial<Ficticio> = {}): ItemTexto[] {
     [622, 43, f.cierre], [622, 178, f.terminal], [622, 323, f.batch], [622, 474, f.lote],
     [597, 37, 'Detalle de Compras'], ...COLUMNAS.map((c, k): [number, number, string] => [597, X_TITULO[k], c]),
   ]
+  // Una celda '' es una columna que vino vacía.
+  const celdas = (yy: number, cs: string[]) => cs.map((c, k) => enColumna(yy, c, k)).filter(c => c[2])
   let y = 571
-  for (const [rotulo, ...celdas] of f.filas) { t.push([y, 24, rotulo], ...celdas.map((c, k): [number, number, string] => [y, X[k], c])); y -= 12 }
+  for (const [rotulo, ...cs] of f.filas) { t.push([y, 24, rotulo], ...celdas(y, cs)); y -= 12 }
   y -= 6
-  t.push([y, 24, 'SubTotal Compras'], ...f.subtotal.map((c, k): [number, number, string] => [y, X[k], c]))
+  t.push([y, 24, 'SubTotal Compras'], ...celdas(y, f.subtotal))
   t.push([y - 42, 285, 'TOTALES'], [y - 54, 53, 'Remisiones'], ...COLUMNAS.map((c, k): [number, number, string] => [y - 54, X_TITULO[k], c]))
-  t.push(...f.totales.map((c, k): [number, number, string] => [y - 72, k ? X[k - 1] : 75, c]))
-  t.push([y - 102, 267, 'Mensaje de Interés'], [y - 114, 164, 'Texto libre del banco, teléfono 8000-0001'], ...f.extra)
-  return t.map(([yy, x, texto]) => ({ texto, x, y: yy, ancho: texto.length * 4.5 }))
+  t.push([y - 72, 75, f.totales[0]], ...celdas(y - 72, f.totales.slice(1)))
+  t.push([y - 102, 267, 'Mensaje de Interés'], ...f.mensaje.map((m, k): [number, number, string] => [y - 114 - 12 * k, 164, m]), ...f.extra)
+  return t.map(([yy, x, texto]) => ({ texto, x, y: yy, ancho: ancho(texto) }))
 }
 
 /** Un PDF de verdad (Helvetica, WinAnsi), con las páginas que se pidan. */

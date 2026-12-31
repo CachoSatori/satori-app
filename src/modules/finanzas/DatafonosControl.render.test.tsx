@@ -47,7 +47,7 @@ describe('Finanzas · Datáfonos', () => {
     expect(kpi('Última corrida').textContent).toContain('hace 10 min')
     expect(kpi('Sin leer').textContent).toContain('1No suman en ningún total')
     expect(screen.getByText('Sep 2027 está incompleto: 1 sin leer y 3 sin local.')).toBeTruthy()
-    expect(screen.queryByText(/Ago 2027/)).toBeNull()
+    expect(screen.queryByText(/Ago 2027 está incompleto/)).toBeNull()
     expect(screen.getByText(/fila 1: el neto no cierra/).textContent).toBe('2027-09-28 23:30 · Barra · depósito 2027-09-29 · fila 1: el neto no cierra')   // hora de Costa Rica
     expect(screen.getByText(/Qué hacer: abrí ese correo/)).toBeTruthy()
   })
@@ -72,13 +72,23 @@ describe('Finanzas · Datáfonos', () => {
     const guardar = screen.getByRole('button', { name: 'Guardar' }) as HTMLButtonElement
     expect(guardar.disabled).toBe(true)
     await userEvent.type(screen.getByLabelText('Motivo'), 'no era una liquidación')
-    api.control.mockResolvedValue({ ok: true, valor: { ...LLENO, sin_leer_total: 0, sin_leer: [], vistas: [{ id: 'a', recibido_en: '2027-09-29T05:30:00Z', terminal: null, vista_en: '2027-09-29T18:00:00Z', vista_motivo: 'no era una liquidación' }] } })
+    api.control.mockResolvedValue({ ok: true, valor: { ...LLENO, sin_leer_total: 0, sin_leer: [], vistas: [{ id: 'a', recibido_en: '2027-09-29T05:30:00Z', mes: '2027-08', terminal: null, vista_motivo: 'no era una liquidación' }] } })
     await userEvent.click(guardar)
     expect(api.vista).toHaveBeenLastCalledWith('a', 'no era una liquidación')
-    expect(await screen.findByText(/No suman\. Por mes: Ago 2027, 1\./)).toBeTruthy()
+    const mes = await screen.findByText('Ago 2027: 1 descartada, no suma · ver por qué')   // descartada: el mes no se ve completo
+    expect(mes.closest('details')!.textContent).toContain('no era una liquidación')
     expect(kpi('Sin leer').className).not.toContain('red')
     await userEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
     expect(api.vista).toHaveBeenLastCalledWith('a', null)
+  })
+  it('otra versión de un lote: también se da por vista, con motivo', async () => {
+    api.vista.mockResolvedValue({ ok: true, valor: true })
+    api.control.mockResolvedValue({ ok: true, valor: { ...VACIO, versiones: [{ id: 'v1', lote_fin: '1882809', terminal: '80000001', recibido_en: '2027-09-29T15:00:00Z' }] } })
+    await abrir()
+    await userEvent.click(screen.getByRole('button', { name: 'Dar por vista' }))
+    await userEvent.type(screen.getByLabelText('Motivo'), 'es la misma')
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(api.vista).toHaveBeenLastCalledWith('v1', 'es la misma')
   })
   it('si la base lo rechaza, se dice', async () => {
     api.guardar.mockResolvedValue({ ok: false, error: 'Ese datáfono ya está cargado en otro local' })

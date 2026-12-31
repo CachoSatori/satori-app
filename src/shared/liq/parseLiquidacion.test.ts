@@ -14,7 +14,7 @@ describe('lo que se lee bien', () => {
       cabecera: {
         lote: BASE.lote, terminal: '80000001', batch: '272712301', moneda: 'CRC', corte_en: '2027-09-28T23:01:00-06:00',
         fecha_cierre: '2027-09-29', fecha_deposito: '2027-09-29', cuenta_ult4: '0304', remisiones: 1,
-        monto: '110000.00', vouchers: 5, comision: '1980.00', ret_iva: '5840.98', ret_isr: '1935.99', neto: '100243.03',
+        monto: '110000.00', vouchers: 5, comision: '1980.00', ret_iva: '5840.98', ret_isr: '1935.99', neto: '100243.03', ret_isr_informada: true,
       },
       lineas: [
         { n: 1, detalle: 'No definida', monto: '100000.00', vouchers: 4, comision: '1800.00', ret_iva: '5309.98', ret_isr: '1759.99', neto: '91130.03' },
@@ -32,6 +32,44 @@ describe('lo que se lee bien', () => {
   it('un voucher de ₡0,10 con retenciones en cero, y una fila en cero', () => {
     expect(leer(una(['No definida', '0.10', '1', '0.00', '0.00', '0.00', '0.10'])).estado).toBe('ok')
     expect(leer(una(['No definida', '0.00', '0', '0.00', '0.00', '0.00', '0.00'])).estado).toBe('ok')
+  })
+})
+
+describe('después del mensaje final, un texto cualquiera no frena', () => {
+  it.each<string[][]>([
+    [['Feliz 2027']], [['Atención 24/7']], [['Llame al +506 8000 0001 o al (506) 8000.0001']], [['Primer renglón', 'Segundo renglón']], [['Texto', 'Página 1 de 1']],
+    [['Cerrado del 24.12.2027 al 02/01/2028']], [['Evite contracargos: pida siempre la identificación']], [['Ajuste el brillo de la pantalla antes de cobrar']], [['Nuevo tope de 50,000 por voucher sin firma']], [[]],
+  ])('%j', mensaje => { expect(leer({ mensaje }).motivos).toEqual([]) })
+})
+
+describe('retención ISR vacía', () => {
+  const sin = (f: string[], k: number) => f.with(k, '')
+  // 100.000 − 1.800 − 5.309,98 = 92.890,02 · 10.000 − 180 − 531 = 9.289
+  const VACIA: Partial<Ficticio> = {
+    filas: [sin(BASE.filas[0], 5).with(6, '92,890.02'), sin(BASE.filas[1], 5).with(6, '9,289.00')],
+    subtotal: sin(BASE.subtotal, 4).with(5, '102,179.02'), totales: sin(BASE.totales, 5).with(6, '102,179.02'),
+  }
+  it('en todos los renglones y la cuenta cierra con 0: «ok», y queda dicho que vino vacía', () => {
+    const r = leer(VACIA)
+    expect(r).toMatchObject({ estado: 'ok', cabecera: { ret_isr: '0.00', neto: '102179.02', ret_isr_informada: false } })
+    expect(r.lineas.map(l => l.ret_isr)).toEqual(['0.00', '0.00'])
+  })
+  it('un 0.00 escrito es otra cosa: informada', () => {
+    const cero = (f: string[]) => f.map(t => t || '0.00')
+    expect(leer({ filas: VACIA.filas!.map(cero), subtotal: cero(VACIA.subtotal!), totales: cero(VACIA.totales!) }).cabecera).toMatchObject({ ret_isr: '0.00', ret_isr_informada: true })
+  })
+  it('vacía y la cuenta no cierra con 0', () => {
+    expect(motivos({ ...VACIA, filas: [sin(BASE.filas[0], 5), VACIA.filas![1]] })).toMatch(/fila 1: el neto no cierra/)
+  })
+  it.each<[string, Partial<Ficticio>]>([
+    ['una fila', { filas: [VACIA.filas![0], VACIA.filas![1].with(5, '0.00')] }],
+    ['el subtotal', { subtotal: VACIA.subtotal!.with(4, '0.00') }],
+    ['los totales', { totales: VACIA.totales!.with(5, '0.00') }],
+  ])('vacía en todos menos en %s: revisar', (_, c) => { expect(motivos({ ...VACIA, ...c })).toMatch(/vacía solo en algunos/) })
+  it.each([[1, 'monto'], [2, 'vouchers'], [3, 'comisión'], [4, 'retención IVA'], [6, 'neto']])('la columna %i (%s) vacía entera: revisar', k => {
+    // con ceros donde se pueda: que lo frene la posición, no la cuenta
+    const f = ['No definida', '100.00', '1', '0.00', '0.00', '0.00', '100.00'].with(k, '')
+    expect(motivos({ filas: [f], subtotal: f.slice(1), totales: ['1', ...f.slice(1)] })).toMatch(/columnas que no se entienden/)
   })
 })
 
@@ -80,6 +118,9 @@ describe('lo que no se entiende queda «revisar»', () => {
     ['dos valores para el mismo rótulo', { extra: [[694, 420, 'Otro']] }, /bloque no previsto/],
     ['un bloque después del mensaje', { extra: [[420, 24, 'Ajustes'], [420, 182, '1,000.00']] }, /bloque no previsto/],
     ['un rótulo solo después del mensaje', { extra: [[420, 24, 'Ajustes']] }, /bloque no previsto/],
+    ['un subtotal nuevo después del mensaje', { mensaje: ['Hola', 'SubTotal Devoluciones'] }, /bloque no previsto/],
+    ['un negativo sin decimales después del mensaje', { mensaje: ['Hola', '-1000'] }, /bloque no previsto/],
+    ['un monto con decimales en medio del texto', { mensaje: ['Se le descuentan 1,000.00 colones por el equipo'] }, /bloque no previsto/],
     ['un monto en el renglón del mensaje', { extra: [[439, 500, '1,000.00']] }, /bloque no previsto/],
     ['depósito de otro año', { deposito: '29/09/2028' }, /lejos del corte/],
     ['depósito anterior al corte', { deposito: '27/09/2027' }, /lejos del corte/],
@@ -89,10 +130,6 @@ describe('lo que no se entiende queda «revisar»', () => {
   it('fechas: del día del corte a 10 días después; una lejana no se guarda (movería el mes)', () => {
     expect(leer({ cierre: '28/09/2027', deposito: '08/10/2027' })).toMatchObject({ estado: 'ok', cabecera: { fecha_deposito: '2027-10-08' } })
     expect(leer({ deposito: '29/09/2028' }).cabecera.fecha_deposito).toBeNull()
-  })
-  it('el mensaje final reemplazado por un monto', () => {
-    const items = itemsFicticios().map(i => (i.texto.startsWith('Texto libre') ? { ...i, texto: 'Ajuste 1,000.00' } : i))
-    expect(parseLiquidacion({ paginas: 1, items }).motivos).toEqual(['fila o bloque no previsto'])
   })
   it('más de una página, o sin texto', () => {
     expect(parseLiquidacion({ paginas: 2, items: itemsFicticios() }).motivos).toEqual(['el PDF no es de una sola página'])

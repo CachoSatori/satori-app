@@ -16,7 +16,7 @@
 --   6. datafono_ingesta_bitacora / datafono_ingesta_latido   qué pasó con cada PDF y última corrida del script.
 --   7. Bucket privado liq-pdf (sin políticas: solo service_role).
 --   8. Funciones de la Edge (solo service_role): datafono_ingestar, datafono_bitacora_error, datafono_latido, datafono_por_releer.
---   9. datafono_terminal_guardar (owner), datafono_sin_leer_vista (owner y contador) y datafono_control (owner y contador, solo lectura).
+--   9. datafono_terminal_guardar (owner), datafono_dar_por_vista (owner y contador) y datafono_control (owner y contador, solo lectura).
 --
 -- Reglas que sostiene la base, no solo el parser:
 --   · «revisar» NO guarda montos: aunque una consulta se olvide del estado, no hay qué sumar.
@@ -78,6 +78,8 @@ create table public.datafono_liquidaciones (
   ret_iva        numeric(14, 2) check (ret_iva >= 0),
   ret_isr        numeric(14, 2) check (ret_isr >= 0),
   neto           numeric(14, 2) check (neto >= 0),
+  -- false = el banco dejó VACÍA la columna Retención ISR en todo el documento: ret_isr va en 0, pero es «no informado».
+  ret_isr_informada boolean,
   pdf_path       text        not null,
   pdf_sha256     text        not null unique check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
   estado         text        not null check (estado in ('ok', 'revisar', 'terminal_desconocido')),
@@ -95,9 +97,10 @@ create table public.datafono_liquidaciones (
                                                        when 'terminal_desconocido' then location_id is null else true end),
   -- «revisar» no tiene montos; lo demás los tiene todos.
   constraint datafono_liq_montos_chk check (case when estado = 'revisar'
-    then num_nonnulls(remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto) = 0
+    then num_nonnulls(remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, ret_isr_informada) = 0
     else num_nulls(lote, terminal, batch, moneda, corte_en, fecha_cierre, fecha_deposito,
-                   remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto) = 0 end),
+                   remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, ret_isr_informada) = 0 end),
+  constraint datafono_liq_isr_chk check (ret_isr_informada or ret_isr = 0),
   constraint datafono_liq_vista_chk check (num_nonnulls(vista_en, vista_por, vista_motivo) in (0, 3) and (vista_en is null or estado = 'revisar')),
   -- Cierre y depósito, de 0 a 10 días después del corte: el depósito define el mes y una fecha de otro año movería la plata.
   constraint datafono_liq_fechas_chk check (estado = 'revisar' or (
@@ -130,7 +133,7 @@ create table public.datafono_liquidacion_lineas (
 comment on table public.datafono_liquidacion_lineas is '350: filas del «Detalle de compras» tal cual el PDF. Solo de lo leído bien.';
 
 create table public.datafono_versiones (
-  id           bigint      generated always as identity primary key,
+  id           uuid        primary key default gen_random_uuid(),
   lote         text        not null check (lote ~ '^[0-9]{24}$'),
   pdf_sha256   text        not null unique check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
   pdf_path     text        not null,
@@ -245,7 +248,7 @@ begin
   if v_estado = 'ok' then
     r.remisiones := (c ->> 'remisiones')::integer; r.monto := (c ->> 'monto')::numeric; r.vouchers := (c ->> 'vouchers')::integer;
     r.comision := (c ->> 'comision')::numeric; r.ret_iva := (c ->> 'ret_iva')::numeric; r.ret_isr := (c ->> 'ret_isr')::numeric;
-    r.neto := (c ->> 'neto')::numeric;
+    r.neto := (c ->> 'neto')::numeric; r.ret_isr_informada := (c ->> 'ret_isr_informada')::boolean;
   end if;
   if r.terminal is not null then
     perform public._datafono_candado(r.terminal);
@@ -284,9 +287,9 @@ begin
     end if;
     if v_res is null then
       insert into public.datafono_liquidaciones (lote, location_id, terminal, batch, moneda, corte_en, fecha_cierre, fecha_deposito,
-        cuenta_ult4, remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, pdf_path, pdf_sha256, estado, motivo, parser_version, fuente)
+        cuenta_ult4, remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, ret_isr_informada, pdf_path, pdf_sha256, estado, motivo, parser_version, fuente)
       values (r.lote, r.location_id, r.terminal, r.batch, r.moneda, r.corte_en, r.fecha_cierre, r.fecha_deposito,
-        r.cuenta_ult4, r.remisiones, r.monto, r.vouchers, r.comision, r.ret_iva, r.ret_isr, r.neto, p ->> 'pdf_path', v_sha, r.estado, r.motivo, v_ver, v_fuente)
+        r.cuenta_ult4, r.remisiones, r.monto, r.vouchers, r.comision, r.ret_iva, r.ret_isr, r.neto, r.ret_isr_informada, p ->> 'pdf_path', v_sha, r.estado, r.motivo, v_ver, v_fuente)
       on conflict (pdf_sha256) do nothing      -- el mismo PDF por dos pedidos a la vez (el lote ya lo cuida el candado)
       returning id into v.id;
       v_res := case when v.id is null then 'duplicado' when r.estado = 'ok' then 'nuevo' when r.estado = 'terminal_desconocido' then 'sin_local' else 'revisar' end;
@@ -297,7 +300,7 @@ begin
     update public.datafono_liquidaciones l set
       lote = r.lote, location_id = r.location_id, terminal = r.terminal, batch = r.batch, moneda = r.moneda, corte_en = r.corte_en,
       fecha_cierre = r.fecha_cierre, fecha_deposito = r.fecha_deposito, cuenta_ult4 = r.cuenta_ult4, remisiones = r.remisiones,
-      monto = r.monto, vouchers = r.vouchers, comision = r.comision, ret_iva = r.ret_iva, ret_isr = r.ret_isr, neto = r.neto,
+      monto = r.monto, vouchers = r.vouchers, comision = r.comision, ret_iva = r.ret_iva, ret_isr = r.ret_isr, neto = r.neto, ret_isr_informada = r.ret_isr_informada,
       pdf_path = p ->> 'pdf_path', pdf_sha256 = v_sha, fuente = v_fuente, recibido_en = case v_res when 'reemplaza' then now() else l.recibido_en end,
       estado = r.estado, motivo = r.motivo, parser_version = v_ver, leido_en = now(),
       vista_en = case r.estado when 'revisar' then l.vista_en end, vista_por = case r.estado when 'revisar' then l.vista_por end,
@@ -392,9 +395,10 @@ begin
   return jsonb_build_object('terminal', p_terminal, 'pasaron', v_n);
 end $$;
 
--- «Sin leer» que una persona ya miró (no era una liquidación, o se anotó aparte). Con motivo; vacío = deshacer. NO la hace sumar:
--- sigue «revisar» y sin montos, y si después se lee bien, cuenta y la marca se va.
-create function public.datafono_sin_leer_vista(p_id uuid, p_motivo text)
+-- Lo que una persona ya miró, con motivo (vacío = deshacer): una «sin leer» (no era una liquidación, o se anotó aparte) o una
+-- versión pendiente de un lote. NO hace sumar nada: la «sin leer» sigue «revisar» y sin montos, y su mes la cuenta como
+-- descartada. Si después se lee bien, cuenta y la marca se va.
+create function public.datafono_dar_por_vista(p_id uuid, p_motivo text)
 returns void language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare v_motivo text := nullif(btrim(coalesce(p_motivo, '')), '');
 begin
@@ -407,7 +411,11 @@ begin
   update public.datafono_liquidaciones set vista_motivo = v_motivo, vista_en = case when v_motivo is not null then now() end,
          vista_por = case when v_motivo is not null then auth.uid() end
    where id = p_id and estado = 'revisar';
-  if not found then raise exception 'Esa liquidación ya no está sin leer' using errcode = 'P0001'; end if;
+  if found then return; end if;
+  update public.datafono_versiones set resolucion = v_motivo, resuelta_en = case when v_motivo is not null then now() end,
+         resuelta_por = case when v_motivo is not null then auth.uid() end
+   where id = p_id and (resuelta_en is null or resuelta_por is not null);   -- la que resolvió la app es rastro: no se toca
+  if not found then raise exception 'Eso ya no está para mirar' using errcode = 'P0001'; end if;
 end $$;
 
 -- ── 7. Pantalla de control (owner y contador; solo lectura, sin montos) ──
@@ -427,14 +435,20 @@ begin
                                     'terminal', x.terminal, 'fecha_deposito', x.fecha_deposito) order by x.recibido_en desc, x.id)
                           from (select * from public.datafono_liquidaciones l where l.estado = 'revisar' and l.vista_en is null
                                 order by l.recibido_en desc, l.id limit 50) x), '[]'),
-    'vistas', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'recibido_en', x.recibido_en, 'terminal', x.terminal, 'vista_en', x.vista_en,
-                                  'vista_motivo', x.vista_motivo) order by x.vista_en desc, x.id)
-                        from (select * from public.datafono_liquidaciones l where l.vista_en is not null
-                              order by l.vista_en desc, l.id limit 20) x), '[]'),
+    -- lo descartado con su motivo: «mes» es el de la liquidación que no suma; null = una versión (no le falta a ningún mes)
+    'vistas', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'mes', x.mes, 'recibido_en', x.recibido_en, 'terminal', x.terminal,
+                                  'vista_motivo', x.motivo) order by x.vista_en desc, x.id)
+                        from (select l.id, to_char(coalesce(l.fecha_deposito, (l.recibido_en at time zone 'America/Costa_Rica')::date), 'YYYY-MM') as mes,
+                                     l.recibido_en, l.terminal, l.vista_en, l.vista_motivo as motivo
+                                from public.datafono_liquidaciones l where l.vista_en is not null
+                              union all
+                              select v.id, null, v.recibido_en, substr(v.lote, 10, 8), v.resuelta_en, v.resolucion
+                                from public.datafono_versiones v where v.resuelta_por is not null
+                              order by 5 desc, 1 limit 100) x), '[]'),
     'sin_local', coalesce((select jsonb_agg(jsonb_build_object('terminal', x.terminal, 'lotes', x.n, 'desde', x.desde, 'hasta', x.hasta) order by x.terminal)
                            from (select l.terminal, count(*) as n, min(l.jornada) as desde, max(l.jornada) as hasta
                                    from public.datafono_liquidaciones l where l.estado = 'terminal_desconocido' group by l.terminal) x), '[]'),
-    'versiones', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'lote_fin', right(x.lote, 7), 'terminal', substr(x.lote, 10, 8), 'recibido_en', x.recibido_en) order by x.id desc)
+    'versiones', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'lote_fin', right(x.lote, 7), 'terminal', substr(x.lote, 10, 8), 'recibido_en', x.recibido_en) order by x.recibido_en desc, x.id)
                            from public.datafono_versiones x where x.resuelta_en is null), '[]'),
     'terminales', coalesce((select jsonb_agg(jsonb_build_object('terminal', t.terminal, 'location_id', t.location_id, 'alias', t.alias, 'activo', t.activo,
                                       'ultima_jornada', (select max(l.jornada) from public.datafono_liquidaciones l where l.terminal = t.terminal and l.estado = 'ok'))
@@ -454,10 +468,10 @@ end $$;
 -- ── 8. Quién ejecuta qué ──
 revoke all on function public._datafono_candado(text), public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer), public.datafono_terminal_guardar(text, text, text, boolean),
-  public.datafono_sin_leer_vista(uuid, text), public.datafono_control() from public, anon, authenticated;
+  public.datafono_dar_por_vista(uuid, text), public.datafono_control() from public, anon, authenticated;
 grant execute on function public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer) to service_role;
-grant execute on function public.datafono_terminal_guardar(text, text, text, boolean), public.datafono_sin_leer_vista(uuid, text),
+grant execute on function public.datafono_terminal_guardar(text, text, text, boolean), public.datafono_dar_por_vista(uuid, text),
   public.datafono_control() to authenticated;
 
 commit;

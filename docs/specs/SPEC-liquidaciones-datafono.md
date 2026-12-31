@@ -14,8 +14,9 @@ alterado en un céntimo pasaba; (2) `FE_EXCLUIR_REMITENTES` (§3.1) **ya existí
 (3) una liquidación «revisar» **no guarda montos** y puede no tener lote ni local; (4) el batch del PDF trae un prefijo de letras; (5) el permiso del
 manager usa `puede_ver_local_estricto` (sin local asignado, ninguno); (6) el script corre cada 30 min, porque la cuota se comparte con `fe-correo`;
 (7) mismo lote con otro PDF (§5): una leída bien **reemplaza** a una sin leer, que queda de rastro; (8) cierre y depósito tienen que caer de 0 a 10
-días después del corte, y un renglón desconocido en **cualquier** parte del documento deja «revisar»; (9) una «sin leer» se puede dar por vista,
-sin sumar; (10) elegir entre dos versiones leídas bien de un lote (§5) y bajar el PDF (D7) quedan para la fase 2; hoy la versión solo se avisa.
+días después del corte, y un renglón desconocido hasta el mensaje final deja «revisar» (después, solo si parece plata: un saludo no frena); (9) una «sin leer» se puede dar por vista,
+sin sumar; (10) en liquidaciones viejas
+la retención ISR viene vacía en todo el documento: vale 0 si la cuenta cierra, con `ret_isr_informada = false`; (11) elegir entre dos versiones leídas bien de un lote (§5) y bajar el PDF (D7) quedan para la fase 2; hoy la versión solo se avisa.
 
 Ejemplos: **todos ficticios** (terminal `80000001`, montos inventados). El nombre del banco, el remitente, los números de
 terminal, de afiliado y de cuenta y los montos reales no van a este repo (público).

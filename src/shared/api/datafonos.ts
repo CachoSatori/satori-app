@@ -10,9 +10,10 @@ export interface ControlDatafonos {
   ultima_liquidacion: string | null
   sin_leer_total: number
   sin_leer: { id: string; recibido_en: string; motivo: string; terminal: string | null; fecha_deposito: string | null }[]
-  vistas: { id: string; recibido_en: string; terminal: string | null; vista_en: string; vista_motivo: string }[]
+  /** Lo descartado con su motivo. `mes` null = una versión de un lote que ya está (no le falta a ningún mes). */
+  vistas: { id: string; mes: string | null; recibido_en: string; terminal: string | null; vista_motivo: string }[]
   sin_local: { terminal: string; lotes: number; desde: string; hasta: string }[]
-  versiones: { id: number; lote_fin: string; terminal: string; recibido_en: string }[]
+  versiones: { id: string; lote_fin: string; terminal: string; recibido_en: string }[]
   terminales: { terminal: string; location_id: string; alias: string; activo: boolean; ultima_jornada: string | null }[]
   meses: { mes: string; leidas: number; sin_leer: number; sin_local: number; vistas: number }[]
   errores: { ts: string; motivo: string | null }[]
@@ -36,8 +37,8 @@ export async function guardarDatafono(d: { terminal: string; local: string; alia
   return { ok: true, valor: data as { pasaron: number } }
 }
 
-/** Da por vista una «sin leer» (no la hace sumar). `motivo` null = deshacer. */
+/** Da por vista una «sin leer» o una versión (no hace sumar nada). `motivo` null = deshacer. */
 export async function marcarVista(id: string, motivo: string | null): Promise<Respuesta<true>> {
-  const { error } = await sb.rpc('datafono_sin_leer_vista', { p_id: id, p_motivo: motivo })
+  const { error } = await sb.rpc('datafono_dar_por_vista', { p_id: id, p_motivo: motivo })
   return error ? { ok: false, error: mensaje(error, 'No se guardó. Probá de nuevo.') } : { ok: true, valor: true }
 }

@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -18,7 +18,7 @@ describe('«Tasting» en Productos', () => {
   it('menús, personas, venta neta, lo incluido y la mesa a revisar', async () => {
     rpc.mockResolvedValue({ data: DATOS, error: null })
     const { container } = ver()
-    await screen.findByText('Tasting')
+    await screen.findByRole('heading', { name: 'Tasting' })
     const cifra = (k: string) => container.querySelector(`[data-cifra="${k}"] .vt-kpi-value`)?.textContent
     expect([cifra('menus'), cifra('personas')]).toEqual(['9,5', '25'])
     expect(cifra('neta')).toMatch(/^₡29\D?000$/)

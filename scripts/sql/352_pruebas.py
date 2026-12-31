@@ -6,7 +6,8 @@ Batería de la 352 (códigos por vigencia y tasting). Mismo contrato que scripts
   352_pruebas.py --paridad                       nov y dic de 2024/2025 antes y después, y tiempos (staging; ROLLBACK)
   352_pruebas.py --lista                         mutación y casos que tienen que caer
   352_pruebas.py --psql "<conexión>" [--mutar todas | X]   la corre con psql y dice si muerde
-La base tiene que estar SIN la 352 y con la 284 y la 306. Nunca prod.
+La base tiene que estar SIN la 352 y con la 284 y la 306 (local: LEDGER=1 HASTA=307 bash scripts/sql/local_armar_base.sh <base>).
+Nunca prod.
 """
 import json
 import re

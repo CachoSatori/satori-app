@@ -37,6 +37,12 @@
       "desde": 300,
       "hasta": 349,
       "que": "Caja / operación y puente del PoS, cuarto bloque (el 250–299 se llena con la 299). Abierto el 21-dic por el coordinador; lo ratifica el dueño con la firma del PR de la 299"
+    },
+    "operacion5": {
+      "tipo": "creacion",
+      "desde": 350,
+      "hasta": 399,
+      "que": "Caja / operación, quinto bloque. Abierto el 31-dic para la 350 (liquidaciones de datáfono), ratificado por el dueño. OJO (R16): cuando la 350 esté en el ledger de prod, ningún número menor entra; lo que quede del 300–349 se renumera acá"
     }
   },
   "usadas_antes_de_los_bloques": {
@@ -1273,6 +1279,12 @@
       "bloque": "operacion4",
       "rama": "claude/cierre-conteo-correo",
       "destino": "Decisión del dueño (22-dic): el jefe del área cierra el conteo en la tablet, el cierre hace valer lo contado (reemplaza la aprobación de gerencia, que convive) y sale un correo al contador (Edge conteo-cierre-email). Tabla nueva inv_conteo_cierres (RLS sin políticas ni grants), inv_conteo_areas.cierre_desde (28-dic) e inv_conteo_envios.cierre_id. El contador, el owner y el manager del local reabren o piden reconteo. Reemplaza con guarda md5 inv_conteo_pedir_reconteo (296). No toca _inv_conteo_guardar, inv_conteo_aprobar, _inv_anclas, inv_stock ni inv_consumo_real; sin datos, cash_movements (I5) ni sagrados; sin pg_net. Va después de la 306. PR en borrador con firma."
+    },
+    "352": {
+      "nombre": "tasting_codigos_por_vigencia",
+      "bloque": "operacion5",
+      "rama": "claude/tasting-anio-nuevo",
+      "destino": "Pedido del dueño (31-dic): tasting de Año Nuevo con códigos reutilizados del PoS. Tabla nueva pos_producto_vigencias (RLS sin políticas ni grants): nombre, categoría y papel de un código por jornadas; carga 192, 680, 691 y 694 de santa-teresa desde el 31-dic-2026 y lo de antes desde las propias ventas. Función nueva pos_ventas_tasting (gerencia; solo lectura): menús, personas, venta neta y mesas a revisar por jornada del lote. Edita con guarda md5 _pos_mix_facturas, pos_ventas_productos, pos_catalogo_productos, pos_producto_ajuste_guardar (5 arg.), pos_catalogo_absorber y club_excepciones__nucleo. Las personas las resuelve el Edge ingest-ndf (sin orden obligado). No toca pos_ndf_ingestar, pax_alerta, venta neta, cash_movements (I5), propinas ni sagrados; sin pg_net. Necesita la 284 y la 306. La 350 y la 351 son de otros PR. PR en borrador con firma."
     }
   },
   "omitidas": {

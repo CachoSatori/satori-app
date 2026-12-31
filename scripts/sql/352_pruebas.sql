@@ -66,6 +66,12 @@ begin
   select string_agg(numero_factura || '=' || pax, ' ' order by numero_factura) into v from public.pos_ndf_tickets
    where local = 'nosara' and numero_factura like 'Z352-%';
   perform pg_temp.r('P02 Nosara sin cambios: el mismo código no cuenta personas', v = 'Z352-B=0 Z352-E=3', v);
+  j := pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_resumen('santa-teresa', '2027-12-31', '2027-12-31')$q$);
+  perform pg_temp.r('P03 «Resumen» (sin tocarlo) suma las mismas personas ese día', (j #>> '{dias,0,5}')::int = 27, j #>> '{dias,0}');
+  select string_agg(right(t ->> 'numero_factura', 1) || '=' || (t ->> 'pax_articulo'), ' ' order by t ->> 'numero_factura') into v
+    from jsonb_array_elements(pg_temp.como(pg_temp.u('01'), $q$(select jsonb_agg(to_jsonb(x)) from public.pos_ventas_tickets_rango('santa-teresa', '2027-12-31 12:00-06', '2028-01-01 04:00-06') x)$q$)) t
+   where t ->> 'numero_factura' in ('Z352-A', 'Z352-B', 'Z352-C', 'Z352-D', 'Z352-E');
+  perform pg_temp.r('P04 y la lectura por factura que usan «Equipo» y «Mi Rendimiento», también', v = 'A=2 B=2 C=4 D=2 E=3', v);
 
   -- El bloque
   j := pg_temp.como(pg_temp.u('01'), d);

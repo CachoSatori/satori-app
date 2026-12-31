@@ -41,7 +41,7 @@ export function itemsFicticios(cambios: Partial<Ficticio> = {}): ItemTexto[] {
   t.push([y, 24, 'SubTotal Compras'], ...f.subtotal.map((c, k): [number, number, string] => [y, X[k], c]))
   t.push([y - 42, 285, 'TOTALES'], [y - 54, 53, 'Remisiones'], ...COLUMNAS.map((c, k): [number, number, string] => [y - 54, X_TITULO[k], c]))
   t.push(...f.totales.map((c, k): [number, number, string] => [y - 72, k ? X[k - 1] : 75, c]))
-  t.push([y - 102, 267, 'Mensaje de Interés'], [y - 114, 164, 'Texto libre del banco 1,234.00'], ...f.extra)
+  t.push([y - 102, 267, 'Mensaje de Interés'], [y - 114, 164, 'Texto libre del banco, teléfono 8000-0001'], ...f.extra)
   return t.map(([yy, x, texto]) => ({ texto, x, y: yy, ancho: texto.length * 4.5 }))
 }
 

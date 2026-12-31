@@ -23,7 +23,7 @@ it('datafono_control trae cada campo de ControlDatafonos', () => {
 })
 it('la vuelta atrás saca cada tabla y función, y no toca Storage por SQL (Supabase lo frena)', () => {
   const creadas = [...sql.matchAll(/create (?:table|function) (public\.\w+)/g)].map(m => m[1])
-  expect(creadas).toHaveLength(14)
+  expect(creadas).toHaveLength(15)
   for (const x of creadas) expect(atras, x).toMatch(new RegExp(`${x.replace('.', '\\.')}[ (,;]`))
   expect(atras).not.toMatch(/storage\./)
 })

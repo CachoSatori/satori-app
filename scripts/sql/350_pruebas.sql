@@ -83,6 +83,29 @@ select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000001', 'uno-bis')));
 select pg_temp.r('I03 esa versión, otra vez: duplicado', pg_temp.res() = 'duplicado' and (select count(*) = 1 from public.datafono_versiones));
 select pg_temp.r('I04 alterado (sin leer) con el lote ya guardado: tampoco lo pisa', pg_temp.ing(pg_temp.sin_leer('80000001', 'uno-alt', 1, '272712301800000011882809')) ->> 'resultado' = 'version' and pg_temp.mes('p350a') = 110000.00);
 
+-- ── V · mismo lote: una leída bien reemplaza a una sin leer; nunca al revés ni entre dos leídas bien ──
+select pg_temp.alta('OW', '80000006', 'p350b', 'Terraza');
+select pg_temp.ing(pg_temp.sin_leer('80000006', 'v-mala', 1, '272712301800000061882809')), pg_temp.ing(pg_temp.sin_leer('80000006', 'v-mala2', 1, '272712301800000061882809'));
+select pg_temp.como('CO', format('public.datafono_sin_leer_vista(%L, %L)', (pg_temp.fila('80000006')).id, 'ya la miré'));
+create temp table _v01 on commit drop as select (pg_temp.fila('80000006')).id;
+select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000006', 'v-buena')));
+select pg_temp.r('V01 la alterada llegó primero: la buena la reemplaza en la misma fila, suma, y la marca de vista se va', pg_temp.res() = 'reemplaza' and pg_temp.cuantas('80000006') = 1 and pg_temp.mes('p350b') = 110000.00
+  and (select estado = 'ok' and monto = 110000.00 and vista_en is null and pdf_sha256 = encode(sha256('v-buena'), 'hex') and pdf_path = pdf_sha256 || '.pdf' and id = (select id from _v01) from public.datafono_liquidaciones where terminal = '80000006')
+  and (select count(*) = 2 from public.datafono_liquidacion_lineas l join public.datafono_liquidaciones q on q.id = l.liquidacion_id where q.terminal = '80000006'), (select v::text from _v350));
+select pg_temp.r('V02 queda el rastro: el PDF reemplazado, resuelto y con su motivo; la bitácora lo dice', (select resuelta_en is not null and resolucion like 'estaba sin leer (las filas%' from public.datafono_versiones where pdf_sha256 = encode(sha256('v-mala'), 'hex'))
+  and exists (select 1 from public.datafono_ingesta_bitacora where resultado = 'reemplaza'));
+select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000006', 'v-otra', '{"monto": "110000.10", "neto": "100243.13"}', jsonb_build_object('lineas', jsonb_set(jsonb_set(pg_temp.pdf('80000006', 'x') -> 'lineas', '{0,monto}', '"100000.10"'), '{0,neto}', '"91130.13"')))));
+select pg_temp.r('V03 otra leída bien y distinta NO la pisa: queda la primera y se avisa', pg_temp.res() = 'version' and pg_temp.mes('p350b') = 110000.00 and (select resuelta_en is null from public.datafono_versiones where pdf_sha256 = encode(sha256('v-otra'), 'hex')), (select v::text from _v350));
+select pg_temp.haz(pg_temp.ing(pg_temp.sin_leer('80000006', 'v-mala', 1, '272712301800000061882809')));
+select pg_temp.r('V04 la mala, otra vez: duplicado; no vuelve', pg_temp.res() = 'duplicado' and pg_temp.mes('p350b') = 110000.00 and pg_temp.cuantas('80000006') = 1);
+select pg_temp.ing(pg_temp.sin_leer('80000007', 'w1', 1, '272712301800000071882809')), pg_temp.ing(pg_temp.sin_leer('80000007', 'w2', 1, '272712301800000071882809'));
+select pg_temp.r('V05 las dos sin leer: un lector nuevo prueba también la versión', public.datafono_por_releer(2, 20) ? (encode(sha256('w2'), 'hex') || '.pdf'));
+select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000007', 'w2', '{}', '{"parser_version": 2}')));
+select pg_temp.r('V06 si la versión se lee bien, reemplaza y deja de ser versión pendiente', pg_temp.res() = 'reemplaza' and (select estado = 'terminal_desconocido' and monto = 110000.00 from public.datafono_liquidaciones where terminal = '80000007')
+  and (select array_agg(pdf_sha256) = array[encode(sha256('w1'), 'hex')] from public.datafono_versiones where lote = '272712301800000071882809'));
+delete from public.datafono_liquidaciones where terminal in ('80000006', '80000007');
+delete from public.datafono_versiones where lote like '27271230180000006%' or lote like '27271230180000007%';
+
 -- ── R · «revisar» no suma ──
 select pg_temp.alta('OW', '80000002', 'p350a', 'Salón');
 select pg_temp.haz(pg_temp.ing(pg_temp.sin_leer('80000002', 'dos')));
@@ -107,6 +130,9 @@ select pg_temp.r('C04 «ok» sin líneas, con motivos o incompleto: no entra', p
 select pg_temp.r('C05 lote que no es el de ese datáfono: no entra', pg_temp.err(pg_temp.ing(pg_temp.pdf('80000003', 'c5', '{"lote": "272712301800000041882809"}'))) = '23514');
 select pg_temp.r('C06 vouchers en cero con monto: no entra', pg_temp.err(pg_temp.ing(jsonb_set(jsonb_set(pg_temp.pdf('80000003', 'c6'), '{lineas,1,vouchers}', '0'), '{cabecera,vouchers}', '4'))) = '23514');
 
+select pg_temp.r('C07 cierre y depósito, de 0 a 10 días después del corte: fuera de eso no entra', (select bool_and(pg_temp.err(pg_temp.ing(pg_temp.pdf('80000003', 'c7', x))) = '23514')
+  from unnest(array['{"fecha_deposito": "2028-09-29"}', '{"fecha_deposito": "2027-09-27"}', '{"fecha_cierre": "2027-10-09"}', '{"fecha_cierre": "2027-09-27"}']::jsonb[]) x) and pg_temp.cuantas('80000003') = 0);
+
 -- ── T · datáfono sin cargar ──
 select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000004', 't1')));
 select pg_temp.r('T01 datáfono sin cargar: con montos, sin local, no suma', pg_temp.res() = 'sin_local' and (f).estado = 'terminal_desconocido' and (f).location_id is null and (f).monto = 110000.00 and pg_temp.mes('p350b') = 0)
@@ -121,8 +147,8 @@ select pg_temp.r('T03 de baja: lo que llega después queda sin local; lo ya guar
 select pg_temp.r('T04 al reactivarlo, entra', pg_temp.alta('OW', '80000004', 'p350b') ->> 'pasaron' = '1' and pg_temp.mes('p350b') = 220000.00);
 
 -- ── L · releer con un lector más nuevo ──
-select pg_temp.r('L01 el mismo lector no vuelve a leer', pg_temp.ing(pg_temp.pdf('80000002', 'dos')) ->> 'resultado' = 'duplicado' and (select array_agg(pdf_path) from public.datafono_por_releer(1, 10)) is null);
-select pg_temp.r('L02 uno más nuevo lista solo lo sin leer', (select bool_and(l.estado = 'revisar') and count(*) = (select count(*) from public.datafono_liquidaciones where estado = 'revisar') from public.datafono_por_releer(2, 20) p join public.datafono_liquidaciones l using (pdf_path)));
+select pg_temp.r('L01 el mismo lector no vuelve a leer', pg_temp.ing(pg_temp.pdf('80000002', 'dos')) ->> 'resultado' = 'duplicado' and public.datafono_por_releer(1, 10) = '[]');
+select pg_temp.r('L02 uno más nuevo lista solo lo sin leer', (select bool_and(l.estado = 'revisar') and count(*) = (select count(*) from public.datafono_liquidaciones where estado = 'revisar') from jsonb_array_elements_text(public.datafono_por_releer(2, 20)) p join public.datafono_liquidaciones l on l.pdf_path = p));
 create temp table _l03 on commit drop as select id from public.datafono_liquidaciones where pdf_sha256 = encode(sha256('dos'), 'hex');
 select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000002', 'dos', '{}', '{"parser_version": 2}')));
 select pg_temp.r('L03 releída: la MISMA fila pasa a «ok», con montos y líneas', v ->> 'resultado' = 'releida' and v ->> 'id' = l.id::text and (select estado = 'ok' and monto = 110000.00 and parser_version = 2 from public.datafono_liquidaciones where id = l.id)
@@ -134,8 +160,15 @@ select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000001', 'tarde', '{}', '{"parser_
 select pg_temp.r('L05 releída y resulta ser un lote que ya estaba: pasa a versiones, el mes no cambia', pg_temp.res() = 'version'
   and pg_temp.cuantas('80000001') = 1 and pg_temp.mes('p350a') = 220000.00 and exists (select 1 from public.datafono_versiones where pdf_sha256 = encode(sha256('tarde'), 'hex')));
 
+-- lector 0 = el PDF no se llegó a abrir (puede ser una falla pasajera)
+select pg_temp.ing(pg_temp.sin_leer('80000008', 'l6', 0));
+select pg_temp.r('L06 lo que no se llegó a abrir se relee con el MISMO lector', public.datafono_por_releer(1, 20) ? (encode(sha256('l6'), 'hex') || '.pdf') and pg_temp.ing(pg_temp.sin_leer('80000008', 'l6', 0)) ->> 'resultado' = 'duplicado');
+select pg_temp.haz(pg_temp.ing(pg_temp.pdf('80000008', 'l6')));
+select pg_temp.r('L07 y al reenviarlo entra, una sola vez', pg_temp.res() = 'releida' and pg_temp.cuantas('80000008') = 1 and (select monto = 110000.00 and parser_version = 1 from public.datafono_liquidaciones where terminal = '80000008'));
+delete from public.datafono_liquidaciones where terminal = '80000008';
+
 -- ── J · jornada ──
-select pg_temp.ing(pg_temp.pdf('80000001', 'j1', '{"corte_en": "2027-10-01T00:01:00-06:00"}', '{}', '272740001', '0110')), pg_temp.ing(pg_temp.pdf('80000001', 'j2', '{"corte_en": "2027-10-02T05:00:00-06:00"}', '{}', '272750500', '0210'));
+select pg_temp.ing(pg_temp.pdf('80000001', 'j1', '{"corte_en": "2027-10-01T00:01:00-06:00", "fecha_cierre": "2027-10-01", "fecha_deposito": "2027-10-01"}', '{}', '272740001', '0110')), pg_temp.ing(pg_temp.pdf('80000001', 'j2', '{"corte_en": "2027-10-02T05:00:00-06:00", "fecha_cierre": "2027-10-02", "fecha_deposito": "2027-10-02"}', '{}', '272750500', '0210'));
 select pg_temp.r('J01 00:01 es de la jornada anterior; 05:00 y 23:01, del mismo día', (select array_agg(jornada order by corte_en) from public.datafono_liquidaciones where terminal = '80000001') = array[date '2027-09-28', '2027-09-30', '2027-10-02']);
 
 -- ── P · permisos con el JWT de cada rol ──
@@ -166,6 +199,20 @@ select pg_temp.r('S01 sin leer, sin local, versiones, errores y latido', v ->> '
 select pg_temp.r('S02 el mes de lo que no se leyó sale incompleto, por fecha de depósito', (select x from jsonb_array_elements(v -> 'meses') x where x ->> 'mes' = '2027-09')
   @> jsonb_build_object('sin_local', 1, 'sin_leer', (select count(*) from public.datafono_liquidaciones where estado = 'revisar')), v ->> 'meses') from _s350;
 select pg_temp.r('S03 no trae un solo monto', v::text !~ '110000|100243|monto|neto') from _s350;
+
+-- ── W · dar por vista una sin leer ──
+create temp table _w350 on commit drop as select id from public.datafono_liquidaciones where estado = 'revisar' order by id limit 1;
+create function pg_temp.vista(p_quien text, p_motivo text, p_id uuid default null) returns jsonb language sql as $f$ select pg_temp.como(p_quien, format('public.datafono_sin_leer_vista(%L, %L)', coalesce(p_id, (select id from _w350)), p_motivo)) $f$;
+select pg_temp.r('W01 manager, cajero, owner inactivo y anon: no pueden', bool_and(pg_temp.err(pg_temp.vista(q, 'no es una liquidación')) = '42501')) from unnest(array['MA', 'CA', 'IN', null]) q;
+select pg_temp.r('W02 pide motivo, y solo vale para una sin leer', pg_temp.err(pg_temp.vista('CO', 'ab')) = '22023' and pg_temp.err(pg_temp.vista('CO', 'no es', (select id from public.datafono_liquidaciones where estado = 'ok' limit 1))) = 'P0001');
+create temp table _wa on commit drop as select pg_temp.como('CO', 'public.datafono_control()') v, pg_temp.mes('p350a') + pg_temp.mes('p350b') plata;
+select pg_temp.haz(pg_temp.vista('CO', 'no es una liquidación'));
+create temp table _wd on commit drop as select pg_temp.como('CO', 'public.datafono_control()') v, pg_temp.mes('p350a') + pg_temp.mes('p350b') plata;
+select pg_temp.r('W03 sale del rojo y no suma: sigue «revisar», sin montos, con quién y por qué', (d.v ->> 'sin_leer_total')::int = (a.v ->> 'sin_leer_total')::int - 1 and d.plata = a.plata and d.v #>> '{vistas,0,vista_motivo}' = 'no es una liquidación'
+  and (select (x ->> 'vistas')::int = 1 from jsonb_array_elements(d.v -> 'meses') x where x ->> 'mes' = '2027-09')
+  and (select estado = 'revisar' and monto is null and vista_por = pg_temp.k('CO') from public.datafono_liquidaciones where id = (select id from _w350)), d.v::text) from _wa a, _wd d;
+select pg_temp.haz(pg_temp.vista('OW', null));
+select pg_temp.r('W04 se puede deshacer', pg_temp.como('CO', 'public.datafono_control()') ->> 'sin_leer_total' = (select v ->> 'sin_leer_total' from _wa));
 
 -- ── Z · lo vivo no cambió y la vuelta atrás no deja nada ──
 select pg_temp.r('Z01 ninguna función que ya existía cambió (la 067 incluida)', not exists (select 1 from _antes350 a left join pg_proc p on p.oid = to_regprocedure(a.f) where md5(p.prosrc) is distinct from a.h or p.proacl::text is distinct from a.acl)

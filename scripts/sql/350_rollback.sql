@@ -12,7 +12,7 @@ begin
     raise exception '350 rollback: hay liquidaciones guardadas: se para sin tocar nada';
   end if;
 end $guarda350r$;
-drop function public.datafono_control(), public.datafono_terminal_guardar(text, text, text, boolean),
+drop function public.datafono_control(), public.datafono_sin_leer_vista(uuid, text), public.datafono_terminal_guardar(text, text, text, boolean),
   public.datafono_por_releer(integer, integer), public.datafono_latido(text), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_ingestar(jsonb), public._datafono_candado(text);
 drop table public.datafono_ingesta_latido, public.datafono_ingesta_bitacora, public.datafono_tasas, public.datafono_versiones,

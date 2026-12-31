@@ -29,7 +29,7 @@ function falsas(o: { falla?: Record<string, string | undefined>; guardados?: Rec
     rpc: async (fn, args) => {
       llamadas.push([fn, args])
       if (o.falla && fn in o.falla) return { data: null, error: { code: o.falla[fn], message: 'x' } }
-      if (fn === 'datafono_por_releer') return { data: Object.keys(o.guardados ?? {}).map(pdf_path => ({ pdf_path })), error: null }
+      if (fn === 'datafono_por_releer') return { data: Object.keys(o.guardados ?? {}), error: null }
       return { data: fn === 'datafono_ingestar' ? { resultado: 'nuevo' } : null, error: null }
     },
   }
@@ -89,7 +89,7 @@ describe('procesarSobreLiq', () => {
     const r = await procesarSobreLiq(sobre(BASURA, pdfFicticio()), f.deps)
     expect(r.status).toBe(422)
     expect(f.subidos).toHaveLength(2)
-    expect(f.ingestados().map(p => p.estado)).toEqual(['revisar', 'ok'])
+    expect(f.ingestados().map(p => [p.estado, p.parser_version])).toEqual([['revisar', 0], ['ok', VERSION_PARSER]])   // 0: se relee al reenviarlo
   })
   it('no es un PDF → 422 y bitácora, sin guardar nada', async () => {
     const f = falsas()

@@ -32,7 +32,14 @@ const COLUMNAS = ['monto', 'vouchers', 'comision', 'retencion iva', 'retencion i
 /** Rótulos de fila que se conocen. Uno nuevo (marca, devolución, contracargo, ajuste) queda «revisar» hasta ver uno real. */
 const FILAS_CONOCIDAS = new Set(['no definida'])
 const TOLERANCIA_RENGLON = 3   // puntos: dos textos a esta altura son el mismo renglón (los renglones van a 12 o más)
-const ALTO_VALOR = 30          // puntos: el valor de un rótulo está a lo sumo a esta distancia, abajo
+/** Cierre y depósito caen 0 o 1 día después del corte; el margen es para feriados largos. La base repite el tope (350). */
+const DIAS_HASTA_DEPOSITO = 10
+/** La cabecera completa: cada renglón de rótulos y, abajo, el de sus valores. */
+const ROTULOS = [
+  ['nombre afiliado', 'numero afiliado', 'no deposito'],
+  ['fecha deposito', 'no cuenta', 'beneficiario', 'banco'],
+  ['fecha cierre', 'terminal', 'batch', 'lote'],
+]
 
 export const normal = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase()
 const centro = (i: ItemTexto) => i.x + i.ancho / 2
@@ -68,6 +75,8 @@ export function corteDelBatch(batch: string): { dia: string; corte_en: string } 
   return { dia, corte_en: `${dia}T${m[3]}:${m[4]}:00-06:00` }
 }
 
+const conMonto = (t: string) => /\d[.,]\d{2}(?!\d)/.test(t)
+
 interface Fila { rotulo: string; celdas: number[] }   // celdas: monto, vouchers, comisión, ret. IVA, ret. ISR, neto (en céntimos; vouchers entero)
 
 function renglones(items: ItemTexto[]): ItemTexto[][] {
@@ -95,23 +104,28 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
   // ── 1. Título, rótulos y columnas ──
   const filas = renglones(items)
   const textos = filas.map(f => f.map(i => normal(i.texto)))
-  const iTitulo = textos.findIndex(f => f.length === 1 && f[0] === 'liquidacion del comercio')
   const iDetalle = textos.findIndex(f => f.join('|') === ['detalle de compras', ...COLUMNAS].join('|'))
-  if (iTitulo < 0 || iDetalle < iTitulo) { anotar('formato desconocido'); return revisar() }
-
-  /** Valor debajo de un rótulo de la cabecera: el del renglón siguiente que tiene a ESE rótulo como el más cercano. */
-  const valor = (rotulo: string): string | null => {
-    const donde = textos.flatMap((f, i) => (i > iTitulo && i < iDetalle ? f.flatMap((t, k) => (t === rotulo ? [[i, k]] : [])) : []))
-    if (donde.length !== 1) return null
-    const [i, k] = donde[0]
-    const debajo = filas[i + 1]
-    if (i + 1 >= iDetalle || filas[i][k].y - debajo[0].y > ALTO_VALOR) return null
-    const mios = debajo.filter(v => {
-      const cerca = filas[i].reduce((a, b) => (Math.abs(centro(b) - centro(v)) < Math.abs(centro(a) - centro(v)) ? b : a))
-      return cerca === filas[i][k]
-    })
-    return mios.length === 1 ? mios[0].texto : null
+  if (textos[0].join('|') !== 'liquidacion del comercio' || iDetalle < 0) {
+    anotar('formato desconocido')
+    return revisar()
   }
+  // La cabecera es título + tres pares de renglones y NADA más: un renglón de más puede ser un ajuste que cambia la cuenta.
+  if (iDetalle !== 1 + 2 * ROTULOS.length || ROTULOS.some((r, k) => textos[1 + 2 * k].join('|') !== r.join('|'))) {
+    anotar('fila o bloque no previsto')
+    return revisar()
+  }
+  /** Cada valor es del rótulo más cercano del renglón de arriba. */
+  const valores = new Map<string, string>()
+  ROTULOS.forEach((r, k) => {
+    const arriba = filas[1 + 2 * k]
+    for (const v of filas[2 + 2 * k]) {
+      const cerca = arriba.reduce((a, b) => (Math.abs(centro(b) - centro(v)) < Math.abs(centro(a) - centro(v)) ? b : a))
+      const rotulo = r[arriba.indexOf(cerca)]
+      if (valores.has(rotulo) || conMonto(v.texto)) anotar('fila o bloque no previsto')
+      valores.set(rotulo, v.texto)
+    }
+  })
+  const valor = (rotulo: string) => valores.get(rotulo) ?? null
   const terminal = valor('terminal'), batch = valor('batch'), lote = valor('lote')
   if (terminal === null || batch === null || lote === null) anotar('formato desconocido')
 
@@ -129,9 +143,16 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
     // Solo un lote que cierra entero es llave: uno a medias podría ocupar el lugar del verdadero.
     cab.lote = lote; cab.batch = nBatch; cab.moneda = MONEDAS[m[3]]; cab.corte_en = corte.corte_en
   }
-  cab.fecha_cierre = fechaIso(valor('fecha cierre') ?? '')
-  cab.fecha_deposito = fechaIso(valor('fecha deposito') ?? '')
-  if (!cab.fecha_cierre || !cab.fecha_deposito) anotar('fecha de cierre o de depósito inválida')
+  // Una fecha lejos del corte no se guarda: el depósito define el mes del contador, y una de otro año movería la plata de mes.
+  const fecha = (rotulo: string): string | null => {
+    const f = fechaIso(valor(rotulo) ?? '')
+    if (!f) { anotar('fecha de cierre o de depósito inválida'); return null }
+    const dias = corte ? (Date.parse(f) - Date.parse(corte.dia)) / 86_400_000 : 0
+    if (dias < 0 || dias > DIAS_HASTA_DEPOSITO) { anotar('la fecha de cierre o de depósito está lejos del corte'); return null }
+    return f
+  }
+  cab.fecha_cierre = fecha('fecha cierre')
+  cab.fecha_deposito = fecha('fecha deposito')
   cab.cuenta_ult4 = /^[\d -]{4,}$/.test(valor('no cuenta') ?? '') ? valor('no cuenta')!.replace(/\D/g, '').slice(-4).padStart(4, '0') : null
 
   // ── 3, 4 y 6. Filas, subtotal y totales ──
@@ -145,9 +166,15 @@ export function parseLiquidacion(pdf: TextoPdf): Liquidacion {
   }
   const iSub = textos.findIndex((f, i) => i > iDetalle && f[0] === 'subtotal compras')
   const iTot = textos.findIndex((f, i) => i > iDetalle && f.join('|') === ['remisiones', ...COLUMNAS].join('|'))
-  const iFin = textos.findIndex((f, i) => i > iDetalle && f[0] === 'mensaje de interes')
+  const iFin = textos.findIndex((f, i) => i > iDetalle && f.join('|') === 'mensaje de interes')
   const fin = iFin < 0 ? filas.length : iFin
   // Entre el detalle y el mensaje no puede haber NADA más: un bloque nuevo (devoluciones, ajustes) cambia la cuenta.
+  // Y el mensaje es UN renglón de texto corrido, sin más número que un teléfono.
+  const despues = iFin < 0 ? [] : filas.slice(iFin + 1)
+  if (despues.length > 1 || despues.some(f => f.length > 1 || /\d/.test(f[0].texto.replace(/\b\d{4}-\d{4}\b/g, '')))) {
+    anotar('fila o bloque no previsto')
+    return revisar()
+  }
   if (iSub < 0 || textos[iSub + 1]?.join('|') !== 'totales' || iTot !== iSub + 2 || fin !== iTot + 2) {
     anotar('fila o bloque no previsto')
     return revisar()

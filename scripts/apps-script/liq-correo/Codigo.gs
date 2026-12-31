@@ -25,7 +25,7 @@
  * corre cada 30 min, con tope de 45 s y 20 mensajes. Llegan unos 6 correos por día: una corrida normal dura 1–3 s.
  *
  * REPROCESAR (a mano): si el banco cambió el formato y ya se corrigió el lector, `reprocesar` le pide a la Edge que relea
- * los PDF guardados que quedaron sin leer. No toca el buzón.
+ * los PDF guardados que quedaron sin leer. También sirve si un PDF no se pudo abrir por una falla pasajera. No toca el buzón.
  */
 
 var ETIQUETAS = { ok: 'liq-procesada', error: 'liq-error', otroRemitente: 'liq-otro-remitente' };

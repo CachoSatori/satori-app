@@ -72,9 +72,28 @@ describe('lo que no se entiende queda «revisar»', () => {
     ['un bloque nuevo entre el subtotal y los totales', { extra: [[520, 24, 'SubTotal Devoluciones']] }, /bloque no previsto/],
     ['un renglón nuevo después de los totales', { extra: [[455, 24, 'Ajuste']] }, /bloque no previsto/],
     ['otro título', { extra: [[737, 450, 'COPIA']] }, /formato desconocido/],
-    ['rótulo repetido', { extra: [[639, 590, 'Terminal']] }, /formato desconocido/],
+    ['rótulo repetido', { extra: [[639, 590, 'Terminal']] }, /bloque no previsto/],
+    ['un renglón antes del título', { extra: [[760, 24, 'Ajustes 1,000.00']] }, /formato desconocido/],
+    ['un bloque entre la cabecera y el detalle', { extra: [[610, 24, 'Contracargos'], [610, 182, '-1,000.00']] }, /bloque no previsto/],
+    ['un rótulo solo entre la cabecera y el detalle', { extra: [[610, 24, 'Contracargos']] }, /bloque no previsto/],
+    ['un monto suelto en un renglón de la cabecera', { extra: [[694, 510, '1,000.00']] }, /bloque no previsto/],
+    ['dos valores para el mismo rótulo', { extra: [[694, 420, 'Otro']] }, /bloque no previsto/],
+    ['un bloque después del mensaje', { extra: [[420, 24, 'Ajustes'], [420, 182, '1,000.00']] }, /bloque no previsto/],
+    ['un rótulo solo después del mensaje', { extra: [[420, 24, 'Ajustes']] }, /bloque no previsto/],
+    ['un monto en el renglón del mensaje', { extra: [[439, 500, '1,000.00']] }, /bloque no previsto/],
+    ['depósito de otro año', { deposito: '29/09/2028' }, /lejos del corte/],
+    ['depósito anterior al corte', { deposito: '27/09/2027' }, /lejos del corte/],
+    ['cierre 11 días después', { cierre: '09/10/2027' }, /lejos del corte/],
   ])('%s', (_, c, m) => { expect(motivos(c)).toMatch(m) })
 
+  it('fechas: del día del corte a 10 días después; una lejana no se guarda (movería el mes)', () => {
+    expect(leer({ cierre: '28/09/2027', deposito: '08/10/2027' })).toMatchObject({ estado: 'ok', cabecera: { fecha_deposito: '2027-10-08' } })
+    expect(leer({ deposito: '29/09/2028' }).cabecera.fecha_deposito).toBeNull()
+  })
+  it('el mensaje final reemplazado por un monto', () => {
+    const items = itemsFicticios().map(i => (i.texto.startsWith('Texto libre') ? { ...i, texto: 'Ajuste 1,000.00' } : i))
+    expect(parseLiquidacion({ paginas: 1, items }).motivos).toEqual(['fila o bloque no previsto'])
+  })
   it('más de una página, o sin texto', () => {
     expect(parseLiquidacion({ paginas: 2, items: itemsFicticios() }).motivos).toEqual(['el PDF no es de una sola página'])
     expect(parseLiquidacion({ paginas: 1, items: [] }).motivos).toEqual(['el PDF no tiene texto (¿escaneado?)'])

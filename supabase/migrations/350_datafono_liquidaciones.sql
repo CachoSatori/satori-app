@@ -10,12 +10,13 @@
 --   1. datafono_terminales           terminal → local. La carga el owner con datafono_terminal_guardar (sin borrar: activo).
 --   2. datafono_liquidaciones        una fila por lote del banco. Montos SOLO si se leyó bien.
 --   3. datafono_liquidacion_lineas   filas del «Detalle de compras».
---   4. datafono_versiones            otro PDF con el mismo lote: la primera queda, esta se avisa.
+--   4. datafono_versiones            otro PDF con el mismo lote. Entre dos leídas bien queda la primera y se avisa; una leída bien
+--                                    reemplaza a una sin leer, que queda acá como rastro.
 --   5. datafono_tasas                tasas esperadas con vigencia (D6). Las usa la fase 2, que no lleva migración.
 --   6. datafono_ingesta_bitacora / datafono_ingesta_latido   qué pasó con cada PDF y última corrida del script.
 --   7. Bucket privado liq-pdf (sin políticas: solo service_role).
 --   8. Funciones de la Edge (solo service_role): datafono_ingestar, datafono_bitacora_error, datafono_latido, datafono_por_releer.
---   9. datafono_terminal_guardar (owner) y datafono_control (owner y contador, solo lectura).
+--   9. datafono_terminal_guardar (owner), datafono_sin_leer_vista (owner y contador) y datafono_control (owner y contador, solo lectura).
 --
 -- Reglas que sostiene la base, no solo el parser:
 --   · «revisar» NO guarda montos: aunque una consulta se olvide del estado, no hay qué sumar.
@@ -81,7 +82,10 @@ create table public.datafono_liquidaciones (
   pdf_sha256     text        not null unique check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
   estado         text        not null check (estado in ('ok', 'revisar', 'terminal_desconocido')),
   motivo         text,
-  parser_version integer     not null check (parser_version > 0),
+  parser_version integer     not null check (parser_version >= 0),   -- 0 = no se llegó a abrir: se relee siempre
+  vista_en       timestamptz,                                       -- «sin leer» que una persona dio por vista: no suma igual
+  vista_por      uuid,
+  vista_motivo   text        check (length(btrim(vista_motivo)) between 3 and 200),
   fuente         text        not null,
   recibido_en    timestamptz not null default now(),
   leido_en       timestamptz not null default now(),
@@ -94,6 +98,11 @@ create table public.datafono_liquidaciones (
     then num_nonnulls(remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto) = 0
     else num_nulls(lote, terminal, batch, moneda, corte_en, fecha_cierre, fecha_deposito,
                    remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto) = 0 end),
+  constraint datafono_liq_vista_chk check (num_nonnulls(vista_en, vista_por, vista_motivo) in (0, 3) and (vista_en is null or estado = 'revisar')),
+  -- Cierre y depósito, de 0 a 10 días después del corte: el depósito define el mes y una fecha de otro año movería la plata.
+  constraint datafono_liq_fechas_chk check (estado = 'revisar' or (
+    fecha_cierre - (corte_en at time zone 'America/Costa_Rica')::date between 0 and 10
+    and fecha_deposito - (corte_en at time zone 'America/Costa_Rica')::date between 0 and 10)),
   constraint datafono_liq_neto_chk check (neto = monto - comision - ret_iva - ret_isr),
   constraint datafono_liq_lote_chk check (lote is null or (batch is not null and terminal is not null and moneda is not null
     and left(lote, 20) = batch || terminal || case moneda when 'CRC' then '188' else '840' end))
@@ -126,13 +135,15 @@ create table public.datafono_versiones (
   pdf_sha256   text        not null unique check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
   pdf_path     text        not null,
   recibido_en  timestamptz not null default now(),
-  resuelta_por uuid,
-  resuelta_en  timestamptz,
-  check ((resuelta_por is null) = (resuelta_en is null)),
+  parser_version integer   not null,
+  resuelta_en  timestamptz,                                         -- null = hay que mirarla
+  resuelta_por uuid,                                                -- null con resuelta_en = la resolvió la app
+  resolucion   text,
+  check ((resuelta_en is null) = (resolucion is null) and (resuelta_por is null or resuelta_en is not null)),
   check (pdf_path = pdf_sha256 || '.pdf')
 );
 comment on table public.datafono_versiones is
-  '350: otro PDF con un lote que ya estaba (reemisión del banco). Queda la primera; nunca se pisa sola. Resolverla es de la fase 2.';
+  '350: otro PDF con un lote que ya estaba. Entre dos leídas bien queda la primera y nunca se pisa sola (elegir es de la fase 2). Una leída bien reemplaza a una sin leer: el PDF viejo queda acá, resuelto.';
 
 create table public.datafono_tasas (
   location_id       text          not null references public.locations (id),
@@ -153,7 +164,7 @@ create table public.datafono_ingesta_bitacora (
   ts          timestamptz not null default now(),
   fuente      text        not null,
   envio       text,
-  resultado   text        not null check (resultado in ('nuevo', 'duplicado', 'revisar', 'sin_local', 'version', 'releida', 'error')),
+  resultado   text        not null check (resultado in ('nuevo', 'duplicado', 'revisar', 'sin_local', 'version', 'reemplaza', 'releida', 'error')),
   pdf_sha256  text,
   motivo      text
 );
@@ -203,7 +214,9 @@ $$;
 
 -- Un PDF = una llamada = una transacción.
 -- p = { fuente, envio, estado ('ok'|'revisar'), motivos[], parser_version, pdf_path, pdf_sha256, cabecera{…}, lineas[{…}] }
--- Devuelve { resultado: nuevo | sin_local | revisar | duplicado | version | releida, id? }.
+-- Devuelve { resultado: nuevo | sin_local | revisar | duplicado | version | reemplaza | releida, id? }.
+-- Mismo lote con otro PDF: si el guardado está sin leer y el que llega se leyó bien, el que llega lo REEMPLAZA (reemplaza); en
+-- cualquier otro caso el guardado queda y el que llega se avisa (version). Una leída bien nunca se pisa sola.
 create function public.datafono_ingestar(p jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare
@@ -215,8 +228,9 @@ declare
   v_motivo text    := nullif(left(array_to_string(array(select jsonb_array_elements_text(coalesce(p -> 'motivos', '[]'::jsonb))), ' · '), 500), '');
   r        public.datafono_liquidaciones;     -- lo que se va a guardar
   v        public.datafono_liquidaciones;     -- lo que ya estaba
+  o        public.datafono_liquidaciones;     -- la que ya tiene ese lote, con otro PDF
   v_res    text;
-  v_n      integer;
+  v_nueva  boolean;
 begin
   if v_estado is null or v_estado not in ('ok', 'revisar') or v_fuente is null or v_sha is null or v_ver is null or c is null then
     raise exception 'datafono_ingestar: pedido incompleto' using errcode = '22023';
@@ -242,44 +256,58 @@ begin
                             else coalesce(v_motivo, 'no se pudo leer') end;
 
   select * into v from public.datafono_liquidaciones where pdf_sha256 = v_sha for update;
-  if found then
-    -- Mismo PDF. Solo se vuelve a leer lo que quedó sin leer, y solo con un lector más nuevo: lo leído bien no se toca.
-    if v.estado <> 'revisar' or v_ver <= v.parser_version then
-      v_res := 'duplicado';
-    elsif r.lote is not null and exists (select 1 from public.datafono_liquidaciones x where x.lote = r.lote and x.id <> v.id) then
-      delete from public.datafono_liquidaciones where id = v.id;
-      insert into public.datafono_versiones (lote, pdf_sha256, pdf_path, recibido_en) values (r.lote, v_sha, v.pdf_path, v.recibido_en);
-      v_res := 'version'; v.id := null;
-    else
-      update public.datafono_liquidaciones l set
-        lote = r.lote, location_id = r.location_id, terminal = r.terminal, batch = r.batch, moneda = r.moneda, corte_en = r.corte_en,
-        fecha_cierre = r.fecha_cierre, fecha_deposito = r.fecha_deposito, cuenta_ult4 = r.cuenta_ult4, remisiones = r.remisiones,
-        monto = r.monto, vouchers = r.vouchers, comision = r.comision, ret_iva = r.ret_iva, ret_isr = r.ret_isr, neto = r.neto,
-        estado = r.estado, motivo = r.motivo, parser_version = v_ver, leido_en = now()
-      where l.id = v.id;
-      v_res := 'releida';
-    end if;
-  elsif exists (select 1 from public.datafono_versiones x where x.pdf_sha256 = v_sha) then
+  if v.id is not null and (v.estado <> 'revisar' or v_ver <= v.parser_version) then
+    -- Mismo PDF: solo se relee lo que quedó sin leer, y con un lector más nuevo. Lo leído bien no se toca.
     v_res := 'duplicado';
   else
-    insert into public.datafono_liquidaciones (lote, location_id, terminal, batch, moneda, corte_en, fecha_cierre, fecha_deposito,
-      cuenta_ult4, remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, pdf_path, pdf_sha256, estado, motivo, parser_version, fuente)
-    values (r.lote, r.location_id, r.terminal, r.batch, r.moneda, r.corte_en, r.fecha_cierre, r.fecha_deposito,
-      r.cuenta_ult4, r.remisiones, r.monto, r.vouchers, r.comision, r.ret_iva, r.ret_isr, r.neto, p ->> 'pdf_path', v_sha, r.estado, r.motivo, v_ver, v_fuente)
-    on conflict do nothing
-    returning id into v.id;
-    if v.id is not null then
-      v_res := case r.estado when 'ok' then 'nuevo' when 'terminal_desconocido' then 'sin_local' else 'revisar' end;
-    elsif exists (select 1 from public.datafono_liquidaciones x where x.pdf_sha256 = v_sha) then
-      v_res := 'duplicado';                    -- el mismo PDF entró a la vez por otro pedido
+    select * into o from public.datafono_liquidaciones x where x.lote = r.lote and x.id is distinct from v.id for update;
+    if o.id is not null then
+      delete from public.datafono_liquidaciones where id = v.id;      -- estaba sin leer y sin lote: ahora se sabe de cuál es
+      if o.estado = 'revisar' and v_estado = 'ok' then
+        delete from public.datafono_versiones where pdf_sha256 = v_sha;
+        insert into public.datafono_versiones (lote, pdf_sha256, pdf_path, recibido_en, parser_version, resuelta_en, resolucion)
+        values (o.lote, o.pdf_sha256, o.pdf_path, o.recibido_en, o.parser_version, now(), 'estaba sin leer (' || o.motivo || '); la reemplazó una leída bien');
+        v := o; v_res := 'reemplaza';
+      else
+        insert into public.datafono_versiones as x (lote, pdf_sha256, pdf_path, recibido_en, parser_version)
+        values (r.lote, v_sha, p ->> 'pdf_path', coalesce(v.recibido_en, now()), v_ver)
+        on conflict (pdf_sha256) do update set parser_version = greatest(x.parser_version, excluded.parser_version)
+        returning xmax = 0 into v_nueva;
+        v.id := null; v_res := case when v_nueva then 'version' else 'duplicado' end;
+      end if;
+    elsif v.id is not null then
+      v_res := 'releida';
     else
-      insert into public.datafono_versiones (lote, pdf_sha256, pdf_path) values (r.lote, v_sha, p ->> 'pdf_path') on conflict do nothing;
-      get diagnostics v_n = row_count;
-      v_res := case when v_n = 1 then 'version' else 'duplicado' end;
+      -- una versión que esta vez no dio su lote: no se guarda dos veces
+      update public.datafono_versiones x set parser_version = greatest(x.parser_version, v_ver) where x.pdf_sha256 = v_sha;
+      if found then v_res := 'duplicado'; end if;
+    end if;
+    if v_res is null then
+      insert into public.datafono_liquidaciones (lote, location_id, terminal, batch, moneda, corte_en, fecha_cierre, fecha_deposito,
+        cuenta_ult4, remisiones, monto, vouchers, comision, ret_iva, ret_isr, neto, pdf_path, pdf_sha256, estado, motivo, parser_version, fuente)
+      values (r.lote, r.location_id, r.terminal, r.batch, r.moneda, r.corte_en, r.fecha_cierre, r.fecha_deposito,
+        r.cuenta_ult4, r.remisiones, r.monto, r.vouchers, r.comision, r.ret_iva, r.ret_isr, r.neto, p ->> 'pdf_path', v_sha, r.estado, r.motivo, v_ver, v_fuente)
+      on conflict (pdf_sha256) do nothing      -- el mismo PDF por dos pedidos a la vez (el lote ya lo cuida el candado)
+      returning id into v.id;
+      v_res := case when v.id is null then 'duplicado' when r.estado = 'ok' then 'nuevo' when r.estado = 'terminal_desconocido' then 'sin_local' else 'revisar' end;
     end if;
   end if;
 
-  if v_res in ('nuevo', 'sin_local') or (v_res = 'releida' and v_estado = 'ok') then
+  if v_res in ('releida', 'reemplaza') then
+    update public.datafono_liquidaciones l set
+      lote = r.lote, location_id = r.location_id, terminal = r.terminal, batch = r.batch, moneda = r.moneda, corte_en = r.corte_en,
+      fecha_cierre = r.fecha_cierre, fecha_deposito = r.fecha_deposito, cuenta_ult4 = r.cuenta_ult4, remisiones = r.remisiones,
+      monto = r.monto, vouchers = r.vouchers, comision = r.comision, ret_iva = r.ret_iva, ret_isr = r.ret_isr, neto = r.neto,
+      pdf_path = p ->> 'pdf_path', pdf_sha256 = v_sha, fuente = v_fuente, recibido_en = case v_res when 'reemplaza' then now() else l.recibido_en end,
+      estado = r.estado, motivo = r.motivo, parser_version = v_ver, leido_en = now(),
+      vista_en = case r.estado when 'revisar' then l.vista_en end, vista_por = case r.estado when 'revisar' then l.vista_por end,
+      vista_motivo = case r.estado when 'revisar' then l.vista_motivo end
+    where l.id = v.id;
+  elsif v_res = 'duplicado' and v.estado = 'revisar' then
+    update public.datafono_liquidaciones set leido_en = now() where id = v.id;   -- al final de la cola para releer
+  end if;
+
+  if v_estado = 'ok' and v_res in ('nuevo', 'sin_local', 'releida', 'reemplaza') then
     insert into public.datafono_liquidacion_lineas (liquidacion_id, n, detalle, monto, vouchers, comision, ret_iva, ret_isr, neto)
     select v.id, (l ->> 'n')::integer, l ->> 'detalle', (l ->> 'monto')::numeric, (l ->> 'vouchers')::integer, (l ->> 'comision')::numeric,
            (l ->> 'ret_iva')::numeric, (l ->> 'ret_isr')::numeric, (l ->> 'neto')::numeric
@@ -293,7 +321,7 @@ begin
 
   insert into public.datafono_ingesta_bitacora (fuente, envio, resultado, pdf_sha256, motivo)
   values (v_fuente, p ->> 'envio', v_res, v_sha,
-          case v_res when 'version' then 'mismo lote con otro PDF: queda el primero' when 'duplicado' then null else r.motivo end);
+          case v_res when 'version' then 'mismo lote con otro PDF: queda el guardado' when 'reemplaza' then 'reemplaza a la del mismo lote que estaba sin leer' when 'duplicado' then null else r.motivo end);
   return jsonb_strip_nulls(jsonb_build_object('resultado', v_res, 'id', v.id));
 end $$;
 
@@ -310,12 +338,18 @@ returns void language sql volatile security definer set search_path = public, pg
   on conflict (fuente) do update set ultimo_en = now()
 $$;
 
--- Lo que quedó sin leer con un lector más viejo que p_version: la Edge lo relee desde el bucket.
+-- Lo que quedó sin leer con un lector más viejo que p_version (o que no se llegó a abrir): la Edge lo relee desde el bucket.
+-- Devuelve [ruta, …].
+-- Entran también las versiones pendientes de un lote que sigue sin leer. Primero lo que hace más que no se intenta.
 create function public.datafono_por_releer(p_version integer, p_max integer)
-returns table (pdf_path text) language sql stable security definer set search_path = public, pg_temp as $$
-  select l.pdf_path from public.datafono_liquidaciones l
-   where l.estado = 'revisar' and l.parser_version < p_version
-   order by l.recibido_en, l.id limit greatest(1, least(coalesce(p_max, 10), 20))
+returns jsonb language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(z.pdf_path order by z.cuando, z.pdf_path), '[]') from (select q.pdf_path, q.cuando from (
+    select l.pdf_path, l.leido_en as cuando from public.datafono_liquidaciones l
+     where l.estado = 'revisar' and l.parser_version < p_version
+    union all
+    select x.pdf_path, x.recibido_en from public.datafono_versiones x join public.datafono_liquidaciones l on l.lote = x.lote and l.estado = 'revisar'
+     where x.resuelta_en is null and x.parser_version < p_version) q
+   order by q.cuando, q.pdf_path limit greatest(1, least(coalesce(p_max, 10), 20))) z
 $$;
 
 -- ── 6. Alta y baja de un datáfono (owner) ──
@@ -358,6 +392,24 @@ begin
   return jsonb_build_object('terminal', p_terminal, 'pasaron', v_n);
 end $$;
 
+-- «Sin leer» que una persona ya miró (no era una liquidación, o se anotó aparte). Con motivo; vacío = deshacer. NO la hace sumar:
+-- sigue «revisar» y sin montos, y si después se lee bien, cuenta y la marca se va.
+create function public.datafono_sin_leer_vista(p_id uuid, p_motivo text)
+returns void language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare v_motivo text := nullif(btrim(coalesce(p_motivo, '')), '');
+begin
+  if ((select public.get_my_role())::text in ('owner', 'contador')) is not true then
+    raise exception 'Solo owner y contador' using errcode = '42501';
+  end if;
+  if length(v_motivo) not between 3 and 200 then
+    raise exception 'Escribí el motivo (de 3 a 200 letras)' using errcode = '22023';
+  end if;
+  update public.datafono_liquidaciones set vista_motivo = v_motivo, vista_en = case when v_motivo is not null then now() end,
+         vista_por = case when v_motivo is not null then auth.uid() end
+   where id = p_id and estado = 'revisar';
+  if not found then raise exception 'Esa liquidación ya no está sin leer' using errcode = 'P0001'; end if;
+end $$;
+
 -- ── 7. Pantalla de control (owner y contador; solo lectura, sin montos) ──
 -- «mes» es el de la fecha de depósito (D3); si no se pudo leer, el de llegada en hora de Costa Rica.
 create function public.datafono_control()
@@ -370,11 +422,15 @@ begin
     'latidos', coalesce((select jsonb_agg(jsonb_build_object('fuente', l.fuente, 'ultimo_en', l.ultimo_en) order by l.fuente)
                          from public.datafono_ingesta_latido l), '[]'),
     'ultima_liquidacion', (select max(l.recibido_en) from public.datafono_liquidaciones l),
-    'sin_leer_total', (select count(*) from public.datafono_liquidaciones l where l.estado = 'revisar'),
+    'sin_leer_total', (select count(*) from public.datafono_liquidaciones l where l.estado = 'revisar' and l.vista_en is null),
     'sin_leer', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'recibido_en', x.recibido_en, 'motivo', x.motivo,
                                     'terminal', x.terminal, 'fecha_deposito', x.fecha_deposito) order by x.recibido_en desc, x.id)
-                          from (select * from public.datafono_liquidaciones l where l.estado = 'revisar'
+                          from (select * from public.datafono_liquidaciones l where l.estado = 'revisar' and l.vista_en is null
                                 order by l.recibido_en desc, l.id limit 50) x), '[]'),
+    'vistas', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'recibido_en', x.recibido_en, 'terminal', x.terminal, 'vista_en', x.vista_en,
+                                  'vista_motivo', x.vista_motivo) order by x.vista_en desc, x.id)
+                        from (select * from public.datafono_liquidaciones l where l.vista_en is not null
+                              order by l.vista_en desc, l.id limit 20) x), '[]'),
     'sin_local', coalesce((select jsonb_agg(jsonb_build_object('terminal', x.terminal, 'lotes', x.n, 'desde', x.desde, 'hasta', x.hasta) order by x.terminal)
                            from (select l.terminal, count(*) as n, min(l.jornada) as desde, max(l.jornada) as hasta
                                    from public.datafono_liquidaciones l where l.estado = 'terminal_desconocido' group by l.terminal) x), '[]'),
@@ -384,9 +440,10 @@ begin
                                       'ultima_jornada', (select max(l.jornada) from public.datafono_liquidaciones l where l.terminal = t.terminal and l.estado = 'ok'))
                                       order by t.location_id, t.alias, t.terminal)
                             from public.datafono_terminales t), '[]'),
-    'meses', coalesce((select jsonb_agg(jsonb_build_object('mes', x.mes, 'leidas', x.leidas, 'sin_leer', x.sin_leer, 'sin_local', x.sin_local) order by x.mes desc)
+    'meses', coalesce((select jsonb_agg(jsonb_build_object('mes', x.mes, 'leidas', x.leidas, 'sin_leer', x.sin_leer, 'sin_local', x.sin_local, 'vistas', x.vistas) order by x.mes desc)
                        from (select to_char(coalesce(l.fecha_deposito, (l.recibido_en at time zone 'America/Costa_Rica')::date), 'YYYY-MM') as mes,
-                                    count(*) filter (where l.estado = 'ok') as leidas, count(*) filter (where l.estado = 'revisar') as sin_leer,
+                                    count(*) filter (where l.estado = 'ok') as leidas, count(*) filter (where l.estado = 'revisar' and l.vista_en is null) as sin_leer,
+                                    count(*) filter (where l.vista_en is not null) as vistas,
                                     count(*) filter (where l.estado = 'terminal_desconocido') as sin_local
                                from public.datafono_liquidaciones l group by 1 order by 1 desc limit 12) x), '[]'),
     'errores', coalesce((select jsonb_agg(jsonb_build_object('ts', x.ts, 'motivo', x.motivo) order by x.id desc)
@@ -397,9 +454,10 @@ end $$;
 -- ── 8. Quién ejecuta qué ──
 revoke all on function public._datafono_candado(text), public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer), public.datafono_terminal_guardar(text, text, text, boolean),
-  public.datafono_control() from public, anon, authenticated;
+  public.datafono_sin_leer_vista(uuid, text), public.datafono_control() from public, anon, authenticated;
 grant execute on function public.datafono_ingestar(jsonb), public.datafono_bitacora_error(text, text, text, text),
   public.datafono_latido(text), public.datafono_por_releer(integer, integer) to service_role;
-grant execute on function public.datafono_terminal_guardar(text, text, text, boolean), public.datafono_control() to authenticated;
+grant execute on function public.datafono_terminal_guardar(text, text, text, boolean), public.datafono_sin_leer_vista(uuid, text),
+  public.datafono_control() to authenticated;
 
 commit;

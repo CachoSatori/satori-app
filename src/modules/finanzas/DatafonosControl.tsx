@@ -4,7 +4,7 @@
  * No muestra montos: el resumen del mes es la fase 2 (docs/specs/SPEC-liquidaciones-datafono.md §9).
  */
 import { useCallback, useEffect, useState } from 'react'
-import { getControlDatafonos, guardarDatafono, type ControlDatafonos } from '../../shared/api/datafonos'
+import { getControlDatafonos, guardarDatafono, marcarVista, type ControlDatafonos } from '../../shared/api/datafonos'
 import { getLocalesCorreo } from '../../shared/api/locales'
 import { haceCuanto } from '../../shared/fe/resumenIngesta'
 import { dateCR, horaCR } from '../../shared/utils'
@@ -13,6 +13,7 @@ import { MESES } from './finanzasLogica'
 const cuando = (iso: string) => `${dateCR(iso)} ${horaCR(iso)}`
 const plural = (n: number, uno: string, muchos: string) => `${n} ${n === 1 ? uno : muchos}`
 const NOTA = { fontSize: '0.82rem', opacity: 0.7, margin: '0 0 0.75rem' }
+const RENGLON = { display: 'flex', gap: '0.4rem 1rem', flexWrap: 'wrap' as const, alignItems: 'center', margin: '0 0 0.9rem', fontSize: '0.82rem' }
 const ALERTA = { fontSize: '0.88rem', color: 'var(--c-laca)', fontWeight: 600, margin: '0 0 1rem' }
 
 function Alta({ terminal, locales, guardando, guardar }: {
@@ -29,6 +30,18 @@ function Alta({ terminal, locales, guardando, guardar }: {
         {locales.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
       </select>
       <button className="vt-range-btn" disabled={guardando || !alias.trim() || !local}>Cargar</button>
+    </form>
+  )
+}
+
+function DarPorVista({ guardando, guardar }: { guardando: boolean; guardar: (motivo: string) => void }) {
+  const [motivo, setMotivo] = useState<string | null>(null)
+  if (motivo === null) return <button className="vt-range-btn" onClick={() => setMotivo('')}>Dar por vista</button>
+  return (
+    <form style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }} onSubmit={e => { e.preventDefault(); guardar(motivo.trim()) }}>
+      <input className="date-filter" autoFocus aria-label="Motivo" placeholder="Motivo (no era una liquidación…)" maxLength={200} value={motivo} onChange={e => setMotivo(e.target.value)} />
+      <button className="vt-range-btn" disabled={guardando || motivo.trim().length < 3}>Guardar</button>
+      <button type="button" className="vt-range-btn" onClick={() => setMotivo(null)}>Cancelar</button>
     </form>
   )
 }
@@ -61,6 +74,13 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
     await cargar()
   }
 
+  const vista = async (id: string, motivo: string | null) => {
+    setOcupado(true); setAviso(null)
+    const r = await marcarVista(id, motivo)
+    setAviso(r.ok ? { ok: true, texto: motivo ? 'Dada por vista. Sigue sin sumar.' : 'Volvió a «Sin leer».' } : { ok: false, texto: r.error })
+    await cargar()
+  }
+
   if (error) return <div className="tips-error" role="alert"><span>{error}</span><button onClick={() => void cargar()}>Reintentar</button></div>
   if (!c) return <div style={{ padding: '2rem', textAlign: 'center', opacity: 0.5 }}>Cargando…</div>
 
@@ -89,7 +109,7 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
         <div className={`vt-kpi${c.sin_leer_total ? ' red' : ''}`} role="group" aria-label="Sin leer">
           <div className="vt-kpi-label">Sin leer</div>
           <div className="vt-kpi-val">{c.sin_leer_total}</div>
-          <div className="vt-kpi-sub">{c.sin_leer_total ? 'No suman en ningún total' : 'Todas se leyeron bien'}</div>
+          <div className="vt-kpi-sub">{c.sin_leer_total ? 'No suman en ningún total' : 'Nada por mirar'}</div>
         </div>
         <div className={`vt-kpi${lotesSinLocal ? ' red' : ''}`} role="group" aria-label="Sin local">
           <div className="vt-kpi-label">Sin local</div>
@@ -109,7 +129,7 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
         {c.sin_local.map(t => {
           const deBaja = c.terminales.find(x => x.terminal === t.terminal)
           return (
-            <div key={t.terminal} style={{ display: 'flex', gap: '0.5rem 1rem', flexWrap: 'wrap', alignItems: 'center', margin: '0 0 0.9rem', fontSize: '0.82rem' }}>
+            <div key={t.terminal} style={RENGLON}>
               <span><strong>{t.terminal}</strong> · {plural(t.lotes, 'lote', 'lotes')} · {t.desde === t.hasta ? t.desde : `${t.desde} a ${t.hasta}`}</span>
               {deBaja ? <span>«{deBaja.alias}» está de baja: {esOwner ? 'reactivalo abajo' : 'lo reactiva el dueño'}</span>
                 : esOwner ? <Alta terminal={t.terminal} locales={locales} guardando={ocupado} guardar={(l, a) => void guardar(t.terminal, l, a, true)} />
@@ -121,33 +141,46 @@ export default function DatafonosControl({ esOwner }: { esOwner: boolean }) {
 
       {c.sin_leer.length > 0 && <>
         <div className="vt-sl">Sin leer</div>
-        <div className="vt-tbl-wrap"><table className="vt-tbl">
-          <thead><tr><th>Llegó</th><th>Datáfono</th><th>Depósito</th><th>Motivo</th></tr></thead>
-          <tbody>{c.sin_leer.map(l => <tr key={l.id}><td>{cuando(l.recibido_en)}</td><td>{nombre(l.terminal)}</td><td>{l.fecha_deposito ?? '—'}</td><td>{l.motivo}</td></tr>)}</tbody>
-        </table></div>
+        <p style={NOTA}>Qué hacer: abrí ese correo del banco. Si es una liquidación, avisale al dueño para que se corrija la lectura: cuando se lea bien, cuenta sola. Si no lo es, dala por vista.</p>
+        {c.sin_leer.map(l => (
+          <div key={l.id} style={RENGLON}>
+            <span><strong>{cuando(l.recibido_en)}</strong> · {nombre(l.terminal)}{l.fecha_deposito ? ` · depósito ${l.fecha_deposito}` : ''} · {l.motivo}</span>
+            <DarPorVista guardando={ocupado} guardar={m => void vista(l.id, m)} />
+          </div>
+        ))}
         {c.sin_leer_total > c.sin_leer.length && <p style={NOTA}>Se ven las últimas {c.sin_leer.length} de {c.sin_leer_total}.</p>}
       </>}
 
       {c.versiones.length > 0 && <>
         <div className="vt-sl">El banco mandó otra versión</div>
-        <p style={NOTA}>Mismo lote con otro contenido. Cuenta la primera que llegó; comparalas en el correo.</p>
+        <p style={NOTA}>Mismo lote con otro contenido. Si la que está guardada se leyó bien, cuenta esa y no se cambia sola. Comparalas en el correo y avisale al dueño si la buena es la nueva.</p>
         <div className="vt-tbl-wrap"><table className="vt-tbl">
           <thead><tr><th>Llegó</th><th>Datáfono</th><th>Lote (final)</th></tr></thead>
           <tbody>{c.versiones.map(v => <tr key={v.id}><td>{cuando(v.recibido_en)}</td><td>{nombre(v.terminal)}</td><td>…{v.lote_fin}</td></tr>)}</tbody>
         </table></div>
       </>}
 
+      {c.vistas.length > 0 && <>
+        <div className="vt-sl">Dadas por vistas</div>
+        <p style={NOTA}>No suman. Por mes: {c.meses.filter(m => m.vistas > 0).map(m => `${MESES[Number(m.mes.slice(5)) - 1]} ${m.mes.slice(0, 4)}, ${m.vistas}`).join(' · ')}.</p>
+        {c.vistas.map(l => (
+          <div key={l.id} style={RENGLON}>
+            <span>{cuando(l.recibido_en)} · {nombre(l.terminal)} · {l.vista_motivo}</span>
+            <button className="vt-range-btn" disabled={ocupado} onClick={() => void vista(l.id, null)}>Deshacer</button>
+          </div>
+        ))}
+      </>}
+
       <div className="vt-sl">Datáfonos cargados</div>
       {c.terminales.length === 0 ? <p style={NOTA}>Ninguno todavía. Aparecen arriba cuando llega su primera liquidación.</p> : (
-        <div className="vt-tbl-wrap"><table className="vt-tbl">
-          <thead><tr><th>Nombre</th><th>Terminal</th><th>Local</th><th>Última jornada liquidada</th>{esOwner && <th></th>}</tr></thead>
-          <tbody>{c.terminales.map(t => (
-            <tr key={t.terminal} style={t.activo ? undefined : { opacity: 0.6 }}>
-              <td>{t.alias}{t.activo ? '' : ' (de baja)'}</td><td>{t.terminal}</td><td>{nombreLocal(t.location_id)}</td><td>{t.ultima_jornada ?? '—'}</td>
-              {esOwner && <td><button className="vt-range-btn" disabled={ocupado} onClick={() => void guardar(t.terminal, t.location_id, t.alias, !t.activo)}>{t.activo ? 'Dar de baja' : 'Reactivar'}</button></td>}
-            </tr>
-          ))}</tbody>
-        </table></div>
+        c.terminales.map(t => (
+          <div key={t.terminal} style={RENGLON}>
+            <span style={t.activo ? undefined : { opacity: 0.6 }}>
+              <strong>{t.alias}{t.activo ? '' : ' (de baja)'}</strong> · {t.terminal} · {nombreLocal(t.location_id)} · {t.ultima_jornada ? `última jornada liquidada: ${t.ultima_jornada}` : 'sin liquidaciones todavía'}
+            </span>
+            {esOwner && <button className="vt-range-btn" disabled={ocupado} onClick={() => void guardar(t.terminal, t.location_id, t.alias, !t.activo)}>{t.activo ? 'Dar de baja' : 'Reactivar'}</button>}
+          </div>
+        ))
       )}
 
       {c.errores.length > 0 && <>

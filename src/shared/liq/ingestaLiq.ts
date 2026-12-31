@@ -3,7 +3,8 @@
 //
 // Por PDF (la falla es POR ÍTEM):
 //   no es un PDF                    → bitácora «error»                                                  (422)
-//   no se puede abrir (clave, roto) → se guarda, queda «revisar»                                        (422: que alguien lo mire)
+//   no se puede abrir (clave, roto) → se guarda, queda «revisar» con lector 0                           (422: que alguien lo mire)
+//                                     (puede ser una falla pasajera: reenviarlo o reprocesarlo lo relee SIEMPRE)
 //   no pasa alguna comprobación     → se guarda, queda «revisar», no suma                               (200)
 //   leído bien                      → nuevo · sin_local · duplicado · version                           (200)
 //   la base lo rechaza (22xxx/23xxx)→ bitácora «error»                                                  (422)
@@ -26,6 +27,8 @@ export interface ResultadoPdf { i: number; resultado: string; motivo?: string }
 export interface RespuestaLiq { status: 200 | 422 | 500; cuerpo: { ok: boolean; resultados: ResultadoPdf[] } }
 
 const RELEER_POR_PEDIDO = 10
+/** Versión con la que queda un PDF que no se llegó a abrir: menor que cualquier lector, así nunca cuenta como ya leído. */
+const LECTOR_NO_ABRIO = 0
 
 export async function procesarSobreLiq(s: SobreLiq, deps: DepsLiq): Promise<RespuestaLiq> {
   const resultados: ResultadoPdf[] = []
@@ -40,17 +43,19 @@ export async function procesarSobreLiq(s: SobreLiq, deps: DepsLiq): Promise<Resp
   }
   const guardar = async (i: number, sha: string, ruta: string, bytes: Uint8Array) => {
     let liq: Liquidacion
+    let lector = VERSION_PARSER
     try {
       liq = parseLiquidacion(await deps.leerPdf(bytes))
     } catch {
       mirar = true
+      lector = LECTOR_NO_ABRIO
       liq = {
         estado: 'revisar', motivos: ['no se pudo abrir el PDF (con clave o dañado)'], lineas: [],
         cabecera: { lote: null, terminal: null, batch: null, moneda: null, corte_en: null, fecha_cierre: null, fecha_deposito: null, cuenta_ult4: null },
       }
     }
     const { data, error: e } = await deps.rpc('datafono_ingestar', {
-      p: { fuente: s.fuente, envio, parser_version: VERSION_PARSER, pdf_path: ruta, pdf_sha256: sha, ...liq },
+      p: { fuente: s.fuente, envio, parser_version: lector, pdf_path: ruta, pdf_sha256: sha, ...liq },
     })
     if (e) {
       if (esErrorDeDato(e)) await error(i, sha, `la base rechazó la liquidación (${e.code})`)
@@ -73,10 +78,10 @@ export async function procesarSobreLiq(s: SobreLiq, deps: DepsLiq): Promise<Resp
   } else if (s.tipo === 'reprocesar') {
     const { data, error: e } = await deps.rpc('datafono_por_releer', { p_version: VERSION_PARSER, p_max: RELEER_POR_PEDIDO })
     if (e) caida = true
-    for (const [i, { pdf_path }] of ((data ?? []) as { pdf_path: string }[]).entries()) {
+    for (const [i, ruta] of ((data ?? []) as string[]).entries()) {
       let bytes: Uint8Array
-      try { bytes = await deps.bajarPdf(pdf_path) } catch { caida = true; continue }
-      await guardar(i, pdf_path.replace(/\.pdf$/, ''), pdf_path, bytes)
+      try { bytes = await deps.bajarPdf(ruta) } catch { caida = true; continue }
+      await guardar(i, ruta.replace(/\.pdf$/, ''), ruta, bytes)
     }
   }
   const status = caida ? 500 : mirar ? 422 : 200

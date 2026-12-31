@@ -5,8 +5,8 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
-const api = vi.hoisted(() => ({ rol: 'owner', control: vi.fn(), guardar: vi.fn(), locales: vi.fn() }))
-vi.mock('../../shared/api/datafonos', () => ({ getControlDatafonos: api.control, guardarDatafono: api.guardar }))
+const api = vi.hoisted(() => ({ rol: 'owner', control: vi.fn(), guardar: vi.fn(), vista: vi.fn(), locales: vi.fn() }))
+vi.mock('../../shared/api/datafonos', () => ({ getControlDatafonos: api.control, guardarDatafono: api.guardar, marcarVista: api.vista }))
 vi.mock('../../shared/api/locales', () => ({ getLocalesCorreo: api.locales }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { role: api.rol } }) }))
 vi.mock('../../shared/api/finance', () => ({ getFinanceAccounts: async () => [], getFinanceBudget: async () => [], getFinanceActuals: async () => [], getLiveActuals: async () => [] }))
@@ -15,13 +15,13 @@ vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: async () => [] })
 vi.mock('../../shared/FacturaVerify', () => ({ default: () => null }))
 import FinanzasModule from './FinanzasModule'
 
-const VACIO = { latidos: [{ fuente: 'prueba', ultimo_en: '2027-09-29T17:50:00Z' }], ultima_liquidacion: '2027-09-29T15:00:00Z', sin_leer_total: 0, sin_leer: [], sin_local: [], versiones: [], terminales: [], meses: [], errores: [] }
+const VACIO = { latidos: [{ fuente: 'prueba', ultimo_en: '2027-09-29T17:50:00Z' }], ultima_liquidacion: '2027-09-29T15:00:00Z', sin_leer_total: 0, sin_leer: [], vistas: [], sin_local: [], versiones: [], terminales: [], meses: [], errores: [] }
 const LLENO = {
   ...VACIO, sin_leer_total: 1,
   sin_leer: [{ id: 'a', recibido_en: '2027-09-29T05:30:00Z', motivo: 'fila 1: el neto no cierra', terminal: '80000001', fecha_deposito: '2027-09-29' }],
   sin_local: [{ terminal: '80000002', lotes: 3, desde: '2027-09-27', hasta: '2027-09-28' }],
   terminales: [{ terminal: '80000001', location_id: 'l1', alias: 'Barra', activo: true, ultima_jornada: '2027-09-28' }],
-  meses: [{ mes: '2027-09', leidas: 9, sin_leer: 1, sin_local: 3 }, { mes: '2027-08', leidas: 90, sin_leer: 0, sin_local: 0 }],
+  meses: [{ mes: '2027-09', leidas: 9, sin_leer: 1, sin_local: 3, vistas: 0 }, { mes: '2027-08', leidas: 90, sin_leer: 0, sin_local: 0, vistas: 1 }],
 }
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-09-29T18:00:00Z') })
@@ -48,9 +48,8 @@ describe('Finanzas · Datáfonos', () => {
     expect(kpi('Sin leer').textContent).toContain('1No suman en ningún total')
     expect(screen.getByText('Sep 2027 está incompleto: 1 sin leer y 3 sin local.')).toBeTruthy()
     expect(screen.queryByText(/Ago 2027/)).toBeNull()
-    const fila = within(screen.getByText('fila 1: el neto no cierra').closest('tr')!)
-    expect(fila.getByText('2027-09-28 23:30')).toBeTruthy()   // hora de Costa Rica
-    expect(fila.getByText('Barra')).toBeTruthy()
+    expect(screen.getByText(/fila 1: el neto no cierra/).textContent).toBe('2027-09-28 23:30 · Barra · depósito 2027-09-29 · fila 1: el neto no cierra')   // hora de Costa Rica
+    expect(screen.getByText(/Qué hacer: abrí ese correo/)).toBeTruthy()
   })
   it('alta: pide nombre y local, guarda, dice cuántas pasaron y vuelve a leer', async () => {
     await abrir()
@@ -64,6 +63,22 @@ describe('Finanzas · Datáfonos', () => {
     expect(api.guardar).toHaveBeenCalledWith({ terminal: '80000002', local: 'l2', alias: 'Salón', activo: true })
     expect((await screen.findByRole('status')).textContent).toBe('«Salón» quedó cargado. 3 liquidaciones que esperaban ya cuentan.')
     expect(api.control).toHaveBeenCalledTimes(2)
+  })
+  it('dar por vista: pide motivo, lo manda y se puede deshacer', async () => {
+    api.rol = 'contador'
+    api.vista.mockResolvedValue({ ok: true, valor: true })
+    await abrir()
+    await userEvent.click(screen.getByRole('button', { name: 'Dar por vista' }))
+    const guardar = screen.getByRole('button', { name: 'Guardar' }) as HTMLButtonElement
+    expect(guardar.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Motivo'), 'no era una liquidación')
+    api.control.mockResolvedValue({ ok: true, valor: { ...LLENO, sin_leer_total: 0, sin_leer: [], vistas: [{ id: 'a', recibido_en: '2027-09-29T05:30:00Z', terminal: null, vista_en: '2027-09-29T18:00:00Z', vista_motivo: 'no era una liquidación' }] } })
+    await userEvent.click(guardar)
+    expect(api.vista).toHaveBeenLastCalledWith('a', 'no era una liquidación')
+    expect(await screen.findByText(/No suman\. Por mes: Ago 2027, 1\./)).toBeTruthy()
+    expect(kpi('Sin leer').className).not.toContain('red')
+    await userEvent.click(screen.getByRole('button', { name: 'Deshacer' }))
+    expect(api.vista).toHaveBeenLastCalledWith('a', null)
   })
   it('si la base lo rechaza, se dice', async () => {
     api.guardar.mockResolvedValue({ ok: false, error: 'Ese datáfono ya está cargado en otro local' })

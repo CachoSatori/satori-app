@@ -882,13 +882,12 @@ export default function CashTurno({
   }
 
   // ── La caja de hoy abierta y ayer sin caja (ronda 2 del #730) ──
-  // «Vacía» = nada en la base, nada sin enviar en este aparato y ningún borrador en pantalla. Se vuelve a mirar justo
-  // antes de descartar (la base se lee de nuevo: otro aparato pudo cargar algo).
+  // «Vacía» = nada en la base, nada sin enviar en este aparato y ningún borrador en pantalla. Solo informa: la app no
+  // ofrece descartarla (ronda 3), porque entre mirar y borrar puede entrar un pago de otro aparato.
   const ayerSinCaja = !!openSession && openSession.session_date === reloj.hoy && !pendienteCargando && dias.preguntar
   const conMovimientos = sessionMovementsBase.length > 0 || pagos.length > 0 || ingresos.length > 0
   const [revision, setRevision] = useState<{ sid: string; vuelta: number; estado: EstadoCajaHoy } | null>(null)
   const [vueltaRevision, setVueltaRevision] = useState(0)
-  const [descartandoHoy, setDescartandoHoy] = useState(false)
   useEffect(() => {
     if (!ayerSinCaja || !sessionId || conMovimientos) return
     let vivo = true
@@ -898,23 +897,6 @@ export default function CashTurno({
   }, [ayerSinCaja, sessionId, conMovimientos, vueltaRevision])
   const estadoCajaHoy: EstadoCajaHoy = conMovimientos ? 'con_movimientos'
     : revision && revision.sid === sessionId && revision.vuelta === vueltaRevision ? revision.estado : 'revisando'
-  const descartarHoyVacia = async () => {
-    if (!openSession || descartandoHoy) return
-    if (!window.confirm(`¿Descartar la Caja Diaria de hoy, ${fechaCorta(openSession.session_date)}, que está vacía?\nDespués elegí «La del ${diaConNombre(reloj.ayer)}». Si otra persona cargó algo en otro aparato sin señal, no sigas.`)) return
-    const auth = await requireManager()
-    if (!auth.ok) return
-    setDescartandoHoy(true)
-    try {
-      if (!(await cajaEstaVacia(openSession.id))) {
-        setVueltaRevision(v => v + 1)
-        onError('La caja de hoy ya tiene movimientos: no se descartó. Avisale a la gerencia.')
-        return
-      }
-      await discardCashSession(openSession.id, auth.managerEmail, auth.managerPassword)
-      onSessionClose()
-    } catch (e) { onError(e instanceof Error ? e.message : 'Error al descartar') }
-    finally { setDescartandoHoy(false) }
-  }
 
   // ── Check de proveedores (mediodía) — registra el visto, NO cierra la caja ──
   const [checking, setChecking] = useState(false)
@@ -1151,8 +1133,7 @@ export default function CashTurno({
       </div>
 
       {ayerSinCaja && (
-        <AvisoAyerSinCaja ayer={reloj.ayer} estado={estadoCajaHoy} ocupado={descartandoHoy}
-          onDescartar={() => { void descartarHoyVacia() }} onRevisar={() => setVueltaRevision(v => v + 1)} />
+        <AvisoAyerSinCaja ayer={reloj.ayer} estado={estadoCajaHoy} onRevisar={() => setVueltaRevision(v => v + 1)} />
       )}
 
       {openSession.session_date !== reloj.hoy && (

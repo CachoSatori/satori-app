@@ -1,4 +1,4 @@
-// ¿La Caja Diaria abierta está vacía de verdad? (ronda 2 del #730) Se mira antes de ofrecer descartarla: la base y lo que
+// ¿La Caja Diaria abierta está vacía de verdad? (ronda 2 del #730) Solo para el aviso, nunca para borrar: la base y lo que
 // este aparato tiene sin enviar, en la cola y en rechazadas. Lo sin enviar de OTRO aparato no se puede ver desde acá.
 import { pendingOps, rejectedOps } from '../../shared/offline/outbox'
 import { puertoApertura } from '../../shared/api/cajaApertura'

@@ -27,6 +27,7 @@ import {
 } from './productosV2'
 import { rotuloCategoria } from './catalogoAjustes'
 import MixPorPersonaBloque from './MixPorPersonaBloque'
+import TastingBloque from './TastingBloque'
 
 const colones = (cts: number) => fi(Math.round(cts / 100))
 const pct = (x: number) => `${(x * 100).toFixed(1).replace('.', ',')} %`
@@ -268,6 +269,8 @@ function Contenido({ l, periodo, bases, canal, local, veIngenieria }: {
 
       {/* A-001: cuánto pide cada mesa (solo salón, cualquiera sea el canal elegido arriba). */}
       <MixPorPersonaBloque local={local} periodo={periodo} bases={bases} />
+      {/* Mig 352: las mesas con tasting quedan afuera del mix y se muestran aparte (nada, si no hubo). */}
+      <TastingBloque local={local} desde={periodo.desde} hasta={periodo.hasta} />
 
       <div className="vt-sl" role="heading" aria-level={3}>Suben y bajan</div>
       {!sube || !base0 ? (

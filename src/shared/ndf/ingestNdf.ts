@@ -24,6 +24,7 @@ import {
   type TicketMapeado,
   type Turno,
 } from './mapTicket.ts'
+import { paxAbiertaConTasting, paxConTasting, tastingDeLineas, tastingDeProductos } from './tastingNdf.ts'
 
 // ── Vocabulario aceptado ───────────────────────────────────────────────────────
 
@@ -451,6 +452,13 @@ export function normalizarTicket(local: string, t: unknown): Resultado<TicketNor
     if (fila !== null) lineas.push(fila)
   }
 
+  // Tasting de Año Nuevo: personas = el mayor entre el artículo PAX y las unidades de tasting (`tastingNdf.ts`). Una
+  // factura anulada queda como vino.
+  const personas = paxConTasting(
+    { pax: entero(x.pax), pax_articulo: entero(x.pax_articulo), pax_nativo: entero(x.pax_nativo), pax_alerta },
+    estado === 'X' ? 0 : tastingDeLineas(local, fecha_registra, lineas),
+  )
+
   const m = (x.medios ?? {}) as Record<string, unknown>
   const efectivo_crc     = num(m.efectivo)
   const tarjeta_crc      = num(m.tarjeta)
@@ -512,10 +520,10 @@ export function normalizarTicket(local: string, t: unknown): Resultado<TicketNor
         regalia_crc:       num(x.regalia),
         // Fuera del CHECK de la 063 → null en vez de tumbar el INSERT del lote entero.
         clase_ingreso:     enUnion<ClaseIngreso>(x.clase_ingreso, CLASE_OK),
-        pax_nativo:       entero(x.pax_nativo),
-        pax_articulo:     entero(x.pax_articulo),
-        pax:              entero(x.pax),
-        pax_alerta,
+        pax_nativo:       personas.pax_nativo,
+        pax_articulo:     personas.pax_articulo,
+        pax:              personas.pax,
+        pax_alerta:       personas.pax_alerta,
         total_crc:        recalculado,
         total_fuente:     texto(x.total_fuente) ?? 'provisorio',
         // Ítem 11 (mig 081). Nunca tumban el ticket: lo que no tiene la forma esperada va null.
@@ -543,6 +551,20 @@ export function normalizarOpen(local: string, o: unknown, ahora: string): Result
   const upd = instanteOpcional(x.updated_at)
   if (!upd.ok) return { ok: false, error: `mesa ${claveMesa}: updated_at sin zona horaria explícita` }
 
+  // Informativo (mig 065). Fail-closed: cualquier entrada malformada tira el array ENTERO
+  // a null, no se guarda una lista a medias que se leería como «la mesa solo tiene esto».
+  const detalle_productos = productosComandados(x.detalle_productos)
+  const pedido_abierto_en = instanteOpcionalONull(x.pedido_abierto_en)
+  // Tasting de Año Nuevo: la misma regla que en la factura, por nombre exacto (acá no viene el código).
+  const personas = paxAbiertaConTasting(
+    {
+      pax:        x.pax === null || x.pax === undefined ? null : entero(x.pax),
+      pax_pedido: enteroNoNegativo(x.pax_pedido),
+      pax_alerta: enUnion<PaxAlerta>(x.pax_alerta, PAX_ALERTA_OK),
+    },
+    tastingDeProductos(local, pedido_abierto_en ?? upd.valor ?? ahora, detalle_productos),
+  )
+
   return {
     ok: true,
     valor: {
@@ -553,20 +575,18 @@ export function normalizarOpen(local: string, o: unknown, ahora: string): Result
       mesa:           texto(x.mesa),
       salonero_login: texto(x.salonero_login),
       canal:          enUnion<Canal>(x.canal, CANAL_OK),
-      pax:            x.pax === null || x.pax === undefined ? null : entero(x.pax),
-      pax_alerta:     enUnion<PaxAlerta>(x.pax_alerta, PAX_ALERTA_OK),
+      pax:            personas.pax,
+      pax_alerta:     personas.pax_alerta,
       // El snapshot SIEMPRE queda fechado: si el agente no lo dice, vale el momento del lote.
       updated_at:     upd.valor ?? ahora,
       // Provisionales (Frente C). Número ≥ 0 o null. NUNCA 0 por defecto: ausente o ilegible
       // es «no sé» (null), y solo un 0 mandado a propósito es un cero real.
       monto_estimado_crc: montoNoNegativo(x.monto_estimado_crc),
-      pax_pedido:         enteroNoNegativo(x.pax_pedido),
+      pax_pedido:         personas.pax_pedido,
       items_valor:        enteroNoNegativo(x.items_valor),
-      // Informativo (mig 065). Fail-closed: cualquier entrada malformada tira el array ENTERO
-      // a null, no se guarda una lista a medias que se leería como «la mesa solo tiene esto».
-      detalle_productos:  productosComandados(x.detalle_productos),
+      detalle_productos,
       // Ítem 11 (mig 081). Sin zona o ilegible → null (no tumba la mesa).
-      pedido_abierto_en:  instanteOpcionalONull(x.pedido_abierto_en),
+      pedido_abierto_en,
       area:               textoCorto(x.area, 20),
     },
   }

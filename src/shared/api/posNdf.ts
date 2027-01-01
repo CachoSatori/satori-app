@@ -572,6 +572,8 @@ export interface VentaProductoRpc {
   categoria:     string
   /** Unidades de líneas en ₡0 (pasos de un menú cerrado, invitaciones). Están incluidas en `unidades`. */
   unidadesCero:  number
+  /** Mig 352: solo en un código que el PoS reutilizó, la jornada desde la que es ESTE producto (una fila por vigencia). */
+  vigencia?:     string
 }
 
 /** Una fila de `meses`: (mes, familia, canal, categoría). */
@@ -662,10 +664,12 @@ export function parsearVentasProductos(json: unknown): VentasProductosRpc {
   if (!o || typeof o !== 'object') throw new Error(`${fn}: respuesta con forma inesperada`)
   const sl = (o.sin_lineas ?? {}) as Record<string, unknown>
   return {
-    productos: tuplas(o.productos, 'productos', fn).map(([codigo, nombre, familia, canal, unidades, monto, facturas, categoria, cero]) => ({
+    productos: tuplas(o.productos, 'productos', fn).map(([codigo, nombre, familia, canal, unidades, monto, facturas, categoria, cero, vigencia]) => ({
       codigo: textoONull(codigo), nombre: textoONull(nombre), familia: numeroONull(familia), canal: String(canal ?? ''),
       unidades: numero(unidades), montoCts: numero(monto), facturas: numero(facturas), categoria: String(categoria ?? 'otros'),
       unidadesCero: numero(cero),
+      // 352: al final y solo en un código reutilizado.
+      ...(vigencia === undefined || vigencia === null ? {} : { vigencia: String(vigencia) }),
     })),
     meses: tuplas(o.meses, 'meses', fn).map(([mes, familia, canal, unidades, monto, categoria]) => ({
       mes: String(mes), familia: numeroONull(familia), canal: String(canal ?? ''), unidades: numero(unidades),

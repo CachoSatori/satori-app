@@ -36,8 +36,9 @@ const ordenCategoria = (c: string): number => {
   const i = (CATEGORIAS as readonly string[]).indexOf(c)
   return i === -1 ? (CATEGORIAS as readonly string[]).indexOf('otros') : i
 }
-const claveProducto = (f: Pick<VentaProductoRpc, 'codigo' | 'nombre'>): string =>
-  f.codigo !== null ? `c:${f.codigo}` : `n:${(f.nombre ?? '').toUpperCase()}`
+// 352: un código reutilizado es otro producto en cada vigencia, con el nombre con que se vendió (no el del catálogo de hoy).
+const claveProducto = (f: Pick<VentaProductoRpc, 'codigo' | 'nombre' | 'vigencia'>): string =>
+  f.codigo !== null ? `c:${f.codigo}${f.vigencia ? `@${f.vigencia}` : ''}` : `n:${(f.nombre ?? '').toUpperCase()}`
 
 /** Las filas del canal elegido (`todos` = todas). */
 export function filasDelCanal(rpc: Pick<VentasProductosRpc, 'productos'>, canal: CanalProductos): VentaProductoRpc[] {
@@ -107,7 +108,7 @@ export function productosDelPeriodo(rpc: VentasProductosRpc, canal: CanalProduct
     let p = acc.get(k)
     if (!p) {
       p = {
-        clave: claveProducto(f), codigo: f.codigo, nombre: c?.nombre ?? f.nombre ?? f.codigo ?? '',
+        clave: claveProducto(f), codigo: f.codigo, nombre: (f.vigencia ? f.nombre : null) ?? c?.nombre ?? f.nombre ?? f.codigo ?? '',
         familia: c ? c.familia : f.familia, categoria: f.categoria,
         unidades: 0, unidadesCero: 0, unidadesVendidas: 0, rinde: c?.rinde ?? 1, montoCts: 0, precioItemCts: null,
       }

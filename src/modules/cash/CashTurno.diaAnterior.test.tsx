@@ -10,7 +10,7 @@ import type { CashCierreDia, CashMovement, CashSession } from '../../shared/type
 
 const api = vi.hoisted(() => ({
   abrir: vi.fn(async (_l: string, m: { session_date: string }) => ({ id: 's-new', ...m })),
-  previo: vi.fn(async (f: string, _l?: string): Promise<Record<string, unknown> | null> =>
+  previo: vi.fn(async (...[f]: [fecha: string, local?: string]): Promise<Record<string, unknown> | null> =>
     f === '2026-12-31' ? { session_date: '2026-12-30', sep_diaria_crc: 70000, sep_diaria_usd: 3 } : { session_date: '2026-12-30', sep_diaria_crc: 71000, sep_diaria_usd: 4 }),
   propinas: vi.fn(async (): Promise<unknown[]> => []),
 }))

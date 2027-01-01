@@ -20,6 +20,8 @@ import { diasApertura } from './diaApertura'
 import { fechaCorta, LOCAL_CAJA } from './fechaPendiente'
 import { relojCaja, diaConNombre } from '../../shared/utils/jornada'
 import PreguntaDiaApertura from './PreguntaDiaApertura'
+import AvisoAyerSinCaja, { type EstadoCajaHoy } from './AvisoAyerSinCaja'
+import { cajaEstaVacia } from './cajaVacia'
 import { fi, fd, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { useDeletionNote } from './deletionNote'
@@ -132,8 +134,10 @@ export default function CashTurno({
   const [view, setView] = useState<ViewState>(openSession ? 'turno' : 'apertura')
   // (28-nov) Apertura con un día anterior sin cerrar (incidente 27/28-nov: a la 01:10 se abrió la caja del 28 con el
   // 27 sin cerrar): aviso antes de abrir. Si el día que falta es ayer y no tiene caja, ofrece abrir la de ayer.
-  const [avisoApertura, setAvisoApertura] = useState(false)
-  const aperturaConfirmada = useRef(false)
+  // Dos avisos distintos, cada uno con su confirmación: 'ayer' (quedó sin caja y se eligió la de hoy) y 'viejo' (un día
+  // anterior sin cerrar). Confirmar uno no da por confirmado el otro.
+  const [avisoApertura, setAvisoApertura] = useState<'ayer' | 'viejo' | null>(null)
+  const confirmados = useRef(new Set<'ayer' | 'viejo'>())
   // «Cerrar el turno ahora» (desde el Cierre del día): llevar la vista a la sección de cierre del turno. Solo navegación.
   useEffect(() => {
     if (!irAlCierre) return
@@ -217,7 +221,7 @@ export default function CashTurno({
   // Elegir el día (o volver a la pregunta con null) arranca la apertura de cero: el fondo y su aviso son de ESA fecha.
   const elegirDia = useCallback((fecha: string | null) => {
     apProvCRCTocado.current = false; apUSDTocado.current = false
-    aperturaConfirmada.current = false
+    confirmados.current.clear()
     setApProvCRC(0); setApUSD(0); setApProvCRCMalo(false); setApUSDMalo(false)
     setCarryFrom(null); setCarrySugerido(null); setFondoLeido(null)
     setDiaElegido(fecha)
@@ -877,6 +881,41 @@ export default function CashTurno({
     catch (e) { onError(e instanceof Error ? e.message : 'Error al descartar') }
   }
 
+  // ── La caja de hoy abierta y ayer sin caja (ronda 2 del #730) ──
+  // «Vacía» = nada en la base, nada sin enviar en este aparato y ningún borrador en pantalla. Se vuelve a mirar justo
+  // antes de descartar (la base se lee de nuevo: otro aparato pudo cargar algo).
+  const ayerSinCaja = !!openSession && openSession.session_date === reloj.hoy && !pendienteCargando && dias.preguntar
+  const conMovimientos = sessionMovementsBase.length > 0 || pagos.length > 0 || ingresos.length > 0
+  const [revision, setRevision] = useState<{ sid: string; vuelta: number; estado: EstadoCajaHoy } | null>(null)
+  const [vueltaRevision, setVueltaRevision] = useState(0)
+  const [descartandoHoy, setDescartandoHoy] = useState(false)
+  useEffect(() => {
+    if (!ayerSinCaja || !sessionId || conMovimientos) return
+    let vivo = true
+    const poner = (estado: EstadoCajaHoy) => { if (vivo) setRevision({ sid: sessionId, vuelta: vueltaRevision, estado }) }
+    cajaEstaVacia(sessionId).then(v => poner(v ? 'vacia' : 'con_movimientos'), () => poner('sin_saber'))
+    return () => { vivo = false }
+  }, [ayerSinCaja, sessionId, conMovimientos, vueltaRevision])
+  const estadoCajaHoy: EstadoCajaHoy = conMovimientos ? 'con_movimientos'
+    : revision && revision.sid === sessionId && revision.vuelta === vueltaRevision ? revision.estado : 'revisando'
+  const descartarHoyVacia = async () => {
+    if (!openSession || descartandoHoy) return
+    if (!window.confirm(`¿Descartar la Caja Diaria de hoy, ${fechaCorta(openSession.session_date)}, que está vacía?\nDespués elegí «La del ${diaConNombre(reloj.ayer)}». Si otra persona cargó algo en otro aparato sin señal, no sigas.`)) return
+    const auth = await requireManager()
+    if (!auth.ok) return
+    setDescartandoHoy(true)
+    try {
+      if (!(await cajaEstaVacia(openSession.id))) {
+        setVueltaRevision(v => v + 1)
+        onError('La caja de hoy ya tiene movimientos: no se descartó. Avisale a la gerencia.')
+        return
+      }
+      await discardCashSession(openSession.id, auth.managerEmail, auth.managerPassword)
+      onSessionClose()
+    } catch (e) { onError(e instanceof Error ? e.message : 'Error al descartar') }
+    finally { setDescartandoHoy(false) }
+  }
+
   // ── Check de proveedores (mediodía) — registra el visto, NO cierra la caja ──
   const [checking, setChecking] = useState(false)
   const handleMiddayCheck = async () => {
@@ -969,8 +1008,15 @@ export default function CashTurno({
   // ── APERTURA VIEW ─────────────────────────────────────
   // ────────────────────────────────────────────────────────
   if (!openSession) {
-    // El día que falta cerrar es ayer y ni siquiera tiene caja: mandar al Cierre del día no sirve (la exige cerrada).
-    const pendienteSinCaja = dias.preguntar && diaPendiente === reloj.ayer
+    // Falta la caja de ayer: mandar al Cierre del día no sirve (la exige cerrada); el aviso ofrece abrir la de ayer.
+    const confirmarApertura = () => {
+      const hoySinAyer = dias.preguntar && apFecha === reloj.hoy
+      if (hoySinAyer && !confirmados.current.has('ayer')) { setAvisoApertura('ayer'); return }
+      const viejo = !!diaPendiente && !!apFecha && diaPendiente < apFecha && !(hoySinAyer && diaPendiente === reloj.ayer)
+      if (viejo && !confirmados.current.has('viejo')) { setAvisoApertura('viejo'); return }
+      setAvisoApertura(null)
+      void handleApertura()
+    }
     return (
       <div className="cd-wrap">
         <div className="cd-apertura-header">
@@ -1056,10 +1102,7 @@ export default function CashTurno({
 
               <button
                 className="cd-btn-green"
-                onClick={() => {
-                  if (diaPendiente && apFecha && diaPendiente < apFecha && !aperturaConfirmada.current) { setAvisoApertura(true); return }
-                  void handleApertura()
-                }}
+                onClick={confirmarApertura}
                 disabled={saving || !apCajero || fondoLeido !== apFecha}
               >
                 {saving ? 'Abriendo…' : fondoLeido !== apFecha ? 'Cargando…' : `✓ CONFIRMAR APERTURA DEL ${fechaCorta(apFecha).toUpperCase()}`}
@@ -1067,10 +1110,16 @@ export default function CashTurno({
             </>
           )}
         </div>
-        {avisoApertura && diaPendiente && apFecha && (
-          <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={diaPendiente} sinCaja={pendienteSinCaja}
-            onVolver={() => { setAvisoApertura(false); if (pendienteSinCaja) elegirDia(diaPendiente); else onIrACierre?.(diaPendiente) }}
-            onSeguir={() => { aperturaConfirmada.current = true; setAvisoApertura(false); void handleApertura() }} />
+        {avisoApertura === 'ayer' && apFecha === reloj.hoy && (
+          <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={reloj.ayer} sinCaja
+            onCerrar={() => setAvisoApertura(null)}
+            onVolver={() => { setAvisoApertura(null); elegirDia(reloj.ayer) }}
+            onSeguir={() => { confirmados.current.add('ayer'); confirmarApertura() }} />
+        )}
+        {avisoApertura === 'viejo' && diaPendiente && apFecha && (
+          <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={diaPendiente}
+            onVolver={() => { setAvisoApertura(null); onIrACierre?.(diaPendiente) }}
+            onSeguir={() => { confirmados.current.add('viejo'); confirmarApertura() }} />
         )}
       </div>
     )
@@ -1100,6 +1149,11 @@ export default function CashTurno({
           <span className="cd-badge-open">Turno activo</span>
         </div>
       </div>
+
+      {ayerSinCaja && (
+        <AvisoAyerSinCaja ayer={reloj.ayer} estado={estadoCajaHoy} ocupado={descartandoHoy}
+          onDescartar={() => { void descartarHoyVacia() }} onRevisar={() => setVueltaRevision(v => v + 1)} />
+      )}
 
       {openSession.session_date !== reloj.hoy && (
         <div className="cd-warn" data-testid="caja-de-otro-dia" style={{ margin: '0.75rem 0' }}>

@@ -41,12 +41,14 @@ vi.mock('./CashTurno', () => ({
   ),
 }))
 vi.mock('./CashCierre', () => ({
-  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; openSession?: { id: string } | null; onIrACerrarTurno?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void; onTrabajo?: () => void }) => (
+  default: (p: { diaPendiente?: string | null; fechaInicial?: string; estadoPendiente?: string; openSession?: { id: string } | null; onIrACerrarTurno?: () => void; ayerSinCaja?: string | null; onIrACajaDiaria?: () => void; onRefresh: () => void; onFechaCambia?: (f: string) => void; onTrabajo?: () => void }) => (
     <div>
       <p>pantalla cierre · pendiente={String(p.diaPendiente)} · inicial={String(p.fechaInicial)} · estado={String(p.estadoPendiente)} · turno={String(p.openSession?.id ?? null)}</p>
       <button onClick={() => p.onFechaCambia?.('2026-11-27')}>trabajar en el 27</button>
       <button onClick={p.onTrabajo}>tocar un campo</button>
       <button onClick={p.onIrACerrarTurno}>cerrar turno ahora</button>
+      <p>ayerSinCaja={String(p.ayerSinCaja)}</p>
+      <button onClick={p.onIrACajaDiaria}>ir a caja diaria</button>
       <button onClick={p.onRefresh}>refrescar</button>
       <button onClick={() => p.onFechaCambia?.('2026-11-28')}>trabajar en el 28</button>
     </div>
@@ -97,6 +99,20 @@ describe('Caja · día pendiente y navegación (00:30 CR del 28-nov)', () => {
     s.movements = [mov('m1', 'n27', 'nosara')]
     montar()
     await waitFor(() => expect(screen.getByText(/pantalla cierre/).textContent).toContain('pendiente=null'))
+  })
+
+  it('(#730) ayer sin caja → el Cierre lo sabe, y «Ir a Caja Diaria» NO lleva a la sección de cerrar', async () => {
+    s.sessions = [{ id: 's28', session_date: '2026-11-28', status: 'open', cajero_name: 'C', location_id: 'santa-teresa' }]
+    s.movements = []
+    montar()
+    expect(await screen.findByText('ayerSinCaja=2026-11-27')).toBeTruthy()
+    fireEvent.click(screen.getByText('ir a caja diaria'))
+    expect(await screen.findByText(/pantalla turno .* irAlCierre=false/)).toBeTruthy()
+  })
+
+  it('(#730) con la caja de ayer ya abierta o cerrada, no', async () => {
+    montar()
+    expect(await screen.findByText('ayerSinCaja=null')).toBeTruthy()
   })
 
   it('«Cerrar el turno ahora» abre la Caja Diaria en el cierre del turno', async () => {

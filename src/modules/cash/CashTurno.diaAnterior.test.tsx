@@ -13,12 +13,15 @@ const api = vi.hoisted(() => ({
   previo: vi.fn(async (...[f]: [fecha: string, local?: string]): Promise<Record<string, unknown> | null> =>
     f === '2026-12-31' ? { session_date: '2026-12-30', sep_diaria_crc: 70000, sep_diaria_usd: 3 } : { session_date: '2026-12-30', sep_diaria_crc: 71000, sep_diaria_usd: 4 }),
   propinas: vi.fn(async (): Promise<unknown[]> => []),
+  enBase: vi.fn(async () => false), cola: vi.fn(async (): Promise<unknown[]> => []), rechazadas: vi.fn(async (): Promise<unknown[]> => []),
+  descartar: vi.fn(async () => {}), gerencia: vi.fn(async () => ({ ok: true })),
 }))
 vi.mock('../../shared/api/cash', () => ({
   createCashMovement: vi.fn(), closeCashSession: vi.fn(), deleteCashMovement: vi.fn(), getPreviousCierre: api.previo,
-  discardCashSession: vi.fn(), upsertSupplier: vi.fn(), updateMiddayCheck: vi.fn(),
+  discardCashSession: api.descartar, upsertSupplier: vi.fn(), updateMiddayCheck: vi.fn(),
 }))
-vi.mock('../../shared/api/cajaApertura', () => ({ abrirCajaDiaria: api.abrir }))
+vi.mock('../../shared/api/cajaApertura', () => ({ abrirCajaDiaria: api.abrir, puertoApertura: { tieneMovimientos: api.enBase } }))
+vi.mock('../../shared/offline/outbox', async orig => ({ ...(await orig<object>()), pendingOps: api.cola, rejectedOps: api.rechazadas }))
 vi.mock('../../shared/hooks/useAuth', () => ({ useAuth: () => ({ profile: { id: 'u1', role: 'cajero', full_name: 'Caja Test' } }) }))
 vi.mock('../../shared/api/tips', () => ({
   getActiveEmployees: vi.fn(async () => [{ id: 'e1', full_name: 'Caja Test' }]), getTipPayoutsSince: api.propinas,
@@ -26,7 +29,7 @@ vi.mock('../../shared/api/tips', () => ({
 vi.mock('../../shared/api/exchangeRate', () => ({ getCurrentRate: vi.fn(async () => 500) }))
 vi.mock('../../shared/api/facturas', () => ({ uploadFacturaPhoto: vi.fn(), movementAttachments: vi.fn(() => []) }))
 vi.mock('../../shared/api/documents', () => ({ listLinkedDocs: vi.fn(async () => []) }))
-vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => vi.fn(async () => ({ ok: true })) }))
+vi.mock('../../shared/ManagerOverride', () => ({ useManagerOverride: () => api.gerencia }))
 vi.mock('./deletionNote', () => ({ useDeletionNote: () => vi.fn(async () => 'nota') }))
 vi.mock('../../shared/FacturaThumbs', () => ({ default: () => null }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
@@ -37,11 +40,11 @@ import { AperturaDesactualizada } from './aperturaCaja'
 const caja = (session_date: string, status = 'closed', location_id = 'santa-teresa') =>
   ({ id: `s-${session_date}`, session_date, status, location_id, shift_type: 'Día', cajero_name: 'Caja Test', initial_suppliers_crc: 50000, initial_cash_usd: 0 } as unknown as CashSession)
 
-function montar(p: { sessions?: CashSession[]; cierres?: CashCierreDia[] | null; diaPendiente?: string | null; open?: CashSession; movs?: CashMovement[] } = {}) {
-  const f = { onError: vi.fn(), onRefresh: vi.fn(), onIrACierre: vi.fn(), onSessionOpen: vi.fn() }
+function montar(p: { sessions?: CashSession[]; cierres?: CashCierreDia[] | null; diaPendiente?: string | null; open?: CashSession; delTurno?: CashMovement[]; movs?: CashMovement[] } = {}) {
+  const f = { onError: vi.fn(), onRefresh: vi.fn(), onIrACierre: vi.fn(), onSessionOpen: vi.fn(), onSessionClose: vi.fn() }
   render(<CashTurno openSession={p.open ?? null} suppliers={[]} sessions={p.sessions ?? []} cierres={p.cierres === undefined ? [] : p.cierres}
-    sessionMovements={[]} allMovements={p.movs ?? []} diaPendiente={p.diaPendiente ?? null}
-    onSessionClose={vi.fn()} onMovAdded={vi.fn()} {...f} />)
+    sessionMovements={p.delTurno ?? []} allMovements={p.movs ?? []} diaPendiente={p.diaPendiente ?? null}
+    onMovAdded={vi.fn()} {...f} />)
   return f
 }
 const AYER = /^La del jueves 31-dic/, HOY = /^La de hoy, viernes 1-ene/
@@ -82,6 +85,8 @@ describe.each([
     montar()
     tocar(HOY)
     await confirmar()
+    expect(api.abrir).not.toHaveBeenCalled()   // ronda 2: antes de abrir la de hoy, confirmación explícita
+    await act(async () => tocar('Abrir igual la del 1-ene'))
     expect(api.abrir.mock.calls[0][1].session_date).toBe('2027-01-01')
   })
 })
@@ -125,14 +130,35 @@ describe('1-ene 12:00 CR', () => {
     expect(fondo().value).toBe('71000')
   })
 
-  it('eligió hoy con el 31 pendiente y sin caja → el aviso ofrece abrir la del 31 (no el Cierre, que la exige)', async () => {
-    const { onIrACierre } = montar({ diaPendiente: '2026-12-31' })
+  it.each([null, '2026-12-31', '2026-12-29'])('eligió hoy con el 31 sin caja (pendiente %s): avisa la consecuencia y lo principal es la del 31', async diaPendiente => {
+    const { onIrACierre } = montar({ diaPendiente })
     tocar(HOY)
     await confirmar()
-    expect(api.abrir).not.toHaveBeenCalled()
+    const aviso = screen.getByTestId('aviso-fecha-pendiente')
+    expect(aviso.textContent).toContain('no vas a poder abrir la del 31-dic mientras la del 1-ene esté abierta')
+    expect(screen.getByRole('button', { name: 'Abrir la del 31-dic' }).className).toContain('cd-btn-green')
     tocar('Abrir la del 31-dic')
     expect(onIrACierre).not.toHaveBeenCalled()
+    expect(api.abrir).not.toHaveBeenCalled()
     expect(screen.getByTestId('fecha-apertura').textContent).toContain('31-dic')
+  })
+
+  it('tocar afuera del aviso lo cierra sin abrir ni cambiar el día', async () => {
+    montar()
+    tocar(HOY); await confirmar()
+    fireEvent.click(document.querySelector('.cd-modal-overlay')!)
+    expect(screen.queryByTestId('aviso-fecha-pendiente')).toBeNull()
+    expect(screen.getByTestId('fecha-apertura').textContent).toContain('1-ene')
+    expect(api.abrir).not.toHaveBeenCalled()
+  })
+
+  it('confirmar lo de ayer no da por confirmado un día más viejo sin cerrar', async () => {
+    montar({ diaPendiente: '2026-12-29' })
+    tocar(HOY); await confirmar()
+    await act(async () => tocar('Abrir igual la del 1-ene'))
+    expect(api.abrir).not.toHaveBeenCalled()
+    await act(async () => tocar('Sí, es el 1-ene'))
+    expect(api.abrir).toHaveBeenCalledTimes(1)
   })
 
   it('otro aparato se adelantó: avisa y relee, no da por abierta', async () => {
@@ -180,5 +206,63 @@ describe('turno del 31 abierto el 1-ene al mediodía', () => {
     montar({ open, sessions: [open] })
     expect(await screen.findByText(/Propinas por pagar · 1 ·/)).toBeTruthy()
     expect(screen.getByTestId('propinas-posteriores').textContent).toContain('un turno de propinas')
+  })
+})
+
+describe('la de hoy ya abierta y ayer sin caja (1-ene 12:00 CR)', () => {
+  conRelojCR({ iso: '2027-01-01T18:00:00Z', hoy: '2027-01-01' })
+  const hoy = caja('2027-01-01', 'open')
+  const conHoy = (mas: Parameters<typeof montar>[0] = {}) => montar({ open: hoy, sessions: [hoy], ...mas })
+  const aviso = () => screen.getByTestId('ayer-sin-caja').textContent
+  const boton = () => screen.queryByRole('button', { name: /Descartar turno y abrir la del 31-dic/ })
+  const op = (payload: Record<string, unknown>, table = 'cash_movements') => ({ table, op: 'insert', payload })
+  beforeEach(() => { window.confirm = vi.fn(() => true) })
+
+  it('vacía: «Descartar turno» y abrir la de ayer', async () => {
+    const f = conHoy()
+    const b = await screen.findByRole('button', { name: /Descartar turno y abrir la del 31-dic/ })
+    await act(async () => { fireEvent.click(b) })
+    expect(api.gerencia).toHaveBeenCalled()
+    await waitFor(() => expect(api.descartar).toHaveBeenCalledWith(hoy.id, undefined, undefined))
+    expect(f.onSessionClose).toHaveBeenCalled()
+  })
+
+  it.each<[string, () => Parameters<typeof montar>[0]]>([
+    ['movimiento en pantalla', () => ({ delTurno: [{ id: 'm', session_id: hoy.id, movement_type: 'ingreso', status: 'rechazado', amount_crc: 1 } as unknown as CashMovement] })],
+    ['movimiento solo en la base', () => { api.enBase.mockResolvedValueOnce(true); return {} }],
+    ['alta en cola sin enviar', () => { api.cola.mockResolvedValueOnce([op({ session_id: hoy.id })]); return {} }],
+    ['alta rechazada', () => { api.rechazadas.mockResolvedValueOnce([op({ session_id: hoy.id })]); return {} }],
+  ])('%s → avisar a la gerencia, no cerrar, sin botón', async (_c, preparar) => {
+    conHoy(preparar())
+    await waitFor(() => expect(aviso()).toMatch(/avisale a la gerencia.*No cierres ni descartes la de hoy/))
+    expect(boton()).toBeNull()
+  })
+
+  it('lo que está en cola de OTRO turno o de propinas no cuenta', async () => {
+    api.cola.mockResolvedValueOnce([op({ session_id: 'otro' }), op({ session_id: hoy.id }, 'tip_entries')])
+    conHoy()
+    await waitFor(() => expect(boton()).toBeTruthy())
+  })
+
+  it('no se pudo comprobar → no dice «vacía» ni ofrece descartar; «Reintentar» vuelve a mirar', async () => {
+    api.enBase.mockRejectedValueOnce(new Error('sin red'))
+    conHoy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(boton()).toBeTruthy())
+  })
+
+  it('otro aparato cargó algo después de mostrar el botón → no descarta', async () => {
+    const f = conHoy()
+    const b = await screen.findByRole('button', { name: /Descartar turno y abrir/ })
+    api.enBase.mockResolvedValue(true)
+    await act(async () => { fireEvent.click(b) })
+    api.enBase.mockResolvedValue(false)
+    expect(api.descartar).not.toHaveBeenCalled()
+    expect(f.onError).toHaveBeenCalledWith(expect.stringMatching(/no se descartó/))
+  })
+
+  it('ayer tuvo caja, o la abierta es la de ayer → sin aviso', () => {
+    conHoy({ sessions: [hoy, caja('2026-12-31')] })
+    expect(screen.queryByTestId('ayer-sin-caja')).toBeNull()
   })
 })

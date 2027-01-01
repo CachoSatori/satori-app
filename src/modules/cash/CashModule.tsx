@@ -17,6 +17,8 @@ import { desdeVentanaVentas } from './diasSinCierre'
 import { alertaDelLocal, claveConfirmacion, diaPendienteDeCierre, fechaDeTrabajo, fechaGuardadaVale, LOCAL_CAJA, marcaVigente, renovarMarca, type EstadoPendiente, type MarcaTrabajo } from './fechaPendiente'
 import AlertaDiasSinCierre from './AlertaDiasSinCierre'
 import { todayStr } from './cashUtils'
+import { diasApertura } from './diaApertura'
+import { relojCaja } from '../../shared/utils/jornada'
 import { useMovimientosSinReemplazados } from './useReemplazosAparato'
 
 const CashTurno       = lazy(() => import('./CashTurno'))
@@ -229,6 +231,11 @@ export default function CashModule() {
       return fechaGuardadaVale({ fecha: fechaTrabajo, local: LOCAL_CAJA, cierres, deEstaVisita: new Set(trabajada ? [trabajada] : []) })
     },
     [fechaTrabajo, cierres, marca, entradaCierre, ahora])
+  // (#730) Ayer sin Caja Diaria ni cierre completo: el Cierre del día no manda a cerrar la caja de hoy para eso.
+  const ayerSinCaja = useMemo(() => {
+    const reloj = relojCaja(new Date(ahora))
+    return diasApertura({ reloj, local: LOCAL_CAJA, sessions, cierres: estadoCierres === 'listo' ? cierres : null }).preguntar ? reloj.ayer : null
+  }, [ahora, sessions, cierres, estadoCierres])
   const irACierre = (f: string) => {
     volverAlCierre.current = false
     const nueva = entradaCierre + 1
@@ -337,6 +344,7 @@ export default function CashModule() {
             onMovAdded={handleMovAdded}
             onError={setError}
             onRefresh={loadAll}
+            cierres={estadoCierres === 'listo' ? cierres : null}
             diaPendiente={diaPendiente}
             pendienteCargando={estadoPendiente === 'cargando'}
             onIrACierre={irACierre}
@@ -347,6 +355,8 @@ export default function CashModule() {
         {tab === 'cierre' && (
           <CashCierre key={saltoCierre} fechaInicial={fechaInicialCierre ?? undefined} onRefresh={loadAll} openSession={openSession}
             diaPendiente={diaPendiente} estadoPendiente={estadoPendiente}
+            ayerSinCaja={ayerSinCaja}
+            onIrACajaDiaria={() => { volverAlCierre.current = false; setIrAlCierreTurno(false); setTab('turno') }}
             onFechaCambia={guardarFechaTrabajo}
             onTrabajo={renovarTrabajo}
             confirmadas={confirmadas}

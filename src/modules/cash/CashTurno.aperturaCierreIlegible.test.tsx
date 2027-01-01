@@ -19,7 +19,6 @@ const prevApi = vi.hoisted(() => ({
 }))
 vi.mock('../../shared/api/cash', () => ({
   createCashMovement: vi.fn(),
-  createCashSession: cashApi.createCashSession,
   closeCashSession: cashApi.closeCashSession,
   deleteCashMovement: vi.fn(),
   getPreviousCierre: prevApi.getPreviousCierre,
@@ -27,6 +26,7 @@ vi.mock('../../shared/api/cash', () => ({
   upsertSupplier: vi.fn(),
   updateMiddayCheck: vi.fn(),
 }))
+vi.mock('../../shared/api/cajaApertura', () => ({ abrirCajaDiaria: (_local: string, m: { session_date: string }) => cashApi.createCashSession(m) }))
 vi.mock('../../shared/hooks/useAuth', () => ({
   useAuth: () => ({ profile: { id: 'u1', role: 'cajero', full_name: 'Caja Test' } }),
 }))
@@ -43,6 +43,9 @@ vi.mock('../../shared/FacturaThumbs', () => ({ default: () => null }))
 vi.mock('../../shared/api/supabase', () => ({ supabase: {} }))
 
 import CashTurno from './CashTurno'
+import { relojCaja } from '../../shared/utils/jornada'
+// Ayer tuvo caja: la apertura es la de hoy, sin pregunta (la pregunta: CashTurno.diaAnterior.test.tsx).
+const cajaDeAyer = () => ({ id: 's-ayer', session_date: relojCaja().ayer, status: 'closed' } as unknown as CashSession)
 import { RELOJES_CR, conRelojCR } from '../../test/relojCR.testutil'
 
 const { createCashSession, closeCashSession } = cashApi
@@ -62,7 +65,7 @@ beforeEach(() => {
 async function renderApertura() {
   const onError = vi.fn()
   render(
-    <CashTurno openSession={null} suppliers={[]} sessions={[]} sessionMovements={[]} allMovements={[]}
+    <CashTurno openSession={null} suppliers={[]} sessions={[cajaDeAyer()]} cierres={[]} sessionMovements={[]} allMovements={[]}
       onSessionOpen={vi.fn()} onSessionClose={vi.fn()} onMovAdded={vi.fn()} onError={onError} onRefresh={vi.fn()} />,
   )
   await screen.findByRole('option', { name: 'Caja Test' })

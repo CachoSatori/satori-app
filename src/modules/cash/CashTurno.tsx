@@ -2,9 +2,8 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '../../shared/hooks/useAuth'
 import AvisoFechaPendiente from './AvisoFechaPendiente'
 import { useManagerOverride, type ManagerAuth } from '../../shared/ManagerOverride'
-import type { CashSession, CashMovement, Supplier, MovementType } from '../../shared/types/database'
+import type { CashSession, CashMovement, CashCierreDia, Supplier, MovementType } from '../../shared/types/database'
 import {
-  createCashSession,
   closeCashSession,
   createCashMovement,
   deleteCashMovement,
@@ -15,7 +14,15 @@ import {
   discardCashSession,
   updateMiddayCheck,
 } from '../../shared/api/cash'
-import { fi, fd, todayStr, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
+import { abrirCajaDiaria } from '../../shared/api/cajaApertura'
+import { AperturaDesactualizada } from './aperturaCaja'
+import { diasApertura } from './diaApertura'
+import { fechaCorta, LOCAL_CAJA } from './fechaPendiente'
+import { relojCaja, diaConNombre } from '../../shared/utils/jornada'
+import PreguntaDiaApertura from './PreguntaDiaApertura'
+import AvisoAyerSinCaja, { type EstadoCajaHoy } from './AvisoAyerSinCaja'
+import { cajaEstaVacia } from './cajaVacia'
+import { fi, fd, formatDate, METODOS_PAGO_PROVEEDOR } from './cashUtils'
 import { propinaEgresoFields, propinasPorPagarDe } from './propinaPago'
 import { useDeletionNote } from './deletionNote'
 import { tipShiftToCaja, shiftLabel, dateCR } from '../../shared/utils'
@@ -48,6 +55,8 @@ interface Props {
   onMovAdded:         (m: CashMovement) => void
   onError:            (msg: string) => void
   onRefresh:          () => void
+  /** (31-dic) Cierres del día ya leídos, para saber si ayer quedó cerrado; null/undefined = no se sabe. */
+  cierres?:           CashCierreDia[] | null
   /** (28-nov) Día más viejo sin cierre completo del local; null/undefined = ninguno o todavía no se sabe. */
   diaPendiente?:      string | null
   /** (#390 I2) Todavía no se sabe si queda un día sin cerrar: la apertura espera («Cargando…») para no abrir sin aviso. */
@@ -95,7 +104,7 @@ interface PagoRow {
 export default function CashTurno({
   openSession, suppliers, sessions, sessionMovements: sessionMovementsBase, allMovements,
   onSessionOpen, onSessionClose, onMovAdded, onError, onRefresh,
-  diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
+  cierres, diaPendiente, pendienteCargando, onIrACierre, irAlCierre, onIrAlCierreHecho,
 }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
@@ -103,20 +112,32 @@ export default function CashTurno({
   const canManage = profile?.role === 'owner' || profile?.role === 'manager' || profile?.role === 'cajero'
   const canClose  = profile?.role === 'owner' || profile?.role === 'manager' || profile?.role === 'cajero'
 
-  const today = todayStr()
-  // Modelo nuevo: la Caja Diaria de proveedores es ÚNICA por día (no hay turno
-  // Mediodía/Noche). Se abre UNA vez por fecha. Si ya hay una sesión (abierta o
-  // cerrada) de esa fecha, no se abre otra.
-  const [apFecha,   setApFecha]   = useState(today)
+  // Modelo nuevo: la Caja Diaria de proveedores es ÚNICA por día (no hay turno Mediodía/Noche). Se abre UNA vez por
+  // fecha: la de hoy o (incidente del 31-dic) la de ayer si ayer quedó sin caja ni cierre completo. En ese caso se
+  // pregunta y `apFecha` queda en null hasta que la persona elija: la app nunca elige sola la de hoy.
+  const [reloj, setReloj] = useState(() => relojCaja())
+  useEffect(() => {
+    // La tablet queda en esta pantalla de un día para otro: el reloj se revisa solo (sin re-render si nada cambió).
+    const t = setInterval(() => setReloj(prev => {
+      const n = relojCaja()
+      return n.hoy === prev.hoy && n.madrugada === prev.madrugada ? prev : n
+    }), 30_000)
+    return () => clearInterval(t)
+  }, [])
+  const dias = useMemo(() => diasApertura({ reloj, local: LOCAL_CAJA, sessions, cierres }), [reloj, sessions, cierres])
+  const [diaElegido, setDiaElegido] = useState<string | null>(null)
+  const apFecha: string | null = pendienteCargando ? null
+    : !dias.preguntar ? reloj.hoy
+    : diaElegido && dias.abribles.includes(diaElegido) ? diaElegido : null
   const apTurno = 'Día'
-  const sesionDelDia = sessions.find(s => s.session_date === apFecha)
-  const yaExisteDia  = !!sesionDelDia   // abierta → se continúa (es openSession); cerrada → bloquear
 
   const [view, setView] = useState<ViewState>(openSession ? 'turno' : 'apertura')
   // (28-nov) Apertura con un día anterior sin cerrar (incidente 27/28-nov: a la 01:10 se abrió la caja del 28 con el
-  // 27 sin cerrar). La fecha sigue fija en hoy (Ítem 4); lo que se agrega es el aviso antes de abrir.
-  const [avisoApertura, setAvisoApertura] = useState(false)
-  const aperturaConfirmada = useRef(false)
+  // 27 sin cerrar): aviso antes de abrir. Si el día que falta es ayer y no tiene caja, ofrece abrir la de ayer.
+  // Dos avisos distintos, cada uno con su confirmación: 'ayer' (quedó sin caja y se eligió la de hoy) y 'viejo' (un día
+  // anterior sin cerrar). Confirmar uno no da por confirmado el otro.
+  const [avisoApertura, setAvisoApertura] = useState<'ayer' | 'viejo' | null>(null)
+  const confirmados = useRef(new Set<'ayer' | 'viejo'>())
   // «Cerrar el turno ahora» (desde el Cierre del día): llevar la vista a la sección de cierre del turno. Solo navegación.
   useEffect(() => {
     if (!irAlCierre) return
@@ -173,10 +194,15 @@ export default function CashTurno({
   // olvidan al abrir la caja, para que la próxima apertura vuelva a precargar.
   const apProvCRCTocado = useRef(false)
   const apUSDTocado     = useRef(false)
+  // (31-dic) Para qué fecha ya se leyó el fondo sugerido. Hasta entonces no se confirma: recién elegido el día, el
+  // cuadro dice 0 y se abriría con ₡0 sin el aviso de «el cierre asignó otro monto».
+  const [fondoLeido, setFondoLeido] = useState<string | null>(null)
   useEffect(() => {
     if (openSession) { apProvCRCTocado.current = false; apUSDTocado.current = false; return }
+    if (!apFecha) return
     let cancelled = false
-    getPreviousCierre(apFecha).then(c => {
+    const tope = setTimeout(() => { if (!cancelled) setFondoLeido(apFecha) }, 10_000)   // red colgada: no traba la apertura
+    getPreviousCierre(apFecha, LOCAL_CAJA).then(c => {
       if (cancelled) return
       if (c) {
         const x = c.sep_diaria_crc || 0
@@ -187,10 +213,19 @@ export default function CashTurno({
         if (!apUSDTocado.current)     { setApUSD(c.sep_diaria_usd || 0); setApUSDMalo(false) }
         setCarryFrom(c.session_date); setCarrySugerido(x)
       } else { setCarryFrom(null); setCarrySugerido(null) }
-    }).catch(() => {})
-    return () => { cancelled = true }
+    }).catch(() => {}).finally(() => { if (!cancelled) setFondoLeido(apFecha) })
+    return () => { cancelled = true; clearTimeout(tope) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apFecha, openSession])
+
+  // Elegir el día (o volver a la pregunta con null) arranca la apertura de cero: el fondo y su aviso son de ESA fecha.
+  const elegirDia = useCallback((fecha: string | null) => {
+    apProvCRCTocado.current = false; apUSDTocado.current = false
+    confirmados.current.clear()
+    setApProvCRC(0); setApUSD(0); setApProvCRCMalo(false); setApUSDMalo(false)
+    setCarryFrom(null); setCarrySugerido(null); setFondoLeido(null)
+    setDiaElegido(fecha)
+  }, [])
 
   // ── Cambios de pago sin terminar (hallazgo 252, reemplazoPago.ts) ──
   // Editar un pago guardado crea el nuevo ANTES de borrar el viejo. Si el borrado no llegó (o el nuevo quedó en la
@@ -313,7 +348,11 @@ export default function CashTurno({
   }, [openSession])
   // Turnos aún sin registrar — criterio COMPARTIDO con el Cierre del Día (propinaPago:
   // un movimiento con esa description, pagado o pendiente, lo salda). Misma vía, dos puertas.
-  const propinasPorPagar = propinasPorPagarDe(propinasPagables, allMovements)
+  const propinasSinPagar = propinasPorPagarDe(propinasPagables, allMovements)
+  // (31-dic) Con la caja de ayer abierta al mediodía, una propina de HOY pagada acá contaría en la caja de ayer: se paga
+  // en la caja de su día (o de uno posterior).
+  const propinasPorPagar = propinasSinPagar.filter(p => !openSession || p.session_date <= openSession.session_date)
+  const propinasPosteriores = propinasSinPagar.length - propinasPorPagar.length
   // Sección plegable (default: cerrada). Solo UI — el estado vive en memoria, sin storage.
   const [propinasOpen, setPropinasOpen] = useState(false)
   const propinasPorPagarTotal = propinasPorPagar.reduce((s, p) => s + (p.total_electronico_crc || 0), 0)
@@ -412,17 +451,16 @@ export default function CashTurno({
       { nombre: '$ Dólares (efectivo)',          valor: apUSD,     ilegible: apUSDMalo },
     ])
     if (errFondo) { onError(errFondo); return }
-    // Guard de fecha (Ítem 4): la Caja Diaria se abre SIEMPRE con la fecha de HOY. Los turnos no se
-    // backdatean (ni al pasado ni al futuro), para NADIE. El input queda fijo en hoy; esto blinda el submit.
-    if (apFecha !== today) { onError('La Caja Diaria se abre con la fecha de HOY — los turnos no se registran en otra fecha.'); return }
-    // Caja única por día: si ya hay una sesión de esa fecha, no abrir otra.
-    const dup = sessions.find(s => s.session_date === apFecha)
-    if (dup) {
-      onError(dup.status === 'open'
-        ? `Ya hay una Caja Diaria abierta el ${apFecha}.`
-        : `La Caja Diaria del ${apFecha} ya está cerrada. Para rehacerla, usá "Borrar TODO el día" en el Cierre del día.`)
+    if (!apFecha) { onError('Elegí primero de qué día es la caja.'); return }
+    // La pantalla quedó abierta de un día para otro: «hoy» ya no es el que se mostraba. Se vuelve a mostrar y elegir.
+    const ahora = relojCaja()
+    if (ahora.hoy !== reloj.hoy) {
+      setReloj(ahora); elegirDia(null)
+      onError(`Cambió el día: ahora es ${diaConNombre(ahora.hoy)}. Revisá de qué día es la caja y confirmá de nuevo.`)
       return
     }
+    // Solo hoy, o ayer si quedó sin caja. Lo mismo se vuelve a revisar contra la base (abrirCajaDiaria).
+    if (!dias.abribles.includes(apFecha)) { onError(`La Caja Diaria del ${fechaCorta(apFecha)} no se puede abrir.`); return }
 
     // Validación: el monto de Caja Proveedores debe coincidir con lo que asignó el
     // cierre anterior. Si difiere, exigir confirmación explícita (no avanzar en silencio).
@@ -435,7 +473,7 @@ export default function CashTurno({
 
     setSaving(true)
     try {
-      const session = await withTimeout(createCashSession({
+      const session = await abrirCajaDiaria(LOCAL_CAJA, {
         session_date:          apFecha,
         shift_type:            apTurno,
         opened_by:             profile.id,
@@ -443,17 +481,20 @@ export default function CashTurno({
         initial_cash_crc:      0,                                 // registradora deshabilitada (la maneja el PoS)
         initial_cash_usd:      Number(apUSD) || 0,
         initial_suppliers_crc: Number(apProvCRC) || 0,
-      }))
+      })
+      elegirDia(null)
       onSessionOpen(session)
       setView('turno')
       setPagos([])
       setIngresos([])
     } catch (e) {
+      // Otro aparato se adelantó: se relee para mostrar la caja que quedó (antes del aviso, que la relectura borraría).
+      if (e instanceof AperturaDesactualizada) onRefresh()
       onError(e instanceof Error ? e.message : 'Error abriendo turno')
     } finally {
       setSaving(false)
     }
-  }, [profile, apCajero, apTurno, apFecha, apProvCRC, apUSD, apProvCRCMalo, apUSDMalo, carrySugerido, carryFrom, sessions, onSessionOpen, onError, today])
+  }, [profile, apCajero, apTurno, apFecha, apProvCRC, apUSD, apProvCRCMalo, apUSDMalo, carrySugerido, carryFrom, dias, reloj, elegirDia, onSessionOpen, onError, onRefresh])
 
   // ── Add pago ──────────────────────────────────────────────
   // ── Crash-safe pago persistence ──────────────────────────
@@ -840,6 +881,23 @@ export default function CashTurno({
     catch (e) { onError(e instanceof Error ? e.message : 'Error al descartar') }
   }
 
+  // ── La caja de hoy abierta y ayer sin caja (ronda 2 del #730) ──
+  // «Vacía» = nada en la base, nada sin enviar en este aparato y ningún borrador en pantalla. Solo informa: la app no
+  // ofrece descartarla (ronda 3), porque entre mirar y borrar puede entrar un pago de otro aparato.
+  const ayerSinCaja = !!openSession && openSession.session_date === reloj.hoy && !pendienteCargando && dias.preguntar
+  const conMovimientos = sessionMovementsBase.length > 0 || pagos.length > 0 || ingresos.length > 0
+  const [revision, setRevision] = useState<{ sid: string; vuelta: number; estado: EstadoCajaHoy } | null>(null)
+  const [vueltaRevision, setVueltaRevision] = useState(0)
+  useEffect(() => {
+    if (!ayerSinCaja || !sessionId || conMovimientos) return
+    let vivo = true
+    const poner = (estado: EstadoCajaHoy) => { if (vivo) setRevision({ sid: sessionId, vuelta: vueltaRevision, estado }) }
+    cajaEstaVacia(sessionId).then(v => poner(v ? 'vacia' : 'con_movimientos'), () => poner('sin_saber'))
+    return () => { vivo = false }
+  }, [ayerSinCaja, sessionId, conMovimientos, vueltaRevision])
+  const estadoCajaHoy: EstadoCajaHoy = conMovimientos ? 'con_movimientos'
+    : revision && revision.sid === sessionId && revision.vuelta === vueltaRevision ? revision.estado : 'revisando'
+
   // ── Check de proveedores (mediodía) — registra el visto, NO cierra la caja ──
   const [checking, setChecking] = useState(false)
   const handleMiddayCheck = async () => {
@@ -932,6 +990,15 @@ export default function CashTurno({
   // ── APERTURA VIEW ─────────────────────────────────────
   // ────────────────────────────────────────────────────────
   if (!openSession) {
+    // Falta la caja de ayer: mandar al Cierre del día no sirve (la exige cerrada); el aviso ofrece abrir la de ayer.
+    const confirmarApertura = () => {
+      const hoySinAyer = dias.preguntar && apFecha === reloj.hoy
+      if (hoySinAyer && !confirmados.current.has('ayer')) { setAvisoApertura('ayer'); return }
+      const viejo = !!diaPendiente && !!apFecha && diaPendiente < apFecha && !(hoySinAyer && diaPendiente === reloj.ayer)
+      if (viejo && !confirmados.current.has('viejo')) { setAvisoApertura('viejo'); return }
+      setAvisoApertura(null)
+      void handleApertura()
+    }
     return (
       <div className="cd-wrap">
         <div className="cd-apertura-header">
@@ -940,6 +1007,16 @@ export default function CashTurno({
         </div>
         <div className="cd-apertura-body">
 
+          {pendienteCargando ? (
+            <button className="cd-btn-green" disabled>Cargando…</button>
+          ) : dias.preguntar && !apFecha ? (
+            <PreguntaDiaApertura reloj={reloj} dias={dias} cierresSinLeer={!cierres} onElegir={elegirDia} />
+          ) : !apFecha || dias.cajaDeHoy?.session_date === apFecha ? (
+            <div className="cd-warn" style={{ marginTop: '1rem' }}>
+              ⚠ La Caja Diaria de hoy, {diaConNombre(reloj.hoy)}, ya existe ({dias.cajaDeHoy?.status === 'open' ? 'abierta' : 'cerrada'}). Hay una sola por día: para rehacerla, usá «Borrar TODO el día» en el Cierre del día.
+            </div>
+          ) : (
+            <>
           {/* Cajero · Fecha (la Caja Diaria es única por día — sin turno) */}
           {/* Caja PR 3/4: sin el «1fr 1fr» en línea, que pisaba la regla de .cd-grid2 (una columna hasta 600 px): a
               390 px el cuadro de fecha se salía de la tarjeta. En escritorio siguen las dos columnas de la clase. */}
@@ -954,27 +1031,23 @@ export default function CashTurno({
             </div>
             <div className="tips-field">
               <div className="tips-field-label">Fecha</div>
-              {/* Ítem 4: la Caja Diaria se abre solo HOY (min=max=hoy) — los turnos no se backdatean.
-                  handleApertura revalida apFecha === hoy antes de crear (blindaje del submit). */}
-              <input type="date" className="tips-input-dark" aria-label="Fecha de apertura" value={apFecha}
-                min={today} max={today}
-                onChange={e => setApFecha(e.target.value)}
-                onClick={e => { try { (e.currentTarget as HTMLInputElement).showPicker?.() } catch { /* noop */ } }} />
-              <div style={{ fontSize: '0.66rem', color: 'var(--c-gris)', marginTop: 3 }}>🔒 Fija en hoy — la Caja Diaria no se abre en otra fecha.</div>
+              <div data-testid="fecha-apertura" style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--c-tinta)', lineHeight: 1.3 }}>
+                {diaConNombre(apFecha)} {apFecha === reloj.hoy ? '(hoy)' : '(ayer)'}
+              </div>
+              {dias.preguntar && dias.abribles.length > 1
+                ? <button type="button" className="cash-back-btn" style={{ marginTop: 6 }} disabled={saving} onClick={() => elegirDia(null)}>Cambiar el día</button>
+                : <div style={{ fontSize: '0.66rem', color: 'var(--c-gris)', marginTop: 3 }}>La caja se abre con la fecha de hoy, o la de ayer si ayer quedó sin caja.</div>}
             </div>
           </div>
-
-          {yaExisteDia ? (
-            <div className="cd-warn" style={{ marginTop: '1rem' }}>
-              ⚠ Ya existe la Caja Diaria del {apFecha} ({sesionDelDia?.status === 'open' ? 'abierta' : 'cerrada'}). Elegí otra fecha.
-            </div>
-          ) : (
-            <>
 
               {carrySugerido != null && carryFrom && (
                 <div style={{ padding: '0.625rem 0.875rem', background: 'var(--c-teal-fondo)', border: '1px solid var(--c-teal)', borderRadius: 4, marginBottom: '0.75rem', fontSize: '0.82rem' }}>
                   El cierre del <strong>{carryFrom}</strong> asignó a Caja Proveedores: <strong style={{ fontFamily: 'var(--font-sans)', fontVariantNumeric: 'tabular-nums' }}>₡{carrySugerido.toLocaleString('es-CR')}</strong>. Confirmá que es el efectivo con el que arrancás (si es otro monto, te va a pedir confirmar).
                 </div>
+              )}
+
+              {carrySugerido == null && fondoLeido === apFecha && (
+                <div style={{ fontSize: '0.82rem', marginBottom: '0.75rem' }}>No hay un monto sugerido del último cierre (o no se pudo leer): contá el efectivo y escribí el saldo.</div>
               )}
 
               <div className="cd-ap-saldo-label">Saldo inicial de la Caja Diaria</div>
@@ -1011,21 +1084,24 @@ export default function CashTurno({
 
               <button
                 className="cd-btn-green"
-                onClick={() => {
-                  if (diaPendiente && diaPendiente < apFecha && !aperturaConfirmada.current) { setAvisoApertura(true); return }
-                  void handleApertura()
-                }}
-                disabled={saving || !apCajero || !!pendienteCargando}
+                onClick={confirmarApertura}
+                disabled={saving || !apCajero || fondoLeido !== apFecha}
               >
-                {saving ? 'Abriendo…' : pendienteCargando ? 'Cargando…' : '✓ CONFIRMAR APERTURA Y EMPEZAR EL DÍA'}
+                {saving ? 'Abriendo…' : fondoLeido !== apFecha ? 'Cargando…' : `✓ CONFIRMAR APERTURA DEL ${fechaCorta(apFecha).toUpperCase()}`}
               </button>
             </>
           )}
         </div>
-        {avisoApertura && diaPendiente && (
+        {avisoApertura === 'ayer' && apFecha === reloj.hoy && (
+          <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={reloj.ayer} sinCaja
+            onCerrar={() => setAvisoApertura(null)}
+            onVolver={() => { setAvisoApertura(null); elegirDia(reloj.ayer) }}
+            onSeguir={() => { confirmados.current.add('ayer'); confirmarApertura() }} />
+        )}
+        {avisoApertura === 'viejo' && diaPendiente && apFecha && (
           <AvisoFechaPendiente accion="abrir" fecha={apFecha} pendiente={diaPendiente}
-            onVolver={() => { setAvisoApertura(false); onIrACierre?.(diaPendiente) }}
-            onSeguir={() => { aperturaConfirmada.current = true; setAvisoApertura(false); void handleApertura() }} />
+            onVolver={() => { setAvisoApertura(null); onIrACierre?.(diaPendiente) }}
+            onSeguir={() => { confirmados.current.add('viejo'); confirmarApertura() }} />
         )}
       </div>
     )
@@ -1055,6 +1131,16 @@ export default function CashTurno({
           <span className="cd-badge-open">Turno activo</span>
         </div>
       </div>
+
+      {ayerSinCaja && (
+        <AvisoAyerSinCaja ayer={reloj.ayer} estado={estadoCajaHoy} onRevisar={() => setVueltaRevision(v => v + 1)} />
+      )}
+
+      {openSession.session_date !== reloj.hoy && (
+        <div className="cd-warn" data-testid="caja-de-otro-dia" style={{ margin: '0.75rem 0' }}>
+          ⚠ Estás en la Caja Diaria del <strong>{diaConNombre(openSession.session_date)}</strong>, no en la de hoy. Todo lo que cargues acá (pagos, ingresos y propinas) cuenta para ese día. Los pagos de hoy van en la caja de hoy: primero cerrá esta.
+        </div>
+      )}
 
       {/* Top cards */}
       <div className="cd-top-cards">
@@ -1300,6 +1386,12 @@ export default function CashTurno({
             ))}
           </div>
           )}
+        </div>
+      )}
+
+      {propinasPosteriores > 0 && (
+        <div data-testid="propinas-posteriores" style={{ fontSize: '0.8rem', color: 'var(--c-gris)', margin: '0.5rem 0' }}>
+          Hay {propinasPosteriores === 1 ? 'un turno' : `${propinasPosteriores} turnos`} de propinas de un día posterior al de esta caja: se {propinasPosteriores === 1 ? 'paga' : 'pagan'} en la caja de su día.
         </div>
       )}
 

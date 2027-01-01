@@ -205,6 +205,25 @@ describe('Cierre del día a las 00:30 CR del 28-nov', () => {
     expect(api.saveCierreParcial).not.toHaveBeenCalled()
   })
 
+  it('(#730) el 27 quedó SIN caja y está abierta la del 28: no manda a cerrarla; el botón va a Caja Diaria', async () => {
+    const irACerrar = vi.fn(), irACaja = vi.fn()
+    render(<CashCierre onRefresh={vi.fn()} openSession={turno28} diaPendiente="2026-11-27" ayerSinCaja="2026-11-27" onIrACerrarTurno={irACerrar} onIrACajaDiaria={irACaja} />)
+    await cargado()
+    expect(screen.getByTestId('cierre-ayer-sin-caja').textContent).toContain('No cierres la caja del 28-nov para esto')
+    expect(screen.queryByRole('button', { name: /Cerrar el turno ahora/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Ir a Caja Diaria/ }))
+    expect(irACaja).toHaveBeenCalledTimes(1)
+    expect(irACerrar).not.toHaveBeenCalled()
+  })
+
+  it('(#730) si la abierta es de un día ANTERIOR, sigue mandando a cerrarla', async () => {
+    const turno26 = { ...turno28, id: 's26', session_date: '2026-11-26' } as CashSession
+    render(<CashCierre onRefresh={vi.fn()} openSession={turno26} diaPendiente="2026-11-27" ayerSinCaja="2026-11-27" onIrACerrarTurno={vi.fn()} />)
+    await cargado()
+    expect(screen.queryByTestId('cierre-ayer-sin-caja')).toBeNull()
+    expect(screen.getByRole('button', { name: /Cerrar el turno ahora/ })).toBeTruthy()
+  })
+
   it('(#390 r5) tocar un campo o un botón del Cierre avisa «trabajo» (renueva la marca de la fecha)', async () => {
     const onTrabajo = vi.fn()
     render(<CashCierre onRefresh={vi.fn()} diaPendiente={null} onTrabajo={onTrabajo} />)

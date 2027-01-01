@@ -54,6 +54,9 @@ interface Props {
   diaPendiente?: string | null
   /** (28-nov) «Cerrar el turno ahora»: lleva a la Caja Diaria, al cierre del turno abierto (solo navegación). */
   onIrACerrarTurno?: () => void
+  /** (#730) Ayer, si quedó sin Caja Diaria: con la de hoy abierta, cerrarla no destraba ese día. Solo cambia el aviso. */
+  ayerSinCaja?: string | null
+  onIrACajaDiaria?: () => void
   /**
    * (#390 I1/I2) Lectura de los cierres del local. 'cargando': «Cargando…», sin fecha y sin sellar. 'error': no se
    * sabe qué día falta cerrar → mensaje y «Reintentar», sin sellar con una fecha supuesta. Sin la prop: 'listo'.
@@ -141,7 +144,7 @@ export default function CashCierre(props: Props) {
   return <CierreDelDia {...props} />
 }
 
-function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, onFechaCambia, confirmadas, onConfirmarFecha, onTrabajo }: Props) {
+function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIrACerrarTurno, ayerSinCaja, onIrACajaDiaria, onFechaCambia, confirmadas, onConfirmarFecha, onTrabajo }: Props) {
   const { profile } = useAuth()
   const requireManager = useManagerOverride()
   const today       = todayStr()
@@ -229,6 +232,8 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
   const parcial  = cierres.find(c => c.tipo === 'parcial_mediodia')
   const completo = cierres.find(c => c.tipo === 'completo')
   const fases    = estadoFases(!!parcial, !!completo)
+  // (#730) Solo para el texto del aviso de turno abierto: el día del cierre quedó sin caja y la abierta es POSTERIOR.
+  const hoyTapaAyer = !!openSession && !!ayerSinCaja && fecha === ayerSinCaja && openSession.session_date > fecha
   // El cierre de bóveda (Fase 2) requiere que la Caja Diaria de proveedores del día
   // ya esté CERRADA (paso propio en Caja Diaria), aunque haya estado en cero.
   const cajaProvCerrada = sessions.some(s => s.session_date === fecha && s.status === 'closed')
@@ -781,7 +786,20 @@ function CierreDelDia({ onRefresh, openSession, fechaInicial, diaPendiente, onIr
         </div>
       </div>
 
-      {turnoAbierto && (
+      {turnoAbierto && hoyTapaAyer && (
+        <div className="cd-warn" data-testid="cierre-ayer-sin-caja" style={{ marginBottom:'1rem' }}>
+          ⚠ El <strong>{fechaCorta(fecha)}</strong> quedó sin Caja Diaria y sin ella no se puede cerrar la <strong>Noche (Fase 2)</strong>.
+          {' '}<strong>No cierres la caja del {openSession?.session_date ? fechaCorta(openSession.session_date) : 'día de hoy'} para esto</strong>: en Caja Diaria dice qué hacer. El Mediodía (Fase 1) se puede sellar igual.
+          {onIrACajaDiaria && (
+            <div style={{ marginTop: '0.5rem' }}>
+              <button type="button" className="cd-btn-green" style={{ width: 'auto', padding: '0.45rem 0.9rem' }} onClick={onIrACajaDiaria}>
+                Ir a Caja Diaria →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {turnoAbierto && !hoyTapaAyer && (
         <div className="cd-warn" style={{ marginBottom:'1rem' }}>
           ℹ Hay un turno de caja abierto{openSession?.session_date ? ` del ${fechaCorta(openSession.session_date)}` : ''}{openSession?.cajero_name ? ` (${openSession.cajero_name})` : ''}. Podés sellar el <strong>Mediodía (Fase 1)</strong> igual.
           Para cerrar la <strong>Noche (Fase 2)</strong> sí hay que cerrar antes el turno en <strong>Caja Diaria</strong>.

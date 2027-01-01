@@ -6,11 +6,13 @@ interface Props {
   accion: 'cerrar' | 'abrir'
   fecha: string
   pendiente: string
+  /** (31-dic) Abriendo: el día pendiente ni siquiera tiene Caja Diaria → lo primario es abrir la de ese día. */
+  sinCaja?: boolean
   onVolver: () => void
   onSeguir: () => void
 }
 
-export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver, onSeguir }: Props) {
+export default function AvisoFechaPendiente({ accion, fecha, pendiente, sinCaja, onVolver, onSeguir }: Props) {
   const f = fechaCorta(fecha)
   const p = fechaCorta(pendiente)
   return (
@@ -26,6 +28,7 @@ export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver
         <div style={{ fontSize: '0.86rem', margin: '0.5rem 0 1rem', lineHeight: 1.45 }}>
           {accion === 'cerrar'
             ? `Si el restaurante cerró pasada la medianoche, lo que estás cerrando es del ${p}: volvé a esa fecha.`
+            : sinCaja ? `El ${p} no tiene Caja Diaria y sin ella no se puede hacer su Cierre del día. Abrí primero la del ${p}.`
             : `Si todavía es la noche del ${p} (pasada la medianoche), no abras otra caja: primero hacé el Cierre del día del ${p}.`}
         </div>
         {/* (#390, Menor 6) La salida de un día viejo: el aviso sale mientras ese día siga sin cierre completo. */}
@@ -35,7 +38,7 @@ export default function AvisoFechaPendiente({ accion, fecha, pendiente, onVolver
         </div>
         <div className="cd-modal-actions">
           <button type="button" className="tips-btn-ghost" style={{ whiteSpace: 'nowrap' }} onClick={onSeguir}>Sí, es el {f}</button>
-          <button type="button" className="cd-btn-green" style={{ whiteSpace: 'nowrap' }} autoFocus onClick={onVolver}>Volver al {p}</button>
+          <button type="button" className="cd-btn-green" style={{ whiteSpace: 'nowrap' }} autoFocus onClick={onVolver}>{sinCaja ? `Abrir la del ${p}` : `Volver al ${p}`}</button>
         </div>
       </div>
     </div>

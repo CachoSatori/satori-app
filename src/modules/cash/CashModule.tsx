@@ -337,6 +337,7 @@ export default function CashModule() {
             onMovAdded={handleMovAdded}
             onError={setError}
             onRefresh={loadAll}
+            cierres={estadoCierres === 'listo' ? cierres : null}
             diaPendiente={diaPendiente}
             pendienteCargando={estadoPendiente === 'cargando'}
             onIrACierre={irACierre}

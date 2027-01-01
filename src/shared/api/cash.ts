@@ -98,36 +98,7 @@ export async function getCashSessions(limit = 3000): Promise<CashSession[]> {
   })
 }
 
-export async function createCashSession(params: {
-  session_date: string
-  shift_type: string
-  opened_by: string
-  cajero_name: string
-  initial_cash_crc: number
-  initial_cash_usd: number
-  initial_suppliers_crc?: number
-  notes?: string
-}): Promise<CashSession> {
-  const { data, error } = await withWriteTimeout(signal => supabase
-    .from('cash_sessions')
-    .insert({
-      session_date:          params.session_date,
-      shift_type:            params.shift_type,
-      opened_by:             params.opened_by,
-      cajero_name:           params.cajero_name,
-      status:                'open',
-      initial_cash_crc:      params.initial_cash_crc,
-      initial_cash_usd:      params.initial_cash_usd,
-      initial_service_crc:   params.initial_cash_crc,         // mirror to legacy field
-      initial_suppliers_crc: params.initial_suppliers_crc ?? 0,
-      notes:                 params.notes ?? null,
-    })
-    .select()
-    .abortSignal(signal)
-    .single())
-  if (error) throw new Error(error.message)
-  return data as CashSession
-}
+// Abrir la Caja Diaria vive en cajaApertura.ts (abrirCajaDiaria): revisa la base antes y después para que no queden dos.
 
 // Check de proveedores a mediodía: registra el "visto" (quién + cuándo) SIN cerrar la
 // caja. Columnas de la mig. 018 — el cast vía unknown evita el error de tipos hasta que
@@ -1130,12 +1101,14 @@ export async function sendPagoProveedorEmail(movementIds: string[]): Promise<voi
 
 // Último cierre COMPLETO anterior a una fecha — para el carryover de la
 // caja de proveedores (sep_diaria) a la apertura del día siguiente.
-export async function getPreviousCierre(beforeDate: string): Promise<CashCierreDia | null> {
-  const { data, error } = await supabase
+export async function getPreviousCierre(beforeDate: string, local?: string): Promise<CashCierreDia | null> {
+  let q = supabase
     .from('cash_cierres_dia')
     .select('*')
     .eq('tipo', 'completo')
     .lt('session_date', beforeDate)
+  if (local) q = q.eq('location_id' as 'tipo', local)   // `location_id` (mig 091) no está en los tipos generados
+  const { data, error } = await q
     .order('session_date', { ascending: false })
     .limit(1)
     .maybeSingle()

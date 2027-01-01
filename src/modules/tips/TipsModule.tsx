@@ -37,6 +37,8 @@ const TipQuincenal = lazy(() => import('./TipQuincenal'))
 const TipStats     = lazy(() => import('./TipStats'))
 const TipCocina    = lazy(() => import('./TipCocina'))
 import { todayCR, shiftLabel } from '../../shared/utils'
+import { diaConNombre, relojCaja } from '../../shared/utils/jornada'
+import { fechaPropuesta } from './fechaPropuesta'
 import { getCurrentRate } from '../../shared/api/exchangeRate'
 import type { HistoryCalc } from '../../shared/utils/tipCalculations'
 
@@ -65,6 +67,8 @@ export default function TipsModule() {
   // ── Estado UI sesión abierta ──────────────────────────────
   const [fecha, setFecha] = useState(todayCR())
   const [shiftType, setShiftType] = useState<'AM' | 'PM'>('PM')
+  // (31-dic) La fecha que se propone al cargar un turno; si la persona la cambia a mano, ya no se toca.
+  const fechaTocada = useRef(false)
   const [exchangeRate, setExchangeRate] = useState(640)
   const [efectivoCRC, setEfectivoCRC] = useState<number | ''>('')
   const [efectivoUSD, setEfectivoUSD] = useState<number | ''>('')
@@ -274,6 +278,17 @@ export default function TipsModule() {
 
   useEffect(() => { scheduleSavePools() }, [scheduleSavePools])
 
+  // ── Formulario del turno nuevo: propone la fecha (de madrugada, la de ayer si le falta ese turno) ──
+  const abrirFormulario = () => {
+    fechaTocada.current = false
+    setFecha(fechaPropuesta({ reloj: relojCaja(), turno: shiftType, sessions }))
+    setShowNewSession(true)
+  }
+  const cambiarTurno = (t: 'AM' | 'PM') => {
+    setShiftType(t)
+    if (!fechaTocada.current) setFecha(fechaPropuesta({ reloj: relojCaja(), turno: t, sessions }))
+  }
+
   // ── Abrir sesión ──────────────────────────────────────────
   const handleCreateSession = async () => {
     if (!profile) return
@@ -338,6 +353,7 @@ export default function TipsModule() {
     setOpenSession(null)
     setEfectivoCRC(''); setEfectivoUSD(''); setBarraCRC(''); setBarraElecCRC('')
     setCoberturas({})
+    fechaTocada.current = true   // «Cambiar fecha/turno» parte de la fecha que tenía el turno descartado
     setShowNewSession(true)
     await loadData()
   }
@@ -594,7 +610,7 @@ export default function TipsModule() {
               <p className="tips-empty-text">No hay turno abierto</p>
               {canOperate ? (
                 <>
-                  <button className="tips-btn-primary" onClick={() => setShowNewSession(true)}>
+                  <button className="tips-btn-primary" onClick={abrirFormulario}>
                     + Cargar turno
                   </button>
                   <p style={{ fontSize: '0.75rem', color: 'var(--t-muted)', marginTop: '0.6rem', lineHeight: 1.4, maxWidth: 320, textAlign: 'center' }}>
@@ -616,17 +632,23 @@ export default function TipsModule() {
               <p style={{ fontSize: '0.72rem', color: 'var(--t-muted)', marginBottom: '0.75rem', lineHeight: 1.4 }}>
                 Elegí la fecha y el turno de la propina que vas a ingresar. Si te atrasaste, podés registrar un turno de otro día.
               </p>
+              <div data-testid="fecha-que-se-carga" style={{ fontSize: '1.2rem', fontWeight: 700, lineHeight: 1.35, color: 'var(--c-tinta)', marginBottom: '0.25rem' }}>
+                {fecha ? <>Vas a cargar las propinas del {diaConNombre(fecha)} · {shiftLabel(shiftType)}</> : 'Elegí la fecha de las propinas'}
+              </div>
+              <p style={{ fontSize: '0.8rem', marginBottom: '0.75rem', lineHeight: 1.4 }}>
+                {fecha === relojCaja().ayer ? 'Es la fecha de ayer. ' : fecha === relojCaja().hoy ? 'Es la fecha de hoy. ' : ''}Si no es ese día, cambiala abajo.
+              </p>
               <div className="tips-config-grid">
                 <div className="tips-field">
                   <div className="tips-field-label">Fecha</div>
-                  <input type="date" className="tips-input-dark" value={fecha} max={todayCR()}
-                    onChange={e => setFecha(e.target.value)}
+                  <input type="date" className="tips-input-dark" aria-label="Fecha de las propinas" value={fecha} max={todayCR()}
+                    onChange={e => { fechaTocada.current = true; setFecha(e.target.value) }}
                     onClick={e => { try { (e.currentTarget as HTMLInputElement).showPicker?.() } catch { /* noop */ } }} />
                 </div>
                 <div className="tips-field">
                   <div className="tips-field-label">Turno</div>
                   <select className="tips-input-dark" value={shiftType}
-                    onChange={e => setShiftType(e.target.value as 'AM' | 'PM')}>
+                    onChange={e => cambiarTurno(e.target.value as 'AM' | 'PM')}>
                     <option value="PM">PM — Noche</option>
                     <option value="AM">AM — Mediodía</option>
                   </select>
@@ -651,7 +673,7 @@ export default function TipsModule() {
               )}
 
               <div className="tips-new-session-actions">
-                <button className="tips-btn-teal" onClick={handleCreateSession} disabled={!!dupSession}
+                <button className="tips-btn-teal" onClick={handleCreateSession} disabled={!!dupSession || !fecha}
                   style={dupSession ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}>
                   ▶ Abrir turno
                 </button>
@@ -672,8 +694,8 @@ export default function TipsModule() {
                   <span style={{ fontSize:'0.72rem', color: 'var(--c-musgo)', fontWeight:700, letterSpacing:'0.1em' }}>
                     ● TURNO ACTIVO
                   </span>
-                  <span style={{ fontSize:'0.88rem', color:'var(--c-oro-texto)', fontWeight:700 }}>
-                    {openSession.session_date}
+                  <span data-testid="fecha-turno-activo" style={{ fontSize:'1.15rem', color:'var(--c-oro-texto)', fontWeight:700 }}>
+                    {diaConNombre(openSession.session_date)}
                   </span>
                   <span style={{ fontSize:'0.78rem', color:'var(--c-gris)', background:'var(--c-panel)', padding:'2px 8px', borderRadius:10, border:'1px solid var(--c-linea)' }}>
                     {shiftLabel(openSession.shift_type)}

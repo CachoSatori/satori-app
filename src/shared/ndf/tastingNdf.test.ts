@@ -15,7 +15,7 @@ describe('personas = el mayor entre PAX y tasting, nunca la suma', () => {
   it.each([
     ['A', 2], ['B', 2], ['C', 4], ['D', 2], ['E', 3],                       // los cinco casos del dueño
     ['IMPAR', 2], ['MAS', 4], ['P678', 5], ['MADRUGADA', 2], ['LINEAS', 2],
-    ['ANULADA', 0], ['NEGATIVA', 1], ['SOLOCERO', 0], ['DIA1', 1],
+    ['ANULADA', 0], ['NEGATIVA', 1], ['SOLOCERO', 0], ['DIA1', 1], ['DIV-PAX', 4], ['DIV-T', 2],
   ])('%s → %i', (nro, personas) => {
     expect(filas[nro]).toMatchObject({ pax: personas, pax_articulo: personas })
   })

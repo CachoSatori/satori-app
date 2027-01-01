@@ -11,6 +11,7 @@ export const MOTIVOS_TASTING = {
   sin_pax_con_carta:  'Pax a revisar: pidió platos de carta y no tiene PAX cargado',
   impar:              'Tasting en número impar',
   mas_tasting_que_pax: 'Más tasting que PAX',
+  cuenta_dividida:    'Cuenta dividida: otra cuenta de la mesa tiene el PAX y puede haber personas de más',
 } as const
 
 export interface MesaARevisar {

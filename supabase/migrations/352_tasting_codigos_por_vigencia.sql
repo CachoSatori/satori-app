@@ -44,6 +44,9 @@ begin
      is distinct from 'c1bbb095bd3c1ebac684d35880fff01b' then
     raise exception '352: _pos_jornada (284) falta o cambió: se para sin tocar nada';
   end if;
+  if to_regprocedure('public._pos_area_norm(text)') is null or to_regprocedure('public._pos_mesa_norm(text)') is null then
+    raise exception '352: faltan _pos_area_norm o _pos_mesa_norm (284): se para sin tocar nada';
+  end if;
   select string_agg(f.sig, ', ') into v
     from (values
       ('public._pos_mix_facturas(text,date,date)', 'fb4e744ba80bcfeada5460f8fb25bb8c'),
@@ -303,8 +306,8 @@ begin
   v_desde := greatest(p_desde, v_desde);
 
   with w as materialized (
-    select tk.id, tk.numero_factura, coalesce(tk.mesa_factura, tk.mesa) as mesa, tk.canal, tk.fecha_registra, tk.fecha_cierra,
-           tk.pax, tk.pax_articulo, tk.pax_nativo, coalesce(nullif(btrim(tk.cajero_login), ''), '(sin cajero)') as caja,
+    select tk.id, tk.numero_factura, coalesce(tk.mesa_factura, tk.mesa) as mesa, coalesce(tk.area_factura, tk.area) as area,
+           tk.canal, tk.fecha_registra, tk.fecha_cierra, tk.pax, tk.pax_articulo, tk.pax_nativo, coalesce(nullif(btrim(tk.cajero_login), ''), '(sin cajero)') as caja,
            public._pos_jornada(tk.fecha_registra) as jor
       from public.pos_ndf_tickets tk
      where tk.local = p_local and tk.estado = 'C'
@@ -319,7 +322,9 @@ begin
   ),
   f as materialized (select * from j where j.jornada between v_desde and p_hasta),
   l as materialized (
-    select f.id, btrim(ln.codigo_producto) as codigo, coalesce(ln.cantidad, 0) as cantidad, coalesce(ln.monto, 0) as monto,
+    select f.id, f.jornada, f.fecha_registra, f.numero_factura, f.mesa, f.area, f.canal, coalesce(f.pax_nativo, 0) as nativo,
+           case when coalesce(f.pax_articulo, 0) > 0 then f.pax_articulo else coalesce(f.pax, 0) end as guardadas,
+           btrim(ln.codigo_producto) as codigo, coalesce(ln.cantidad, 0) as cantidad, coalesce(ln.monto, 0) as monto,
            ln.familia is null or ln.familia not in (6, 17, 20) as es_venta, v.tipo,
            public.pos_categoria_efectiva(ln.familia, fa.categoria, coalesce(v.categoria, a.categoria)) as categoria
       from f
@@ -329,26 +334,37 @@ begin
       left join public.pos_producto_vigencias v on v.local = p_local and v.codigo = btrim(ln.codigo_producto)
        and f.jor >= v.desde and (v.hasta is null or f.jor <= v.hasta)
   ),
+  -- De acá para abajo no se vuelve a unir nada: uniendo estas listas entre sí, el planificador las estima en una fila y un
+  -- año tardaba 20 s (P2).
   t as (
-    select l.id,
+    select l.id, l.jornada, l.fecha_registra, l.numero_factura, l.mesa, l.canal, l.guardadas,
+           public._pos_area_norm(l.area) as ar, public._pos_mesa_norm(l.mesa) as me,   -- como el cruce de descuentos (284)
            greatest(floor(coalesce(sum(l.cantidad) filter (where l.tipo = 'tasting'), 0) + 0.5), 0)::int as tasting,
-           greatest(floor(coalesce(sum(l.cantidad * case l.codigo when '677' then 1 when '678' then 2 end), 0) + 0.5), 0)::int as pax_art,
+           greatest(floor(coalesce(sum(l.cantidad * case l.codigo when '677' then 1 when '678' then 2 end), 0) + 0.5), l.nativo, 0)::int as cargado,
            coalesce(bool_or(l.tipo is null and l.monto > 0 and l.categoria in ('comida', 'bebida')), false) as carta,
            coalesce(sum(floor(l.monto * 100 + 0.5)) filter (where l.es_venta), 0) as neta_cts,
            coalesce(sum(floor(l.monto * 100 + 0.5)) filter (where l.tipo = 'tasting'), 0) as neta_tasting_cts
-      from l group by l.id
+      from l group by l.id, l.jornada, l.fecha_registra, l.numero_factura, l.mesa, l.area, l.canal, l.guardadas, l.nativo
+  ),
+  d as (
+    -- Cuenta dividida: otra cuenta cerrada de la misma mesa, a menos de 30 minutos, tiene PAX. Las personas pueden estar
+    -- contadas dos veces; acá solo se avisa. Sin mesa no se puede comparar.
+    select t.*, t.me is not null and count(*) filter (where t.cargado > 0) over (
+             partition by t.jornada, t.ar, t.me order by t.fecha_registra
+             range between interval '29 minutes 59.999999 seconds' preceding and interval '29 minutes 59.999999 seconds' following
+             exclude current row) > 0 as dividida
+      from t
   ),
   m as (
-    select f.jornada, f.numero_factura, f.mesa, f.canal, t.tasting, t.neta_cts, t.neta_tasting_cts,
-           x.cargado,
-           greatest(case when coalesce(f.pax_articulo, 0) > 0 then f.pax_articulo else coalesce(f.pax, 0) end, t.tasting) as personas,
+    select d.jornada, d.numero_factura, d.mesa, d.canal, d.tasting, d.neta_cts, d.neta_tasting_cts, d.cargado,
+           greatest(d.guardadas, d.tasting) as personas,
            array_remove(array[
-             case when x.cargado = 0 and t.carta then 'sin_pax_con_carta' end,
-             case when t.tasting % 2 = 1 then 'impar' end,
-             case when x.cargado > 0 and t.tasting > x.cargado then 'mas_tasting_que_pax' end], null) as motivos
-      from t join f on f.id = t.id
-      cross join lateral (select greatest(t.pax_art, coalesce(f.pax_nativo, 0)) as cargado) x
-     where t.tasting > 0
+             case when d.cargado = 0 and d.carta then 'sin_pax_con_carta' end,
+             case when d.tasting % 2 = 1 then 'impar' end,
+             case when d.cargado > 0 and d.tasting > d.cargado then 'mas_tasting_que_pax' end,
+             case when d.dividida then 'cuenta_dividida' end], null) as motivos
+      from d
+     where d.tasting > 0
   )
   select jsonb_build_object(
     'hay',              count(*) > 0,
@@ -375,7 +391,7 @@ $function$;
 revoke all on function public.pos_ventas_tasting(text, date, date) from public, anon;
 grant execute on function public.pos_ventas_tasting(text, date, date) to authenticated;
 comment on function public.pos_ventas_tasting(text, date, date) is
-  'Mig 352. Mesas con tasting, por jornada del lote de cierre y de todos los canales: menús (unidades / 2), personas (el mayor entre PAX y tasting), venta neta de la mesa y del tasting, lo incluido a ₡0 y las mesas a revisar (sin PAX con carta, tasting impar, más tasting que PAX). Sin medios de pago. Owner/manager/contador; manager solo sus locales. Hasta 401 días.';
+  'Mig 352. Mesas con tasting, por jornada del lote de cierre y de todos los canales: menús (unidades / 2), personas (el mayor entre PAX y tasting), venta neta de la mesa y del tasting, lo incluido a ₡0 y las mesas a revisar (sin PAX con carta, tasting impar, más tasting que PAX, cuenta dividida). Sin medios de pago. Owner/manager/contador; manager solo sus locales. Hasta 401 días.';
 
 -- ── 4. Verificación ───────────────────────────────────────────────────────────────────────────────────────────────
 do $despues352$

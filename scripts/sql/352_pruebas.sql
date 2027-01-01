@@ -39,7 +39,7 @@ insert into public.profile_locations (profile_id, location_id) values
 -- También las nuevas: el Edge puede ir antes que la migración, y las ventas de esa noche entraron antes que las dos.
 do $antes$ begin
   perform pg_temp.ingestar('viejas_antes');
-  perform pg_temp.r('P00 el Edge nuevo contra la base sin la 352: entran todas', (pg_temp.ingestar('nuevas') ->> 'tickets')::int = 14);
+  perform pg_temp.r('P00 el Edge nuevo contra la base sin la 352: entran todas', (pg_temp.ingestar('nuevas') ->> 'tickets')::int = 18);
 end $antes$;
 insert into public.pos_producto_ajustes (local, codigo, rinde_personas, categoria)
 select 'santa-teresa', c, 1, k from (values ('192', 'menu_especial'), ('680', 'comida')) x(c, k)
@@ -67,7 +67,7 @@ begin
    where local = 'nosara' and numero_factura like 'Z352-%';
   perform pg_temp.r('P02 Nosara sin cambios: el mismo código no cuenta personas', v = 'Z352-B=0 Z352-E=3', v);
   j := pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_resumen('santa-teresa', '2027-12-31', '2027-12-31')$q$);
-  perform pg_temp.r('P03 «Resumen» (sin tocarlo) suma las mismas personas ese día', (j #>> '{dias,0,5}')::int = 27, j #>> '{dias,0}');
+  perform pg_temp.r('P03 «Resumen» (sin tocarlo) suma las mismas personas ese día', (j #>> '{dias,0,5}')::int = 37, j #>> '{dias,0}');
   select string_agg(right(t ->> 'numero_factura', 1) || '=' || (t ->> 'pax_articulo'), ' ' order by t ->> 'numero_factura') into v
     from jsonb_array_elements(pg_temp.como(pg_temp.u('01'), $q$(select jsonb_agg(to_jsonb(x)) from public.pos_ventas_tickets_rango('santa-teresa', '2027-12-31 12:00-06', '2028-01-01 04:00-06') x)$q$)) t
    where t ->> 'numero_factura' in ('Z352-A', 'Z352-B', 'Z352-C', 'Z352-D', 'Z352-E');
@@ -76,22 +76,22 @@ begin
   -- El bloque
   j := pg_temp.como(pg_temp.u('01'), d);
   perform pg_temp.r('B01 mesas, tasting, menús y personas de la jornada',
-    (j ->> 'mesas')::int = 9 and (j ->> 'tasting')::int = 19 and (j ->> 'menus')::numeric = 9.5 and (j ->> 'personas')::int = 25, j::text);
+    (j ->> 'mesas')::int = 12 and (j ->> 'tasting')::int = 25 and (j ->> 'menus')::numeric = 12.5 and (j ->> 'personas')::int = 31, j::text);
   perform pg_temp.r('B02 venta neta: la mesa entera y solo el tasting',
-    (j ->> 'neta_cts')::bigint = 2900000 and (j ->> 'neta_tasting_cts')::bigint = 1900000, j ->> 'neta_cts');
+    (j ->> 'neta_cts')::bigint = 3500000 and (j ->> 'neta_tasting_cts')::bigint = 2500000, j ->> 'neta_cts');
   select string_agg((i ->> 0) || '=' || (i ->> 2), ' ' order by i ->> 0) into v from jsonb_array_elements(j -> 'incluidos') i;
   perform pg_temp.r('B03 sake, cava y panna cotta, también de una factura solo con lo incluido', v = '680=1 691=4 694=2', v);
-  select string_agg((i ->> 'factura') || ':' || (i ->> 'motivos'), ' ' order by i ->> 'factura') into v from jsonb_array_elements(j -> 'revisar') i;
-  perform pg_temp.r('B04 a revisar: sin PAX con carta, impar y más tasting que PAX; nadie más',
-    v = 'Z352-D:["sin_pax_con_carta"] Z352-IMPAR:["impar"] Z352-MAS:["mas_tasting_que_pax"]', v);
+  select string_agg((i ->> 'factura') || ':' || (i ->> 'motivos'), ' ' order by (i ->> 'factura') collate "C") into v from jsonb_array_elements(j -> 'revisar') i;
+  perform pg_temp.r('B04 a revisar: sin PAX con carta, impar, más tasting que PAX y cuenta dividida (no la de dos horas después ni la de otra área)',
+    v = 'Z352-D:["sin_pax_con_carta"] Z352-DIV-T:["cuenta_dividida"] Z352-IMPAR:["impar"] Z352-MAS:["mas_tasting_que_pax"]', v);
   k := pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_tasting('santa-teresa', '2028-01-01', '2028-01-01')$q$);
   perform pg_temp.r('B05 la factura de las 00:10 (en barra) es de la jornada del 31, no del 1', (k ->> 'mesas')::int = 0 and not (k ->> 'hay')::boolean, k::text);
   update public.pos_ndf_tickets set fecha_cierra = null where local = 'santa-teresa' and numero_factura = 'Z352-MADRUGADA';
   k := pg_temp.como(pg_temp.u('01'), d);
-  perform pg_temp.r('B06 con el lote todavía abierto, también', (k ->> 'mesas')::int = 9, k ->> 'mesas');
+  perform pg_temp.r('B06 con el lote todavía abierto, también', (k ->> 'mesas')::int = 12, k ->> 'mesas');
   update public.pos_ndf_tickets set pax = 0, pax_articulo = 0 where local = 'santa-teresa' and numero_factura = 'Z352-B';
   k := pg_temp.como(pg_temp.u('01'), d);
-  perform pg_temp.r('B07 una factura que entró con el Edge anterior (0 personas) da bien en el bloque', (k ->> 'personas')::int = 25, k ->> 'personas');
+  perform pg_temp.r('B07 una factura que entró con el Edge anterior (0 personas) da bien en el bloque', (k ->> 'personas')::int = 31, k ->> 'personas');
   perform pg_temp.r('B08 antes de la fecha no hay bloque',
     pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_tasting('santa-teresa', '2026-06-10', '2026-12-30')$q$) = '{"hay": false}'
     and pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_tasting('nosara', '2027-12-31', '2027-12-31')$q$) = '{"hay": false}');
@@ -104,9 +104,9 @@ begin
 
   -- Mix: la mesa con tasting sigue afuera, y lo que va solo a ₡0 del menú no es regalía
   j := pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_mix('santa-teresa', '2027-12-31', '2027-12-31')$q$) #> '{turnos,0}';
-  -- salón, noche: A B C D IMPAR MAS P678 LINEAS NEGATIVA (tiene la línea) + SOLOCERO afuera; adentro, E
+  -- salón, noche: A B C D IMPAR MAS P678 LINEAS NEGATIVA (tiene la línea) + SOLOCERO y las tres DIV con tasting afuera; adentro, E y DIV-PAX
   perform pg_temp.r('M01 mesas con tasting afuera del mix; lo incluido solo, tampoco es regalía',
-    (j ->> 'fuera_menu')::int = 10 and (j ->> 'fuera_regalia')::int = 0 and (j ->> 'mesas')::int = 1 and (j ->> 'personas')::int = 3, j::text);
+    (j ->> 'fuera_menu')::int = 13 and (j ->> 'fuera_regalia')::int = 0 and (j ->> 'mesas')::int = 2 and (j ->> 'personas')::int = 7, j::text);
 
   -- Categoría y nombre por vigencia
   j := pg_temp.como(pg_temp.u('01'), $q$public.pos_ventas_productos('santa-teresa', '2026-06-01', '2027-12-31')$q$);
@@ -140,7 +140,7 @@ begin
   perform pg_temp.ingestar('nuevas');
   j := pg_temp.como(pg_temp.u('01'), d);
   perform pg_temp.r('N05 reenviar las de hoy no duplica nada ni cambia el nombre',
-    (j ->> 'tasting')::int = 19 and (j ->> 'personas')::int = 25 and pg_temp.nom('A', '192') = 'TASTING', j::text);
+    (j ->> 'tasting')::int = 25 and (j ->> 'personas')::int = 31 and pg_temp.nom('A', '192') = 'TASTING', j::text);
   perform pg_temp.r('N06 el catálogo queda con el nombre de hoy', (select nombre from public.pos_productos where local = 'santa-teresa' and codigo = '192') = 'TASTING');
 
   -- Club: ₡0 parte del menú

@@ -30,14 +30,25 @@ end $m$;
 select pg_temp.medir('antes');
 -- @@352@@
 select pg_temp.medir('despues');
-create temp table _t352 on commit drop as select clock_timestamp() as t0, null::jsonb as j, null::timestamptz as t1;
-update _t352 set j = public.pos_ventas_tasting('santa-teresa', '2026-01-01', '2026-12-31');
-update _t352 set t1 = clock_timestamp();
+-- El bloque del tasting con volumen: el plato más vendido hace de tasting. Ocho pedidos en la misma sesión a propósito: desde el
+-- sexto Postgres puede pasar al plan genérico, y ahí apareció uno de 20 s.
+create temp table _t352 (n serial, per text, ms numeric, mesas text) on commit drop;
+insert into public.pos_producto_vigencias (local, codigo, desde, nombre, tipo)
+select 'santa-teresa', codigo_producto, '2024-01-01', 'x', 'tasting' from public.pos_ndf_ticket_lines where familia in (2, 3) group by 2 order by count(*) desc limit 1;
+do $t$ declare t0 timestamptz; j jsonb; d date; begin
+  for i in 1 .. 4 loop
+    foreach d in array array['2025-12-01', '2025-01-01']::date[] loop
+      t0 := clock_timestamp();
+      j := public.pos_ventas_tasting('santa-teresa', d, '2025-12-31');
+      insert into _t352 (per, ms, mesas) values ('desde ' || d, round(extract(epoch from clock_timestamp() - t0) * 1000), j ->> 'mesas');
+    end loop;
+  end loop;
+end $t$;
 select jsonb_build_object(
   'distintas', (select count(*) from _par352 a join _par352 d using (fn, per) where a.etapa = 'antes' and d.etapa = 'despues' and a.h <> d.h),
   'comparadas', (select count(*) from _par352 where etapa = 'antes'),
   'ms', (select jsonb_object_agg(a.fn || ' ' || a.per, a.ms || ' → ' || d.ms || case when a.h <> d.h then ' DISTINTA' else '' end)
            from _par352 a join _par352 d using (fn, per) where a.etapa = 'antes' and d.etapa = 'despues'),
-  'tasting_ms', (select round(extract(epoch from t1 - t0) * 1000) from _t352),
+  'tasting_ms', (select jsonb_agg(jsonb_build_array(per, ms, mesas) order by n) from _t352),
   'nombres_de_antes', (select jsonb_object_agg(codigo, length(nombre)) from public.pos_producto_vigencias where hasta is not null)) as paridad;
 rollback;

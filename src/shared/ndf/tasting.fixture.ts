@@ -14,7 +14,7 @@ export const sake = (n: number) => item('691', 'SAKE TASTING x2', n, 0, 11)
 export const cava = (n: number) => item('680', 'CAVA TASTING x2', n, 0, 11)
 export const panna = (n: number) => item('694', 'PANNA COTTA TASTING', n, 0, 11)
 
-export interface FacturaFicticia { nro: string; hora: string; cierra?: string | null; tipo?: string; estado?: string; items: ItemCrudo[] }
+export interface FacturaFicticia { nro: string; hora: string; cierra?: string | null; tipo?: string; estado?: string; area?: string; mesa?: string; items: ItemCrudo[] }
 
 export const CIERRE_31 = '2028-01-01 00:40:00'
 const N = '2027-12-31 20:00:00'
@@ -33,6 +33,11 @@ export const FACTURAS: readonly FacturaFicticia[] = [
   { nro: 'NEGATIVA', hora: N, items: [pax(1), tasting(-2), carta()] },
   { nro: 'LINEAS', hora: N, items: [tasting(1), tasting(1)] },
   { nro: 'SOLOCERO', hora: N, items: [sake(1)] },
+  // Mesa de 4 con la cuenta dividida: el PAX en una parte y el tasting en la otra. Las otras dos no son la misma cuenta.
+  { nro: 'DIV-PAX', hora: N, mesa: '7', items: [pax(4), carta()] },
+  { nro: 'DIV-T', hora: '2027-12-31 20:10:00', mesa: '07', items: [tasting(2)] },
+  { nro: 'DIV-TARDE', hora: '2027-12-31 22:10:00', mesa: '7', items: [tasting(2)] },
+  { nro: 'DIV-AREA', hora: N, mesa: '7', area: 'TERRAZA', items: [tasting(2)] },
   { nro: 'DIA1', hora: '2028-01-01 12:00:00', cierra: '2028-01-01 16:00:00', items: [pax(1), carta()] },
 ]
 /** Antes de la fecha: el mismo código era otra cosa. `nombre` es como viaja hoy (el agente lee el maestro actual). */
@@ -47,11 +52,12 @@ export function lote(local: string, facturas: readonly FacturaFicticia[], open?:
     local, ...(open ? { open } : {}),
     tickets: facturas.map(f => ({
       ...mapTicket({
-        numero_factura: `Z352-${f.nro}`, fecha_hora: f.hora, estado: f.estado ?? 'C', tipo: f.tipo ?? 'M', area: 'SALON',
+        numero_factura: `Z352-${f.nro}`, fecha_hora: f.hora, estado: f.estado ?? 'C', tipo: f.tipo ?? 'M', area: f.area ?? 'SALON',
         login_cajero: '222', usuario_registra: '971', salonero_nombre: 'FICTICIO', personas: 0,
         medios: { efectivo: f.items.reduce((s, i) => s + Number(i.monto), 0) }, items: f.items,
       }),
       fecha_registra: conOffsetCR(f.hora), numero_pedido: f.nro,
+      ...(f.mesa ? { mesa_factura: f.mesa, area_factura: f.area ?? 'SALON' } : {}),
       fecha_cierra: f.cierra === null ? null : conOffsetCR(f.cierra ?? CIERRE_31),
     })),
   })

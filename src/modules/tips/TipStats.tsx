@@ -12,6 +12,8 @@ import { getTipEntriesBySession, getAttendanceHistory } from '../../shared/api/t
 import type { AttendanceRow } from '../../shared/api/tips'
 import { ROLE_LABELS } from '../../shared/constants'
 import { distribucionPorPuesto } from './tipStatsHelpers'
+import { copiaDe } from '../../shared/offline/cache'
+import { ErrorLectura } from '../../shared/ui/estandar'
 
 interface Props {
   sessions:   TipSession[]
@@ -53,9 +55,11 @@ export default function TipStats({ sessions, calcCache, employees, rolePoints }:
   // ── Filtro por empleado (ver propinas de una persona por quincena/mes) ──
   const [selEmp, setSelEmp] = useState('')                 // '' = todos (vista agregada)
   const [attendance, setAttendance] = useState<AttendanceRow[]>([])
+  const [falloAsistencia, setFalloAsistencia] = useState(false)
   useEffect(() => {
-    getAttendanceHistory(12).then(setAttendance).catch(() => {})
-  }, [])
+    if (falloAsistencia) return
+    getAttendanceHistory(12).then(setAttendance).catch(() => setFalloAsistencia(true))
+  }, [falloAsistencia])
 
   // Resumen por mes (Q1/Q2) del empleado seleccionado — como en "Mis Propinas".
   const empByMonth = useMemo(() => {
@@ -92,25 +96,28 @@ export default function TipStats({ sessions, calcCache, employees, rolePoints }:
   // Historial primero). Solo carga lo necesario del mes seleccionado.
   const [localCache, setLocalCache] = useState<Record<string, HistoryCalc>>({})
   const [loading, setLoading] = useState(false)
+  const [fallo, setFallo] = useState(false)   // faltó leer algún turno: los totales quedarían cortos
 
   useEffect(() => {
     const missing = monthSessions.filter(s => !calcCache[s.id] && !localCache[s.id])
-    if (!missing.length) return
+    if (fallo || !missing.length) return
     let cancelled = false
     setLoading(true)
     ;(async () => {
       const out: Record<string, HistoryCalc> = {}
+      let falto = false
       for (const s of missing) {
         try {
           const entries = await getTipEntriesBySession(s.id)
+          if (copiaDe(`tips:entries:${s.id}`) !== null) throw new Error('copia del aparato')
           // «Recibió» = lo PAGADO (decisión del dueño 20-nov), igual que Historial y Quincenal (repartoPagado.ts).
           out[s.id] = repartoPagado(s, entries, employees, rolePoints)
-        } catch { /* ignorar sesión con error y seguir */ }
+        } catch { falto = true }
       }
-      if (!cancelled) { setLocalCache(prev => ({ ...prev, ...out })); setLoading(false) }
+      if (!cancelled) { setLocalCache(prev => ({ ...prev, ...out })); setLoading(false); if (falto) setFallo(true) }
     })()
     return () => { cancelled = true }
-  }, [monthSessions, calcCache, localCache, employees, rolePoints])
+  }, [monthSessions, calcCache, localCache, employees, rolePoints, fallo])
 
   // Cache efectivo = compartido + el cargado localmente
   const cache = useMemo(() => ({ ...calcCache, ...localCache }), [calcCache, localCache])
@@ -205,6 +212,10 @@ export default function TipStats({ sessions, calcCache, employees, rolePoints }:
     )
   }
 
+  if (fallo) {
+    return <ErrorLectura titulo="No se pudieron leer los turnos del mes." onReintentar={() => setFallo(false)}>Los totales saldrían incompletos.</ErrorLectura>
+  }
+
   // month available for future use (display label in header etc)
 
   return (
@@ -222,7 +233,10 @@ export default function TipStats({ sessions, calcCache, employees, rolePoints }:
       </div>
 
       {/* ── Vista por empleado (quincena/mes) ── */}
-      {selEmp && (
+      {selEmp && falloAsistencia && (
+        <ErrorLectura titulo="No se pudieron leer las propinas de esta persona." onReintentar={() => setFalloAsistencia(false)} />
+      )}
+      {selEmp && !falloAsistencia && (
         <div style={{ marginBottom: '1.5rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '0.625rem', marginBottom: '1rem' }}>
             {[

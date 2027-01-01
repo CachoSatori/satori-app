@@ -7,6 +7,7 @@ import { ManagerOverrideProvider } from './shared/ManagerOverride'
 import { DeletionNoteProvider } from './modules/cash/deletionNote'
 import ErrorBoundary from './shared/ErrorBoundary'
 import OfflineBanner from './shared/offline/OfflineBanner'
+import PropinasSinGuardar from './modules/tips/PropinasSinGuardar'
 import AvisoVersionNueva from './shared/pwa/AvisoVersionNueva'
 import type { UserRole } from './shared/types/database'
 import LoginPage from './pages/auth/LoginPage'
@@ -250,6 +251,7 @@ export default function App() {
         <DeletionNoteProvider>
           <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
             <StagingBanner />
+            <PropinasSinGuardar />
             <ErrorBoundary>
               <AppShell>
                 <AppRoutes />

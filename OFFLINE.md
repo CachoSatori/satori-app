@@ -29,6 +29,11 @@ por red se encolan y se ve el banner "N operaciones pendientes" + badge ⏳ en e
 la app**. Las listas proyectan la cola pendiente (insert/update/delete) sobre lo
 leído, así los ítems encolados se ven aun tras reabrir.
 
+**Excepción: el turno de propinas abierto (E10, dic-2026) no usa esta cola.** Lo que no se pudo mandar se anota en
+`localStorage` (`src/modules/tips/pendientesPropinas.ts`, sobrevive a cerrar la app), se reintenta solo y, si otro aparato
+cambió el mismo cuadro, se le pregunta a quien está cargando: no hay last-write-wins ni «rechazadas», y un movimiento de
+Caja trabado no frena las propinas. Las entradas de propinas que sí pasan por la cola son las de «✏ Editar» de Historial.
+
 ## Idempotencia (migración 021)
 `cash_movements.client_op_id` y `tip_entries.client_op_id` **UNIQUE (nullable)**.
 Cada op encolada viaja con su UUID; un replay repetido rebota con `23505` y el

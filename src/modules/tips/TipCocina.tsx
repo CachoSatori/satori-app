@@ -12,6 +12,7 @@ import { useState, useEffect, useMemo } from 'react'
 import type { Employee } from '../../shared/types/database'
 import { getAttendanceHistory } from '../../shared/api/tips'
 import type { AttendanceRow } from '../../shared/api/tips'
+import { ErrorLectura } from '../../shared/ui/estandar'
 
 interface Props {
   employees: Employee[]
@@ -45,15 +46,17 @@ interface WeekBucket {
 export default function TipCocina({ employees }: Props) {
   const [rows, setRows] = useState<AttendanceRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [fallo, setFallo] = useState(false)
   const [month, setMonth] = useState<string>('all')
 
+  // `loading` arranca en true y «Reintentar» lo vuelve a poner: el efecto solo lee.
   useEffect(() => {
-    setLoading(true)
+    if (fallo) return
     getAttendanceHistory(FETCH_MONTHS)
       .then(setRows)
-      .catch(console.error)
+      .catch(e => { console.error(e); setFallo(true) })
       .finally(() => setLoading(false))
-  }, [])
+  }, [fallo])
 
   // Empleados de cocina
   const cocinaIds = useMemo(() => {
@@ -128,6 +131,8 @@ export default function TipCocina({ employees }: Props) {
   const totalPool = weeks.reduce((s, w) => s + w.pool, 0)
 
   if (loading) return <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--c-gris)' }}>Cargando…</div>
+
+  if (fallo) return <ErrorLectura titulo="No se pudo leer el pool de cocina." onReintentar={() => { setLoading(true); setFallo(false) }} />
 
   if (cocinaRows.length === 0) {
     return (

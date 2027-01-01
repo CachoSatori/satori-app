@@ -9,6 +9,8 @@ import type { HistoryCalc } from '../../shared/utils/tipCalculations'
 import { formatCRC } from '../../shared/utils/tipCalculations'
 import { getTipEntriesBySession } from '../../shared/api/tips'
 import { shiftLabel } from '../../shared/utils'
+import { copiaDe } from '../../shared/offline/cache'
+import { ErrorLectura } from '../../shared/ui/estandar'
 import { sinRepartirHistoria, textoSinRepartirTurnoCerrado } from './sinRepartir'
 import { avisosPagado, esRepartoPagado, repartoPagado, sumarFaltantes } from './repartoPagado'
 
@@ -38,6 +40,7 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
   // Local cache so we can load independently of TipHistory
   const [localCache, setLocalCache] = useState<Record<string, HistoryCalc>>({})
   const [loading, setLoading] = useState(false)
+  const [fallo, setFallo] = useState(false)   // faltó leer algún turno: la planilla quedaría corta
 
   const empMap = useMemo(() => new Map(employees.map(e => [e.id, e])), [employees])
 
@@ -52,10 +55,11 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
   // Auto-load any sessions not yet in either cache
   useEffect(() => {
     const missing = monthSessions.filter(s => !mergedCache[s.id])
-    if (!missing.length) return
+    if (fallo || !missing.length) return
     setLoading(true)
     Promise.all(missing.map(async s => {
       const entries = await getTipEntriesBySession(s.id)
+      if (copiaDe(`tips:entries:${s.id}`) !== null) throw new Error('copia del aparato')
       // Lo PAGADO (decisión del dueño 20-nov): montos y pozo guardados, no recalculados (repartoPagado.ts).
       const calc = repartoPagado(s, entries, employees, rolePoints)
       return [s.id, calc] as [string, HistoryCalc]
@@ -64,9 +68,9 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
       const newEntries = Object.fromEntries(results)
       setLocalCache(prev => ({ ...prev, ...newEntries }))
     })
-    .catch(console.error)
+    .catch(e => { console.error(e); setFallo(true) })
     .finally(() => setLoading(false))
-  }, [month, monthSessions, mergedCache, employees, rolePoints])
+  }, [month, monthSessions, mergedCache, employees, rolePoints, fallo])
 
   // Q1/Q2 split
   const q1Sessions = monthSessions.filter(s => Number(s.session_date.slice(8, 10)) <= 15)
@@ -139,6 +143,10 @@ export default function TipQuincenal({ sessions, calcCache, employees, rolePoint
         <p className="tips-empty-text">Sin turnos cerrados aún</p>
       </div>
     )
+  }
+
+  if (fallo) {
+    return <ErrorLectura titulo="No se pudieron leer los turnos del mes." onReintentar={() => setFallo(false)}>Los totales saldrían incompletos.</ErrorLectura>
   }
 
   const [y, m] = month.split('-')

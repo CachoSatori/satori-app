@@ -23,6 +23,12 @@ export function clearStale() {
 }
 export const getStaleTs = () => oldestStaleTs
 
+// De dónde salió la ÚLTIMA lectura de cada clave: null = del servidor; número = copia de este aparato (cuándo se guardó).
+// La copia sirve para mirar, no para afirmar: una pantalla que dice «no hay turno abierto» con una copia vieja miente (E10).
+const origenes = new Map<string, number | null>()
+/** null = lo último que se leyó de `key` vino del servidor (o nunca se leyó); número = salió de la copia guardada. */
+export const copiaDe = (key: string): number | null => origenes.get(key) ?? null
+
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
 
 /** Lectura con caché: red (timeout 8s) → éxito: actualiza caché y limpia staleness;
@@ -36,14 +42,15 @@ export async function cachedFetch<T>(key: string, fetcher: () => Promise<T>): Pr
       ])
       idbPut(STORES.cache, { data, ts: Date.now() } satisfies CacheEntry<T>, key).catch(() => { /* caché es best-effort */ })
       clearStale()
+      origenes.set(key, null)
       return data
     } catch (e) {
       const hit = await idbGet<CacheEntry<T>>(STORES.cache, key).catch(() => undefined)
-      if (hit) { markStale(hit.ts); return hit.data }
+      if (hit) { markStale(hit.ts); origenes.set(key, hit.ts); return hit.data }
       throw e
     }
   }
   const hit = await idbGet<CacheEntry<T>>(STORES.cache, key).catch(() => undefined)
-  if (hit) { markStale(hit.ts); return hit.data }
+  if (hit) { markStale(hit.ts); origenes.set(key, hit.ts); return hit.data }
   throw new Error('Sin conexión y sin datos guardados de esta pantalla todavía.')
 }
